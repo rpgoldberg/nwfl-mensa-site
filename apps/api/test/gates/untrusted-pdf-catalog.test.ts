@@ -117,8 +117,9 @@ const FROZEN: Record<Name, unknown[]> = {
     { function: 'search_page_sweep()', owner: 'nwfl_migrator', executors: ['nwfl_migrator', 'nwfl_worker'] },
     // S1 fix 1: the trigger that deletes a file's page rows when its audience may no longer open it; it reads no PDF.
     { function: 'search_page_unservable()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
-    // PROFILE-ERASE (0036): the Admin's number correction and erasure on request; each writes signup_request and
-    // audit_event only, and neither reads or writes a PDF.
+    // PROFILE-ERASE (0036): the Admin's number correction and erasure on request; neither reads or writes a PDF. Each
+    // writes signup_request and audit_event; the erasure writes member_account too, and through its triggers
+    // signup_request again (the profile's erasure) and signup_claim_release.
     { function: 'signup_request_correct_number(uuid,text,text,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     { function: 'signup_request_erase(uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
   ],

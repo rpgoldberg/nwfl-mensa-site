@@ -12,13 +12,14 @@
 //            on every decided sign-up of that person, a reopened earlier one included, in the same
 //            statement, and it stays erased. A rejection, or the removal of a person still waiting,
 //            keeps what was typed. A member removed before 0036 is erased by 0036 itself.
-//   STATS    after an erasure the table is analysed again, so pg_stats, which the app role reads, holds
-//            no erased value.
+//   STATS    after an erasure the table is analysed again, so pg_stats holds no erased value. Read as the
+//            superuser: since LGN4-RLS (0037) forces row-level security on signup_request, the app role and
+//            the owner see no pg_stats row of it at all.
 // Every subject and value here is made up.
 import type pg from 'pg';
 import pgLib from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { APP, APP_PW, MIGRATOR, MIGRATOR_PW, dockerExec, dropDatabase, freshDatabase, live, migrate, sqlstate, urlFor } from '../helpers/pg.js';
+import { APP, APP_PW, MIGRATOR, MIGRATOR_PW, dockerExec, dropDatabase, freshDatabase, live, migrate, sqlstate, url, urlFor } from '../helpers/pg.js';
 
 const CHECK_VIOLATION = '23514';
 const NOT_IN_PREREQUISITE_STATE = '55000';
@@ -694,15 +695,16 @@ describe.skipIf(!live)('schema after PROFILE-ERASE (0036)', () => {
     });
   });
 
-  describe('STATS: pg_stats, which the app role reads, keeps no erased value (F4)', () => {
+  describe('STATS: pg_stats keeps no erased value (F4)', () => {
     let statsDb: string;
     let a: pg.Client;
     let o: pg.Client;
+    let root: pg.Client;
     const COLUMNS = ['display_name', 'email', 'first_name', 'last_name', 'local_group', 'membership_number', 'recheck_local_group'];
-    /** The columns whose statistics, as the app role reads them, still hold a value matching marks. */
+    /** The columns whose statistics still hold a value matching marks, read as the superuser, whom no RLS hides them from. */
     const leaked = async (marks: RegExp): Promise<string[]> =>
       (
-        await a.query<{ attname: string; v: string }>(
+        await root.query<{ attname: string; v: string }>(
           `SELECT attname, coalesce(most_common_vals::text, '') || ' ' || coalesce(histogram_bounds::text, '') AS v FROM pg_stats
            WHERE schemaname = 'public' AND tablename = 'signup_request' AND attname = ANY ($1) ORDER BY attname`,
           [COLUMNS],
@@ -740,21 +742,33 @@ describe.skipIf(!live)('schema after PROFILE-ERASE (0036)', () => {
       await a.connect();
       o = new pgLib.Client({ connectionString: urlFor(MIGRATOR, MIGRATOR_PW, statsDb) });
       await o.connect();
+      const target = new URL(url as string);
+      target.pathname = `/${statsDb}`;
+      root = new pgLib.Client({ connectionString: target.toString() });
+      await root.connect();
     });
 
     afterAll(async () => {
       await a?.end();
       await o?.end();
+      await root?.end();
       if (statsDb !== undefined) await dropDatabase(statsDb);
     });
+
+    /** The pg_stats rows of signup_request a client is shown. */
+    const shown = async (client: pg.Client): Promise<number> =>
+      Number((await client.query<{ n: string }>(`SELECT count(*) AS n FROM pg_stats WHERE schemaname = 'public' AND tablename = 'signup_request'`)).rows[0]?.n);
 
     it('after the Admin\'s erasure', async () => {
       const people = await eight('Statserase', 540000);
       await o.query('ANALYZE signup_request');
       // Not vacuous: the values are there first.
       expect(await leaked(/statserase|54000\d/i)).toEqual(COLUMNS);
+      // LGN4-RLS (0037): the app role and the owner are shown none of the table's statistics, erased or not.
+      expect([await shown(a), await shown(o)]).toEqual([0, 0]);
       for (const { id } of people) expect(await sqlstate(a, `SELECT * FROM signup_request_erase($1, 'admin-1', $2, NULL)`, [id, ADMIN])).toBe('ok');
       expect(await leaked(/statserase|54000\d/i)).toEqual([]);
+      expect(await shown(root)).toBeGreaterThan(0);
     });
 
     it('after a removal', async () => {
@@ -764,6 +778,7 @@ describe.skipIf(!live)('schema after PROFILE-ERASE (0036)', () => {
       for (const { sub } of people) await a.query(`UPDATE member_account SET status = 'removed', removed_at = now() WHERE sub = $1`, [sub]);
       // The sign-in's name and email stay until the person asks; the three typed fields and the reported groups are gone, from the statistics too.
       expect(await leaked(/statsremove|55000\d/i)).toEqual(['display_name', 'email']);
+      expect([await shown(a), await shown(o)]).toEqual([0, 0]);
     });
   });
 
@@ -861,9 +876,19 @@ describe.skipIf(!live)('schema after PROFILE-ERASE (0036)', () => {
           { actor_kind: 'system', actor_sub: null, action: 'erase_profile', subject_id: ids['gone'], from_state: 'approved', to_state: 'profile_erased', note: null, payload: {} },
           { actor_kind: 'system', actor_sub: null, action: 'erase_profile', subject_id: ids['earlier'], from_state: 'reopened', to_state: 'profile_erased', note: null, payload: {} },
         ]);
-        // And the statistics no longer hold the erased numbers.
-        const stats = (await after.query(`SELECT coalesce(most_common_vals::text, '') || ' ' || coalesce(histogram_bounds::text, '') AS v FROM pg_stats WHERE tablename = 'signup_request' AND attname = 'membership_number'`)).rows;
-        expect(JSON.stringify(stats)).not.toMatch(/610000[12]/);
+        // And the statistics no longer hold the erased numbers, read as the superuser (the app role is shown none since 0037).
+        const target = new URL(url as string);
+        target.pathname = `/${old}`;
+        const root = new pgLib.Client({ connectionString: target.toString() });
+        await root.connect();
+        try {
+          const stats = (await root.query(`SELECT coalesce(most_common_vals::text, '') || ' ' || coalesce(histogram_bounds::text, '') AS v FROM pg_stats WHERE tablename = 'signup_request' AND attname = 'membership_number'`)).rows;
+          expect(stats).toHaveLength(1);
+          expect(JSON.stringify(stats)).toMatch(/610000[34]/);
+          expect(JSON.stringify(stats)).not.toMatch(/610000[12]/);
+        } finally {
+          await root.end();
+        }
       } finally {
         await after.end();
       }

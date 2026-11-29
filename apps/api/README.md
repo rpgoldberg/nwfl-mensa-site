@@ -333,7 +333,8 @@ by the handler for a precise answer, and by the database (`0007`).
   `0036`), audited by each sign-up's id. A person removed while still waiting
   is rejected and keeps what was typed, until the Admin erases it on request.
   `0036` itself erased the members removed before it. Each erasure analyses
-  the table again, so `pg_stats` holds no erased value.
+  the table again, so `pg_stats` holds no erased value (and since `0037`
+  only a superuser is shown that table's statistics at all).
 
 ## Seeding the calendar and roster
 
@@ -1139,11 +1140,42 @@ Accepted residual risks, with no code against them:
 - A deleted or erased sign-up's names, number and email still exist in dead
   row versions until vacuum, in Postgres WAL and in backups until they age
   out; pg-nwfl's backup retention (fc-infra `tenants/nwfl/pg-nwfl.yaml`, `retentionPolicy: "3m"`, a daily base backup) bounds how long: about three months.
-  The planner's statistics (pg_stats, which the app role reads) are
-  refreshed by every erasure (0036), so they hold none of it.
+  The planner's statistics (pg_stats) are refreshed by every erasure (0036),
+  so they hold none of it; since 0037 the app role and the owner are shown
+  none of them for the tables of 0037 (below), only a superuser is.
 - Free-text fields (an event's detail, a send-back note) could hold someone's
   contact details if an officer types them. The approval screens for members
   have no notes field at all.
+
+### Row-level security (LGN4-RLS, 0037)
+
+pg-nwfl logs to csvlog, which writes an error's DETAIL even under terse
+verbosity, and a CHECK's DETAIL is the whole row ("Failing row contains
+...") and a unique's is its key. `0037` turns row-level security on, and
+FORCEs it, on every table that holds what a member or an officer types or a
+member's or officer's sub, with one policy, `lgn4_grants_only`, PERMISSIVE
+FOR ALL TO PUBLIC USING (true) WITH CHECK (true). Postgres then builds no
+such DETAIL for any role but a superuser; the SQLSTATE and the constraint's
+name stay. The policy admits every row to every role for every command, so
+the grants alone decide access, as before (test/migrations/rls-0037.test.ts
+checks every role, table and command before and after).
+
+Ops notes:
+
+- Hand writes run as `nwfl` or `nwfl_migrator`, never as `postgres`: a
+  superuser bypasses RLS, so its errors still log the row.
+- A logical dump runs as `postgres`, or with `pg_dump --enable-row-security
+  --inserts`. As the owner, pg_dump (row_security = off) errors on these
+  tables, and `COPY ... FROM` is refused for a role under RLS. CNPG's
+  backups and the restore drill are physical and not affected.
+- After a roll, this lists exactly the tables of `0037`:
+  `SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relrowsecurity AND relforcerowsecurity ORDER BY 1`.
+- The rollback is `rollback/lgn4_rls_off.sql`, outside `migrations/` so the
+  Job never applies it by itself; its header gives the steps (copy it in as
+  the next number).
+- Not covered: an input-syntax or range error (22P02, 22007, 22003) puts the
+  value in the MESSAGE, and a statement with literals instead of `$n` logs
+  them in STATEMENT.
 
 ## Versions
 
