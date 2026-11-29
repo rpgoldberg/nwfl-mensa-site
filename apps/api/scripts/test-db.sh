@@ -11,6 +11,9 @@
 # mounted read-only at /repo, so a test can run scripts/migrate.sh with the
 # container's own psql (docker exec) instead of needing one on the host.
 #
+# Logging: csvlog, as CNPG fixes it for pg-nwfl (beside stderr), so test/migrations/rls-0037.test.ts reads
+# back what an error's log row holds (LGN4-RLS: no member's value in its DETAIL).
+#
 # Network: fc-test when it exists (the WSL box, whose default bridge cannot
 # resolve), else the default bridge (CI). The port is published on loopback
 # only. The superuser password is random per run and never written to disk.
@@ -26,7 +29,8 @@ case ${1:-} in
     if docker network inspect fc-test >/dev/null 2>&1; then net=fc-test; else net=bridge; fi
     pw=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
     id=$(docker run -d --network "$net" -p 127.0.0.1::5432 \
-      -e POSTGRES_PASSWORD="$pw" -v "$ROOT:/repo:ro" "$IMAGE")
+      -e POSTGRES_PASSWORD="$pw" -v "$ROOT:/repo:ro" "$IMAGE" \
+      -c logging_collector=on -c log_destination=stderr,csvlog)
     # The entrypoint's init server listens on the socket only, so a TCP probe
     # answers only once the real server is up.
     tries=0
