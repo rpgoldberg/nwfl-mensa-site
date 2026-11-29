@@ -1176,11 +1176,21 @@ Ops notes:
 - Foreign-key actions run with FORCE off (SECURITY_NOFORCE_RLS). That keeps
   access the same, but an error raised inside an action would log the whole
   row: a CHECK re-checked by ON DELETE SET NULL or SET DEFAULT or by ON UPDATE
-  CASCADE, or a BEFORE DELETE trigger on a table a cascade deletes from.
-  rls-0037.test.ts (CASCADE) keeps every key on or into these tables at ON
-  DELETE CASCADE or NO ACTION and ON UPDATE NO ACTION, every key column an
-  id, and each BEFORE DELETE trigger a cascade reaches reviewed by name
-  (today only `pdf_copy_link_guard`).
+  CASCADE, or a BEFORE trigger on a table an action deletes or updates rows
+  of. rls-0037.test.ts (CASCADE) checks, in schema public:
+  - every foreign key on a listed table, or pointing at one, is ON DELETE
+    CASCADE or NO ACTION and ON UPDATE NO ACTION, and none of its key columns
+    has a name like a member-typed column's;
+  - every foreign-key action in the schema is followed to the table it
+    deletes or updates rows of, and each BEFORE trigger it fires there must be
+    a reviewed one whose function body is pinned by md5(prosrc) (today only
+    `pdf_copy_link_guard`), writes no listed table and formats only TG_OP;
+  - no rule (other than a view's) sits on such a table or on a listed table.
+  It does not yet check, and a later unit adds: a trigger's WHEN clause or any
+  other change to its definition beyond the function body; SET NULL or SET
+  DEFAULT between unlisted tables whose new value meets a DEFAULT or a domain
+  CHECK; any schema but public; a function's proconfig; and key columns by
+  their type (today they are checked by name only).
 - Not covered: an input-syntax or range error (22P02, 22007, 22003) puts the
   value in the MESSAGE, and a statement with literals instead of `$n` logs
   them in STATEMENT.

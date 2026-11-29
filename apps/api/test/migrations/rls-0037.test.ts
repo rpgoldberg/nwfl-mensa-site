@@ -1083,9 +1083,9 @@ EOF`]);
 /**
  * FK actions run with RLS's FORCE off (SECURITY_NOFORCE_RLS), so an error raised inside one logs the whole row: a CHECK
  * re-checked by ON DELETE SET NULL or SET DEFAULT, or by ON UPDATE CASCADE, or a BEFORE trigger on the child a cascade
- * deletes from. What may fire there, on or into a listed table, is kept to what cannot carry a member's value (F3, A4).
+ * deletes from. This guard checks part of what may fire there; README ("Row-level security") lists what it does not yet cover.
  */
-// A member-typed column (inventory 2 and 4c): never a foreign key, on either side; keys are ids, enums and slugs.
+// A column named like a member-typed one (inventory 2 and 4c) is never a key column, on either side. By name only, not type.
 const MEMBER_COLUMN = /(^sub$|^subject$|_sub$|email|_name$|^name$|number|note|reason|quote|url|text|title|summary|body|detail|description|filename|address|city|local_group|groups|payload)/;
 /**
  * The BEFORE triggers a foreign key's action can fire (on any table an action deletes or updates rows of), each reviewed: it
@@ -1159,7 +1159,7 @@ async function cascadeFindings(root: pg.Client): Promise<string[]> {
   return found;
 }
 
-describe.skipIf(!live)('CASCADE (F3): nothing a foreign key fires on or into a listed table can log a member\'s value', () => {
+describe.skipIf(!live)('CASCADE (F3): the foreign-key action checks made today (README lists what they do not yet cover)', () => {
   let db: string;
   let root: pg.Client;
   /** The findings once a mutant migration's SQL is applied as the owner, rolled back after. */
@@ -1195,7 +1195,7 @@ describe.skipIf(!live)('CASCADE (F3): nothing a foreign key fires on or into a l
     }
   });
 
-  it('finds nothing at 0037: every action is ON DELETE CASCADE or NO ACTION and ON UPDATE NO ACTION, every key an id, and the one cascaded-child trigger reviewed', async () => {
+  it('finds nothing at 0037: each key on or into a listed table is ON DELETE CASCADE or NO ACTION and ON UPDATE NO ACTION with no member-named column, and the one trigger an action fires is the reviewed body', async () => {
     expect(await cascadeFindings(root)).toEqual([]);
     // Not vacuous: the cascades and the reviewed trigger are there.
     const cascades = (await root.query(`SELECT 1 FROM pg_constraint WHERE contype = 'f' AND confdeltype = 'c' AND (conrelid::regclass::text = ANY ($1) OR confrelid::regclass::text = ANY ($1))`, [LISTED])).rowCount;
@@ -1225,7 +1225,7 @@ describe.skipIf(!live)('CASCADE (F3): nothing a foreign key fires on or into a l
     ]);
   });
 
-  it('goes red on a member-typed key column, on either side', async () => {
+  it('goes red on a key column named like a member-typed one, on either side', async () => {
     expect(await withMutant(`ALTER TABLE content_link_check ADD CONSTRAINT lgn4_mut_fk FOREIGN KEY (by_sub) REFERENCES member_account (sub)`)).toEqual([
       'content_link_check.lgn4_mut_fk: member-typed key column by_sub',
       'content_link_check.lgn4_mut_fk: member-typed key column sub',
