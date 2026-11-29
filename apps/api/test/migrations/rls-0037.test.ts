@@ -1080,6 +1080,161 @@ EOF`]);
   });
 });
 
+/**
+ * FK actions run with RLS's FORCE off (SECURITY_NOFORCE_RLS), so an error raised inside one logs the whole row: a CHECK
+ * re-checked by ON DELETE SET NULL or SET DEFAULT, or by ON UPDATE CASCADE, or a BEFORE trigger on the child a cascade
+ * deletes from. What may fire there, on or into a listed table, is kept to what cannot carry a member's value (F3, A4).
+ */
+// A member-typed column (inventory 2 and 4c): never a foreign key, on either side; keys are ids, enums and slugs.
+const MEMBER_COLUMN = /(^sub$|^subject$|_sub$|email|_name$|^name$|number|note|reason|quote|url|text|title|summary|body|detail|description|filename|address|city|local_group|groups|payload)/;
+/** The BEFORE triggers that fire on DELETE on a table a cascade deletes from, each reviewed: it writes no listed table and raises only TG_OP or a constant. */
+const CASCADE_CHILD_TRIGGERS: Record<string, string> = {
+  'pdf_copy_link.pdf_copy_link_guard': 'refuses a link row changing without its copy; its one formatted RAISE names TG_OP only',
+};
+
+/** What can fire inside a foreign key's action on or into a listed table, against the rules above. */
+async function cascadeFindings(root: pg.Client): Promise<string[]> {
+  const found: string[] = [];
+  const fks = (
+    await root.query<{ name: string; child: string; parent: string; del: string; upd: string; cols: string[] }>(
+      `SELECT c.conname AS name, c.conrelid::regclass::text AS child, c.confrelid::regclass::text AS parent, c.confdeltype::text AS del, c.confupdtype::text AS upd,
+              ARRAY(SELECT a.attname::text FROM unnest(c.conkey) k JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k
+                    UNION ALL SELECT a.attname::text FROM unnest(c.confkey) k JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k) AS cols
+         FROM pg_constraint c WHERE c.contype = 'f' AND c.connamespace = 'public'::regnamespace AND (c.conrelid::regclass::text = ANY ($1) OR c.confrelid::regclass::text = ANY ($1))
+        ORDER BY 2, 1`,
+      [LISTED],
+    )
+  ).rows;
+  const ACTION: Record<string, string> = { a: 'NO ACTION', r: 'RESTRICT', c: 'CASCADE', n: 'SET NULL', d: 'SET DEFAULT' };
+  for (const fk of fks) {
+    if (!['a', 'c'].includes(fk.del) || fk.upd !== 'a') found.push(`${fk.child}.${fk.name}: ON DELETE ${ACTION[fk.del] ?? fk.del} ON UPDATE ${ACTION[fk.upd] ?? fk.upd}`);
+    for (const col of fk.cols) if (MEMBER_COLUMN.test(col)) found.push(`${fk.child}.${fk.name}: member-typed key column ${col}`);
+  }
+  // Cascades chain (stored_file to pdf_copy to pdf_copy_link), so every table a delete on or into a listed table reaches.
+  const cascades = (
+    await root.query<{ child: string; parent: string }>(
+      `SELECT conrelid::regclass::text AS child, confrelid::regclass::text AS parent FROM pg_constraint WHERE contype = 'f' AND confdeltype = 'c' AND connamespace = 'public'::regnamespace`,
+    )
+  ).rows;
+  const reached = new Set<string>();
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const { child, parent } of cascades) {
+      if (!reached.has(child) && (LISTED.includes(parent) || LISTED.includes(child) || reached.has(parent))) {
+        reached.add(child);
+        grew = true;
+      }
+    }
+  }
+  const children = [...reached].sort();
+  const triggers = (
+    await root.query<{ rel: string; name: string; src: string }>(
+      `SELECT t.tgrelid::regclass::text AS rel, t.tgname AS name, p.prosrc AS src FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+        WHERE NOT t.tgisinternal AND (t.tgtype & 2) <> 0 AND (t.tgtype & 8) <> 0 AND t.tgrelid::regclass::text = ANY ($1) ORDER BY 1, 2`,
+      [children],
+    )
+  ).rows;
+  const writes = new RegExp(`\\b(INSERT\\s+INTO|UPDATE|DELETE\\s+FROM)\\s+(ONLY\\s+)?(public\\.)?(${LISTED.join('|')})\\b`, 'i');
+  for (const t of triggers) {
+    const key = `${t.rel}.${t.name}`;
+    if (CASCADE_CHILD_TRIGGERS[key] === undefined) found.push(`${key}: a BEFORE DELETE trigger on a cascaded child, not reviewed`);
+    if (writes.test(t.src)) found.push(`${key}: writes a listed table`);
+    for (const m of t.src.matchAll(/RAISE\s+\w*\s*'(?:[^']|'')*'\s*((?:,[^;]*?)?)\s*(?:USING\b|;)/gi)) {
+      const args = (m[1] ?? '').replace(/^,/, '').split(',').map((a) => a.trim()).filter((a) => a !== '');
+      if (args.some((a) => a !== 'TG_OP')) found.push(`${key}: RAISE formats ${args.join(', ')}`);
+    }
+  }
+  return found;
+}
+
+describe.skipIf(!live)('CASCADE (F3): nothing a foreign key fires on or into a listed table can log a member\'s value', () => {
+  let db: string;
+  let root: pg.Client;
+  /** The findings once a mutant migration's SQL is applied as the owner, rolled back after. */
+  const withMutant = async (sql: string): Promise<string[]> => {
+    const owner = new pg.Client({ connectionString: urlFor(MIGRATOR, MIGRATOR_PW, db) });
+    await owner.connect();
+    try {
+      await owner.query('BEGIN');
+      await owner.query(sql);
+      return await cascadeFindings(owner);
+    } finally {
+      await owner.query('ROLLBACK');
+      await owner.end();
+    }
+  };
+
+  beforeAll(async () => {
+    db = await freshDatabase('nwfl_rls0037_cascade');
+    const { dir } = await laterTree(`${db}-src`);
+    const run = await migrate(db, await migrationsDir(`${db}-at37`, 38, dir));
+    if (run.code !== 0) throw new Error(`migrate to 0037 failed: ${run.stderr}`);
+    const target = new URL(url as string);
+    target.pathname = `/${db}`;
+    root = new pg.Client({ connectionString: target.toString() });
+    await root.connect();
+  });
+
+  afterAll(async () => {
+    await root?.end();
+    if (db !== undefined) {
+      await dockerExec(['sh', '-c', `rm -rf /tmp/${db}-*`]);
+      await dropDatabase(db);
+    }
+  });
+
+  it('finds nothing at 0037: every action is ON DELETE CASCADE or NO ACTION and ON UPDATE NO ACTION, every key an id, and the one cascaded-child trigger reviewed', async () => {
+    expect(await cascadeFindings(root)).toEqual([]);
+    // Not vacuous: the cascades and the reviewed trigger are there.
+    const cascades = (await root.query(`SELECT 1 FROM pg_constraint WHERE contype = 'f' AND confdeltype = 'c' AND (conrelid::regclass::text = ANY ($1) OR confrelid::regclass::text = ANY ($1))`, [LISTED])).rowCount;
+    expect(cascades).toBeGreaterThan(5);
+    // pdf_copy_link is reached through pdf_copy: a cascade chain, not a cascade on a listed table itself.
+    expect(await withMutant(`CREATE TRIGGER lgn4_mut_trg BEFORE DELETE ON pdf_copy_link FOR EACH ROW EXECUTE FUNCTION pdf_copy_link_guard()`)).toEqual([
+      'pdf_copy_link.lgn4_mut_trg: a BEFORE DELETE trigger on a cascaded child, not reviewed',
+    ]);
+    expect((await root.query(`SELECT 1 FROM pg_trigger WHERE tgname = 'pdf_copy_link_guard' AND tgrelid = 'pdf_copy_link'::regclass`)).rowCount).toBe(1);
+  });
+
+  it('goes red on ON DELETE SET NULL on a listed table', async () => {
+    expect(await withMutant(`ALTER TABLE search_page_public ADD CONSTRAINT lgn4_mut_fk FOREIGN KEY (item_id) REFERENCES content_item (id) ON DELETE SET NULL`)).toEqual([
+      'search_page_public.lgn4_mut_fk: ON DELETE SET NULL ON UPDATE NO ACTION',
+    ]);
+  });
+
+  it('goes red on ON UPDATE CASCADE, RESTRICT and SET DEFAULT', async () => {
+    expect(await withMutant(`ALTER TABLE office_term ADD CONSTRAINT lgn4_mut_fk FOREIGN KEY (office_id) REFERENCES office (id) ON UPDATE CASCADE`)).toEqual([
+      'office_term.lgn4_mut_fk: ON DELETE NO ACTION ON UPDATE CASCADE',
+    ]);
+    expect(await withMutant(`ALTER TABLE office_term ADD CONSTRAINT lgn4_mut_fk FOREIGN KEY (office_id) REFERENCES office (id) ON DELETE RESTRICT`)).toEqual([
+      'office_term.lgn4_mut_fk: ON DELETE RESTRICT ON UPDATE NO ACTION',
+    ]);
+    expect(await withMutant(`ALTER TABLE office_term ADD CONSTRAINT lgn4_mut_fk FOREIGN KEY (office_id) REFERENCES office (id) ON DELETE SET DEFAULT`)).toEqual([
+      'office_term.lgn4_mut_fk: ON DELETE SET DEFAULT ON UPDATE NO ACTION',
+    ]);
+  });
+
+  it('goes red on a member-typed key column, on either side', async () => {
+    expect(await withMutant(`ALTER TABLE content_link_check ADD CONSTRAINT lgn4_mut_fk FOREIGN KEY (by_sub) REFERENCES member_account (sub)`)).toEqual([
+      'content_link_check.lgn4_mut_fk: member-typed key column by_sub',
+      'content_link_check.lgn4_mut_fk: member-typed key column sub',
+    ]);
+  });
+
+  it('goes red on a BEFORE DELETE trigger on a cascaded child that writes a listed table, or raises a value', async () => {
+    expect(
+      await withMutant(
+        `CREATE FUNCTION lgn4_mut_trg() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN INSERT INTO audit_event (actor_kind, action, subject_kind, subject_id) VALUES ('system', 'mutant', 'office', OLD.file_id::text); RETURN OLD; END $f$;
+         CREATE TRIGGER lgn4_mut_trg BEFORE DELETE ON pdf_copy FOR EACH ROW EXECUTE FUNCTION lgn4_mut_trg()`,
+      ),
+    ).toEqual(['pdf_copy.lgn4_mut_trg: a BEFORE DELETE trigger on a cascaded child, not reviewed', 'pdf_copy.lgn4_mut_trg: writes a listed table']);
+    expect(
+      await withMutant(
+        `CREATE OR REPLACE FUNCTION pdf_copy_link_guard() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'link % refused', OLD.link_id USING ERRCODE = '55000'; END $f$`,
+      ),
+    ).toEqual(['pdf_copy_link.pdf_copy_link_guard: RAISE formats OLD.link_id']);
+  });
+});
+
 describe('0037 as written', () => {
   const executable = (): string =>
     readFileSync(MIGRATION, 'utf8')

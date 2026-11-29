@@ -1173,6 +1173,14 @@ Ops notes:
 - The rollback is `rollback/lgn4_rls_off.sql`, outside `migrations/` so the
   Job never applies it by itself; its header gives the steps (copy it in as
   the next number).
+- Foreign-key actions run with FORCE off (SECURITY_NOFORCE_RLS). That keeps
+  access the same, but an error raised inside an action would log the whole
+  row: a CHECK re-checked by ON DELETE SET NULL or SET DEFAULT or by ON UPDATE
+  CASCADE, or a BEFORE DELETE trigger on a table a cascade deletes from.
+  rls-0037.test.ts (CASCADE) keeps every key on or into these tables at ON
+  DELETE CASCADE or NO ACTION and ON UPDATE NO ACTION, every key column an
+  id, and each BEFORE DELETE trigger a cascade reaches reviewed by name
+  (today only `pdf_copy_link_guard`).
 - Not covered: an input-syntax or range error (22P02, 22007, 22003) puts the
   value in the MESSAGE, and a statement with literals instead of `$n` logs
   them in STATEMENT.
