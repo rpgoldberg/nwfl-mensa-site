@@ -26,9 +26,9 @@
 --     row_security_active). The app role and the owner no longer read the statistics 0036's erasures
 --     analyse again; only a superuser does. 0036's header still says the app role reads them: it is
 --     immutable, so the note is here.
---   * The planner uses no column statistics for a non-leakproof operator (@@, LIKE, regex) when it plans for
---     a role under RLS, even with this always-true policy. Results do not change; the search read's plan is
---     checked to be the same (rls-0037.test.ts, PLAN).
+--   * When it plans for a role under RLS, even with this always-true policy, the planner uses no column
+--     statistics for a non-leakproof operator such as LIKE or a regex; @@ keeps them on 18.6. Results do not
+--     change; the search read's plan is checked to be the same (rls-0037.test.ts, PLAN).
 --
 -- Ops (README, "Row-level security"):
 --   * Hand writes run as nwfl or nwfl_migrator, never as postgres: a superuser bypasses RLS, so its errors
@@ -42,7 +42,8 @@
 -- Locks: ENABLE, FORCE and CREATE POLICY each take ACCESS EXCLUSIVE on their table, about 72 in one
 -- transaction, against a live API. The first statement caps every wait at 5 s (the API's statements are
 -- capped at 10 s): a migrate Job blocked longer fails whole (55P03, lock timeout; psql -1 rolls back every
--- statement and writes no ledger row) and the Job is retried, instead of queueing API traffic behind it.
+-- statement and writes no ledger row) and the Job is retried. While it waits it holds the locks it already
+-- took, so API requests on those tables queue behind it for up to 5 s per attempt: roll it at a quiet time.
 SET LOCAL lock_timeout = '5s';
 
 -- 1. The sub leaves member_account_delete_only_reopened's message. Same signature, owner and grants (the

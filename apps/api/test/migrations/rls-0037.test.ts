@@ -658,18 +658,41 @@ async function runCase(c: Clients, k: Case, values: unknown[], phase: Phase): Pr
   }
 }
 
-/** A temp copy of the migrations in the database's container: those numbered below `below`, plus extra files. */
-async function migrationsDir(name: string, below: number, extra: [string, string][] = []): Promise<string> {
+/**
+ * A temp copy, in the database's container, of the migrations of `source` numbered below `below`. Every phase migrates a
+ * tree pinned this way, never the live one, so a later migration in the repo changes nothing here (F1).
+ */
+async function migrationsDir(name: string, below: number, source = '/repo/migrations'): Promise<string> {
   const dir = `/tmp/${name}`;
-  // A missing extra file is left out (the static checks below fail on it), so a run before it exists still reports.
-  const copies = extra.map(([from, to]) => `{ [ ! -f ${from} ] || cp ${from} ${dir}/${to}; }`).join(' && ');
   const run = await dockerExec([
     'sh',
     '-c',
-    `rm -rf ${dir} && mkdir -p ${dir} && cp /repo/migrations/*.sql ${dir}/ && for f in ${dir}/*.sql; do n=$(basename "$f"); n=\${n%%_*}; if [ "$n" -ge ${below} ]; then rm "$f"; fi; done${copies ? ` && ${copies}` : ''}`,
+    `rm -rf ${dir} && mkdir -p ${dir} && cp ${source}/*.sql ${dir}/ && for f in ${dir}/*.sql; do n=$(basename "$f"); n=\${n%%_*}; if [ "$n" -ge ${below} ]; then rm "$f"; fi; done`,
   ]);
   if (run.code !== 0) throw new Error(`could not copy the migrations: ${run.stderr}`);
   return dir;
+}
+
+/** Copies `from` into `dir` as the next number after the highest there (max+1, never a fixed one); returns its file name. */
+async function addNext(dir: string, from: string, label: string): Promise<string> {
+  const run = await dockerExec([
+    'sh',
+    '-c',
+    `n=$(ls ${dir} | sed -n 's/^\\([0-9][0-9][0-9][0-9]\\)_.*\\.sql$/\\1/p' | sort -n | tail -1) && f=$(printf '%04d_${label}.sql' "$(expr "$n" + 1)") && cp ${from} ${dir}/$f && echo "$f"`,
+  ]);
+  if (run.code !== 0) throw new Error(`could not add ${from}: ${run.stderr}`);
+  return run.stdout.trim();
+}
+
+/**
+ * The repo's migrations plus one benign later file (SELECT 1) at max+1: every phase reads its tree from here, so each run
+ * is the case of a later migration existing (F1, the recheck's benign 0038), and pinning or numbering that slips goes red.
+ */
+async function laterTree(name: string): Promise<{ dir: string; later: string }> {
+  const dir = await migrationsDir(name, 10_000);
+  const seedFile = await dockerExec(['sh', '-c', `printf 'SELECT 1;\\n' > /tmp/${name}-later.sql`]);
+  if (seedFile.code !== 0) throw new Error(`could not write the later file: ${seedFile.stderr}`);
+  return { dir, later: await addNext(dir, `/tmp/${name}-later.sql`, 'lgn4_later_benign') };
 }
 
 // What the catalog says about RLS, functions, constraints and triggers, by name (OIDs differ between databases).
@@ -788,6 +811,9 @@ describe.skipIf(!live)('LGN4-RLS (0037): RLS keeps members\' values out of every
   const rowsAt0036: Record<string, number> = {};
   let migrated: { code: number; stderr: string };
   let rolledBack: { code: number; stderr: string };
+  let tree: { dir: string; later: string };
+  let ledgerAt0037: string;
+  let rollbackFile: string;
   let log: Map<string, string[][]>;
 
   const record = async (phase: Phase) => {
@@ -801,7 +827,8 @@ describe.skipIf(!live)('LGN4-RLS (0037): RLS keeps members\' values out of every
     await ensureVerifier();
     // The leak and parity database: 0036, the fixture, then 0037, then the rollback.
     leakDb = await freshDatabase('nwfl_rls0037');
-    const pre = await migrationsDir(`${leakDb}-pre`, 37);
+    tree = await laterTree(`${leakDb}-src`);
+    const pre = await migrationsDir(`${leakDb}-pre`, 37, tree.dir);
     const first = await migrate(leakDb, pre);
     if (first.code !== 0) throw new Error(`migrate to 0036 failed: ${first.stderr}`);
     c = await connect(leakDb);
@@ -821,15 +848,17 @@ describe.skipIf(!live)('LGN4-RLS (0037): RLS keeps members\' values out of every
     }
     for (const table of LISTED) rowsAt0036[table] = Number((await c.root.query<{ n: string }>(`SELECT count(*) AS n FROM ${table}`)).rows[0]!.n);
     await record('p0036');
-    migrated = await migrate(leakDb);
+    migrated = await migrate(leakDb, await migrationsDir(`${leakDb}-at37`, 38, tree.dir));
+    ledgerAt0037 = (await c.root.query<{ f: string }>(`SELECT max(filename) AS f FROM schema_migrations`)).rows[0]!.f;
     await record('p0037');
-    const back = await migrationsDir(`${leakDb}-back`, 38, [['/repo/rollback/lgn4_rls_off.sql', '0038_lgn4_rls_off.sql']]);
+    const back = await migrationsDir(`${leakDb}-back`, 38, tree.dir);
+    rollbackFile = await addNext(back, '/repo/rollback/lgn4_rls_off.sql', 'lgn4_rls_off');
     rolledBack = await migrate(leakDb, back);
     await record('pback');
 
     // The probe database: never the parity one, since its probe CHECKs change what a write may do.
     probeDb = await freshDatabase('nwfl_rls0037_probe');
-    const probePre = await migrationsDir(`${probeDb}-pre`, 37);
+    const probePre = await migrationsDir(`${probeDb}-pre`, 37, tree.dir);
     const p0 = await migrate(probeDb, probePre);
     if (p0.code !== 0) throw new Error(`migrate to 0036 failed: ${p0.stderr}`);
     pc = await connect(probeDb);
@@ -838,7 +867,7 @@ describe.skipIf(!live)('LGN4-RLS (0037): RLS keeps members\' values out of every
     for (const { table, check } of PROBES) await pc.owner.query(`ALTER TABLE ${table} ADD CONSTRAINT lgn4_probe CHECK (${check}) NOT VALID`);
     probeOutcomes.p0036 = {};
     for (const k of P) probeOutcomes.p0036[k.id] = await runCase(pc, k, values[k.id] as unknown[], 'p0036');
-    const p1 = await migrate(probeDb);
+    const p1 = await migrate(probeDb, await migrationsDir(`${probeDb}-at37`, 38, tree.dir));
     if (p1.code !== 0) throw new Error(`migrate to 0037 failed: ${p1.stderr}`);
     probeOutcomes.p0037 = {};
     for (const k of P) probeOutcomes.p0037[k.id] = await runCase(pc, k, values[k.id] as unknown[], 'p0037');
@@ -851,7 +880,7 @@ describe.skipIf(!live)('LGN4-RLS (0037): RLS keeps members\' values out of every
     await disconnect(pc);
     for (const db of [leakDb, probeDb]) {
       if (db === undefined) continue;
-      await dockerExec(['sh', '-c', `rm -rf /tmp/${db}-pre /tmp/${db}-back /tmp/${db}-owner`]);
+      await dockerExec(['sh', '-c', `rm -rf /tmp/${db}-*`]);
       await dropDatabase(db);
     }
   });
@@ -859,6 +888,13 @@ describe.skipIf(!live)('LGN4-RLS (0037): RLS keeps members\' values out of every
   it('applies 0037 and, as the next number, its rollback', () => {
     expect(migrated.code, migrated.stderr).toBe(0);
     expect(rolledBack.code, rolledBack.stderr).toBe(0);
+    expect(rollbackFile).toBe('0038_lgn4_rls_off.sql');
+  });
+
+  it('runs every phase from a tree that holds a later migration, pinned at 0037 (F1)', () => {
+    expect(Number(tree.later.slice(0, 4))).toBeGreaterThan(37);
+    expect(tree.later).toMatch(/^\d{4}_lgn4_later_benign\.sql$/);
+    expect(ledgerAt0037).toBe('0037_rls.sql');
   });
 
   it('seeds a row in every listed table, so the parity counts are not vacuous', () => {
@@ -1023,7 +1059,8 @@ describe.skipIf(!live)('LGN4-RLS (0037): RLS keeps members\' values out of every
   describe('a later migration that writes these tables as the owner (3a)', () => {
     it('still applies under FORCE, and the owner still sees and changes every row', async () => {
       const owner = `${probeDb}-owner`;
-      await dockerExec(['sh', '-c', `rm -rf /tmp/${owner} && mkdir -p /tmp/${owner} && cp /repo/migrations/*.sql /tmp/${owner}/ && cat > /tmp/${owner}/0038_owner_writes.sql <<'EOF'
+      const dir = await migrationsDir(owner, 38, tree.dir);
+      await dockerExec(['sh', '-c', `cat > /tmp/${owner}-writes.sql <<'EOF'
 DO $$ BEGIN
   IF (SELECT count(*) FROM signup_request) = 0 OR (SELECT count(*) FROM redaction_policy) = 0 THEN RAISE EXCEPTION 'the owner sees no rows'; END IF;
 END $$;
@@ -1032,7 +1069,8 @@ UPDATE signup_request SET display_name = display_name WHERE decision = 'pending'
 UPDATE redaction_change SET status = 'superseded', decided_at = now() WHERE status = 'pending';
 UPDATE redaction_policy SET updated_by_sub = 'lgn4-owner' WHERE audience = 'members' AND category = 'member_phone';
 EOF`]);
-      const run = await migrate(probeDb, `/tmp/${owner}`);
+      expect(await addNext(dir, `/tmp/${owner}-writes.sql`, 'owner_writes')).toBe('0038_owner_writes.sql');
+      const run = await migrate(probeDb, dir);
       expect(run.code, run.stderr).toBe(0);
       expect((await pc.root.query(`SELECT 1 FROM audit_event WHERE action = 'owner_write_check'`)).rowCount).toBe(1);
       expect((await pc.root.query(`SELECT 1 FROM redaction_change WHERE status = 'pending'`)).rowCount).toBe(0);
@@ -1077,10 +1115,13 @@ describe('0037 as written', () => {
 describe.skipIf(!live)('LOCK: 0037 waits 5 s at most, then fails whole (H6)', () => {
   let db: string;
   let holder: pg.Client;
+  let at37: string;
 
   beforeAll(async () => {
     db = await freshDatabase('nwfl_rls0037_lock');
-    const pre = await migrationsDir(`${db}-pre`, 37);
+    const { dir } = await laterTree(`${db}-src`);
+    const pre = await migrationsDir(`${db}-pre`, 37, dir);
+    at37 = await migrationsDir(`${db}-at37`, 38, dir);
     const run = await migrate(db, pre);
     if (run.code !== 0) throw new Error(`migrate to 0036 failed: ${run.stderr}`);
     holder = new pg.Client({ connectionString: urlFor(APP, APP_PW, db) });
@@ -1090,7 +1131,7 @@ describe.skipIf(!live)('LOCK: 0037 waits 5 s at most, then fails whole (H6)', ()
   afterAll(async () => {
     await holder?.end();
     if (db !== undefined) {
-      await dockerExec(['sh', '-c', `rm -rf /tmp/${db}-pre`]);
+      await dockerExec(['sh', '-c', `rm -rf /tmp/${db}-*`]);
       await dropDatabase(db);
     }
   });
@@ -1099,7 +1140,7 @@ describe.skipIf(!live)('LOCK: 0037 waits 5 s at most, then fails whole (H6)', ()
     await holder.query('BEGIN');
     await holder.query('LOCK TABLE signup_request IN ACCESS SHARE MODE');
     const started = Date.now();
-    const blocked = await migrate(db);
+    const blocked = await migrate(db, at37);
     const waited = Date.now() - started;
     await holder.query('ROLLBACK');
     expect(blocked.code).not.toBe(0);
@@ -1114,7 +1155,7 @@ describe.skipIf(!live)('LOCK: 0037 waits 5 s at most, then fails whole (H6)', ()
       const none = await root.query(`SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relrowsecurity`);
       expect(none.rowCount).toBe(0);
       expect((await root.query(`SELECT 1 FROM schema_migrations WHERE filename LIKE '0037_%'`)).rowCount).toBe(0);
-      const again = await migrate(db);
+      const again = await migrate(db, at37);
       expect(again.code, again.stderr).toBe(0);
       expect((await root.query(`SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relrowsecurity AND relforcerowsecurity`)).rowCount).toBe(LISTED.length);
     } finally {
