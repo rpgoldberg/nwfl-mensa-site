@@ -1087,9 +1087,13 @@ EOF`]);
  */
 // A member-typed column (inventory 2 and 4c): never a foreign key, on either side; keys are ids, enums and slugs.
 const MEMBER_COLUMN = /(^sub$|^subject$|_sub$|email|_name$|^name$|number|note|reason|quote|url|text|title|summary|body|detail|description|filename|address|city|local_group|groups|payload)/;
-/** The BEFORE triggers that fire on DELETE on a table a cascade deletes from, each reviewed: it writes no listed table and raises only TG_OP or a constant. */
-const CASCADE_CHILD_TRIGGERS: Record<string, string> = {
-  'pdf_copy_link.pdf_copy_link_guard': 'refuses a link row changing without its copy; its one formatted RAISE names TG_OP only',
+/**
+ * The BEFORE triggers a foreign key's action can fire (on any table an action deletes or updates rows of), each reviewed: it
+ * writes no listed table, calls no helper that could, and raises only TG_OP or a constant. Pinned by md5(prosrc), so a changed
+ * body (a helper call, say) is not reviewed (A5 G2).
+ */
+const CASCADE_CHILD_TRIGGERS: Record<string, { md5: string; why: string }> = {
+  'pdf_copy_link.pdf_copy_link_guard': { md5: '634e0b2962f1f7b022f66e51937a97a9', why: 'refuses a link row changing without its copy; its one formatted RAISE names TG_OP only' },
 };
 
 /** What can fire inside a foreign key's action on or into a listed table, against the rules above. */
@@ -1110,40 +1114,48 @@ async function cascadeFindings(root: pg.Client): Promise<string[]> {
     if (!['a', 'c'].includes(fk.del) || fk.upd !== 'a') found.push(`${fk.child}.${fk.name}: ON DELETE ${ACTION[fk.del] ?? fk.del} ON UPDATE ${ACTION[fk.upd] ?? fk.upd}`);
     for (const col of fk.cols) if (MEMBER_COLUMN.test(col)) found.push(`${fk.child}.${fk.name}: member-typed key column ${col}`);
   }
-  // Cascades chain (stored_file to pdf_copy to pdf_copy_link), so every table a delete on or into a listed table reaches.
-  const cascades = (
-    await root.query<{ child: string; parent: string }>(
-      `SELECT conrelid::regclass::text AS child, confrelid::regclass::text AS parent FROM pg_constraint WHERE contype = 'f' AND confdeltype = 'c' AND connamespace = 'public'::regnamespace`,
+  // Every foreign key's action, on any table (A5 G1): each table an action deletes rows of (ON DELETE CASCADE) or updates rows
+  // of (SET NULL, SET DEFAULT, ON UPDATE CASCADE), with the event it fires there. A parent row can always be deleted or
+  // updated, so every action counts, and a chain (stored_file to pdf_copy to pdf_copy_link) is the same rule applied again.
+  const actions = (
+    await root.query<{ child: string; del: string; upd: string }>(
+      `SELECT conrelid::regclass::text AS child, confdeltype::text AS del, confupdtype::text AS upd FROM pg_constraint WHERE contype = 'f' AND connamespace = 'public'::regnamespace`,
     )
   ).rows;
-  const reached = new Set<string>();
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const { child, parent } of cascades) {
-      if (!reached.has(child) && (LISTED.includes(parent) || LISTED.includes(child) || reached.has(parent))) {
-        reached.add(child);
-        grew = true;
-      }
-    }
+  const fired = new Map<string, Set<number>>();
+  const fire = (table: string, bit: number) => fired.set(table, new Set([...(fired.get(table) ?? []), bit]));
+  for (const fk of actions) {
+    if (fk.del === 'c') fire(fk.child, 8);
+    if (['n', 'd'].includes(fk.del) || ['c', 'n', 'd'].includes(fk.upd)) fire(fk.child, 16);
   }
-  const children = [...reached].sort();
+  const children = [...fired.keys()].sort();
   const triggers = (
-    await root.query<{ rel: string; name: string; src: string }>(
-      `SELECT t.tgrelid::regclass::text AS rel, t.tgname AS name, p.prosrc AS src FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
-        WHERE NOT t.tgisinternal AND (t.tgtype & 2) <> 0 AND (t.tgtype & 8) <> 0 AND t.tgrelid::regclass::text = ANY ($1) ORDER BY 1, 2`,
+    await root.query<{ rel: string; name: string; type: number; src: string; md5: string }>(
+      `SELECT t.tgrelid::regclass::text AS rel, t.tgname AS name, t.tgtype::int AS type, p.prosrc AS src, md5(p.prosrc) AS md5 FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+        WHERE NOT t.tgisinternal AND (t.tgtype & 2) <> 0 AND t.tgrelid::regclass::text = ANY ($1) ORDER BY 1, 2`,
       [children],
     )
-  ).rows;
+  ).rows.filter((t) => [...(fired.get(t.rel) ?? [])].some((bit) => (t.type & bit) !== 0));
   const writes = new RegExp(`\\b(INSERT\\s+INTO|UPDATE|DELETE\\s+FROM)\\s+(ONLY\\s+)?(public\\.)?(${LISTED.join('|')})\\b`, 'i');
   for (const t of triggers) {
     const key = `${t.rel}.${t.name}`;
-    if (CASCADE_CHILD_TRIGGERS[key] === undefined) found.push(`${key}: a BEFORE DELETE trigger on a cascaded child, not reviewed`);
+    const reviewed = CASCADE_CHILD_TRIGGERS[key];
+    if (reviewed === undefined) found.push(`${key}: a BEFORE ${(t.type & 8) !== 0 ? 'DELETE' : 'UPDATE'} trigger on a cascaded child, not reviewed`);
+    else if (reviewed.md5 !== t.md5) found.push(`${key}: body is not the reviewed one`);
     if (writes.test(t.src)) found.push(`${key}: writes a listed table`);
     for (const m of t.src.matchAll(/RAISE\s+\w*\s*'(?:[^']|'')*'\s*((?:,[^;]*?)?)\s*(?:USING\b|;)/gi)) {
       const args = (m[1] ?? '').replace(/^,/, '').split(',').map((a) => a.trim()).filter((a) => a !== '');
       if (args.some((a) => a !== 'TG_OP')) found.push(`${key}: RAISE formats ${args.join(', ')}`);
     }
   }
+  // No rule on a table an action reaches, or on a listed table: a DO ALSO there runs inside the action (A5 G4).
+  const rules = (
+    await root.query<{ rel: string; name: string }>(
+      `SELECT ev_class::regclass::text AS rel, rulename AS name FROM pg_rewrite WHERE rulename <> '_RETURN' AND (ev_class::regclass::text = ANY ($1) OR ev_class::regclass::text = ANY ($2)) ORDER BY 1, 2`,
+      [children, LISTED],
+    )
+  ).rows;
+  for (const r of rules) found.push(`${r.rel}.${r.name}: a rule`);
   return found;
 }
 
@@ -1231,7 +1243,32 @@ describe.skipIf(!live)('CASCADE (F3): nothing a foreign key fires on or into a l
       await withMutant(
         `CREATE OR REPLACE FUNCTION pdf_copy_link_guard() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'link % refused', OLD.link_id USING ERRCODE = '55000'; END $f$`,
       ),
-    ).toEqual(['pdf_copy_link.pdf_copy_link_guard: RAISE formats OLD.link_id']);
+    ).toEqual(['pdf_copy_link.pdf_copy_link_guard: body is not the reviewed one', 'pdf_copy_link.pdf_copy_link_guard: RAISE formats OLD.link_id']);
+  });
+
+  it('goes red on the recheck\'s counterexample: a BEFORE DELETE trigger on an unlisted cascaded child (edition_calendar_range) that writes venue (A5 G1)', async () => {
+    expect(
+      await withMutant(
+        `CREATE FUNCTION lgn4_mut_trg() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN INSERT INTO venue (kind, name, area) VALUES ('business', repeat('x', 121), 'okaloosa'); RETURN OLD; END $f$;
+         CREATE TRIGGER lgn4_mut_trg BEFORE DELETE ON edition_calendar_range FOR EACH ROW EXECUTE FUNCTION lgn4_mut_trg()`,
+      ),
+    ).toEqual(['edition_calendar_range.lgn4_mut_trg: a BEFORE DELETE trigger on a cascaded child, not reviewed', 'edition_calendar_range.lgn4_mut_trg: writes a listed table']);
+  });
+
+  it('goes red on a reviewed trigger\'s name whose body calls a helper that writes a listed table (A5 G2)', async () => {
+    expect(
+      await withMutant(
+        `CREATE FUNCTION lgn4_helper() RETURNS void LANGUAGE plpgsql AS $f$ BEGIN INSERT INTO audit_event (actor_kind, action, subject_kind, subject_id) VALUES ('system', 'mutant', 'office', 'x'); END $f$;
+         CREATE OR REPLACE FUNCTION pdf_copy_link_guard() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN PERFORM lgn4_helper(); RAISE EXCEPTION 'pdf_copy_link changes only with its copy: % refused', TG_OP USING ERRCODE = '55000'; END $f$`,
+      ),
+    ).toEqual(['pdf_copy_link.pdf_copy_link_guard: body is not the reviewed one']);
+  });
+
+  it('goes red on a rule on a cascaded child or on a listed table (A5 G4)', async () => {
+    expect(
+      await withMutant(`CREATE RULE lgn4_mut_rule AS ON DELETE TO pdf_copy DO ALSO INSERT INTO audit_event (actor_kind, action, subject_kind, subject_id) VALUES ('system', 'mutant', 'office', OLD.file_id::text)`),
+    ).toEqual(['pdf_copy.lgn4_mut_rule: a rule']);
+    expect(await withMutant(`CREATE RULE lgn4_mut_rule AS ON UPDATE TO venue DO ALSO NOTHING`)).toEqual(['venue.lgn4_mut_rule: a rule']);
   });
 });
 
