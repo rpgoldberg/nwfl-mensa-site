@@ -1191,6 +1191,10 @@ Ops notes:
   DEFAULT between unlisted tables whose new value meets a DEFAULT or a domain
   CHECK; any schema but public; a function's proconfig; and key columns by
   their type (today they are checked by name only).
+  Until the default-deny guard (LGN4-GUARD) lands, any new migration that
+  adds or changes a foreign-key action, a trigger, a rule, a domain CHECK or
+  a non-constant DEFAULT needs an explicit review, in its own challenge, of
+  what runs inside a foreign-key action with row security off.
 - Not covered: an input-syntax or range error (22P02, 22007, 22003) puts the
   value in the MESSAGE, and a statement with literals instead of `$n` logs
   them in STATEMENT.
