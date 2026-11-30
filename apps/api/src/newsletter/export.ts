@@ -1,0 +1,178 @@
+// ============================================================================
+// The issue's content JSON, built once for both callers (PR2a): the agent's
+// NewsletterService.ExportEdition and the Editor's ContentService
+// GetEditionIssue. Every item and event is built from the audience's view
+// (its lens), never the stored text: the public issue reads the public tree
+// only, filtered again; the members issue the full tree. The callers audit the
+// read before they return it.
+// ============================================================================
+import { rosterAsOf } from '../content/service.js';
+import type { EditionRow } from '../content/editions.js';
+import { itemHidden, slugFor } from '../content/redact.js';
+import { filterForPublic, normalizeTree } from '../content/tree.js';
+import type { Db } from '../db/pool.js';
+import { Audience } from '../gen/nwfl/mensa/v1/common_pb.js';
+import { calendarLens, entryFor, inCalendarOrder, visible } from '../events/redact.js';
+import type { Entry } from '../events/service.js';
+import { loadLens } from '../redaction/lens.js';
+import { type Lens, subjectKey } from '../redaction/render.js';
+import { type ContentJson, type ExportAudience, type ExportInput, buildContentJson, exportEvent, monthsBetween } from './content-json.js';
+
+type Queryable = Pick<Db, 'query'>;
+
+/** The calendar's entries between two dates (events/service.ts calendarSource). */
+export interface CalendarReader {
+  calendar(from: string, to: string): Promise<Entry[]>;
+}
+
+const FROZEN = new Set(['proof', 'published']);
+// Print order: the President first, minutes last; by title within a kind, then slug, so it is the same on every export.
+const KIND_ORDER = ['president_report', 'announcement', 'article', 'treasurer_summary', 'document', 'page', 'minutes'];
+const PRINT_ORDER = 'ORDER BY array_position($2::text[], i.kind::text), v.title, i.slug';
+
+export interface PinnedRow {
+  item_id: string;
+  version_id: string;
+  kind: string;
+  office_id: string;
+  title: string;
+  summary: string | null;
+  visibility: 'public' | 'members';
+  /** The item's visibility now: a pin never outlives a tightening. */
+  live_visibility: 'public' | 'members' | 'officers';
+  n: number;
+  content_hash: Buffer;
+  body_ast: unknown;
+  public_ast: unknown;
+  on_behalf_of: string | null;
+  slug: string;
+}
+
+/** The lens for an edition's items, for one audience. */
+export const lensOf = (db: Queryable, audience: string, rows: readonly PinnedRow[]): Promise<Lens> =>
+  loadLens(db, audience, { items: rows.map((row) => row.item_id), versions: rows.map((row) => row.version_id) });
+
+export const hiddenFrom = (lens: Lens, row: PinnedRow): boolean => itemHidden({ id: row.item_id, on_behalf_of: row.on_behalf_of }, row.version_id, lens);
+
+const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Print order for an audience: by kind, then by the title and slug THIS audience sees (the slug is
+ * the id where it is withheld). Ordering by the stored title or slug would place a withheld title by
+ * its hidden text (S3).
+ */
+export function inPrintOrder(rows: readonly PinnedRow[], lens: Lens): PinnedRow[] {
+  const key = (row: PinnedRow): [number, string, string] => [
+    KIND_ORDER.indexOf(row.kind),
+    lens.text(row.title, [subjectKey('content_item', row.item_id)]),
+    slugFor({ id: row.item_id, slug: row.slug }, lens),
+  ];
+  return [...rows].sort((a, b) => {
+    const [ka, ta, ia] = key(a);
+    const [kb, tb, ib] = key(b);
+    return ka - kb || compare(ta, tb) || compare(ia, ib);
+  });
+}
+
+/**
+ * The edition's items in print order: pinned versions once frozen, live ones
+ * before; only approved versions either way. A takedown beats the pin
+ * (API-FIX3 ruling): a pin marked taken down when its item was withdrawn
+ * stays out even once the item is republished, and each row carries the
+ * item's visibility now, so a pin tightened since is left out where it may no
+ * longer be read (see readable).
+ */
+export async function editionItems(db: Queryable, edition: EditionRow): Promise<PinnedRow[]> {
+  const columns = `i.id AS item_id, v.id AS version_id, i.kind, i.office_id, v.title, v.summary, v.visibility, v.n, v.content_hash, v.body_ast, v.public_ast,
+    v.on_behalf_of, i.slug`;
+  const { rows } = FROZEN.has(edition.status)
+    ? await db.query<PinnedRow>(
+        `SELECT ${columns}, lv.visibility AS live_visibility
+         FROM edition_item ei JOIN content_item i ON i.id = ei.item_id JOIN content_version v ON v.id = ei.version_id
+           JOIN content_version lv ON lv.id = i.live_version_id
+         WHERE ei.edition_id = $1 AND ei.taken_down_at IS NULL AND i.state = 'published' AND v.status IN ('approved', 'superseded') ${PRINT_ORDER}`,
+        [edition.id, KIND_ORDER],
+      )
+    : await db.query<PinnedRow>(
+        `SELECT ${columns}, v.visibility AS live_visibility FROM content_item i JOIN content_version v ON v.id = i.live_version_id
+         WHERE i.state = 'published' AND v.status = 'approved' AND v.target_newsletter AND v.edition_id = $1 ${PRINT_ORDER}`,
+        [edition.id, KIND_ORDER],
+      );
+  return rows;
+}
+
+const STRICTNESS = { public: 0, members: 1, officers: 2 } as const;
+
+/**
+ * Whether a pinned item may still be read by this audience: never once it is
+ * officers-only, and not by the public once it has been tightened to members.
+ */
+export function readable(row: PinnedRow, audience: ExportAudience): boolean {
+  if (row.live_visibility === 'officers') return false;
+  return audience === 'members' || STRICTNESS[row.live_visibility] <= STRICTNESS[row.visibility];
+}
+
+/** The dates the edition's calendar grids cover, from its ranges or else its period. */
+export async function gridRange(db: Queryable, edition: EditionRow): Promise<{ from: string; to: string }> {
+  const { rows } = await db.query<{ from: string | null; to: string | null }>(
+    `SELECT min(starts_on)::text AS from, max(ends_on)::text AS to FROM edition_calendar_range WHERE edition_id = $1`,
+    [edition.id],
+  );
+  const range = rows[0];
+  return range?.from != null && range.to != null ? { from: range.from, to: range.to } : { from: edition.period_start, to: edition.period_end };
+}
+
+/** The day the printed roster is "as of": the first day of the first grid month. */
+export const rosterDay = async (db: Queryable, edition: EditionRow): Promise<string> => `${(await gridRange(db, edition)).from.slice(0, 7)}-01`;
+
+export interface ExportedIssue {
+  content: ContentJson;
+  /** The items in the content, in print order, with the lens they were read through. */
+  rows: PinnedRow[];
+  lens: Lens;
+}
+
+/** The edition's content JSON for one audience. Not audited here: each caller records its read first. */
+export async function exportContent(db: Queryable, calendar: CalendarReader, edition: EditionRow, audience: ExportAudience): Promise<ExportedIssue> {
+  const grid = await gridRange(db, edition);
+  const [items, offices, entries] = await Promise.all([editionItems(db, edition), rosterAsOf(db, `${grid.from.slice(0, 7)}-01`), calendar.calendar(grid.from, grid.to)]);
+  const aliasOf = new Map(offices.map((office) => [office.id, office.roleAlias]));
+  // The export audience's lens: every item and event is built from its view, never the stored text.
+  const lens = await lensOf(db, audience, items);
+  const events = await calendarLens(db, audience, entries);
+  const rows = inPrintOrder(
+    items.filter((row) => readable(row, audience) && !hiddenFrom(lens, row)),
+    lens,
+  );
+  const input: ExportInput = {
+    audience,
+    edition: { slug: edition.slug, title: edition.title, volume: edition.volume, issueNumber: edition.issue_number, calendarMonths: monthsBetween(grid.from, grid.to) },
+    items: rows.map((row) => {
+      const subjects = [subjectKey('content_item', row.item_id)];
+      return {
+        kind: row.kind,
+        title: lens.text(row.title, subjects),
+        summary: row.summary === null ? null : lens.text(row.summary, subjects),
+        visibility: row.visibility,
+        // The public export reads the public tree only, filtered again; the members export the full tree.
+        tree: lens.tree(audience === 'public' ? filterForPublic(normalizeTree(row.public_ast)) : normalizeTree(row.body_ast), subjects),
+      };
+    }),
+    offices: offices.map((office) => ({
+      slug: office.slug,
+      title: office.title,
+      // A vacant term has no holder (office_term_holder_unless_vacant).
+      holders: office.terms.filter((term) => term.holderDisplayName !== '').map((term) => term.holderDisplayName),
+      roleAlias: office.roleAlias,
+    })),
+    events: inCalendarOrder(visible(entries, (entry) => entryFor(entry, events)), audience).map((entry) => exportEvent(entry, aliasOf)),
+  };
+  return { content: buildContentJson(input), rows, lens };
+}
+
+/** The audience an export request names: MEMBERS or PUBLIC, else none. */
+export const exportAudienceOf = (audience: Audience): ExportAudience | undefined =>
+  audience === Audience.MEMBERS ? 'members' : audience === Audience.PUBLIC ? 'public' : undefined;
+
+/** The content JSON as both RPCs return it. */
+export const contentJsonText = (content: ContentJson): string => JSON.stringify(content, null, 2);

@@ -7,6 +7,7 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import { ApprovalRule, ApprovalRuleService, ApprovalScope } from '../../src/gen/nwfl/mensa/v1/approval_pb.js';
+import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
 import { ContentKind, ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
 import { Area, EventCategory, EventService, EventVisibility, OccurrenceStatus, VenueKind } from '../../src/gen/nwfl/mensa/v1/event_pb.js';
@@ -167,6 +168,9 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     // content/editions.ts: requireEditor (the Admin or the editor seat).
     ['ContentService.SaveEdition', (who) => content().saveEdition({ edition: { ...edition, slug: `ov-${who}` } }, as(who))],
     ['ContentService.FreezeEdition', (who) => content().freezeEdition({ editionId: OTHER }, as(who))],
+    // PR2a: requireEditor (the Admin or the editor seat); requireEditorReader for the picker's list.
+    ['ContentService.GetEditionIssue', (who) => content().getEditionIssue({ editionId: OTHER, audience: Audience.PUBLIC }, as(who))],
+    ['ContentService.ListOpenEditions', (who) => content().listOpenEditions({}, as(who))],
     // redaction/service.ts and marks.ts: requireOfficer, roles of requireUser; ledger/handlers.ts: requireOfficer.
     ['RedactionPolicyService.GetRedactionPolicy', (who) => redaction().getRedactionPolicy({}, as(who))],
     [

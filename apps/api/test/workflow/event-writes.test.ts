@@ -439,6 +439,40 @@ describe.skipIf(!live)('event writes', () => {
       await expect(events.saveOccurrence({ occurrence: { ...must(saved), url: 'mailto:treasurer@example.org' } }, TREASURER)).rejects.toMatchObject({ rawMessage: /^url: .*email address/ });
     });
 
+    // PR2a (B2's root cause): a page address with < > " ' or white space in it is refused, for a venue and
+    // an event alike, even where the address parser would quietly encode it: the printed issue and the
+    // calendar link print it as it was saved.
+    it.each([
+      ['<', 'https://example.org/<img/src=x>'],
+      ['>', 'https://example.org/a>b'],
+      ['"', 'https://example.org/a"b'],
+      ["'", "https://example.org/a'b"],
+      ['a space', 'https://example.org/a b'],
+      ['a tab', 'https://example.org/a\tb'],
+      ['a no-break space', 'https://example.org/a\u00a0b'],
+    ])("refuses %s in a venue's or an event's url, and writes nothing", async (_label, url) => {
+      const venue = create(VenueSchema, { kind: VenueKind.BUSINESS, name: 'Example Cafe', businessAddress: '3 Example Way', area: Area.BAY, url });
+      const event = create(EventOccurrenceSchema, {
+        title: 'Coffee',
+        startsAt: timestampFromDate(new Date('2026-11-22T15:00:00Z')),
+        visibility: EventVisibility.PUBLIC,
+        ownerOfficeId: offices['treasurer'] as string,
+        url,
+      });
+      const [venues, audited] = [await venueCount(), await auditCount()];
+      const message = /^url: the address ".*" (has a character a web address cannot have here|must be written plainly)/;
+      await expect(events.saveVenue({ venue }, OFFICER)).rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage: message });
+      await expect(events.saveOccurrence({ occurrence: event }, TREASURER)).rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage: message });
+      expect([await venueCount(), await auditCount()]).toEqual([venues, audited]);
+    });
+
+    it('says which characters, in plain words', async () => {
+      const venue = create(VenueSchema, { kind: VenueKind.BUSINESS, name: 'Example Cafe', businessAddress: '3 Example Way', area: Area.BAY, url: 'https://example.org/a"b' });
+      await expect(events.saveVenue({ venue }, OFFICER)).rejects.toMatchObject({
+        rawMessage: 'url: the address "https://example.org/a"b" has a character a web address cannot have here (<, >, a double or single quote, or a space): type it again by hand',
+      });
+    });
+
     it('leaves a stored event with a bad URL on the calendar, and refuses that URL on its next save until it is fixed', async () => {
       const id = await insertId(
         api.pool,

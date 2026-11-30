@@ -74,7 +74,8 @@ describe.skipIf(!live)('editions and the freeze', () => {
   });
 
   it('pins exactly the approved newsletter items of the edition, and freezes it', async () => {
-    const target = (await content.saveEdition({ edition: edition('2027-08') }, ADMIN)).edition?.id as string;
+    // D4 (PR2a): an edition is frozen only with its volume and issue.
+    const target = (await content.saveEdition({ edition: edition('2027-08', { volume: 31, issueNumber: 4 }) }, ADMIN)).edition?.id as string;
     const other = (await content.saveEdition({ edition: edition('2027-10') }, ADMIN)).edition?.id as string;
     const a = await approved(target);
     const b = await approved(target);

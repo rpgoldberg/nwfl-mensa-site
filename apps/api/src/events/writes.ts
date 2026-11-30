@@ -14,8 +14,9 @@
 //
 // URLs (EDITOR A3a): a venue's or an occurrence's url, and every bare URL in an
 // occurrence's detail, must pass the strict URL rule (links/rule.ts), or the
-// save is refused with a reason for each. Rows already stored are not checked
-// until they are saved again.
+// save is refused with a reason for each. A url holding < > " or ' is refused
+// too (PR2a), where the address parser alone would quietly encode it. Rows
+// already stored are not checked until they are saved again.
 // ============================================================================
 import { timestampDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, type HandlerContext, type ServiceImpl } from '@connectrpc/connect';
@@ -24,7 +25,7 @@ import { type Caller, callerOf } from '../auth/caller.js';
 import { requireOffice, requireOfficer, requireUser } from '../auth/roles.js';
 import { dbError } from '../db/errors.js';
 import { refuseLongText } from '../grpc/text-limit.js';
-import { textUrlProblems, urlMessage, urlProblem } from '../links/rule.js';
+import { shownUrl, textUrlProblems, urlMessage, urlProblem } from '../links/rule.js';
 import type { Db } from '../db/pool.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
 import {
@@ -101,11 +102,19 @@ function required<E extends number>(map: Map<E, string>, value: E, field: string
   return name;
 }
 
+/**
+ * PR2a (B2's root cause): what an event's or a venue's url may not hold even where the address parser
+ * would encode it: < > and the quotes. White space is the strict rule's own ("written plainly").
+ */
+const UNSAFE_IN_URL = /[<>"']/;
+const UNSAFE_REASON = 'has a character a web address cannot have here (<, >, a double or single quote, or a space): type it again by hand';
+
 /** Refuses a url that is not a plain public https page, and any bad bare URL in a detail, naming each (EDITOR A3a). */
 function checkUrls(url: string | null, detail = ''): void {
   const problems: string[] = [];
   const problem = url === null ? null : urlProblem(url, { mail: false });
   if (problem !== null) problems.push(`url: ${urlMessage('the address', url as string, problem)}`);
+  else if (url !== null && UNSAFE_IN_URL.test(url)) problems.push(`url: the address "${shownUrl(url)}" ${UNSAFE_REASON}`);
   for (const found of textUrlProblems(detail)) problems.push(`detail line ${found.line}: ${found.message}`);
   if (problems.length > 0) throw invalid(problems.join('; '));
 }

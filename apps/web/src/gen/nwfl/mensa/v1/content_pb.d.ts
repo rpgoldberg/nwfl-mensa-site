@@ -10,6 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { Office, OfficeTerm } from "./roster_pb.js";
 import type { Edition } from "./edition_pb.js";
+import type { Audience } from "./common_pb.js";
 
 /**
  * Describes the file nwfl/mensa/v1/content.proto.
@@ -1923,6 +1924,112 @@ export declare type FreezeEditionResponse = Message<"nwfl.mensa.v1.FreezeEdition
 export declare const FreezeEditionResponseSchema: GenMessage<FreezeEditionResponse>;
 
 /**
+ * @generated from message nwfl.mensa.v1.ListOpenEditionsRequest
+ */
+export declare type ListOpenEditionsRequest = Message<"nwfl.mensa.v1.ListOpenEditionsRequest"> & {
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ListOpenEditionsRequest.
+ * Use `create(ListOpenEditionsRequestSchema)` to create a new message.
+ */
+export declare const ListOpenEditionsRequestSchema: GenMessage<ListOpenEditionsRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.ListOpenEditionsResponse
+ */
+export declare type ListOpenEditionsResponse = Message<"nwfl.mensa.v1.ListOpenEditionsResponse"> & {
+  /**
+   * @generated from field: repeated nwfl.mensa.v1.Edition editions = 1;
+   */
+  editions: Edition[];
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ListOpenEditionsResponse.
+ * Use `create(ListOpenEditionsResponseSchema)` to create a new message.
+ */
+export declare const ListOpenEditionsResponseSchema: GenMessage<ListOpenEditionsResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetEditionIssueRequest
+ */
+export declare type GetEditionIssueRequest = Message<"nwfl.mensa.v1.GetEditionIssueRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * MEMBERS or PUBLIC.
+   *
+   * @generated from field: nwfl.mensa.v1.Audience audience = 2;
+   */
+  audience: Audience;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetEditionIssueRequest.
+ * Use `create(GetEditionIssueRequestSchema)` to create a new message.
+ */
+export declare const GetEditionIssueRequestSchema: GenMessage<GetEditionIssueRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetEditionIssueResponse
+ */
+export declare type GetEditionIssueResponse = Message<"nwfl.mensa.v1.GetEditionIssueResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * In print order, as the audience gets them: the pinned versions once the
+   * edition is frozen, the live ones before. No content hash.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.EditionItem items = 2;
+   */
+  items: EditionItem[];
+
+  /**
+   * Picked for this edition, ready or approved, not yet published.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.ContentItem pending = 3;
+   */
+  pending: ContentItem[];
+
+  /**
+   * Ticked for the newsletter with no edition: ready, approved or live.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.ContentItem unplaced = 4;
+   */
+  unplaced: ContentItem[];
+
+  /**
+   * The pieces the freeze pins now (while open) or pinned (once frozen).
+   *
+   * @generated from field: int32 pin_count = 5;
+   */
+  pinCount: number;
+
+  /**
+   * @generated from field: string content_json = 6;
+   */
+  contentJson: string;
+
+  /**
+   * @generated from field: string contract_version = 7;
+   */
+  contractVersion: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetEditionIssueResponse.
+ * Use `create(GetEditionIssueResponseSchema)` to create a new message.
+ */
+export declare const GetEditionIssueResponseSchema: GenMessage<GetEditionIssueResponse>;
+
+/**
  * @generated from message nwfl.mensa.v1.ReadFileRequest
  */
 export declare type ReadFileRequest = Message<"nwfl.mensa.v1.ReadFileRequest"> & {
@@ -2643,6 +2750,33 @@ export declare const ContentService: GenService<{
     methodKind: "unary";
     input: typeof FreezeEditionRequestSchema;
     output: typeof FreezeEditionResponseSchema;
+  },
+  /**
+   * The editions still open (planning, collecting, drafting), soonest first:
+   * the edition picker's list. Whoever reads working items.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.ListOpenEditions
+   */
+  listOpenEditions: {
+    methodKind: "unary";
+    input: typeof ListOpenEditionsRequestSchema;
+    output: typeof ListOpenEditionsResponseSchema;
+  },
+  /**
+   * One edition as the Editor puts it together (the Editor or the Admin):
+   * its pieces in print order, the pieces picked for it that wait for
+   * approval or publication, the newsletter-ticked pieces in no edition, and
+   * the issue JSON for MEMBERS or PUBLIC, built through that audience's lens
+   * by the same build as NewsletterService.ExportEdition. No caller is given
+   * an audience wider than their own. Audited as export_read with the
+   * audience; a read that cannot be audited is not given.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetEditionIssue
+   */
+  getEditionIssue: {
+    methodKind: "unary";
+    input: typeof GetEditionIssueRequestSchema;
+    output: typeof GetEditionIssueResponseSchema;
   },
   /**
    * A PDF file's bytes as the caller's audience may have them (REDACT R3c):
