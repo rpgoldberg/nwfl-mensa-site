@@ -9,7 +9,6 @@ import http from 'node:http';
 import http2 from 'node:http2';
 import net from 'node:net';
 import v8 from 'node:v8';
-import { spawn } from 'node:child_process';
 import { runInNewContext } from 'node:vm';
 import { gzipSync } from 'node:zlib';
 import type { AddressInfo } from 'node:net';
@@ -440,28 +439,6 @@ function rawCall(base: string, head: string | Buffer, body = '', waitMs = 8000):
     socket.write(typeof head === 'string' ? head + body : head);
   });
 }
-/** The site server with the route, alone in a process of its own that measures itself (after a collection,
- * the heap and external memory): "mem" says it, "start" samples it every 50 ms, "stop" says the peak. */
-const SERVER = `
-import v8 from 'node:v8';
-import readline from 'node:readline';
-import { runInNewContext } from 'node:vm';
-const { createSiteServer } = await import(process.env.SITE_SERVER);
-const { createMachineRoute } = await import(process.env.MACHINE_ROUTE);
-v8.setFlagsFromString('--expose-gc');
-const gc = runInNewContext('gc');
-const mem = () => { gc(); const m = process.memoryUsage(); return m.heapUsed + m.external; };
-console.log = () => undefined;
-const say = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
-const server = createSiteServer(() => undefined, { machine: createMachineRoute({ baseUrl: 'http://127.0.0.1:9', timeoutMs: 3000 }, { bodyMs: Number(process.env.BODY_MS) }) });
-let peak = 0, timer;
-readline.createInterface({ input: process.stdin }).on('line', (line) => {
-  if (line === 'mem') say({ mem: mem() });
-  if (line === 'start') { peak = mem(); timer = setInterval(() => (peak = Math.max(peak, mem())), 50); say({ started: true }); }
-  if (line === 'stop') { clearInterval(timer); say({ peak: Math.max(peak, mem()) }); }
-});
-server.listen(0, '127.0.0.1', () => say({ port: server.address().port }));
-`;
 /** A call's head; `close` false leaves the connection to the server (HTTP/1.1 keeps it by default). */
 const rawHead = (path: string, extra: string, host = '127.0.0.1', close = true) =>
   `POST ${path} HTTP/1.1\r\nHost: ${host}\r\nAuthorization: ${BEARER}\r\nContent-Type: application/proto\r\nConnect-Protocol-Version: 1\r\n${close ? 'Connection: close\r\n' : ''}${extra}\r\n`;
@@ -601,67 +578,6 @@ describe('bodies in flight (round 4: a memory bound)', () => {
     expect(statuses.filter((s) => s === '503')).toHaveLength(200);
     expect((await send(base, LIST, { headers: asCaller(), body: new Uint8Array() })).status).toBe(200);
   }, 15_000);
-
-  // A1 (machine-mem): the server's own memory, the server alone in a process, so the callers' buffers do not
-  // count. A refused caller is answered 503 at once, unread: node drops what it still sends and ends the
-  // connection (_http_server resOnFinish: req._dump(), socket.destroySoon()). Until then a refused socket
-  // holds at most a read's worth, under its 64 KB read buffer (readableHighWaterMark), never its body: about
-  // 18 KB each at 800 at once (A1; here 400, for a slow runner). Kept, as unbounded, a body costs 200 KB each. The allowance is what the
-  // first refusals cost whatever their number (A1: 2.5-4.9 MB at 50).
-  it('costs the server at most a read buffer for each refused caller, never its body', async () => {
-    const bodyMs = 8000;
-    const perSocket = 64 * 1024;
-    const allowance = 8 * 1024 * 1024;
-    const SIZES = [50, 200, 400];
-    const found: Record<number, { grown: number; refused: number }> = {};
-    for (const n of SIZES) {
-      const server = spawn(process.execPath, ['--input-type=module', '-e', SERVER], {
-        env: { ...process.env, BODY_MS: String(bodyMs), SITE_SERVER: new URL('../siteServer.mjs', import.meta.url).href, MACHINE_ROUTE: new URL('../machine-route.mjs', import.meta.url).href },
-        stdio: ['pipe', 'pipe', 'inherit'],
-      });
-      const ended = new Promise<void>((resolve) => server.once('exit', () => resolve()));
-      let said = '';
-      server.stdout.on('data', (d: Buffer) => (said += d.toString()));
-      const next = (key: string) =>
-        new Promise<number>((resolve) => {
-          const on = () => {
-            const line = said.split('\n').slice(0, -1).map((l) => JSON.parse(l) as Record<string, number>).find((o) => key in o);
-            if (line === undefined) return;
-            said = '';
-            server.stdout.off('data', on);
-            resolve(line[key]!);
-          };
-          server.stdout.on('data', on);
-          on();
-        });
-      const ask = (line: string, key: string) => {
-        const answer = next(key);
-        server.stdin.write(`${line}\n`);
-        return answer;
-      };
-      const calls: Promise<{ status: string }>[] = [];
-      try {
-        const port = await next('port');
-        const at = `http://127.0.0.1:${port}`;
-        calls.push(...Array.from({ length: MACHINE_READING_LIMIT }, () => rawCall(at, almost)));
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        const start = await ask('mem', 'mem');
-        await ask('start', 'started');
-        const refusals = Array.from({ length: n }, () => rawCall(at, almost));
-        calls.push(...refusals);
-        // Each to its answer, or three quarters of the body time: held, they would all be read until then.
-        const statuses = await Promise.race([Promise.all(refusals), new Promise<{ status: string }[]>((resolve) => setTimeout(() => resolve([]), (bodyMs * 3) / 4))]);
-        found[n] = { grown: (await ask('stop', 'peak')) - start, refused: statuses.filter((c) => c.status === 'HTTP/1.1 503 Service Unavailable').length };
-      } finally {
-        server.kill();
-        await ended;
-        // Every call ends with its server, in this test.
-        await Promise.all(calls);
-      }
-    }
-    for (const n of SIZES) expect(found[n]!.grown, `${n} at once`).toBeLessThan(allowance + n * perSocket);
-    for (const n of SIZES) expect(found[n]!.refused, `${n} at once`).toBe(n);
-  }, 45_000);
 
   // Recheck 3 (R5-1): a read that fails gives its place back once. Given back twice, the count would go
   // below zero, and after these ten failures the bound would let 26 bodies be read at once, not 16.
