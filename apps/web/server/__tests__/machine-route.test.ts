@@ -783,7 +783,8 @@ describe('the site guard (challenger round 1: pre-auth crash)', () => {
       expect({ status: page.status, type: page.headers['content-type'] }).toEqual({ status: 500, type: 'text/html; charset=utf-8' });
       expect(page.body.toString('utf8')).toContain('Something went wrong on our side');
     });
-    expect(lines.filter((l) => l['msg'] === 'request failed').map((l) => [l['path'], l['err']])).toEqual([[LIST, 'TypeError'], ['/about', 'TypeError']]);
+    // LOGPATH-MASK: the method is the caller's text in the path; the service is one of the site's words.
+    expect(lines.filter((l) => l['msg'] === 'request failed').map((l) => [l['path'], l['err']])).toEqual([['/nwfl.mensa.v1.LinkCheckService/*', 'TypeError'], ['/about', 'TypeError']]);
     expect(text).not.toContain('made-up fault');
     expect(web.astro).toEqual([]);
     expect((await send(web.base, '/about', { method: 'GET' })).status).toBe(200);
@@ -918,8 +919,8 @@ describe('one line per request, with the access line', () => {
       ['machine call', 'LinkCheckService/RecordLinkVerdicts', 'aborted'],
       ['request', '/about', 200],
       ['request', '/auth/callback', 303],
-      ['request', '/slow', 499],
-      ['request', '/boom', 500],
+      ['request', '/*', 499],
+      ['request', '/*', 500],
     ]);
     expect(new Set(lines.map((l) => l['trace_id'])).size).toBe(lines.length);
     expect(err.map((l) => (JSON.parse(l) as Record<string, unknown>)['msg'])).toEqual(['request failed']);

@@ -1,5 +1,5 @@
-// LG-N3: what sign-in logs. A provider's or a library's error text passes through the site redactor
-// (fc-shared's secret shapes plus the site's own email pattern) before it is cut, every line is stamped
+// LG-N3: what sign-in logs. A provider's or a library's error is logged by its name and codes, never its
+// text (LOGPATH-MASK; before it, the text went through the site redactor), every line is stamped
 // (time, service, trace id), and "signed in" says two booleans and nothing about who.
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -57,11 +57,12 @@ const callback = async (d: Deps) => {
   if (begun.kind !== 'redirect') throw new Error(begun.kind);
   return completeSignIn(d, { url: new URL('https://site.example.test/auth/callback?code=c&state=state-1'), cookieHeader: jar(begun.cookies) });
 };
+// LOGPATH-MASK: the error by its class name only, so neither the address nor the token is in the line.
 const expectClean = (raw: string[]) => {
   const all = raw.join('\n');
   expect(all).not.toContain(EMAIL);
   expect(all).not.toContain('abcDEF123');
-  expect(all).toContain('[REDACTED]');
+  expect(all).toContain('"err":"Error"');
 };
 
 afterEach(() => {
@@ -69,7 +70,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-describe('sign-in error text passes through the site redactor', () => {
+describe('sign-in error text never reaches the line', () => {
   it('beginSignIn: the provider could not be reached', async () => {
     const d = deps();
     vi.mocked(d.oidc.startSignIn).mockRejectedValueOnce(LEAKY());
@@ -112,7 +113,117 @@ describe('sign-in error text passes through the site redactor', () => {
     const raw: string[] = [];
     expect(fresh.depsFromEnv({}, (line) => raw.push(line)).key).toBeUndefined();
     expect(JSON.parse(raw[0]!)).toMatchObject({ level: 'error', service: 'nwfl-web' });
-    expectClean(raw);
+    // Not a provider error: its text still goes through the site redactor.
+    expect(raw.join('\n')).not.toMatch(/pat\.example@example\.org|abcDEF123/);
+    expect(raw.join('\n')).toContain('[REDACTED]');
+  });
+});
+
+// LOGPATH-MASK: what the provider said comes back as its error code, only from the RFC 6749 / OIDC
+// vocabulary (else "other"), and the length of its description: never the description, the
+// error's text or a URL from the response. A made-up name stands in for what a description can hold.
+describe('a provider error is logged by its code and the length of its description', () => {
+  const DESCRIPTION = 'Robin Fakename may not sign in at https://login.example.test/x';
+  const provider = (error: string, description = DESCRIPTION) =>
+    Object.assign(new Error(`server responded with an error in the response body: ${description}`), {
+      code: 'OAUTH_RESPONSE_BODY_ERROR',
+      status: 400,
+      error,
+      error_description: description,
+    });
+  /** A line without its stamp, which it must carry. */
+  const bare = (line: Record<string, unknown> | undefined) => {
+    const { time, service, ...rest } = line ?? {};
+    expect([typeof time, service]).toEqual(['string', 'nwfl-web']);
+    return rest;
+  };
+  const clean = (raw: string[]) => expect(raw.join('\n')).not.toMatch(/Robin|Fakename|login\.example|https:|response body/);
+
+  it('beginSignIn (the provider could not be reached): code, description length, no text', async () => {
+    const d = deps();
+    vi.mocked(d.oidc.startSignIn).mockRejectedValueOnce(provider('invalid_client'));
+    await beginSignIn(d, { cookieHeader: undefined, back: '/' });
+    expect(bare(d.lines[0])).toEqual({ level: 'error', msg: 'the sign-in provider could not be reached', err: 'Error', code: 'OAUTH_RESPONSE_BODY_ERROR', error: 'invalid_client', error_description_len: DESCRIPTION.length });
+    clean(d.raw);
+  });
+
+  it('completeSignIn (the code exchange failed): code, description length, no text', async () => {
+    const d = deps();
+    vi.mocked(d.oidc.finishSignIn).mockRejectedValueOnce(provider('invalid_grant'));
+    expect((await callback(d)).kind).toBe('refused');
+    expect(bare(d.lines.at(-1))).toEqual({ level: 'warn', msg: 'sign-in refused', reason: 'failed', err: 'Error', code: 'OAUTH_RESPONSE_BODY_ERROR', error: 'invalid_grant', error_description_len: DESCRIPTION.length });
+    clean(d.raw);
+  });
+
+  it('signOut (the provider could not be reached to end its session): code, description length, no text', async () => {
+    const d = deps();
+    vi.mocked(d.oidc.endSessionUrl).mockRejectedValueOnce(provider('server_error'));
+    await signOut(d, { cookieHeader: undefined });
+    expect(bare(d.lines[0])).toEqual({ level: 'warn', msg: 'the sign-in provider could not be reached to end its session', err: 'Error', code: 'OAUTH_RESPONSE_BODY_ERROR', error: 'server_error', error_description_len: DESCRIPTION.length });
+    clean(d.raw);
+  });
+
+  it('logs a code outside the vocabulary as "other", at each of the three', async () => {
+    const d = deps();
+    vi.mocked(d.oidc.startSignIn).mockRejectedValueOnce(provider('robin_fakename'));
+    vi.mocked(d.oidc.endSessionUrl).mockRejectedValueOnce(provider('Invalid_Grant'));
+    await beginSignIn(d, { cookieHeader: undefined, back: '/' });
+    await signOut(d, { cookieHeader: undefined });
+    vi.mocked(d.oidc.finishSignIn).mockRejectedValueOnce(provider('invalid_grant '));
+    await callback(d);
+    expect(d.lines.filter((l) => 'error' in l).map((l) => l['error'])).toEqual(['other', 'other', 'other']);
+    clean(d.raw);
+  });
+
+  it('reads the code and description along the error’s causes, and logs neither for an error with none', async () => {
+    const d = deps();
+    vi.mocked(d.oidc.finishSignIn).mockRejectedValueOnce(new TypeError('Robin Fakename', { cause: new Error('wrapped', { cause: provider('access_denied', 'Robin') }) }));
+    await callback(d);
+    expect(bare(d.lines.at(-1))).toEqual({ level: 'warn', msg: 'sign-in refused', reason: 'failed', err: 'TypeError', code: 'OAUTH_RESPONSE_BODY_ERROR', error: 'access_denied', error_description_len: 5 });
+    vi.mocked(d.oidc.startSignIn).mockRejectedValueOnce(Object.assign(new Error('connect to Robin Fakename refused'), { code: 'ECONNREFUSED' }));
+    vi.mocked(d.oidc.endSessionUrl).mockRejectedValueOnce('Robin Fakename');
+    await beginSignIn(d, { cookieHeader: undefined, back: '/' });
+    await signOut(d, { cookieHeader: undefined });
+    expect(d.lines.slice(-2).map(bare)).toEqual([
+      { level: 'error', msg: 'the sign-in provider could not be reached', err: 'Error', code: 'ECONNREFUSED' },
+      { level: 'warn', msg: 'the sign-in provider could not be reached to end its session', err: 'NonError' },
+    ]);
+    clean(d.raw);
+  });
+
+  it('names the ID token claim a check failed on (openid-client\u2019s shape), never the claims themselves', async () => {
+    const d = deps();
+    const claims = { sub: 'user-9', name: 'Robin Fakename', email: EMAIL, nonce: 'n-1' };
+    vi.mocked(d.oidc.finishSignIn).mockRejectedValueOnce(
+      Object.assign(new Error('unexpected ID Token "nonce" claim value'), { code: 'OAUTH_JWT_CLAIM_COMPARISON_FAILED', cause: { claims, claim: 'nonce', expected: 'n-2' } }),
+    );
+    await callback(d);
+    expect(bare(d.lines.at(-1))).toEqual({ level: 'warn', msg: 'sign-in refused', reason: 'failed', err: 'Error', code: 'OAUTH_JWT_CLAIM_COMPARISON_FAILED', claim: 'nonce' });
+    vi.mocked(d.oidc.startSignIn).mockRejectedValueOnce(Object.assign(new Error('x'), { cause: { claim: 'Robin Fakename' } }));
+    await beginSignIn(d, { cookieHeader: undefined, back: '/' });
+    expect(d.lines.at(-1)).not.toHaveProperty('claim');
+    clean(d.raw);
+    expect(d.raw.join('\n')).not.toMatch(/user-9|n-1|n-2|pat\.example/);
+  });
+
+  it('never logs an error name or code that is free text, nor a description that is no string', async () => {
+    const d = deps();
+    const odd = Object.assign(new Error('x'), { code: 'robin fakename', error: 'invalid_request', error_description: 42 });
+    odd.name = 'Robin Fakename';
+    vi.mocked(d.oidc.startSignIn).mockRejectedValueOnce(odd);
+    await beginSignIn(d, { cookieHeader: undefined, back: '/' });
+    expect(bare(d.lines[0])).toEqual({ level: 'error', msg: 'the sign-in provider could not be reached', err: 'Error', error: 'invalid_request' });
+    clean(d.raw);
+  });
+
+  it('logs the callback’s own error parameter by the same vocabulary', async () => {
+    const d = deps();
+    const begun = await beginSignIn(d, { cookieHeader: undefined, back: '/about' });
+    if (begun.kind !== 'redirect') throw new Error(begun.kind);
+    const cookieHeader = jar(begun.cookies);
+    await completeSignIn(d, { url: new URL('https://site.example.test/auth/callback?error=robin_fakename&error_description=Robin+Fakename&state=state-1'), cookieHeader });
+    expect(bare(d.lines.at(-1))).toEqual({ level: 'warn', msg: 'sign-in refused', reason: 'failed', error: 'other' });
+    clean(d.raw);
   });
 });
 

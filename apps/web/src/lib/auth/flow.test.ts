@@ -90,7 +90,8 @@ describe('beginSignIn', () => {
     expect(off.lines.join()).toContain('OIDC_ISSUER is not set');
     expect(await beginSignIn(deps({ key: undefined }), { cookieHeader: undefined, back: '/' })).toEqual({ kind: 'unavailable' });
     const down = deps();
-    vi.mocked(down.oidc.startSignIn).mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    // LOGPATH-MASK: logged by its code (undici's shape: fetch failed, caused by the socket's error), never its text.
+    vi.mocked(down.oidc.startSignIn).mockRejectedValueOnce(new TypeError('fetch failed', { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:9'), { code: 'ECONNREFUSED' }) }));
     expect(await beginSignIn(down, { cookieHeader: undefined, back: '/' })).toEqual({ kind: 'unavailable' });
     expect(down.lines.join()).toContain('ECONNREFUSED');
   });
@@ -304,12 +305,17 @@ describe('completeSignIn: the callback', () => {
     const d = deps();
     const { cookieHeader, state } = await started(d);
     await completeSignIn(d, { url: url({ error: 'server_error<b>\n', state }), cookieHeader });
-    expect(d.lines.join()).toContain('"error":"server_errorb"');
+    // LOGPATH-MASK: a code outside the OAuth vocabulary is "other".
+    expect(d.lines.join()).toContain('"error":"other"');
+    expect(d.lines.join()).not.toContain('server_error');
   });
 
   it('refuses when the code exchange or the ID token check fails (a wrong nonce among them)', async () => {
     const d = deps();
-    vi.mocked(d.oidc.finishSignIn).mockRejectedValueOnce(new Error('unexpected ID Token "nonce" claim value'));
+    // LOGPATH-MASK: openid-client's own shape, logged by its code and the claim's name, never its text.
+    vi.mocked(d.oidc.finishSignIn).mockRejectedValueOnce(
+      Object.assign(new Error('unexpected ID Token "nonce" claim value'), { code: 'OAUTH_JWT_CLAIM_COMPARISON_FAILED', cause: { claim: 'nonce' } }),
+    );
     const { cookieHeader, state } = await started(d);
     expect(await completeSignIn(d, { url: url({ code: 'c', state }), cookieHeader })).toMatchObject({ kind: 'refused', reason: 'failed' });
     expect(d.lines.join()).toContain('nonce');

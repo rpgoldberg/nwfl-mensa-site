@@ -9,6 +9,7 @@ import http from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { stampAccount } from './account.mjs';
 import { logEntry } from './log.mjs';
+import { accessPath } from './log-path.mjs';
 import { cacheControl, cdnCacheControl, isHostOnlyCookie, isLeavingPage, isMachinePath, referrerPolicy, securityHeaders } from './policy.mjs';
 import { readPrefs, stampHtml } from './prefs.mjs';
 import { renamedPath, resolveOldUrl } from './redirects.mjs';
@@ -67,7 +68,7 @@ function keepHostOnlyCookies(res, path) {
   const kept = cookies.filter((cookie) => {
     if (isHostOnlyCookie(cookie)) return true;
     const name = cookie.replace(/=.*$/s, '').trim();
-    console.error(logEntry({ level: 'error', msg: 'dropped a cookie that is not host-only', path: logPath(path), cookie: name }));
+    console.error(logEntry({ level: 'error', msg: 'dropped a cookie that is not host-only', path: accessPath(path, undefined).path, cookie: name }));
     return false;
   });
   if (kept.length > 0) res.setHeader('Set-Cookie', kept);
@@ -87,7 +88,7 @@ function keepOwnSiteData(res, path) {
   const directives = String(res.getHeader('clear-site-data')).split(',').map((d) => d.trim());
   const kept = directives.filter((d) => d !== '"cookies"' && d !== '"*"');
   if (kept.length === directives.length) return;
-  console.error(logEntry({ level: 'error', msg: 'dropped Clear-Site-Data directives that clear cookies', path: logPath(path) }));
+  console.error(logEntry({ level: 'error', msg: 'dropped Clear-Site-Data directives that clear cookies', path: accessPath(path, undefined).path }));
   if (kept.length > 0) res.setHeader('Clear-Site-Data', kept.join(', '));
   else res.removeHeader('Clear-Site-Data');
 }
@@ -234,17 +235,6 @@ export function normalisePath(raw) {
   }
 }
 
-/**
- * LG-N3: a path as it may be logged: a URL's pathname, cut at a query or fragment that was
- * percent-encoded into it (%3F, %23), which the pathname keeps and decoding would turn back into
- * one. The request's own query never reaches a pathname.
- *
- * @param {string} pathname
- * @returns {string}
- */
-export function logPath(pathname) {
-  return pathname.replace(/[?#][\s\S]*$|%(3f|23)[\s\S]*$/i, '');
-}
 
 /**
  * The class name of a failure, safe to log: a bounded identifier or a fixed word, never free text.
@@ -257,13 +247,11 @@ function errorName(err) {
   return /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(err.name) ? err.name : 'Error';
 }
 
-/** The longest path an access line holds (SIGNIN-SLOW); a longer one is cut, and the line says so. */
-const ACCESS_PATH_MAX = 512;
-
 /**
  * SIGNIN-SLOW: one line per request, once its response closes, so a slow page (the sign-in callback
- * among them) can be measured at the origin: the method, the path without its query (logPath, cut to
- * 512 characters), the status and the milliseconds taken. A request the client gave up on before the
+ * among them) can be measured at the origin: the method, the path without its query, masked to the
+ * site's own words and ids with its original length (LOGPATH-MASK, accessPath; cut to 512 characters),
+ * the status and the milliseconds taken. A request the client gave up on before the
  * answer was sent logs 499 (nginx's "client closed request"), never the status it did not get; an answer
  * cut short by a fault on the site's side (fail ran after the headers went out, or Astro's writer destroyed
  * a streamed page with its error) logs 500, or the 5xx sent. Its
@@ -283,14 +271,12 @@ function logAccess(req, res, raw, started, call) {
   const method = req.method;
   res.once('close', AsyncResource.bind(() => {
     if (call.logged) return;
-    const path = logPath(raw);
-    const cut = path.length > ACCESS_PATH_MAX ? { path_cut: true } : {};
     // An answer that ended has its status. One cut short by a fault is ours, never the reader's: 500, or
     // the 5xx it had already sent. A fault is fail having run, or the answer destroyed with an error, as
     // Astro's writer does when a streamed page fails partway (it catches the error, so fail never runs);
     // a reader leaving (a close or a reset) sets no error on the answer. Only a reader who left first is 499.
     const status = res.writableFinished ? res.statusCode : call.failed || res.errored ? Math.max(res.statusCode, 500) : 499;
-    console.log(logEntry({ level: 'info', msg: 'request', method, path: path.slice(0, ACCESS_PATH_MAX), ...cut, status, ms: Math.round(performance.now() - started) }));
+    console.log(logEntry({ level: 'info', msg: 'request', method, ...accessPath(raw, status), status, ms: Math.round(performance.now() - started) }));
   }));
 }
 
@@ -383,9 +369,9 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
     /** @param {unknown} err */
     const fail = (err) => {
       call.failed = true;
-      // The pathname only (logPath): the query of /auth/callback carries the OIDC code and state. The
+      // The pathname only, masked (accessPath): the query of /auth/callback carries the OIDC code and state. The
       // error's name only: its message can echo what the request sent.
-      console.error(logEntry({ level: 'error', msg: 'request failed', path: logPath(raw), err: errorName(err) }));
+      console.error(logEntry({ level: 'error', msg: 'request failed', path: accessPath(raw, undefined).path, err: errorName(err) }));
       if (res.headersSent) {
         res.destroy();
         return;
