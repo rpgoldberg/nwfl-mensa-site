@@ -91,22 +91,38 @@ const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /**
  * LOGPATH-MASK: what a failed call to the provider is logged as. The error's class name and a library or
  * network code (bounded identifiers), the ID token claim a check failed on, the provider's error code by
- * the vocabulary, and the length of its error_description, read along the error's causes as passing() reads them. Never the error's text, the
- * description or a URL from the response: any of them can hold a name.
+ * the vocabulary (the outermost one; a 401's from its challenge), and the length of its error_description,
+ * read along the error's causes as passing() reads them, through the library's own errors only. Never the
+ * error's text, the description or a URL from the response: any of them can hold a name.
  */
 export function providerError(err: unknown): Record<string, string | number> {
   const fields: Record<string, string | number> = {
     err: err instanceof Error ? (IDENTIFIER.test(err.name) ? err.name : 'Error') : 'NonError',
   };
+  const setError = (error: string, description: unknown) => {
+    fields['error'] = oauthError(error);
+    if (typeof description === 'string') fields['error_description_len'] = description.length;
+  };
   let e = err;
   for (let depth = 0; depth < CAUSE_DEPTH && typeof e === 'object' && e !== null; depth++) {
-    const { code, error, error_description: description, claim, cause } = e as { code?: unknown; error?: unknown; error_description?: unknown; claim?: unknown; cause?: unknown };
+    const { code, error, error_description: description, cause } = e as { code?: unknown; error?: unknown; error_description?: unknown; cause?: unknown };
+    // Only the library's own errors are read: a cause that is no Error is what the provider sent (a
+    // ResponseBodyError's body), and its fields (a code, a claim) are the provider's text.
+    if (!(e instanceof Error)) break;
     if (fields['code'] === undefined && typeof code === 'string' && IDENTIFIER.test(code)) fields['code'] = code;
-    // openid-client names the ID token claim a check failed on (nonce, iss, aud, exp...): a protocol name, never a value.
-    if (fields['claim'] === undefined && typeof claim === 'string' && /^[a-z][a-z_]{0,31}$/.test(claim)) fields['claim'] = claim;
+    // oauth4webapi's OperationProcessingError names the ID token claim a check failed on (nonce, iss, aud,
+    // exp...) in its own cause: a protocol name, never a value.
+    if (fields['claim'] === undefined && e.name === 'OperationProcessingError' && typeof cause === 'object' && cause !== null) {
+      const { claim } = cause as { claim?: unknown };
+      if (typeof claim === 'string' && /^[a-z][a-z_]{0,31}$/.test(claim)) fields['claim'] = claim;
+    }
     if (fields['error'] === undefined && typeof error === 'string') {
-      fields['error'] = oauthError(error);
-      if (typeof description === 'string') fields['error_description_len'] = description.length;
+      setError(error, description);
+    }
+    // A 401's WWW-Authenticate challenge (WWWAuthenticateChallengeError): its first challenge's parameters.
+    if (fields['error'] === undefined && e.name === 'WWWAuthenticateChallengeError' && Array.isArray(cause)) {
+      const parameters = (cause[0] as { parameters?: Record<string, unknown> } | undefined)?.parameters;
+      if (typeof parameters?.['error'] === 'string') setError(parameters['error'], parameters['error_description']);
     }
     e = cause;
   }

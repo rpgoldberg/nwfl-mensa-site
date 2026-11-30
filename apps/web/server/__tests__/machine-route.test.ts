@@ -873,8 +873,8 @@ describe('one line per request, with the access line', () => {
     const api = await standInApi((rpc) => (rpc === 'RecordLinkVerdicts' ? new Promise(() => {}) : { urls: [], more: false }));
     const server = createSiteServer(
       (req, res) => {
-        if (req.url?.startsWith('/boom')) throw new TypeError('x');
-        if (req.url === '/slow') return void setTimeout(() => res.end('late'), 400);
+        if (req.url?.startsWith('/help')) throw new TypeError('x');
+        if (req.url === '/minutes') return void setTimeout(() => res.end('late'), 400);
         if (req.url?.startsWith('/auth/callback')) {
           res.writeHead(303, { Location: '/sign-in' });
           res.end();
@@ -906,11 +906,11 @@ describe('one line per request, with the access line', () => {
     await (await fetch(`${base}/auth/callback?code=SECRETCODE&state=SECRETSTATE`, { redirect: 'manual' })).text();
     const socket = net.connect(Number(new URL(base).port), '127.0.0.1');
     socket.on('error', () => undefined);
-    socket.write('GET /slow HTTP/1.1\r\nHost: localhost\r\n\r\n');
+    socket.write('GET /minutes HTTP/1.1\r\nHost: localhost\r\n\r\n');
     await settle(100);
     socket.destroy();
     await settle(500);
-    expect((await fetch(`${base}/boom`)).status).toBe(500);
+    expect((await fetch(`${base}/help`)).status).toBe(500);
     await (await fetch(`${base}/healthz`)).text();
     await settle();
     const lines = out.map((l) => JSON.parse(l) as Record<string, unknown>);
@@ -919,8 +919,9 @@ describe('one line per request, with the access line', () => {
       ['machine call', 'LinkCheckService/RecordLinkVerdicts', 'aborted'],
       ['request', '/about', 200],
       ['request', '/auth/callback', 303],
-      ['request', '/*', 499],
-      ['request', '/*', 500],
+      // LOGPATH-MASK: the site's own words, so the page the reader left and the page that failed stay apart.
+      ['request', '/minutes', 499],
+      ['request', '/help', 500],
     ]);
     expect(new Set(lines.map((l) => l['trace_id'])).size).toBe(lines.length);
     expect(err.map((l) => (JSON.parse(l) as Record<string, unknown>)['msg'])).toEqual(['request failed']);

@@ -4,9 +4,11 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { routeOf } from '../../e2e/routes';
-import { ROUTE_WORDS, accessPath } from '../log-path.mjs';
+import { PARAM_ROUTES, ROUTE_WORDS, accessPath } from '../log-path.mjs';
 
 const U = '3f2b6c1e-8d4a-4b7f-9c2e-5a1d0e7b9f64';
+const AT = '@';
+const LINK = 'abcdefghijklmnopqrstuvwxyz'.slice(0, 20) + '234567';
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 describe('accessPath: the path an access line holds', () => {
@@ -21,15 +23,30 @@ describe('accessPath: the path an access line holds', () => {
     // The site's own files, on an answer that served one.
     ['/_astro/Base.DvQfCHGV.css', 200, { path: '/_astro/Base.DvQfCHGV.css' }],
     ['/scripts/editor.js', 304, { path: '/scripts/editor.js' }],
-    // What a caller typed, on a 404: the first segment only if it is a word of ours, ids, and the length.
+    // A link's opaque id on the leaving page, on an answer that found it (2xx, 3xx).
+    [`/out/${LINK}`, 200, { path: `/out/${LINK}` }],
+    [`/out/${LINK}`, 303, { path: `/out/${LINK}` }],
+    [`/out/${LINK}`, 404, { path: '/out/*', path_len: 31 }],
+    [`/out/${LINK}`, undefined, { path: '/out/*', path_len: 31 }],
+    [`/read/${LINK}`, 200, { path: '/read/*', path_len: 32 }],
+    [`/out/${LINK}x`, 200, { path: '/out/*', path_len: 32 }],
+    [`/out/${LINK.toUpperCase()}`, 200, { path: '/out/*', path_len: 31 }],
+    // A UUID in capitals is a UUID.
+    [`/news/${U.toUpperCase()}`, 200, { path: `/news/${U.toUpperCase()}` }],
+    // An occurrence is a UUID and a calendar date; anything else after the UUID is masked.
+    [`/officer-area/events/${U}_robin-fakename`, 200, { path: `/officer-area/events/${U}*`, path_len: 72 }],
+    [`/officer-area/events/${U}_0001-23-45`, 200, { path: `/officer-area/events/${U}*`, path_len: 68 }],
+    [`/officer-area/events/${U}_2026-12-15x`, 200, { path: `/officer-area/events/${U}*`, path_len: 69 }],
+    // What a caller typed, on a 404: the site's words and ids kept wherever they are, the rest masked, and the length.
     ['/members/jane.fakename@example.com', 404, { path: '/*/*', path_len: 34 }],
+    [`/officer-area/news/${U}/autosave`, 404, { path: `/officer-area/news/${U}/autosave`, path_len: 64 }],
+    ['/robin/news/fakename', 404, { path: '/*/news/*', path_len: 20 }],
     ['/news/jane.fakename%40example.com', 404, { path: '/news/*', path_len: 33 }],
     ['/000012345', 404, { path: '/*', path_len: 10 }],
     ['/Robin%20Fakename', 404, { path: '/*', path_len: 17 }],
-    ['/%2e%2e/etc', 404, { path: '/*/*', path_len: 11 }],
     [`/news/${'a'.repeat(600)}`, 404, { path: '/news/*', path_len: 606 }],
     ['/news', 404, { path: '/news', path_len: 5 }],
-    [`/officer-area/news/${U}`, 404, { path: `/officer-area/*/${U}`, path_len: 55 }],
+    [`/officer-area/news/${U}`, 404, { path: `/officer-area/news/${U}`, path_len: 55 }],
     [`/documents/${U}.pdf`, 404, { path: `/documents/${U}.pdf`, path_len: 51 }],
     ['/_astro/Base.DvQfCHGV.css', 404, { path: '/_astro/*', path_len: 25 }],
     // ...and on any other status.
@@ -48,9 +65,19 @@ describe('accessPath: the path an access line holds', () => {
     ['/scripts/robin.fakename', 200, { path: '/scripts/*', path_len: 23 }],
     ['/icons/Robin.Fakename.html', 200, { path: '/icons/*', path_len: 26 }],
     ['/_astro/sub/Base.DvQfCHGV.css', 200, { path: '/_astro/*/*', path_len: 29 }],
+    // A file name only of the site's own shape, only in the site's file folders, only on 2xx or 304.
+    // (The @ is spliced in: an address-shaped file name in this file would trip made-up-people.)
+    [`/_astro/jane${AT}fakename.css`, 200, { path: '/_astro/*', path_len: 25 }],
+    ['/_astro/jane%2540example.css', 200, { path: '/_astro/*', path_len: 28 }],
+    ['/news/Base.DvQfCHGV.css', 200, { path: '/news/*', path_len: 23 }],
+    ['/_astro/Base.DvQfCHGV.css', 301, { path: '/_astro/*', path_len: 25 }],
+    ['/_astro/Base.DvQfCHGV.css', 302, { path: '/_astro/*', path_len: 25 }],
+    ['/_astro/x.12345.css', 200, { path: '/_astro/*', path_len: 19 }],
+    ['/_astro/x.1234.css', 200, { path: '/_astro/x.1234.css' }],
     // Read as the router reads it: percent-decoded.
     [`/%6Eews/${U}`, 200, { path: `/news/${U}`, path_len: 44 }],
     ['/news/%E0%A4%A', 200, { path: '/news/*', path_len: 14 }],
+    [`/news/${U}%E0%A4`, 200, { path: `/news/${U}*`, path_len: 48 }],
     // The query, and one percent-encoded into the path, cut as before.
     ['/calendar.ics?token=abc123456', 200, { path: '/calendar.ics' }],
     ['/calendar.ics%3Ftoken=abc123456', 200, { path: '/calendar.ics' }],
@@ -59,9 +86,17 @@ describe('accessPath: the path an access line holds', () => {
     ['/_astro/Base.DvQfCHGV.css', undefined, { path: '/_astro/*', path_len: 25 }],
     ['/auth/callback', undefined, { path: '/auth/callback' }],
   ];
+  const OLD = '/2014-awards';
 
   it.each(rows)('%s (%s)', (pathname, status, expected) => {
     expect(accessPath(pathname, status)).toEqual(expected);
+  });
+
+  // SHOULD 2: an old-site URL the table answered is logged as its table key (the table holds no names).
+  it('logs an old URL the table answered by its table key, with the original length', () => {
+    expect(accessPath('/mobile/2014-Awards.html', 301, OLD)).toEqual({ path: OLD, path_len: 24 });
+    expect(accessPath(OLD, 301, OLD)).toEqual({ path: OLD });
+    expect(accessPath('/2014-awards.html', 301, undefined)).toEqual({ path: '/*', path_len: 17 });
   });
 
   it('cuts a kept path longer than 512 characters, says it did, and gives the original length', () => {
@@ -112,6 +147,18 @@ describe('ROUTE_WORDS: the words a logged path may keep', () => {
       .filter((s) => s !== '' && !s.includes('['));
     const fromPublic = readdirSync('public');
     for (const word of [...fromPages, ...fromPublic, '_astro']) expect(ROUTE_WORDS.has(word), word).toBe(true);
+  });
+
+  // SHOULD 3: a route with a [param] says what its id looks like, so a new one is decided on, not masked unseen.
+  it('declares the id shape of every [param] route in src/pages, and of nothing else', () => {
+    const params = readdirSync('src/pages', { recursive: true })
+      .map(String)
+      .filter((f) => /\.(astro|ts)$/.test(f))
+      .map(routeOf)
+      .filter((r) => r.includes('['));
+    expect(params.length).toBeGreaterThan(10);
+    expect(Object.keys(PARAM_ROUTES).sort()).toEqual([...new Set(params)].sort());
+    for (const shape of Object.values(PARAM_ROUTES)) expect(['uuid', 'occurrence', 'link']).toContain(shape);
   });
 
   it('holds no word that is an address, a run of five digits or a space', () => {

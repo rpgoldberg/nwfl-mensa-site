@@ -12,7 +12,7 @@ import { logEntry } from './log.mjs';
 import { accessPath } from './log-path.mjs';
 import { cacheControl, cdnCacheControl, isHostOnlyCookie, isLeavingPage, isMachinePath, referrerPolicy, securityHeaders } from './policy.mjs';
 import { readPrefs, stampHtml } from './prefs.mjs';
-import { renamedPath, resolveOldUrl } from './redirects.mjs';
+import { matchOldUrl, renamedPath } from './redirects.mjs';
 import { readSession } from './session.mjs';
 import { sharedTokenStore } from './token-store.mjs';
 import { newTrace, runWithTrace } from './trace.mjs';
@@ -265,7 +265,7 @@ function errorName(err) {
  * @param {http.ServerResponse} res
  * @param {string} raw the URL's pathname, as originFormUrl reads it ('//ok/news' stays '//ok/news')
  * @param {number} started when the request came in (performance.now())
- * @param {{ logged: boolean, failed: boolean }} call
+ * @param {{ logged: boolean, failed: boolean, oldKey?: string | undefined }} call
  */
 function logAccess(req, res, raw, started, call) {
   const method = req.method;
@@ -276,7 +276,7 @@ function logAccess(req, res, raw, started, call) {
     // Astro's writer does when a streamed page fails partway (it catches the error, so fail never runs);
     // a reader leaving (a close or a reset) sets no error on the answer. Only a reader who left first is 499.
     const status = res.writableFinished ? res.statusCode : call.failed || res.errored ? Math.max(res.statusCode, 500) : 499;
-    console.log(logEntry({ level: 'info', msg: 'request', method, ...accessPath(raw, status), status, ms: Math.round(performance.now() - started) }));
+    console.log(logEntry({ level: 'info', msg: 'request', method, ...accessPath(raw, status, call.oldKey), status, ms: Math.round(performance.now() - started) }));
   }));
 }
 
@@ -365,7 +365,7 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
      * What a fault answers: set once the path is read. logged: another line owns this request (logAccess).
      * failed: fail ran, so an answer it cut short logs as a fault, not 499.
      */
-    const call = { machine: false, logged: false, failed: false };
+    const call = { machine: false, logged: false, failed: false, oldKey: /** @type {string | undefined} */ (undefined) };
     /** @param {unknown} err */
     const fail = (err) => {
       call.failed = true;
@@ -414,7 +414,7 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
    * @param {URL | null} url
    * @param {string} raw
    * @param {(err: unknown) => void} fail
-   * @param {{ machine: boolean, logged: boolean, failed: boolean }} call
+   * @param {{ machine: boolean, logged: boolean, failed: boolean, oldKey: string | undefined }} call
    */
   function route(req, res, url, raw, fail, call) {
     dropForwardedHost(req);
@@ -428,7 +428,10 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
     const machinePath = isMachinePath(path);
     call.machine = machinePath;
     const renamed = path === undefined || machinePath ? undefined : renamedPath(path);
-    const old = redirects && path !== undefined && !renamed && !machinePath ? resolveOldUrl(path, redirects) : undefined;
+    const matched = redirects && path !== undefined && !renamed && !machinePath ? matchOldUrl(path, redirects) : undefined;
+    const old = matched?.answer;
+    // LOGPATH-MASK: an exact old-site table hit is logged by its key (the table holds no names).
+    call.oldKey = matched?.key;
     beforeHeaders(res, () => {
       if (old?.status === 410) res.statusCode = 410;
       // The cache rule reads the raw path: only a plain /_astro/ name is immutable.

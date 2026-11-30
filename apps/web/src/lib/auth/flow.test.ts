@@ -314,7 +314,9 @@ describe('completeSignIn: the callback', () => {
     const d = deps();
     // LOGPATH-MASK: openid-client's own shape, logged by its code and the claim's name, never its text.
     vi.mocked(d.oidc.finishSignIn).mockRejectedValueOnce(
-      Object.assign(new Error('unexpected ID Token "nonce" claim value'), { code: 'OAUTH_JWT_CLAIM_COMPARISON_FAILED', cause: { claim: 'nonce' } }),
+      Object.assign(new Error('unexpected JWT claim value encountered', {
+        cause: Object.assign(new Error('unexpected ID Token "nonce" claim value', { cause: { claim: 'nonce' } }), { name: 'OperationProcessingError', code: 'OAUTH_JWT_CLAIM_COMPARISON_FAILED' }),
+      }), { code: 'OAUTH_JWT_CLAIM_COMPARISON_FAILED' }),
     );
     const { cookieHeader, state } = await started(d);
     expect(await completeSignIn(d, { url: url({ code: 'c', state }), cookieHeader })).toMatchObject({ kind: 'refused', reason: 'failed' });

@@ -191,19 +191,78 @@ describe('a provider error is logged by its code and the length of its descripti
     clean(d.raw);
   });
 
+  // openid-client 6.9.1: a ClientError (code) caused by oauth4webapi's OperationProcessingError, whose cause
+  // (the library's own object) names the claim. Built here with the same names and codes.
+  class OperationProcessingError extends Error {
+    override name = 'OperationProcessingError';
+  }
+  const claimCheck = (claim: string, cause: Record<string, unknown> = {}) =>
+    Object.assign(new Error('unexpected JWT claim value encountered', {
+      cause: Object.assign(new OperationProcessingError('unexpected ID Token "nonce" claim value', { cause: { ...cause, claim } }), { code: 'OAUTH_JWT_CLAIM_COMPARISON_FAILED' }),
+    }), { code: 'OAUTH_JWT_CLAIM_COMPARISON_FAILED' });
+
   it('names the ID token claim a check failed on (openid-client\u2019s shape), never the claims themselves', async () => {
     const d = deps();
     const claims = { sub: 'user-9', name: 'Robin Fakename', email: EMAIL, nonce: 'n-1' };
-    vi.mocked(d.oidc.finishSignIn).mockRejectedValueOnce(
-      Object.assign(new Error('unexpected ID Token "nonce" claim value'), { code: 'OAUTH_JWT_CLAIM_COMPARISON_FAILED', cause: { claims, claim: 'nonce', expected: 'n-2' } }),
-    );
+    vi.mocked(d.oidc.finishSignIn).mockRejectedValueOnce(claimCheck('nonce', { claims, expected: 'n-2' }));
     await callback(d);
     expect(bare(d.lines.at(-1))).toEqual({ level: 'warn', msg: 'sign-in refused', reason: 'failed', err: 'Error', code: 'OAUTH_JWT_CLAIM_COMPARISON_FAILED', claim: 'nonce' });
-    vi.mocked(d.oidc.startSignIn).mockRejectedValueOnce(Object.assign(new Error('x'), { cause: { claim: 'Robin Fakename' } }));
+    vi.mocked(d.oidc.startSignIn).mockRejectedValueOnce(claimCheck('Robin Fakename'));
     await beginSignIn(d, { cookieHeader: undefined, back: '/' });
     expect(d.lines.at(-1)).not.toHaveProperty('claim');
     clean(d.raw);
     expect(d.raw.join('\n')).not.toMatch(/user-9|n-1|n-2|pat\.example/);
+  });
+
+  // SHOULD 1: a provider's body is the provider's text. A claim (or a code) in it is never read; only the
+  // library's own OperationProcessingError names a claim.
+  it('reads no claim or code from anything but the library\u2019s own errors', async () => {
+    const d = deps();
+    // The body even dresses a cause up as the library's claim check: it is still the body.
+    const body = { error: 'invalid_grant', error_description: 'Robin Fakename', code: 'RobinFakename', claim: 'robinfakename', cause: { name: 'OperationProcessingError', code: 'RobinFakename', cause: { claim: 'robin' } } };
+    vi.mocked(d.oidc.finishSignIn).mockRejectedValueOnce(Object.assign(new Error('server responded with an error in the response body', { cause: body }), { name: 'ResponseBodyError', code: 'OAUTH_RESPONSE_BODY_ERROR', error: 'invalid_grant', error_description: 'Robin Fakename' }));
+    await callback(d);
+    expect(bare(d.lines.at(-1))).toEqual({ level: 'warn', msg: 'sign-in refused', reason: 'failed', err: 'ResponseBodyError', code: 'OAUTH_RESPONSE_BODY_ERROR', error: 'invalid_grant', error_description_len: 14 });
+    // An error with no code or error code of its own, over a body that has both: neither is read.
+    vi.mocked(d.oidc.startSignIn).mockRejectedValueOnce(new Error('x', { cause: { code: 'RobinFakename', error: 'invalid_grant', error_description: 'Robin' } }));
+    await beginSignIn(d, { cookieHeader: undefined, back: '/' });
+    expect(bare(d.lines.at(-1))).toEqual({ level: 'error', msg: 'the sign-in provider could not be reached', err: 'Error' });
+    // A body's claim stays unread even under an error that names a claim check (the body is no Error).
+    vi.mocked(d.oidc.startSignIn).mockRejectedValueOnce(Object.assign(new Error('x', { cause: { cause: { claim: 'nonce' } } }), { name: 'OperationProcessingError' }));
+    await beginSignIn(d, { cookieHeader: undefined, back: '/' });
+    expect(d.lines.at(-1)).not.toHaveProperty('claim');
+    clean(d.raw);
+  });
+
+  // C16: the outermost error code wins; a deeper cause never overrides it.
+  it('keeps the outermost error code and its description, whatever a deeper cause says', async () => {
+    const d = deps();
+    vi.mocked(d.oidc.finishSignIn).mockRejectedValueOnce(Object.assign(provider('invalid_grant', 'abc'), { cause: provider('access_denied', 'Robin Fakename') }));
+    await callback(d);
+    expect(bare(d.lines.at(-1))).toMatchObject({ error: 'invalid_grant', error_description_len: 3 });
+    clean(d.raw);
+  });
+
+  // NOTE 2: a 401's WWW-Authenticate challenge carries the error code; by the same vocabulary, with the description's length.
+  it('reads the error code of a WWW-Authenticate challenge, never its description or realm', async () => {
+    const d = deps();
+    const challenge = (error: string) =>
+      Object.assign(new Error('server responded with a challenge in the WWW-Authenticate HTTP Header', {
+        cause: [{ scheme: 'bearer', parameters: { error, error_description: 'Robin Fakename', realm: 'robin' } }],
+      }), { name: 'WWWAuthenticateChallengeError', code: 'OAUTH_WWW_AUTHENTICATE_CHALLENGE', status: 401 });
+    vi.mocked(d.oidc.finishSignIn).mockRejectedValueOnce(challenge('invalid_token'));
+    await callback(d);
+    expect(bare(d.lines.at(-1))).toEqual({ level: 'warn', msg: 'sign-in refused', reason: 'failed', err: 'WWWAuthenticateChallengeError', code: 'OAUTH_WWW_AUTHENTICATE_CHALLENGE', error: 'invalid_token', error_description_len: 14 });
+    vi.mocked(d.oidc.startSignIn).mockRejectedValueOnce(challenge('robin_fakename'));
+    await beginSignIn(d, { cookieHeader: undefined, back: '/' });
+    expect(d.lines.at(-1)).toMatchObject({ error: 'other' });
+    // A challenge with no error code (a realm only), or none at all: no error field.
+    for (const cause of [[{ scheme: 'bearer', parameters: { realm: 'robin' } }], []]) {
+      vi.mocked(d.oidc.startSignIn).mockRejectedValueOnce(Object.assign(new Error('x', { cause }), { name: 'WWWAuthenticateChallengeError', code: 'OAUTH_WWW_AUTHENTICATE_CHALLENGE' }));
+      await beginSignIn(d, { cookieHeader: undefined, back: '/' });
+      expect(bare(d.lines.at(-1))).toEqual({ level: 'error', msg: 'the sign-in provider could not be reached', err: 'WWWAuthenticateChallengeError', code: 'OAUTH_WWW_AUTHENTICATE_CHALLENGE' });
+    }
+    clean(d.raw);
   });
 
   it('never logs an error name or code that is free text, nor a description that is no string', async () => {
