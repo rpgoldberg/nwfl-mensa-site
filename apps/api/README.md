@@ -953,6 +953,72 @@ engine), limits of 1 CPU and 1Gi,
 memory of the container that writes them. No HEALTHCHECK or exec probe runs
 in either sidecar: any process exec'd into its namespace makes it exit 1.
 
+### The render sidecar (NEWS-RENDER)
+
+The printed issue is rendered by [Typst](https://typst.app) 0.15.1, built in
+the image from its release tag (the tag's commit checked) with `cargo
+auditable`, so the binary carries its crate list (`Dockerfile`, typst stage).
+The template is `render/issue.typ` and the fonts `render/fonts/`: Atkinson
+Hyperlegible and Lexend, then DejaVu Sans and monochrome Noto Emoji as
+fallbacks, each family beside its licence file.
+
+`src/render/render.ts` renders one `issue-render/1` input
+(`src/render/prepare.ts`: validated to the field, every tree rebuilt by
+`src/content/tree.ts`) into a PDF, or refuses it with a named code (input,
+timeout, output, limit, typst, aborted, unavailable, root). On the way:
+
+- control characters (C0 and C1 but tab and newline), the bidi embeddings,
+  overrides and isolates, and U+FEFF are removed from every printed string
+  (`src/content/controls.ts`, the one rule the save path also refuses by);
+- a character no shipped font draws prints as a visible `[U+XXXX]` and the
+  render warns `glyph-missing` with the code points (`src/render/fonts.ts`);
+  a word over 24 characters is set as unbreakable 24-character boxes (8 in a
+  calendar cell), adding no character, with a `long-word` warning; every link
+  goes through one `safe-link()`, https: and mailto: only; an image that is not
+  a uuid the caller gave as PNG bytes is not drawn, with an `image-refused`
+  warning. A warning names a code, a count and code points, never text;
+- officers' text reaches the page only as Typst strings, never markup: the
+  template loads one file, `/issue.json`, and builds every image path itself
+  (`test/render/template.test.ts`).
+
+Each render has a job folder of its own (root: `issue.json`, `issue.typ`,
+`img/<uuid>.png`, checked before the compile; an empty read-only package
+folder), removed after. Typst runs with `--jobs 1 --pdf-standard ua-1`, only
+the shipped fonts, the creation time fixed (the edition's `frozen_at`, so a
+re-render is byte-identical), under prlimit (`src/render/typst.ts`): 256 MiB
+of address space, no thread or process, no file written, CPU seconds, 64 open
+files, no core; a 20 s wall timeout; and an environment of nothing but
+`TYPST_IGNORE_EMBEDDED_FONTS` and proxy variables pointing at a closed local
+port. The PDF streams back on stdout, and past 20 MB Typst is killed. A
+refusal's detail is error and warning counts and template locations only. The
+image has no CA store, so Typst's TLS setup fails before any connection.
+
+The sidecar: `command: ["node", "--disable-sigusr1",
+"dist/render/render-sidecar.js"]` (`src/render/service.ts`), the PDF
+sidecars' code (env allow-list, directory rule, framing and caps, PID 1, the
+namespace cleared and the socket checked before every reply). What fc's
+manifest gives it (infra request, D6), a third container in the worker's pod:
+
+- uid 10006 and gid 10006, group 10003 (the pod's fsGroup), no Secret, no
+  env beyond the allow-list, a read-only root, no ports;
+- an emptyDir at `/run/news-render` that only it and the worker mount (the
+  socket `render.sock`, mode 0660, group 10003); the worker gets
+  `NEWS_RENDER_SOCKET=/run/news-render/render.sock`;
+- a memory-backed emptyDir (`medium: Memory`, `sizeLimit: 160Mi`) at
+  `/run/news-render-scratch` for its job folders, emptied when it starts: at
+  least twice a request's inputs (16 MiB header and 32 MiB body caps) plus a
+  20 MB PDF;
+- a 768 Mi memory limit and 2 CPUs at most: Typst's 256 MiB, the scratch, and
+  the sidecar's node holding one request and one reply. A heavier render (a
+  10,000-event edition needs about 580 MB) is refused as `limit` and the
+  sidecar serves the next one (`test/render/sidecar.test.ts`). It renders one
+  issue at a time.
+
+Arguments: `--typst <binary>` (default `/usr/local/bin/typst`), `--scratch
+<dir>`, `--max-memory-mb <MiB>`, `--timeout-ms <ms>`. CI runs it from the image
+(`scripts/smoke-render-image.sh`); the render tests run the 0.15.1 release
+binary, installed by checksum, as `NWFL_TYPST`.
+
 ### The issue text in the search index (ARCHIVE-SEARCH S2)
 
 The worker also keeps the search index's issue text: the tables

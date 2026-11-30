@@ -74,6 +74,26 @@ jobs:
         # Dockerfile's own pinned node image; pulled here, since those containers cannot.
         run: docker pull --quiet "$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)"
 
+      - name: Install Typst for the render tests, by checksum
+        # NEWS-RENDER R0: the render tests run the 0.15.1 release binary (test/render/inspect.ts,
+        # NWFL_TYPST; without it they fail in CI); the image builds the same tag from source
+        # (Dockerfile, typst stage). The sha256 is the one GitHub lists for the release asset.
+        env:
+          TYPST_SHA256: a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c
+        run: |
+          dir="$RUNNER_TEMP/typst"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/typst.tar.xz" https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz
+          echo "$TYPST_SHA256  $dir/typst.tar.xz" | sha256sum -c -
+          tar -xJf "$dir/typst.tar.xz" -C "$dir" --strip-components=1 typst-x86_64-unknown-linux-musl/typst
+          "$dir/typst" --version
+          echo "NWFL_TYPST=$dir/typst" >> "$GITHUB_ENV"
+
+      - name: Pull veraPDF, pinned by digest
+        # test/render/verapdf.test.ts (NEWS-RENDER item 8) runs it on the members and the public copy
+        # (PDF/UA-1, 0 failed rules) and on an untagged PDF, which must fail.
+        run: docker pull --quiet verapdf/cli:v1.30.4@sha256:3252b49319482369382ab44bcc661d5f7ac6f14d0d5d84a62df2d89b936c28c0
+
       - name: Start a throwaway Postgres
         # Writes NWFL_TEST_PG_CONTAINER and NWFL_TEST_DATABASE_URL for the
         # live suites; with CI=true a missing database fails them.
@@ -129,7 +149,8 @@ jobs:
   image:
     name: Build and run the image
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The typst stage compiles Typst from source (NEWS-RENDER R0).
+    timeout-minutes: 45
     needs: test
     steps:
       - name: Checkout code
@@ -179,6 +200,13 @@ jobs:
         # gets a copy made by one and checked by the other; a uid outside the socket's group is
         # refused at both; each exits 0 on SIGTERM.
         run: sh scripts/smoke-sidecar-image.sh nwfl-mensa-api:ci
+
+      - name: The render sidecar runs from it, read-only and with no network
+        # scripts/smoke-render-image.sh (NEWS-RENDER R0): it refuses a name off its env allow-list,
+        # refuses not to be PID 1 or to start without --disable-sigusr1; listens on a 0660 socket in
+        # its own volume; the worker's uid gets a PDF/UA-1 issue from the image's Typst; a uid outside
+        # the socket's group is refused; it exits 0 on SIGTERM.
+        run: sh scripts/smoke-render-image.sh nwfl-mensa-api:ci
 
   migrate-image:
     name: Build and run the migration image

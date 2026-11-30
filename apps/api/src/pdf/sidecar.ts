@@ -60,7 +60,7 @@ export const MAX_TIMEOUT_MS = 3_600_000;
 
 /**
  * The only variables a sidecar may hold: what the image sets (NODE_*, YARN_VERSION, SERVICE_VERSION and
- * the ports), what a container runtime sets (PATH, HOME, HOSTNAME, TERM), the locale and zone, the two
+ * the ports), what a container runtime sets (PATH, HOME, HOSTNAME, TERM), the locale and zone, the three
  * socket paths, and the API server's address, which the kubelet injects even with enableServiceLinks off.
  */
 export const ALLOWED_ENV: ReadonlySet<string> = new Set([
@@ -79,6 +79,7 @@ export const ALLOWED_ENV: ReadonlySet<string> = new Set([
   'HEALTH_PORT',
   'PDF_ENGINE_SOCKET',
   'PDF_GATE_SOCKET',
+  'NEWS_RENDER_SOCKET',
   'KUBERNETES_SERVICE_HOST',
   'KUBERNETES_SERVICE_PORT',
   'KUBERNETES_SERVICE_PORT_HTTPS',
@@ -382,7 +383,7 @@ export function holdSignals(target: Pick<NodeJS.Process, 'on'> = process): void 
 
 /** What one sidecar entry takes: its directory and socket name, and its own arguments beside the common ones. */
 export interface SidecarSpec {
-  what: 'engine' | 'gate';
+  what: 'engine' | 'gate' | 'render';
   dir: string;
   file: string;
   options: Record<string, { type: 'string' }>;

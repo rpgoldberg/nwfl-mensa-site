@@ -16,7 +16,7 @@ import { lstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GATE_SIDECAR_ENTRY, NODE_FLAGS, SIDECAR_ENTRY } from './sidecar.js';
+import { GATE_SIDECAR_ENTRY, NODE_FLAGS, RENDER_SIDECAR_ENTRY, SIDECAR_ENTRY } from './sidecar.js';
 
 /** apps/api, mounted read-only at the same path inside every container. */
 export const API = fileURLToPath(new URL('../..', import.meta.url)).replace(/\/$/, '');
@@ -101,19 +101,20 @@ export interface ContainedSidecar {
 
 /**
  * Starts a real sidecar entry as PID 1 of a capped container, bound at its production path
- * (/run/pdf-engine/engine.sock or /run/pdf-gate/gate.sock) in a directory mounted from the host, and
- * waits until it listens.
+ * (/run/pdf-engine/engine.sock, /run/pdf-gate/gate.sock or /run/news-render/render.sock) in a directory
+ * mounted from the host, with any more `mounts`, and waits until it listens.
  */
 export async function containedSidecar(
-  entry: 'engine' | 'gate',
+  entry: 'engine' | 'gate' | 'render',
   args: readonly string[] = [],
-  options: { init?: boolean; production?: boolean; withoutFlag?: boolean; timeoutMs?: number } = {},
+  options: { init?: boolean; production?: boolean; withoutFlag?: boolean; timeoutMs?: number; mounts?: readonly string[] } = {},
 ): Promise<ContainedSidecar> {
   const dir = mkdtempSync(path.join(tmpdir(), `nwfl-ct-${entry}-`));
-  const inside = entry === 'engine' ? '/run/pdf-engine' : '/run/pdf-gate';
-  const socket = path.join(dir, entry === 'engine' ? 'engine.sock' : 'gate.sock');
+  const inside = { engine: '/run/pdf-engine', gate: '/run/pdf-gate', render: '/run/news-render' }[entry];
+  const socket = path.join(dir, `${entry}.sock`);
   const flag = options.withoutFlag === true ? [] : ['--disable-sigusr1'];
-  const run = dockerRun([`${dir}:${inside}`], ['node', ...flag, ...NODE_FLAGS, entry === 'engine' ? SIDECAR_ENTRY : GATE_SIDECAR_ENTRY, ...args], [
+  const script = { engine: SIDECAR_ENTRY, gate: GATE_SIDECAR_ENTRY, render: RENDER_SIDECAR_ENTRY }[entry];
+  const run = dockerRun([`${dir}:${inside}`, ...(options.mounts ?? [])], ['node', ...flag, ...NODE_FLAGS, script, ...args], [
     ...(options.init === true ? ['--init'] : []),
     ...(options.production === true ? ['-e', 'NODE_ENV=production'] : []),
   ]);
