@@ -207,7 +207,7 @@ describe.skipIf(!live)('NewsletterService', () => {
   describe('ExportEdition', () => {
     const exportOf = async (audience: Audience): Promise<Record<string, unknown>> => {
       const response = await newsletter.exportEdition({ editionId, audience }, AGENT);
-      expect(response.contractVersion).toBe('1');
+      expect(response.contractVersion).toBe('2');
       return JSON.parse(response.contentJson) as Record<string, unknown>;
     };
 
@@ -331,7 +331,7 @@ describe.skipIf(!live)('NewsletterService', () => {
         await owner.query(`ALTER TABLE audit_event DROP CONSTRAINT IF EXISTS test_no_export`);
         await owner.end();
       }
-      expect((await newsletter.exportEdition({ editionId, audience: Audience.PUBLIC }, AGENT)).contractVersion).toBe('1');
+      expect((await newsletter.exportEdition({ editionId, audience: Audience.PUBLIC }, AGENT)).contractVersion).toBe('2');
     });
 
     it('refuses no audience, and records every export with its audience', async () => {

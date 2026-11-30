@@ -1,5 +1,5 @@
 {
-  "contract_version": "1",
+  "contract_version": "2",
   "audience": "members",
   "config": {
     "organization": "Northwest Florida Mensa",
@@ -23,10 +23,10 @@
     "Treasurer": "Vacant",
     "Membership Officer": "Vacant",
     "Member at Large": "Vacant",
-    "Past President": "Vacant",
-    "Editor": "Vacant",
     "Publications Officer": "Jordan Fictional",
-    "Webmaster": "Vacant"
+    "Editor": "Vacant",
+    "Webmaster": "Vacant",
+    "Past President": "Vacant"
   },
   "roster": [
     {
@@ -53,22 +53,27 @@
   "articles": [
     {
       "title": "presidents report",
+      "kind": "president_report",
       "content": "Welcome back.\n\nThe game night code is canarygatecode4417.\n\nJoin online: Zoom room (https://example.org/zoom?pwd=canarygatecode4417).\n\nWrite to the board (president@nwflorida.us)."
     },
     {
       "title": "dues notice",
+      "kind": "announcement",
       "content": "Members only: canarygatecode4417 dues details."
     },
     {
       "title": "book club",
+      "kind": "article",
       "content": "Also: a made-up memoir."
     },
     {
       "title": "book club",
+      "kind": "article",
       "content": "This month: a made-up novel."
     },
     {
       "title": "puzzle corner",
+      "kind": "article",
       "content": "Which number comes next: 2, 3, 5, 7?"
     }
   ],

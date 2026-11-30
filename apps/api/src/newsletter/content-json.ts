@@ -1,9 +1,19 @@
 // ============================================================================
 // The content JSON the newsletter generator reads today (R12, P20), contract
-// v1: the generator renders it unchanged, twice. Key names and value types
+// v2: the generator renders it unchanged, twice. Key names and value types
 // follow the generator's loader (config, officers, articles, minutes, events);
-// two keys are added beside them and ignored by it: `contract_version` and
-// the variable-length `roster`.
+// keys are added beside them that it ignores today: `contract_version`, the
+// variable-length `roster` and each article's `kind`.
+//
+// Encoding (v2), per field, as the generator reads it:
+//   markup     articles[].content, minutes, officers{} values, events[].title
+//              and events[].location are ReportLab markup to it: < > & go as
+//              the numeric entities &#60; &#62; &#38; (its clean_text turns the
+//              named ones back into raw characters), and https:// spans stay
+//              raw, since it links them and escapes their & itself.
+//   plain      config (month_year, volume, issue), articles[].title and the
+//              officer keys are drawn as they are: stored text, unencoded.
+//   raw        events[].url: the generator builds the link from it.
 //
 //   MEMBERS  members passages resolved as ordinary text: the printed and
 //            emailed issue.
@@ -23,24 +33,43 @@ import type { Block, Inline, Tree } from '../content/tree.js';
 import type { Entry } from '../events/service.js';
 import { ZONE } from '../events/zone.js';
 
-export const CONTRACT_VERSION = '1';
+export const CONTRACT_VERSION = '2';
 export const ORGANIZATION = 'Northwest Florida Mensa';
 export const PUBLIC_PLACEHOLDER = 'Members-only passage. Sign in to read.';
 export const MEMBERS_EVENT_TITLE = 'Members event, sign in for details';
 export const VACANT = 'Vacant';
 
-/** The generator's fixed officer keys (contract v1), mapped to office slugs. */
+/**
+ * The generator's fixed officer keys, mapped to office slugs, in the order it
+ * prints them (dict order): its own example's and past issues' order.
+ */
 export const OFFICER_KEYS: ReadonlyArray<readonly [string, string]> = [
   ['President', 'president'],
   ['Vice President', 'vice-president'],
   ['Treasurer', 'treasurer'],
   ['Membership Officer', 'membership'],
   ['Member at Large', 'member-at-large'],
-  ['Past President', 'past-president'],
-  ['Editor', 'editor'],
   ['Publications Officer', 'publications'],
+  ['Editor', 'editor'],
   ['Webmaster', 'webmaster'],
+  ['Past President', 'past-president'],
 ];
+
+/**
+ * An https:// span the generator links itself: up to whitespace, < or >, or an
+ * & that starts an entity (its clean_text would decode one, so it is encoded).
+ */
+const HTTPS_SPAN = /(https:\/\/(?:[^\s<>&]|&(?![A-Za-z0-9#]+;))*)/;
+const MARKUP_ENTITY: Record<string, string> = { '&': '&#38;', '<': '&#60;', '>': '&#62;' };
+
+/** Text for a field the generator reads as ReportLab markup: numeric entities, https:// spans raw. */
+export function encodeMarkup(text: string): string {
+  // split with a capturing group: odd indexes are the spans.
+  return text
+    .split(HTTPS_SPAN)
+    .map((part, index) => (index % 2 === 1 ? part : part.replace(/[&<>]/g, (char) => MARKUP_ENTITY[char] as string)))
+    .join('');
+}
 
 export type ExportAudience = 'members' | 'public';
 
@@ -122,7 +151,7 @@ export interface ContentJson {
   config: { organization: string; volume: string; issue: string; month_year: string; calendar_months: Array<{ month: number; year: number }> };
   officers: Record<string, string>;
   roster: Array<{ office: string; holder: string; role_alias: string }>;
-  articles: Array<{ title: string; content: string }>;
+  articles: Array<{ title: string; kind: string; content: string }>;
   minutes?: string;
   events: Record<string, Array<{ time?: string; title: string; location?: string; url?: string }>>;
 }
@@ -206,19 +235,19 @@ export function buildContentJson(input: ExportInput): ContentJson {
       item.visibility === 'members' && audience === 'public'
         ? [item.summary ?? '', PUBLIC_PLACEHOLDER].filter((part) => part !== '').join('\n\n')
         : treeText(item.tree, audience);
-    if (item.kind === 'minutes') minutes.push(`${item.title}\n\n${content}`);
-    else articles.push({ title: item.title, content });
+    if (item.kind === 'minutes') minutes.push(encodeMarkup(`${item.title}\n\n${content}`));
+    else articles.push({ title: item.title, kind: item.kind, content: encodeMarkup(content) });
   }
 
   const events: ContentJson['events'] = {};
   for (const event of input.events) {
     const entry =
       event.visibility === 'members' && audience === 'public'
-        ? { title: MEMBERS_EVENT_TITLE, ...(event.area !== '' ? { location: event.area } : {}) }
+        ? { title: encodeMarkup(MEMBERS_EVENT_TITLE), ...(event.area !== '' ? { location: encodeMarkup(event.area) } : {}) }
         : {
             ...(event.time !== null ? { time: event.time } : {}),
-            title: eventTitle(event),
-            ...(event.location !== '' ? { location: event.location } : {}),
+            title: encodeMarkup(eventTitle(event)),
+            ...(event.location !== '' ? { location: encodeMarkup(event.location) } : {}),
             ...(event.url !== '' ? { url: event.url } : {}),
           };
     (events[event.date] ??= []).push(entry);
@@ -234,7 +263,7 @@ export function buildContentJson(input: ExportInput): ContentJson {
       month_year: input.edition.title,
       calendar_months: input.edition.calendarMonths.map(({ month, year }) => ({ month, year })),
     },
-    officers: Object.fromEntries(OFFICER_KEYS.map(([key, slug]) => [key, holders(bySlug.get(slug))])),
+    officers: Object.fromEntries(OFFICER_KEYS.map(([key, slug]) => [key, encodeMarkup(holders(bySlug.get(slug)))])),
     roster: input.offices.map((office) => ({ office: office.title, holder: holders(office), role_alias: office.roleAlias })),
     articles,
     ...(minutes.length > 0 ? { minutes: minutes.join('\n\n') } : {}),

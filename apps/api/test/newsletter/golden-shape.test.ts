@@ -1,4 +1,4 @@
-// The golden exports against the generator's loader contract (v1): the keys it
+// The golden exports against the generator's loader contract (v2): the keys it
 // reads directly must be there with the types it expects, the keys it reads
 // with defaults must have its types when present, and no contact field may
 // appear. The goldens were also run through the generator's own main() (N2
@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
-const OFFICER_KEYS = ['President', 'Vice President', 'Treasurer', 'Membership Officer', 'Member at Large', 'Past President', 'Editor', 'Publications Officer', 'Webmaster'];
+// The generator prints the officers in dict order; this is the order of its own example and of past issues.
+const OFFICER_KEYS = ['President', 'Vice President', 'Treasurer', 'Membership Officer', 'Member at Large', 'Publications Officer', 'Editor', 'Webmaster', 'Past President'];
 const EVENT_KEYS = new Set(['time', 'title', 'location', 'url']);
 
 const isString = (value: unknown): value is string => typeof value === 'string';
@@ -29,6 +30,8 @@ function contractProblems(data: unknown): string[] {
   }
   if (!isRecord(officers) || JSON.stringify(Object.keys(officers)) !== JSON.stringify(OFFICER_KEYS) || !Object.values(officers).every(isString)) problems.push('officers');
   if (!Array.isArray(articles) || !articles.every((a) => isRecord(a) && isString(a['title']) && isString(a['content']))) problems.push('articles');
+  // `kind` beside each article, so the generator can route by it rather than by title words (D2).
+  else if (!articles.every((a) => isRecord(a) && isString(a['kind']) && a['kind'] !== '')) problems.push('articles.kind');
   if (minutes !== undefined && !isString(minutes)) problems.push('minutes');
   if (!isRecord(events)) problems.push('events');
   else
@@ -43,6 +46,20 @@ function contractProblems(data: unknown): string[] {
 describe('golden exports keep the generator contract', () => {
   it.each(['export.members.golden.json', 'export.public.golden.json'])('%s', (name) => {
     expect(contractProblems(JSON.parse(readFileSync(path.join(FIXTURES, name), 'utf8')))).toEqual([]);
+  });
+
+  it('catches an article without its kind', () => {
+    const data = JSON.parse(readFileSync(path.join(FIXTURES, 'export.public.golden.json'), 'utf8')) as Record<string, Array<Record<string, unknown>>>;
+    expect(data['articles']?.length).toBeGreaterThan(0);
+    delete data['articles']?.[0]?.['kind'];
+    expect(contractProblems(data)).toEqual(['articles.kind']);
+  });
+
+  it('catches the officers in another order', () => {
+    const data = JSON.parse(readFileSync(path.join(FIXTURES, 'export.members.golden.json'), 'utf8')) as Record<string, Record<string, string>>;
+    const { 'Past President': past, ...rest } = data['officers'] as Record<string, string>;
+    data['officers'] = { 'Past President': past as string, ...rest };
+    expect(contractProblems(data)).toEqual(['officers']);
   });
 
   it('catches a contact field, a missing direct key and a tenth officer', () => {

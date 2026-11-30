@@ -179,9 +179,11 @@ export declare const ExportEditionRequestSchema: GenMessage<ExportEditionRequest
  */
 export declare type ExportEditionResponse = Message<"nwfl.mensa.v1.ExportEditionResponse"> & {
   /**
-   * Contract v1: the generator's content JSON, with the fixed 9-key officers
-   * dict plus the variable-length roster beside it. No personal emails,
-   * phones or home addresses.
+   * Contract v2: the generator's content JSON, with the fixed 9-key officers
+   * dict plus the variable-length roster beside it, and each article's kind.
+   * The fields the generator reads as markup carry < > & as numeric entities
+   * (https:// spans raw); the fields it draws as plain text are as stored.
+   * No personal emails, phones or home addresses.
    *
    * @generated from field: string content_json = 1;
    */

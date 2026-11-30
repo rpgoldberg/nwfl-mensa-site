@@ -1,4 +1,4 @@
-// N2: the content JSON the newsletter generator reads (R12, P20), contract v1.
+// N2: the content JSON the newsletter generator reads (R12, P20), contract v2.
 // Its key names and types follow the generator's loader; every value here is
 // made up. MEMBERS resolves members passages in full; PUBLIC replaces each one
 // with a fixed string that carries no length hint. Contact data never appears:
@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { normalizeTree, filterForPublic, type Tree } from '../content/tree.js';
 import { parseMarkup } from '../content/markup.js';
 import type { Entry, VenueRow } from '../events/service.js';
-import { MEMBERS_EVENT_TITLE, PUBLIC_PLACEHOLDER, buildContentJson, exportEvent, type ExportInput, monthsBetween, treeText } from './content-json.js';
+import { CONTRACT_VERSION, MEMBERS_EVENT_TITLE, PUBLIC_PLACEHOLDER, buildContentJson, encodeMarkup, exportEvent, type ExportInput, monthsBetween, treeText } from './content-json.js';
 
 const tree = (markup: string): Tree => normalizeTree(parseMarkup(markup).tree);
 
@@ -39,7 +39,7 @@ const input = (audience: 'members' | 'public'): ExportInput => {
 };
 
 const GOLDEN_MEMBERS = {
-  contract_version: '1',
+  contract_version: '2',
   audience: 'members',
   config: { organization: 'Northwest Florida Mensa', volume: '31', issue: '1', month_year: 'February and March 2027', calendar_months: [{ month: 2, year: 2027 }, { month: 3, year: 2027 }] },
   officers: {
@@ -48,10 +48,10 @@ const GOLDEN_MEMBERS = {
     Treasurer: 'Vacant',
     'Membership Officer': 'Vacant',
     'Member at Large': 'Vacant',
-    'Past President': 'Vacant',
-    Editor: 'Vacant',
     'Publications Officer': 'Jordan Fictional and Alex Placeholder',
+    Editor: 'Vacant',
     Webmaster: 'Vacant',
+    'Past President': 'Vacant',
   },
   roster: [
     { office: 'President', holder: 'Pat Example', role_alias: 'president@nwflorida.us' },
@@ -63,10 +63,11 @@ const GOLDEN_MEMBERS = {
   articles: [
     {
       title: "President's Report",
+      kind: 'president_report',
       content:
         'From the President\n\nWelcome back. The picnic is at pavilion 3, gate code 4417.\n\n• Bring a chair\n• Bring sunscreen (https://example.org/sun)\n\nWrite to the board (president@nwflorida.us) or me.',
     },
-    { title: 'Planning notes', content: 'Members-only planning notes.' },
+    { title: 'Planning notes', kind: 'announcement', content: 'Members-only planning notes.' },
   ],
   minutes: 'ExComm minutes, January 2027\n\nCalled to order at 10:02.',
   events: {
@@ -91,10 +92,10 @@ describe('buildContentJson: MEMBERS', () => {
       'Treasurer',
       'Membership Officer',
       'Member at Large',
-      'Past President',
-      'Editor',
       'Publications Officer',
+      'Editor',
       'Webmaster',
+      'Past President',
     ]);
   });
 });
@@ -116,11 +117,11 @@ describe('buildContentJson: PUBLIC', () => {
   });
 
   it('gives a members item only its title, summary and the fixed string', () => {
-    expect(exported.articles[1]).toEqual({ title: 'Planning notes', content: `For members\n\n${PUBLIC_PLACEHOLDER}` });
+    expect(exported.articles[1]).toEqual({ title: 'Planning notes', kind: 'announcement', content: `For members\n\n${PUBLIC_PLACEHOLDER}` });
     expect(text).not.toContain('planning notes.');
     const bare = input('public');
     bare.items = [{ kind: 'announcement', title: 'Quiet', summary: null, visibility: 'members', tree: { blocks: [] } }];
-    expect(buildContentJson(bare).articles).toEqual([{ title: 'Quiet', content: PUBLIC_PLACEHOLDER }]);
+    expect(buildContentJson(bare).articles).toEqual([{ title: 'Quiet', kind: 'announcement', content: PUBLIC_PLACEHOLDER }]);
   });
 
   it('shows a members event only as its date and area', () => {
@@ -158,6 +159,78 @@ describe('buildContentJson: the optional parts', () => {
       '2027-04-03': [{ title: 'Lunch (cancelled)' }],
       '2027-04-04': [{ title: MEMBERS_EVENT_TITLE }],
     });
+  });
+});
+
+// The generator reads some fields as ReportLab markup and draws others as plain text (premise run, vC2 to vH):
+// a stray "<" crashed it, a typed tag became real markup, and named entities came back as "<" through its
+// clean_text. So each markup-read field carries numeric entities, https:// spans stay raw (the generator
+// links them and escapes their "&" itself), and every plain-text field stays byte-equal to what is stored.
+describe('encodeMarkup', () => {
+  it('turns <, > and & into numeric entities', () => {
+    expect(encodeMarkup('Use <b to start. Then & alone.')).toBe('Use &#60;b to start. Then &#38; alone.');
+    expect(encodeMarkup('<font size="40">BIG</font>')).toBe('&#60;font size="40"&#62;BIG&#60;/font&#62;');
+  });
+
+  it('encodes what looks like an entity already, so the generator prints it as typed', () => {
+    expect(encodeMarkup('&amp; &lt; &#60; &#38;')).toBe('&#38;amp; &#38;lt; &#38;#60; &#38;#38;');
+  });
+
+  it('leaves an https:// span raw, query-string & included', () => {
+    expect(encodeMarkup('See us (https://example.org/a?x=1&y=2) & more.')).toBe('See us (https://example.org/a?x=1&y=2) &#38; more.');
+    expect(encodeMarkup('https://example.org/b')).toBe('https://example.org/b');
+  });
+
+  it('ends an https:// span at <, > or an entity-shaped &, which it encodes', () => {
+    expect(encodeMarkup('https://example.org/<b>x')).toBe('https://example.org/&#60;b&#62;x');
+    expect(encodeMarkup('https://example.org/&lt;b')).toBe('https://example.org/&#38;lt;b');
+    expect(encodeMarkup('https://example.org/?a=&#60;')).toBe('https://example.org/?a=&#38;#60;');
+  });
+
+  it('encodes an http:// span like any text', () => {
+    expect(encodeMarkup('http://example.org/?a=1&b=2')).toBe('http://example.org/?a=1&#38;b=2');
+  });
+});
+
+describe('buildContentJson: encoding per field', () => {
+  const stress = (audience: 'members' | 'public'): ExportInput => ({
+    audience,
+    edition: { slug: '2027-02', title: 'Feb & Mar <2027>', volume: 31, issueNumber: 1, calendarMonths: [{ year: 2027, month: 2 }] },
+    items: [
+      { kind: 'article', title: 'Q&A <night> recap', summary: null, visibility: 'public', tree: tree('Use <b to start. Then & alone.\n\nSee [it](https://example.org/a?x=1&y=2).') },
+      { kind: 'announcement', title: 'Dues <2027>', summary: 'Rates & <dates>', visibility: 'members', tree: tree('Members & friends.') },
+      { kind: 'minutes', title: 'Minutes <Jan> & more', summary: null, visibility: 'public', tree: tree('A <b> B') },
+    ],
+    offices: [{ slug: 'president', title: 'President & Chair', holders: ['Pat & Sam <x>'], roleAlias: '' }],
+    events: [
+      { date: '2027-02-13', time: null, title: 'Lunch <Q&A>', location: 'Grill & Bar <east>', url: 'https://example.org/g?a=1&b=2', status: 'scheduled', statusNote: 'Room <2>', visibility: 'public', area: 'Bay' },
+      { date: '2027-02-14', time: null, title: 'Party <x>', location: '', url: '', status: 'scheduled', statusNote: '', visibility: 'members', area: 'Bay & Walton' },
+    ],
+  });
+
+  it('encodes every field the generator reads as markup, and only those', () => {
+    const members = buildContentJson(stress('members'));
+    expect(members.config.month_year).toBe('Feb & Mar <2027>');
+    expect(members.config.volume).toBe('31');
+    expect(members.articles).toEqual([
+      { title: 'Q&A <night> recap', kind: 'article', content: 'Use &#60;b to start. Then &#38; alone.\n\nSee it (https://example.org/a?x=1&y=2).' },
+      { title: 'Dues <2027>', kind: 'announcement', content: 'Members &#38; friends.' },
+    ]);
+    expect(members.minutes).toBe('Minutes &#60;Jan&#62; &#38; more\n\nA &#60;b&#62; B');
+    expect(members.officers['President']).toBe('Pat &#38; Sam &#60;x&#62;');
+    expect(members.roster).toEqual([{ office: 'President & Chair', holder: 'Pat & Sam <x>', role_alias: '' }]);
+    expect(members.events['2027-02-13']).toEqual([{ title: 'Lunch &#60;Q&#38;A&#62; (Room &#60;2&#62;)', location: 'Grill &#38; Bar &#60;east&#62;', url: 'https://example.org/g?a=1&b=2' }]);
+  });
+
+  it('encodes the PUBLIC stand-ins too: a members item’s summary and a members event’s area', () => {
+    const exported = buildContentJson(stress('public'));
+    expect(exported.articles[1]).toEqual({ title: 'Dues <2027>', kind: 'announcement', content: `Rates &#38; &#60;dates&#62;\n\n${PUBLIC_PLACEHOLDER}` });
+    expect(exported.events['2027-02-14']).toEqual([{ title: MEMBERS_EVENT_TITLE, location: 'Bay &#38; Walton' }]);
+  });
+
+  it('is contract version 2', () => {
+    expect(CONTRACT_VERSION).toBe('2');
+    expect(buildContentJson(stress('members')).contract_version).toBe('2');
   });
 });
 

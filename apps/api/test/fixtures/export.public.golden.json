@@ -1,5 +1,5 @@
 {
-  "contract_version": "1",
+  "contract_version": "2",
   "audience": "public",
   "config": {
     "organization": "Northwest Florida Mensa",
@@ -23,10 +23,10 @@
     "Treasurer": "Vacant",
     "Membership Officer": "Vacant",
     "Member at Large": "Vacant",
-    "Past President": "Vacant",
-    "Editor": "Vacant",
     "Publications Officer": "Jordan Fictional",
-    "Webmaster": "Vacant"
+    "Editor": "Vacant",
+    "Webmaster": "Vacant",
+    "Past President": "Vacant"
   },
   "roster": [
     {
@@ -53,22 +53,27 @@
   "articles": [
     {
       "title": "presidents report",
+      "kind": "president_report",
       "content": "Welcome back.\n\nThe game night code is Members-only passage. Sign in to read..\n\nJoin online: Members-only passage. Sign in to read..\n\nWrite to the board (president@nwflorida.us)."
     },
     {
       "title": "dues notice",
+      "kind": "announcement",
       "content": "Dues for 2027\n\nMembers-only passage. Sign in to read."
     },
     {
       "title": "book club",
+      "kind": "article",
       "content": "Also: a made-up memoir."
     },
     {
       "title": "book club",
+      "kind": "article",
       "content": "This month: a made-up novel."
     },
     {
       "title": "puzzle corner",
+      "kind": "article",
       "content": "Which number comes next: 2, 3, 5, 7?"
     }
   ],
