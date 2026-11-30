@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { OFFICER_KEYS as EXPORTED_OFFICER_KEYS } from '../../src/newsletter/content-json.js';
 
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
 // The generator prints the officers in dict order; this is the order of its own example and of past issues.
@@ -46,6 +47,10 @@ function contractProblems(data: unknown): string[] {
 describe('golden exports keep the generator contract', () => {
   it.each(['export.members.golden.json', 'export.public.golden.json'])('%s', (name) => {
     expect(contractProblems(JSON.parse(readFileSync(path.join(FIXTURES, name), 'utf8')))).toEqual([]);
+  });
+
+  it('is the order the export writes, so a golden cannot be regenerated out of it', () => {
+    expect(EXPORTED_OFFICER_KEYS.map(([key]) => key)).toEqual(OFFICER_KEYS);
   });
 
   it('catches an article without its kind', () => {

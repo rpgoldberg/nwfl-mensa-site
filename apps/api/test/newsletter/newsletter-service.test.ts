@@ -215,6 +215,8 @@ describe.skipIf(!live)('NewsletterService', () => {
       const file = path.join(FIXTURES, name);
       if (process.env['NWFL_UPDATE_GOLDEN'] === '1') writeFileSync(file, `${JSON.stringify(actual, null, 2)}\n`);
       expect(actual).toEqual(JSON.parse(readFileSync(file, 'utf8')) as unknown);
+      // Byte-equal too: the generator prints the officers in dict order, which toEqual does not see.
+      expect(`${JSON.stringify(actual, null, 2)}\n`).toBe(readFileSync(file, 'utf8'));
     };
 
     it('matches the golden made-up MEMBERS export, members text resolved', async () => {
