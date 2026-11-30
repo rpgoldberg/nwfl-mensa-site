@@ -2,7 +2,7 @@
 // callback takes a transaction only from this browser's own cookie, matches its
 // state exactly, uses it once, within ten minutes, and has openid-client check
 // the nonce. A refusal is told to the reader in plain words; what the provider
-// said is never repeated, and only its error code (tidied) is logged. SIGNIN-SLOW: a refusal another
+// said is never repeated, and only its error code (from the OAuth vocabulary) is logged. SIGNIN-SLOW: a refusal another
 // round may mend (used, or a slow or broken path to the provider), with a current transaction, starts one fresh sign-in first,
 // marked in its own transaction so it is never taken twice running.
 import { timingSafeEqual } from 'node:crypto';
@@ -72,8 +72,62 @@ export interface Deps {
   log: (line: string) => void;
 }
 
-// LG-N3: stamped (time, service, the request's trace id); an error's text only through the site redactor.
+// LG-N3: stamped (time, service, the request's trace id). LOGPATH-MASK: an error by providerError, never its text.
 const log = (d: Deps, level: string, msg: string, extra: Record<string, unknown> = {}) => d.log(logEntry({ level, msg, ...extra }));
+
+/** The OAuth 2.0 and OIDC error codes (RFC 6749 4.1.2.1 and 5.2, RFC 6750 3.1, RFC 7009 2.2.1, OIDC Core 3.1.2.6). */
+const OAUTH_ERRORS = new Set([
+  'invalid_request', 'unauthorized_client', 'access_denied', 'unsupported_response_type', 'invalid_scope', 'server_error',
+  'temporarily_unavailable', 'invalid_client', 'invalid_grant', 'unsupported_grant_type', 'invalid_token', 'insufficient_scope',
+  'unsupported_token_type', 'interaction_required', 'login_required', 'account_selection_required', 'consent_required',
+  'invalid_request_uri', 'invalid_request_object', 'request_not_supported', 'request_uri_not_supported', 'registration_not_supported',
+]);
+
+/** A provider's error code as it may be logged: one of the vocabulary, else "other". */
+export const oauthError = (code: string): string => (OAUTH_ERRORS.has(code) ? code : 'other');
+
+const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+/**
+ * LOGPATH-MASK: what a failed call to the provider is logged as. The error's class name and a library or
+ * network code (bounded identifiers), the ID token claim a check failed on, the provider's error code by
+ * the vocabulary (the outermost one; a 401's from its challenge), and the length of its error_description,
+ * read along the error's causes as passing() reads them, through the library's own errors only. Never the
+ * error's text, the description or a URL from the response: any of them can hold a name.
+ */
+export function providerError(err: unknown): Record<string, string | number> {
+  const fields: Record<string, string | number> = {
+    err: err instanceof Error ? (IDENTIFIER.test(err.name) ? err.name : 'Error') : 'NonError',
+  };
+  const setError = (error: string, description: unknown) => {
+    fields['error'] = oauthError(error);
+    if (typeof description === 'string') fields['error_description_len'] = description.length;
+  };
+  let e = err;
+  for (let depth = 0; depth < CAUSE_DEPTH && typeof e === 'object' && e !== null; depth++) {
+    const { code, error, error_description: description, cause } = e as { code?: unknown; error?: unknown; error_description?: unknown; cause?: unknown };
+    // Only the library's own errors are read: a cause that is no Error is what the provider sent (a
+    // ResponseBodyError's body), and its fields (a code, a claim) are the provider's text.
+    if (!(e instanceof Error)) break;
+    if (fields['code'] === undefined && typeof code === 'string' && IDENTIFIER.test(code)) fields['code'] = code;
+    // oauth4webapi's OperationProcessingError names the ID token claim a check failed on (nonce, iss, aud,
+    // exp...) in its own cause: a protocol name, never a value.
+    if (fields['claim'] === undefined && e.name === 'OperationProcessingError' && typeof cause === 'object' && cause !== null) {
+      const { claim } = cause as { claim?: unknown };
+      if (typeof claim === 'string' && /^[a-z][a-z_]{0,31}$/.test(claim)) fields['claim'] = claim;
+    }
+    if (fields['error'] === undefined && typeof error === 'string') {
+      setError(error, description);
+    }
+    // A 401's WWW-Authenticate challenge (WWWAuthenticateChallengeError): its first challenge's parameters.
+    if (fields['error'] === undefined && e.name === 'WWWAuthenticateChallengeError' && Array.isArray(cause)) {
+      const parameters = (cause[0] as { parameters?: Record<string, unknown> } | undefined)?.parameters;
+      if (typeof parameters?.['error'] === 'string') setError(parameters['error'], parameters['error_description']);
+    }
+    e = cause;
+  }
+  return fields;
+}
 
 const sameText = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -137,7 +191,7 @@ export async function beginSignIn(
     const tx = { state: start.state, nonce: start.nonce, verifier: start.verifier, back: to, ...(fresh && { fresh: true as const }), ...(again && { again: true as const }) };
     return { kind: 'redirect', location: start.location.href, cookies: [transactionSetCookie(tx, d.key, now)] };
   } catch (error) {
-    log(d, 'error', 'the sign-in provider could not be reached', { err: redactText(String(error)) });
+    log(d, 'error', 'the sign-in provider could not be reached', providerError(error));
     return { kind: 'unavailable' };
   }
 }
@@ -251,7 +305,7 @@ export async function completeSignIn(d: Deps, { url, cookieHeader }: { url: URL;
   if (d.consumed.has(state, now)) return afresh('used', tx);
   d.consumed.add(state, tx.at + TRANSACTION_SECONDS);
   if (error !== null) {
-    return refuse(error === 'access_denied' ? 'cancelled' : 'failed', { error: error.replace(/[^a-z_]/g, '').slice(0, 40) });
+    return refuse(error === 'access_denied' ? 'cancelled' : 'failed', { error: oauthError(error) });
   }
   try {
     const signedIn = await d.oidc.finishSignIn(d.setup.config, url, tx);
@@ -264,7 +318,7 @@ export async function completeSignIn(d: Deps, { url, cookieHeader }: { url: URL;
     return { kind: 'redirect', location: tx.back, cookies: [...cookies, sessionSetCookie(session, d.key, now)], session };
   } catch (err) {
     // Never the same code again (it is single-use): a passing failure starts afresh, with a new one.
-    const extra = { err: redactText(String(err)) };
+    const extra = providerError(err);
     return (await passing(err)) ? afresh('failed', tx, extra) : refuse('failed', extra);
   }
 }
@@ -295,7 +349,7 @@ export async function signOut(d: Deps, { cookieHeader }: { cookieHeader: string 
     const end = await d.oidc.endSessionUrl(d.setup.config, { idToken });
     return end ? { ...done, location: end.href } : done;
   } catch (error) {
-    log(d, 'warn', 'the sign-in provider could not be reached to end its session', { err: redactText(String(error)) });
+    log(d, 'warn', 'the sign-in provider could not be reached to end its session', providerError(error));
     return done;
   }
 }
