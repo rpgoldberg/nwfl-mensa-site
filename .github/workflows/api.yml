@@ -208,6 +208,24 @@ jobs:
         # the socket's group is refused; it exits 0 on SIGTERM.
         run: sh scripts/smoke-render-image.sh nwfl-mensa-api:ci
 
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version-file: apps/api/.nvmrc
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: The corpus, the items and the crate scan pass on the Typst this runner built
+        # scripts/check-render-binary.sh (NEWS-RENDER items 1 and 25): the binary the image ships, built
+        # here with Typst's own release profile, not only the release binary the test job uses. Typst
+        # and its fonts add at most 70 MB; syft finds its crates; grype finds no High or Critical in them.
+        run: |
+          docker pull --quiet "$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)"
+          sh scripts/check-render-binary.sh nwfl-mensa-api:ci
+
   migrate-image:
     name: Build and run the migration image
     runs-on: ubuntu-latest

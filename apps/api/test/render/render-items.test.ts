@@ -171,9 +171,14 @@ describe.skipIf(!HAVE_TYPST)('item 10: glyph coverage', () => {
       return (run.stdout ?? Buffer.alloc(0)).toString('utf8').trim().split('\n').sort();
     };
     expect(await families({ ...TYPST_ENV })).toEqual(['Atkinson Hyperlegible', 'DejaVu Sans', 'Lexend', 'Noto Emoji']);
-    // The control: without it, a build with embedded fonts lists more (the image's build has none to list).
+    // The control: without it, a build with embedded fonts (it has the option) lists more; the image's build has
+    // no embedded fonts and no option, and lists the same four.
     const without: Record<string, string> = Object.fromEntries(Object.entries(TYPST_ENV).filter(([name]) => name !== 'TYPST_IGNORE_EMBEDDED_FONTS'));
-    expect((await families(without)).length).toBeGreaterThan(4);
+    const help = await runTypst({ typst: TYPST as string, args: ['fonts', '--help'], cwd: scratch.dir, limits: DEFAULT_LIMITS, env: { ...TYPST_ENV } });
+    const embeds = (help.stdout ?? Buffer.alloc(0)).toString('utf8').includes('--ignore-embedded-fonts');
+    const listed = await families(without);
+    expect(listed).toEqual(expect.arrayContaining(['Atkinson Hyperlegible', 'DejaVu Sans', 'Lexend', 'Noto Emoji']));
+    expect(listed.length > 4).toBe(embeds);
   });
 
   it('embeds only the vendored fonts: Typst loads no other (S8)', async () => {

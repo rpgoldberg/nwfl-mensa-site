@@ -116,9 +116,9 @@ describe('Dockerfile', () => {
       expect(typst).toMatch(/cargo auditable build --release --locked -p typst-cli --no-default-features/);
     });
 
-    it('builds by default with the profile that fits a 2 GB, 2 CPU builder: one job, 16 codegen units, no LTO (S13)', () => {
+    it('builds by default with Typst\u2019s own release profile, the binary CI ships; a 2 GB builder overrides it by build argument (S13)', () => {
       const typst = stage('typst');
-      expect(typst).toEqual(expect.arrayContaining(['ARG CARGO_BUILD_JOBS=1', 'ARG CODEGEN_UNITS=16', 'ARG LTO=false']));
+      expect(typst).toEqual(expect.arrayContaining(['ARG CARGO_BUILD_JOBS=2', 'ARG CODEGEN_UNITS=1', 'ARG LTO=thin']));
       expect(typst.join(' ').replace(/\s*\\\s+/g, ' ')).toContain('CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS}" CARGO_PROFILE_RELEASE_STRIP=symbols CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CODEGEN_UNITS}" CARGO_PROFILE_RELEASE_LTO="${LTO}" cargo auditable build');
     });
 

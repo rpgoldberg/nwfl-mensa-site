@@ -44,11 +44,19 @@ describe('api workflow', () => {
   it('runs every step inside apps/api, with Node from its .nvmrc and npm cached by its lockfile', () => {
     expect(ci).toMatch(/^defaults:\n {2}run:\n {4}working-directory: apps\/api$/m);
     const setups = ci.match(/uses: actions\/setup-node@\S+.*\n(?: {8}.*\n)+/g) ?? [];
-    expect(setups.length).toBe(2);
+    // test, proto, and image (NEWS-RENDER R0: it runs the render tests on the Typst its own build made).
+    expect(setups.length).toBe(3);
     for (const setup of setups) {
       expect(setup).toMatch(/node-version-file: apps\/api\/\.nvmrc$/m);
       expect(setup).toMatch(/cache-dependency-path: apps\/api\/package-lock\.json$/m);
     }
+  });
+
+  it('checks the Typst the image job built: the corpus, the items, its size and its crates (NEWS-RENDER items 1 and 25)', () => {
+    const image = ci.slice(ci.indexOf('\n  image:\n'), ci.indexOf('\n  migrate-image:\n'));
+    expect(image).toContain('sh scripts/check-render-binary.sh nwfl-mensa-api:ci');
+    expect(image.indexOf('npm ci --ignore-scripts')).toBeGreaterThan(image.indexOf('docker build'));
+    expect(image.indexOf('npm ci --ignore-scripts')).toBeLessThan(image.indexOf('check-render-binary.sh'));
   });
 
   it('keeps its jobs, with the repository-wide checks moved out', () => {

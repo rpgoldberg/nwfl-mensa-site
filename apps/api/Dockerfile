@@ -61,14 +61,15 @@ FROM ${RUST_IMAGE} AS typst
 ARG TYPST_TAG
 ARG TYPST_COMMIT
 ARG CARGO_AUDITABLE_VERSION
-# The profile that fits a 2 GB, 2 CPU builder (about 10 minutes there): one
-# rustc job, 16 codegen units, no LTO. With Typst's own release profile (thin
-# LTO, one codegen unit) typst-library alone ran out of 2 GB, even with one
-# job (NEWS-RENDER R0). Same crates, same lockfile; a builder with more memory
-# may pass CARGO_BUILD_JOBS=2 CODEGEN_UNITS=1 LTO=thin.
-ARG CARGO_BUILD_JOBS=1
-ARG CODEGEN_UNITS=16
-ARG LTO=false
+# Typst's own release profile (thin LTO, one codegen unit), two rustc jobs:
+# CI's runner builds the binary that ships with it. Held to 2 GB, that
+# profile runs out of memory on typst-library even with one job (NEWS-RENDER
+# R0); a 2 GB, 2 CPU builder passes --build-arg CARGO_BUILD_JOBS=1
+# --build-arg CODEGEN_UNITS=16 --build-arg LTO=false (about 10 minutes; same
+# crates, same lockfile, a slower binary) for local checks only.
+ARG CARGO_BUILD_JOBS=2
+ARG CODEGEN_UNITS=1
+ARG LTO=thin
 # git for the clone; pkg-config and libssl-dev for Typst's package downloader,
 # which links the system OpenSSL (the runtime installs Debian's libssl3t64,
 # patched with the base by the apt-get upgrade there).
