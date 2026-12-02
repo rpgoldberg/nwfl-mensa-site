@@ -48,11 +48,11 @@ describe.skipIf(!live)('putting an issue together (PR2a)', () => {
   const piece = async (
     slug: string,
     until: 'ready' | 'cleared' | 'published',
-    options: { editionId?: string; newsletter?: boolean; markup?: string; kind?: ContentKind; title?: string } = {},
+    options: { editionId?: string; newsletter?: boolean; markup?: string; kind?: ContentKind; title?: string; visibility?: ItemVisibility } = {},
   ): Promise<string> => {
     const title = options.title ?? slug;
     const itemId = (await content.createItem({ kind: options.kind ?? ContentKind.ARTICLE, officeId: publications, slug: `${slug}-${(n += 1)}`, title }, PUB)).item?.id as string;
-    await content.saveDraft({ itemId, title, bodyMarkup: options.markup ?? `Text of ${slug}.`, visibility: ItemVisibility.PUBLIC }, PUB);
+    await content.saveDraft({ itemId, title, bodyMarkup: options.markup ?? `Text of ${slug}.`, visibility: options.visibility ?? ItemVisibility.PUBLIC }, PUB);
     const hash = (await content.markReady({ itemId, editionId: options.editionId ?? '', targets: { website: true, newsletter: options.newsletter ?? true, email: false } }, PUB)).item?.working
       ?.contentHash as Uint8Array;
     pieces[slug] = itemId;
@@ -186,6 +186,22 @@ describe.skipIf(!live)('putting an issue together (PR2a)', () => {
       expect(pub.contentJson).not.toContain(CANARY);
       expect(JSON.stringify(pub.items)).not.toContain(CANARY);
       expect((JSON.parse(pub.contentJson) as { audience: string }).audience).toBe('public');
+    });
+
+    it('gives the public a members piece as its public teaser only, never its members text (the public tree, not the full one)', async () => {
+      const editionId = (await content.saveEdition({ edition: edition('2029-03', { year: 2029, month: 3 }, { status: EditionStatus.DRAFTING, volume: 33, issueNumber: 2 }) }, ADMIN)).edition
+        ?.id as string;
+      const secret = `${CANARY}members`;
+      await piece('members-piece', 'published', { editionId, visibility: ItemVisibility.MEMBERS, title: 'For members', markup: `Members only: ${secret}.` });
+      const members = await content.getEditionIssue({ editionId, audience: Audience.MEMBERS }, EDITOR);
+      const pub = await content.getEditionIssue({ editionId, audience: Audience.PUBLIC }, EDITOR);
+      expect(members.contentJson).toContain(secret);
+      expect(pub.contentJson).not.toContain(secret);
+      for (const frozen of [false, true]) {
+        if (frozen) await content.freezeEdition({ editionId }, EDITOR);
+        const again = await content.getEditionIssue({ editionId, audience: Audience.PUBLIC }, EDITOR);
+        expect(again.contentJson, frozen ? 'frozen' : 'open').not.toContain(secret);
+      }
     });
 
     it('gives the same JSON as ExportEdition, both audiences, open and frozen', async () => {
