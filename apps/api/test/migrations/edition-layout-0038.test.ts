@@ -181,13 +181,22 @@ describe.skipIf(!live)('schema after NEWS-RENDER R2 (0038)', () => {
             await client.end();
           }
         };
-        const before = new Set(await tables(at37));
-        expect((await tables(fresh)).filter((t) => !before.has(t))).toEqual(Object.keys(NOT_LISTED_0038).sort());
+        // What 0038 itself adds: the tree up to it against the tree below it (a later migration's tables are its own).
+        const at38 = await freshDatabase('nwfl_layout0038_at38');
+        try {
+          const upTo = await migrate(at38, await treeBelow(`${at38}-tree`, 39));
+          expect(upTo.code, upTo.stderr).toBe(0);
+          const before = new Set(await tables(at37));
+          expect((await tables(at38)).filter((t) => !before.has(t))).toEqual(Object.keys(NOT_LISTED_0038).sort());
+        } finally {
+          await dockerExec(['sh', '-c', `rm -rf /tmp/${at38}-*`]);
+          await dropDatabase(at38);
+        }
       } finally {
         await dockerExec(['sh', '-c', `rm -rf /tmp/${at37}-*`]);
         await dropDatabase(at37);
       }
-    });
+    }, 180_000);
   });
 
   describe('F3 (PLAN H)', () => {

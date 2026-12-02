@@ -42,6 +42,10 @@ const WORKER_FUNCTIONS = [
   'pdf_regen_request_files',
   'publication_ledger_lock',
   'publication_ledger_record_file',
+  // NEWS-RENDER R5a (0040): the render job's claim, its input under the claim, and its finish (with its audit row).
+  'render_job_claim',
+  'render_job_finish',
+  'render_job_input',
   // ARCHIVE-SEARCH S2 (0034): which served copies lack their text (file ids and audiences only). It still reads no
   // index table and no ledger row.
   'search_page_lacking',
