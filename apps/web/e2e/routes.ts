@@ -79,6 +79,8 @@ export const OFFICER: Readonly<Record<string, readonly string[]>> = {
   '/officer-area/issues/[id]/freeze': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/freeze'],
   // The issue file's download, a POST endpoint; a GET finds nothing.
   '/officer-area/issues/[id]/download': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/download'],
+  // NEWS-RENDER R2: the Editor's layout page, read with their own token.
+  '/officer-area/issues/[id]/layout': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/layout'],
 };
 
 /**

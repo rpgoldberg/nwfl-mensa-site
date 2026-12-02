@@ -5,6 +5,7 @@
 //   - the pieces in it, in print order (pinned once frozen, else the published pieces picked for it);
 //   - the pieces picked for it that still wait for approval or publishing;
 //   - the pieces ticked for the newsletter that are in no issue yet;
+//   - NEWS-RENDER R2: "Set the layout" ("See the layout" once frozen), its own page;
 // then, while it is open, "Freeze for print" (its own confirm page; opening a page never freezes), and
 // "Download the issue file" for each copy, by a post (download.ts).
 // Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). An id that
@@ -99,6 +100,12 @@ const title = edition ? editionLabel(edition) : 'Issue';
         {issue.unplaced.length === 0
           ? <p>None.</p>
           : <ul class="link-list">{issue.unplaced.map((i) => <li><a href={REVIEW_LINKS.review(i.id)}>{i.working?.title ?? i.live?.title ?? i.slug}</a> ({KIND_WORDS[i.kind]})</li>)}</ul>}
+      </section>
+
+      <section aria-labelledby="layout-title">
+        <h2 id="layout-title">Layout</h2>
+        <p>{open ? 'Where each piece goes in the printed issue, and how big it is.' : 'Where each piece goes in the printed issue, as frozen.'}</p>
+        <p class="btns"><a class="button button--secondary button--wide" href={ISSUE_LINKS.layout(id)}>{open ? 'Set the layout' : 'See the layout'}</a></p>
       </section>
 
       {open && (

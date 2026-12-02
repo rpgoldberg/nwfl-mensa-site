@@ -88,7 +88,7 @@ const stranded = issue === undefined ? undefined : leftOut(issue.pending);
   {issue && edition && open && numbered && (
     <form method="post" action={HERE} class="rule-form" novalidate>
       <p class="notice notice--rule" role="note">
-        {issue.pinCount === 1 ? '1 piece will be pinned in this issue' : `${issue.pinCount} pieces will be pinned in this issue`}: the published pieces picked for it, as they are now.
+        {issue.pinCount === 1 ? '1 piece will be pinned in this issue' : `${issue.pinCount} pieces will be pinned in this issue`}: the published pieces picked for it and the published pieces printed in every issue, as they are now, each in its place in the layout.
         This cannot be undone. After it, no piece can be added to it or taken out of it, and its details cannot be changed.
       </p>
       {stranded && (

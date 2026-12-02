@@ -19,7 +19,9 @@ import {
   HistoryEntrySchema,
   ItemState,
   ItemVisibility,
+  LayoutSection,
   MachineVerdict,
+  PieceSize,
   ReviewerAnswer,
   VersionStatus,
 } from '../../gen/nwfl/mensa/v1/content_pb.js';
@@ -579,6 +581,9 @@ const CALLS: Record<string, (api: EditorApi) => Promise<unknown>> = {
   ListOpenEditions: (api) => api.listOpenEditions(OFFICER),
   GetEditionIssue: (api) => api.getEditionIssue(OFFICER, EDITION_ID, 'members'),
   FreezeEdition: (api) => api.freezeEdition(OFFICER, EDITION_ID),
+  GetEditionLayout: (api) => api.getEditionLayout(OFFICER, EDITION_ID),
+  SaveEditionLayout: (api) => api.saveEditionLayout(OFFICER, EDITION_ID, 'token', []),
+  SaveStandingPieces: (api) => api.saveStandingPieces(OFFICER, 'token', []),
 };
 
 /** An API that refuses every call with `code`, its message carrying words that must never reach a log. */
@@ -586,7 +591,7 @@ async function refusingServer(code: Code) {
   const refuse = () => {
     throw new ConnectError('SECRET-MESSAGE for officer.tok-en', code);
   };
-  const content = Object.fromEntries(['createItem', 'saveDraft', 'markReady', 'sendBack', 'approve', 'publish', 'getItemLinks', 'confirmLinks', 'withdraw', 'listWorkingItems', 'getWorkingItem', 'listItemHistory', 'previewWorkingItem', 'listOpenEditions', 'getEditionIssue', 'freezeEdition'].map((m) => [m, refuse]));
+  const content = Object.fromEntries(['createItem', 'saveDraft', 'markReady', 'sendBack', 'approve', 'publish', 'getItemLinks', 'confirmLinks', 'withdraw', 'listWorkingItems', 'getWorkingItem', 'listItemHistory', 'previewWorkingItem', 'listOpenEditions', 'getEditionIssue', 'freezeEdition', 'getEditionLayout', 'saveEditionLayout', 'saveStandingPieces'].map((m) => [m, refuse]));
   const events = Object.fromEntries(['saveOccurrence', 'saveSeries', 'saveVenue'].map((m) => [m, refuse]));
   return grpcServer((router) => {
     router.service(ContentService, content);
@@ -857,6 +862,83 @@ describe('grpcEditor: the issue (PR2a)', () => {
     expect(asked).toBe(0);
     await expect(api.getEditionIssue(OFFICER, EDITION_ID, 'members')).rejects.toBeInstanceOf(ApiUnavailable);
     await expect(api.listOpenEditions(OFFICER)).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+});
+
+describe('grpcEditor: the layout (NEWS-RENDER R2)', () => {
+  const EDITION = create(EditionSchema, { id: EDITION_ID, slug: '2027-02', title: 'February–March 2027', volume: 31, issueNumber: 1, status: EditionStatus.COLLECTING, kind: EditionKind.REGULAR });
+  const PAGE_ID = 'c0000000-0000-4000-8000-0000000000aa';
+  const answer = {
+    edition: EDITION,
+    pieces: [
+      { item: ITEM, place: { itemId: ITEM_ID, section: LayoutSection.FRONT, position: 2, size: PieceSize.LARGE } },
+      { item: { ...ITEM, id: PAGE_ID } },
+    ],
+    standing: [{ item: { ...ITEM, id: PAGE_ID }, place: { itemId: PAGE_ID, section: LayoutSection.BACK, position: 1, size: PieceSize.UNSPECIFIED } }],
+    pageItems: [ITEM],
+    layoutToken: 'lay-tok',
+    standingToken: 'stand-tok',
+  };
+
+  it('reads the layout and sends each save with its token and places, by name both ways', async () => {
+    const seen: unknown[] = [];
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        getEditionLayout: (req) => {
+          seen.push(['get', req.editionId]);
+          return answer;
+        },
+        saveEditionLayout: (req) => {
+          seen.push(['save', req.editionId, req.layoutToken, req.places.map((p) => [p.itemId, p.section, p.position, p.size])]);
+          return { layout: answer };
+        },
+        saveStandingPieces: (req) => {
+          seen.push(['standing', req.standingToken, req.places.map((p) => [p.itemId, p.section, p.position, p.size])]);
+          return { standing: answer.standing, standingToken: 'stand-2' };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    const layout = await api.getEditionLayout(OFFICER, EDITION_ID);
+    expect(layout).toMatchObject({
+      edition: { id: EDITION_ID },
+      layoutToken: 'lay-tok',
+      standingToken: 'stand-tok',
+    });
+    expect(layout.pieces.map((p) => [p.item.id, p.place])).toEqual([
+      [ITEM_ID, { itemId: ITEM_ID, section: 'front', position: 2, size: 'large' }],
+      [PAGE_ID, undefined],
+    ]);
+    expect(layout.standing.map((p) => p.place)).toEqual([{ itemId: PAGE_ID, section: 'back', position: 1, size: 'normal' }]);
+    expect(layout.pageItems.map((i) => i.id)).toEqual([ITEM_ID]);
+    const saved = await api.saveEditionLayout(OFFICER, EDITION_ID, 'lay-tok', [{ itemId: ITEM_ID, section: 'column', position: 1, size: 'small' }]);
+    expect(saved.layoutToken).toBe('lay-tok');
+    expect(await api.saveStandingPieces(OFFICER, 'stand-tok', [{ itemId: PAGE_ID, section: 'cover', position: 3, size: 'normal' }])).toMatchObject({ standingToken: 'stand-2' });
+    expect(seen).toEqual([
+      ['get', EDITION_ID],
+      ['save', EDITION_ID, 'lay-tok', [[ITEM_ID, LayoutSection.COLUMN, 1, PieceSize.SMALL]]],
+      ['standing', 'stand-tok', [[PAGE_ID, LayoutSection.COVER, 3, PieceSize.NORMAL]]],
+    ]);
+  });
+
+  it('never sends an edition id that is not one, and refuses an answer with no edition, no layout or a section it cannot read', async () => {
+    let asked = 0;
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        getEditionLayout: () => {
+          asked += 1;
+          return asked === 1 ? {} : { ...answer, pieces: [{ item: ITEM, place: { itemId: ITEM_ID, section: 77 as LayoutSection, position: 1 } }] };
+        },
+        saveEditionLayout: () => ({}),
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    await expect(api.getEditionLayout(OFFICER, 'next')).rejects.toBeInstanceOf(ApiNotFound);
+    await expect(api.saveEditionLayout(OFFICER, 'next', 't', [])).rejects.toBeInstanceOf(ApiNotFound);
+    expect(asked).toBe(0);
+    await expect(api.getEditionLayout(OFFICER, EDITION_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(api.getEditionLayout(OFFICER, EDITION_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(api.saveEditionLayout(OFFICER, EDITION_ID, 't', [])).rejects.toBeInstanceOf(ApiUnavailable);
   });
 });
 

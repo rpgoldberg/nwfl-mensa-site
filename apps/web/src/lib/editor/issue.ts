@@ -16,6 +16,8 @@ export const ISSUE_LINKS = {
   issue: (id: string) => `/officer-area/issues/${id}`,
   freeze: (id: string) => `/officer-area/issues/${id}/freeze`,
   download: (id: string) => `/officer-area/issues/${id}/download`,
+  // NEWS-RENDER R2: the Editor's layout page.
+  layout: (id: string) => `/officer-area/issues/${id}/layout`,
 };
 
 /** The officer-area link to the issue pages, for whom they admit. */

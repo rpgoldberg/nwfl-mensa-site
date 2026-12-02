@@ -13,7 +13,7 @@
 export const ROUTE_WORDS = new Set([
   '404', '500', '500.html', 'about', 'account', 'approval-rules', 'approvals', 'auth', 'autosave', 'calendar',
   'calendar.ics', 'callback', 'documents', 'download', 'event', 'events', 'events.ics', 'finances', 'freeze', 'gone', 'governance',
-  'healthz', 'help', 'home-screen', 'issues', 'join', 'member-records', 'minutes', 'more', 'new', 'news', 'newsletter',
+  'healthz', 'help', 'home-screen', 'issues', 'join', 'layout', 'member-records', 'minutes', 'more', 'new', 'news', 'newsletter',
   'officer-area', 'officers', 'out', 'prefs', 'preview', 'privacy', 'publish', 'read', 'robots.txt', 'search',
   'series', 'sign-in', 'sign-out', 'sign-ups', 'signed-out', 'sitemap.xml', 'take-down',
   '_astro', 'fonts', 'icons', 'licences', 'manifest.webmanifest', 'scripts',
@@ -38,6 +38,7 @@ export const PARAM_ROUTES = Object.freeze({
   '/officer-area/issues/[id]': 'uuid',
   '/officer-area/issues/[id]/download': 'uuid',
   '/officer-area/issues/[id]/freeze': 'uuid',
+  '/officer-area/issues/[id]/layout': 'uuid',
   '/officer-area/news/[id]': 'uuid',
   '/officer-area/news/[id]/autosave': 'uuid',
   '/officer-area/news/[id]/preview': 'uuid',

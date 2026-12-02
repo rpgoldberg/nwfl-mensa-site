@@ -1,0 +1,240 @@
+---
+// NEWS-RENDER R2: the Newsletter Editor's layout of one issue (ContentService GetEditionLayout,
+// SaveEditionLayout, SaveStandingPieces). While the issue is open, two forms, each posted whole, with no
+// script and no dragging (elderly members first):
+//   - the issue's pieces (published, or picked and waiting): each one's section ("Not placed yet" leaves it
+//     out of the layout) and size, chosen with radio buttons, and Move up / Move down buttons within its
+//     section; "Save the layout" saves the choices;
+//   - the pieces printed in every issue (page 1's boxes and the policy boxes): pages on the cover or the
+//     back, with the same controls, "Take it out", and "Add a page".
+// Each post is sent with the token the page was read with: a page opened before someone else's save saves
+// nothing and says so, showing the layout as it now is. A saved form goes back to this page (303) saying
+// so. Once frozen, the layout as the freeze copied it, read only.
+// Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). An id that
+// is not one, or no such issue: the plain not-found page. Astro's origin check refuses a cross-site post.
+import PasswordNote from '../../../../components/PasswordNote.astro';
+import Unavailable from '../../../../components/Unavailable.astro';
+import Base from '../../../../layouts/Base.astro';
+import { ApiNotFound } from '../../../../lib/api/client';
+import { type EditionLayout, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../../lib/api/editor';
+import { markUnavailable, signInFirst } from '../../../../lib/api/page';
+import { runtimeDeps } from '../../../../lib/auth/flow';
+import { ISSUE_LINKS, editionLabel, issueGate } from '../../../../lib/editor/issue';
+import {
+  EDITION_SECTIONS,
+  NOT_PLACED,
+  SECTION_WORDS,
+  SIZES,
+  SIZE_WORDS,
+  STANDING_SECTIONS,
+  type SaveOutcome,
+  TAKE_OUT,
+  layoutRows,
+  planLayout,
+  planStanding,
+  runLayoutSave,
+  savedLine,
+} from '../../../../lib/editor/layout';
+import { KIND_WORDS } from '../../../../lib/editor/status';
+import { readForm } from '../../../../lib/form';
+
+export const prerender = false;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** Two fields a piece, a few hundred pieces at most. */
+const FORM_LIMIT = 32 * 1024;
+
+const id = Astro.params.id ?? '';
+const HERE = ISSUE_LINKS.layout(id);
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+const session = Astro.locals.session;
+if (!session) return signInFirst(SIGN_IN);
+const gate = issueGate(session);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+if (gate === 'ok' && !UUID.test(id)) return Astro.rewrite('/404');
+
+let problem: 'sign-in' | 'unavailable' | undefined;
+let outcome: Exclude<SaveOutcome, { redirect: string }> | undefined;
+let layout: EditionLayout | undefined;
+if (gate === 'forbidden') Astro.response.status = 403;
+else {
+  const api = editorApi();
+  const { reader } = editorReader(session, runtimeDeps());
+  if (api === undefined) problem = 'unavailable';
+  else if (reader === undefined) problem = 'sign-in';
+  else {
+    const read = async () => {
+      try {
+        layout = await api.getEditionLayout(reader, id);
+      } catch (error) {
+        if (error instanceof ApiNotFound) return 'gone';
+        if (error instanceof NotAllowed) Astro.response.status = 403;
+        else problem = error instanceof SignInAgain ? 'sign-in' : 'unavailable';
+      }
+      return undefined;
+    };
+    if ((await read()) === 'gone' && Astro.request.method !== 'POST') return Astro.rewrite('/404');
+    if (Astro.request.method === 'POST' && layout !== undefined) {
+      const posted = await readForm(Astro.request, FORM_LIMIT);
+      if (!posted.ok) return new Response(posted.status === 413 ? 'Too large.' : 'Send the form.', { status: posted.status, headers: posted.status === 413 ? { Connection: 'close' } : {} });
+      const which = posted.field('form');
+      const plan =
+        which === 'layout' ? planLayout(layout.pieces, posted.field) : which === 'standing' ? planStanding(layout.standing, layout.pageItems, posted.field) : { ok: false as const, error: 'Use the buttons on this page.' };
+      if (!plan.ok) {
+        outcome = { status: 400, notice: `Nothing was saved: ${plan.error}` };
+      } else {
+        const done = await runLayoutSave(api, reader, id, which === 'standing' ? 'standing' : 'layout', posted.field('token') ?? '', plan.places);
+        if ('redirect' in done) return Astro.redirect(done.redirect, 303);
+        outcome = done;
+        // The page shows the layout as it now is.
+        if (!done.signIn) await read();
+      }
+      Astro.response.status = outcome.status;
+    }
+  }
+}
+if (problem === 'unavailable' || outcome?.unavailable) markUnavailable(Astro.response);
+
+const edition = layout?.edition;
+const open = edition !== undefined && edition.status !== 'proof' && edition.status !== 'published';
+const rows = layout ? layoutRows(layout.pieces) : [];
+const standingRows = layout ? layoutRows(layout.standing) : [];
+const saved = savedLine(Astro.url.searchParams);
+const title = edition ? editionLabel(edition) : 'Issue';
+const sectionWord = (section: string) => (section === NOT_PLACED ? 'Not placed yet' : SECTION_WORDS[section as keyof typeof SECTION_WORDS]);
+---
+<Base path={HERE} title={`Layout: ${title}`} description="Where each piece goes in the printed issue, and how big it is.">
+  <h1>Layout: {title}</h1>
+  {(gate === 'forbidden' || Astro.response.status === 403) && !outcome?.notice && <p class="lead">This page is for the Newsletter Editor and the Admin.</p>}
+  {outcome?.gone && <p class="lead">This issue is no longer there. Nothing was saved.</p>}
+  {(problem === 'sign-in' || outcome?.signIn) && (
+    <>
+      <p class="notice" role="alert">Your sign-in has run out. Nothing was saved. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>
+      <PasswordNote />
+    </>
+  )}
+  {problem === 'unavailable' && <Unavailable what="This layout" />}
+  {outcome?.notice && <p class="notice" role="alert">{outcome.notice}</p>}
+  {saved && !outcome && <p class="notice" role="status">{saved}</p>}
+
+  {layout && edition && !open && (
+    <>
+      <p class="lead">This issue is frozen for print. This is its layout as it prints; it cannot be changed now.</p>
+      {rows.length === 0
+        ? <p>No piece is pinned in it.</p>
+        : <ol class="link-list">{rows.map((r) => <li>{r.title}: {sectionWord(r.section)}{r.section !== NOT_PLACED && `, ${SIZE_WORDS[r.size].toLowerCase()} size`}</li>)}</ol>}
+    </>
+  )}
+
+  {layout && edition && open && (
+    <>
+      <p class="lead">Choose where each piece goes in the printed issue, and how big it is. Move a piece up or down within its section with its buttons. Then save.</p>
+      <form method="post" action={HERE} class="rule-form layout-form" novalidate>
+        <input type="hidden" name="form" value="layout" />
+        <input type="hidden" name="token" value={layout.layoutToken} />
+        <h2>This issue's pieces</h2>
+        {rows.length === 0 && <p>No piece is picked for this issue yet.</p>}
+        {rows.map((r, n) => {
+          const piece = layout?.pieces[n];
+          return (
+            <fieldset id={`piece-${r.id}`}>
+              <legend>{r.title}</legend>
+              <p class="hint">{piece ? KIND_WORDS[piece.item.kind] : ''}{r.waiting && '. Not published yet: the freeze leaves it out unless it is published first.'}</p>
+              <fieldset>
+                <legend>Section</legend>
+                {[...EDITION_SECTIONS, NOT_PLACED].map((s) => (
+                  <div class="choice">
+                    <input type="radio" id={`section-${r.id}-${s}`} name={`section-${r.id}`} value={s} checked={r.section === s} />
+                    <label for={`section-${r.id}-${s}`}>{sectionWord(s)}</label>
+                  </div>
+                ))}
+              </fieldset>
+              <fieldset>
+                <legend>Size</legend>
+                {SIZES.map((z) => (
+                  <div class="choice">
+                    <input type="radio" id={`size-${r.id}-${z}`} name={`size-${r.id}`} value={z} checked={r.size === z} />
+                    <label for={`size-${r.id}-${z}`}>{SIZE_WORDS[z]}</label>
+                  </div>
+                ))}
+              </fieldset>
+              {(r.up || r.down) && (
+                <div class="btns">
+                  {r.up && <button class="button button--secondary" type="submit" name="move" value={`up:${r.id}`}>Move up<span class="visually-hidden">: {r.title}</span></button>}
+                  {r.down && <button class="button button--secondary" type="submit" name="move" value={`down:${r.id}`}>Move down<span class="visually-hidden">: {r.title}</span></button>}
+                </div>
+              )}
+            </fieldset>
+          );
+        })}
+        {rows.length > 0 && <div class="btns"><button class="button button--wide" type="submit" name="move" value="save">Save the layout</button></div>}
+      </form>
+
+      <form method="post" action={HERE} class="rule-form layout-form" novalidate>
+        <input type="hidden" name="form" value="standing" />
+        <input type="hidden" name="token" value={layout.standingToken} />
+        <h2>Printed in every issue</h2>
+        <p class="hint">Page 1's boxes and the policy boxes. Each is a page, approved as any piece is. A change here is for every issue not frozen yet.</p>
+        {standingRows.length === 0 && <p>None yet.</p>}
+        {standingRows.map((r) => (
+          <fieldset id={`standing-${r.id}`}>
+            <legend>{r.title}</legend>
+            {r.waiting && <p class="hint">Not published yet: the freeze leaves it out unless it is published first.</p>}
+            <fieldset>
+              <legend>Where</legend>
+              {[...STANDING_SECTIONS, TAKE_OUT].map((s) => (
+                <div class="choice">
+                  <input type="radio" id={`section-${r.id}-${s}`} name={`section-${r.id}`} value={s} checked={r.section === s} />
+                  <label for={`section-${r.id}-${s}`}>{s === TAKE_OUT ? 'Take it out' : sectionWord(s)}</label>
+                </div>
+              ))}
+            </fieldset>
+            <fieldset>
+              <legend>Size</legend>
+              {SIZES.map((z) => (
+                <div class="choice">
+                  <input type="radio" id={`size-${r.id}-${z}`} name={`size-${r.id}`} value={z} checked={r.size === z} />
+                  <label for={`size-${r.id}-${z}`}>{SIZE_WORDS[z]}</label>
+                </div>
+              ))}
+            </fieldset>
+            {(r.up || r.down) && (
+              <div class="btns">
+                {r.up && <button class="button button--secondary" type="submit" name="move" value={`up:${r.id}`}>Move up<span class="visually-hidden">: {r.title}</span></button>}
+                {r.down && <button class="button button--secondary" type="submit" name="move" value={`down:${r.id}`}>Move down<span class="visually-hidden">: {r.title}</span></button>}
+              </div>
+            )}
+          </fieldset>
+        ))}
+        {layout.pageItems.length > 0 && (
+          <fieldset>
+            <legend>Add a page</legend>
+            <div class="choice">
+              <input type="radio" id="add-none" name="add" value="" checked />
+              <label for="add-none">None</label>
+            </div>
+            {layout.pageItems.map((p) => (
+              <div class="choice">
+                <input type="radio" id={`add-${p.id}`} name="add" value={p.id} />
+                <label for={`add-${p.id}`}>{p.live?.title ?? p.slug}</label>
+              </div>
+            ))}
+            <fieldset>
+              <legend>Where it goes</legend>
+              {STANDING_SECTIONS.map((s) => (
+                <div class="choice">
+                  <input type="radio" id={`add-section-${s}`} name="add-section" value={s} checked={s === 'back'} />
+                  <label for={`add-section-${s}`}>{sectionWord(s)}</label>
+                </div>
+              ))}
+            </fieldset>
+          </fieldset>
+        )}
+        {(standingRows.length > 0 || layout.pageItems.length > 0) && (
+          <div class="btns"><button class="button button--wide" type="submit" name="move" value="save">Save the pieces printed in every issue</button></div>
+        )}
+      </form>
+    </>
+  )}
+  {gate === 'ok' && <div class="btns writer-links"><a class="button button--secondary" href={ISSUE_LINKS.issue(id)}>Back to the issue</a></div>}
+</Base>
