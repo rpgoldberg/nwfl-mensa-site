@@ -351,14 +351,16 @@ test.describe('markup injection', () => {
     await page.getByRole('radio', { name: 'Sample Bistro' }).check();
     await page.getByLabel('Details').fill('<img src=x onerror="window.__e7a=21"> Bring a game.');
     await page.getByRole('radio', { name: 'Everyone' }).check();
-    for (const url of ['javascript:window.__e7a=22', 'data:text/html,<script>window.__e7a=23</script>', 'JAVASCRIPT:window.__e7a=24']) {
+    // PR2a (A4, B2's root cause): an address holding < > " or ' is refused at save too, where the parser once encoded it.
+    for (const url of ['javascript:window.__e7a=22', 'data:text/html,<script>window.__e7a=23</script>', 'JAVASCRIPT:window.__e7a=24', 'https://club.example/night?a="><script>window.__e7a=25</script>']) {
       await page.getByLabel(/web address/i).fill(url);
       await page.getByRole('button', { name: 'Add the event' }).click();
       await expect(page).toHaveURL(/\/officer-area\/events\/new$/);
       await expect(page.getByRole('heading', { name: /There is a problem/ })).toBeVisible();
       expect(await injected(page)).toEqual([]);
     }
-    await page.getByLabel(/web address/i).fill('https://club.example/night?a="><script>window.__e7a=25</script>');
+    await expect(page.getByRole('heading', { name: /There is a problem/ }).locator('xpath=..')).toContainText('has a character a web address cannot have here');
+    await page.getByLabel(/web address/i).fill('https://club.example/night?a=1&b=2');
     await page.getByRole('button', { name: 'Add the event' }).click();
     await expect(page).toHaveURL(/\/officer-area\/events\/[0-9a-f-]{36}\?saved=1$/);
     const id = new URL(page.url()).pathname.split('/').pop()!;
