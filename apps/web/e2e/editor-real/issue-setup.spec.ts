@@ -170,6 +170,16 @@ test('the Approve page moves a piece into an issue, and the API audits the chang
   await expect(picker(p).getByRole('radio', { name: 'Not in an issue yet' })).toBeChecked();
   await accessible(p, `/officer-area/approvals/${ids['two']}`);
   expect(await editionChanges(ids['two'] as string, ids['y'] as string)).toBe(0);
+  // A forged issue id is refused by the page, with the problem named; nothing is approved.
+  const seen = (await content.getWorkingItem({ itemId: ids['two'] }, as(await tokenFor('officer')))).item?.working?.contentHash as Uint8Array;
+  const forged = await p.request.post(`/officer-area/approvals/${ids['two']}`, {
+    form: { step: 'approve', hash: Buffer.from(seen).toString('hex'), edition: 'e0000000-0000-4000-8000-0000000000ff' },
+    headers: { Origin: EDITOR_REAL.siteUrl },
+    maxRedirects: 0,
+  });
+  expect(forged.status()).toBe(400);
+  expect(await forged.text()).toContain('Choose an issue from the list.');
+  expect((await content.getWorkingItem({ itemId: ids['two'] }, as(await tokenFor('officer')))).item?.working?.editionId).toBe('');
   await picker(p).getByRole('radio', { name: 'Issue 2031-04 (Volume 41, Issue 2)' }).check();
   await p.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(p).toHaveURL(new RegExp(`/officer-area/approvals/${ids['two']}\\?done=approved$`));
