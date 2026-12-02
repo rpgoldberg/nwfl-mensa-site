@@ -37,7 +37,8 @@ export interface PinnedRow {
   office_id: string;
   title: string;
   summary: string | null;
-  visibility: 'public' | 'members';
+  /** The pinned version's; officers only where a pin predates FIX-R2-1 or was made by hand: readable() drops it. */
+  visibility: 'public' | 'members' | 'officers';
   /** The item's visibility now: a pin never outlives a tightening. */
   live_visibility: 'public' | 'members' | 'officers';
   n: number;
@@ -61,7 +62,7 @@ const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  * the id where it is withheld). Ordering by the stored title or slug would place a withheld title by
  * its hidden text (S3).
  */
-export function inPrintOrder(rows: readonly PinnedRow[], lens: Lens): PinnedRow[] {
+export function inPrintOrder<T extends PinnedRow>(rows: readonly T[], lens: Lens): T[] {
   const key = (row: PinnedRow): [number, string, string] => [
     KIND_ORDER.indexOf(row.kind),
     lens.text(row.title, [subjectKey('content_item', row.item_id)]),
@@ -105,10 +106,11 @@ const STRICTNESS = { public: 0, members: 1, officers: 2 } as const;
 
 /**
  * Whether a pinned item may still be read by this audience: never once it is
- * officers-only, and not by the public once it has been tightened to members.
+ * officers-only, nor when the pinned version itself is, and not by the public once it has been tightened to members.
  */
-export function readable(row: PinnedRow, audience: ExportAudience): boolean {
-  if (row.live_visibility === 'officers') return false;
+export function readable(row: PinnedRow, audience: ExportAudience): row is PinnedRow & { visibility: 'public' | 'members' } {
+  // FIX-R2-1 B-1: the PINNED version too, whatever the item is now (a page widened after the freeze).
+  if (row.live_visibility === 'officers' || row.visibility === 'officers') return false;
   return audience === 'members' || STRICTNESS[row.live_visibility] <= STRICTNESS[row.visibility];
 }
 
@@ -141,7 +143,7 @@ export async function exportContent(db: Queryable, calendar: CalendarReader, edi
   const lens = await lensOf(db, audience, items);
   const events = await calendarLens(db, audience, entries);
   const rows = inPrintOrder(
-    items.filter((row) => readable(row, audience) && !hiddenFrom(lens, row)),
+    items.filter((row) => readable(row, audience)).filter((row) => !hiddenFrom(lens, row)),
     lens,
   );
   const input: ExportInput = {

@@ -237,6 +237,31 @@ test('the freeze copies the layout into the pins; the page is then read only, an
   await editor.context.close();
 });
 
+// FIX-R2-1 S-2: a page both picked for the issue and printed in every issue sits in both forms; each form's
+// labels change that form's radios only (unique element ids per form).
+test('a label in "Printed in every issue" changes only that form, for a page also in the issue', async ({ browser }) => {
+  const e = await edition('2032-04');
+  const title = `Both places ${marker('d')}`;
+  const both = await published(title, e, ContentKind.PAGE);
+  const opened = await layoutOf(e);
+  await content.saveStandingPieces({ standingToken: opened.standingToken, places: [{ itemId: both, section: LayoutSection.BACK, position: 5, size: PieceSize.NORMAL }] }, as(await tokenFor('editor')));
+  const editor = await person(browser, 'editor');
+  const p = editor.page;
+  await p.goto(`${ISSUES}/${e}/layout`);
+  const [layoutForm, standingForm] = [p.locator('main form').nth(0), p.locator('main form').nth(1)];
+  await standingForm.getByRole('group', { name: title, exact: true }).getByText('Large', { exact: true }).click();
+  await expect(standingForm.getByRole('group', { name: title, exact: true }).getByRole('radio', { name: 'Large' })).toBeChecked();
+  await expect(layoutForm.getByRole('group', { name: title, exact: true }).getByRole('radio', { name: 'Normal' })).toBeChecked();
+  await layoutForm.getByRole('group', { name: title, exact: true }).getByText('Front pages', { exact: true }).click();
+  await expect(layoutForm.getByRole('group', { name: title, exact: true }).getByRole('radio', { name: 'Front pages' })).toBeChecked();
+  await expect(standingForm.getByRole('group', { name: title, exact: true }).getByRole('radio', { name: 'Back pages' })).toBeChecked();
+  expect(await p.evaluate(() => {
+    const ids = [...document.querySelectorAll('[id]')].map((el) => el.id);
+    return ids.filter((id, i) => ids.indexOf(id) !== i);
+  })).toEqual([]);
+  await editor.context.close();
+});
+
 test.afterAll(async () => {
   const opened = await content.getEditionLayout({ editionId: ids['e'] as string }, as(await tokenFor('editor')));
   await content.saveStandingPieces({ standingToken: opened.standingToken, places: [] }, as(await tokenFor('editor')));

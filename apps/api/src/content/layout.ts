@@ -119,7 +119,8 @@ export function placesToken(rows: readonly PlaceRow[]): string {
 /** Print order: the section's place in the issue, then the position; a piece with no place after every placed one. */
 function byPrintOrder(a: PlaceRow, b: PlaceRow): number {
   const rank = (row: PlaceRow): number => (row.section === null ? PRINT_ORDER.length : PRINT_ORDER.indexOf(row.section));
-  return rank(a) - rank(b) || (a.position ?? 0) - (b.position ?? 0);
+  // FIX-R2-1 S-3: a tie at one place (never made by the API, which refuses it) reads in item id order.
+  return rank(a) - rank(b) || (a.position ?? 0) - (b.position ?? 0) || (a.item_id < b.item_id ? -1 : a.item_id > b.item_id ? 1 : 0);
 }
 
 /**
@@ -193,7 +194,8 @@ async function layoutOf(client: TxClient, caller: Caller, edition: EditionRow): 
     rows = picked;
     layoutToken = placesToken(layout);
   } else {
-    rows = (await client.query<PlaceRow>(`SELECT item_id, section, position, size FROM edition_item WHERE edition_id = $1`, [edition.id])).rows;
+    // FIX-R2-1 N-6: a taken-down pin is left out, as the issue leaves it out.
+    rows = (await client.query<PlaceRow>(`SELECT item_id, section, position, size FROM edition_item WHERE edition_id = $1 AND taken_down_at IS NULL`, [edition.id])).rows;
   }
   const { pieces } = await piecesOf(client, caller, rows.sort(byPrintOrder));
   // The unplaced, by title then id, after the placed ones.
@@ -203,7 +205,8 @@ async function layoutOf(client: TxClient, caller: Caller, edition: EditionRow): 
   const { pieces: standingPieces } = await piecesOf(client, caller, standing);
   const pageItems: ContentItem[] = [];
   const pages = await client.query<{ id: string }>(
-    `SELECT i.id FROM content_item i WHERE i.kind = 'page' AND i.state = 'published' AND NOT EXISTS (SELECT 1 FROM standing_piece s WHERE s.item_id = i.id)
+    `SELECT i.id FROM content_item i JOIN content_version v ON v.id = i.live_version_id
+      WHERE i.kind = 'page' AND i.state = 'published' AND v.visibility <> 'officers' AND NOT EXISTS (SELECT 1 FROM standing_piece s WHERE s.item_id = i.id)
       ORDER BY i.updated_at DESC, i.id LIMIT 200`,
   );
   for (const { id } of pages.rows) {
@@ -254,6 +257,11 @@ export function layoutHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof Con
         // The edition's row lock, as the freeze takes it: a save and a freeze never interleave.
         const edition = await loadEdition(client, request.editionId, true);
         if (!OPEN.has(edition.status)) throw precondition(FROZEN_LAYOUT);
+        // FIX-R2-1 S-3: no cover place a standing piece holds; the share lock waits out a standing save (EXCLUSIVE).
+        await client.query(`LOCK TABLE standing_piece IN SHARE MODE`);
+        const held = new Set((await client.query<{ position: number }>(`SELECT position FROM standing_piece WHERE section = 'cover'`)).rows.map((r) => r.position));
+        const clash = places.find((p) => p.section === 'cover' && held.has(p.position));
+        if (clash !== undefined) throw precondition(`Page 1 place ${clash.position} holds a piece printed in every issue. Choose another place on page 1.`);
         const { picked, layout } = await openPlaces(client, edition.id);
         if (request.layoutToken !== placesToken(layout)) throw new ConnectError(STALE_LAYOUT, Code.Aborted);
         const ids = new Set(picked.map((row) => row.item_id));
@@ -278,10 +286,31 @@ export function layoutHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof Con
         await client.query(`LOCK TABLE standing_piece IN EXCLUSIVE MODE`);
         const current = await standingRows(client);
         if (request.standingToken !== placesToken(current)) throw new ConnectError(STALE_STANDING, Code.Aborted);
-        const kinds = new Map(
-          (await client.query<{ id: string; kind: string }>(`SELECT id, kind FROM content_item WHERE id = ANY($1)`, [places.map((p) => p.item_id)])).rows.map((r) => [r.id, r.kind]),
+        const named = new Map(
+          (
+            await client.query<{ id: string; kind: string; state: string; visibility: string | null }>(
+              `SELECT i.id, i.kind, i.state, coalesce(l.visibility, w.visibility) AS visibility FROM content_item i
+                 LEFT JOIN content_version l ON l.id = i.live_version_id LEFT JOIN content_version w ON w.id = i.working_version_id WHERE i.id = ANY($1)`,
+              [places.map((p) => p.item_id)],
+            )
+          ).rows.map((r) => [r.id, r]),
         );
-        if (places.some((p) => kinds.get(p.item_id) !== 'page')) throw precondition('Only a page can be printed in every issue.');
+        if (places.some((p) => named.get(p.item_id)?.kind !== 'page')) throw precondition('Only a page can be printed in every issue.');
+        // FIX-R2-1 B-1: never a taken-down page, never an officers-only one (0003: officers never in the newsletter).
+        if (places.some((p) => named.get(p.item_id)?.state === 'withdrawn')) throw precondition('A page that was taken down cannot be printed in every issue.');
+        if (places.some((p) => named.get(p.item_id)?.visibility === 'officers')) throw precondition('An officers-only page is never printed in the newsletter.');
+        // N-5: the caller's view of each page NAMED, not only of the rows already standing.
+        if ((await piecesOf(client, caller, places)).hidden > 0) throw precondition('A page withheld from you cannot be added; an officer who can see all of it must add it.');
+        // S-3: no cover place an open issue's layout uses (its saves wait on this table lock).
+        const used = new Set(
+          (
+            await client.query<{ position: number }>(
+              `SELECT l.position FROM edition_layout l JOIN edition e ON e.id = l.edition_id WHERE l.section = 'cover' AND e.status IN ('planning', 'collecting', 'drafting')`,
+            )
+          ).rows.map((r) => r.position),
+        );
+        const clash = places.find((p) => p.section === 'cover' && used.has(p.position));
+        if (clash !== undefined) throw precondition(`Page 1 place ${clash.position} is used in the layout of an issue not frozen yet. Choose another place on page 1.`);
         if ((await piecesOf(client, caller, current)).hidden > 0) throw precondition('Part of the pieces printed in every issue is withheld from you; an officer who can see all of them must change them.');
         await client.query(`DELETE FROM standing_piece`);
         for (const p of places) {

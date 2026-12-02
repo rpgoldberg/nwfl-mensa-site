@@ -43,13 +43,14 @@ const OPEN = new Set(['planning', 'collecting', 'drafting']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /**
  * What the freeze pins: the live version of each published item with the newsletter target in the edition, and of
- * each published piece printed in every issue (NEWS-RENDER R2, standing_piece). `l` is the piece's place in the
+ * each published piece printed in every issue (NEWS-RENDER R2, standing_piece) whose live version is not officers-only
+ * (FIX-R2-1 B-1: 0003 keeps an officers version out of the newsletter). `l` is the piece's place in the
  * edition's layout and `s` its standing place, when it has them.
  */
 const PINNABLE = `FROM content_item i JOIN content_version v ON v.id = i.live_version_id
      LEFT JOIN edition_layout l ON l.edition_id = $1 AND l.item_id = i.id
      LEFT JOIN standing_piece s ON s.item_id = i.id
-   WHERE i.state = 'published' AND ((v.target_newsletter AND v.edition_id = $1) OR s.item_id IS NOT NULL)`;
+   WHERE i.state = 'published' AND ((v.target_newsletter AND v.edition_id = $1) OR (s.item_id IS NOT NULL AND v.visibility <> 'officers'))`;
 /** The place a pin keeps (R2): its place in the edition's layout, else its standing place, else none. */
 const PLACE = `CASE WHEN l.item_id IS NOT NULL THEN l.section ELSE s.section END,
      CASE WHEN l.item_id IS NOT NULL THEN l.position ELSE s.position END,

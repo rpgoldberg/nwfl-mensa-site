@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { type Client, Code } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
-import { ContentKind, ContentService, LayoutSection, PieceSize } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
+import { ContentKind, ContentService, ItemVisibility, LayoutSection, PieceSize } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
 import { MarkField, MarkSubjectKind, RedactionCategory, RedactionPolicyService } from '../../src/gen/nwfl/mensa/v1/redaction_pb.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
@@ -381,6 +381,221 @@ describe.skipIf(!live)('the Editor\'s layout of an issue (NEWS-RENDER R2)', () =
       expect((await api.pool.query(`SELECT section FROM edition_item WHERE edition_id = $1`, [ed])).rows).toEqual([{ section: 'back' }]);
       const read = await content.getEditionLayout({ editionId: ed }, EDITOR);
       await content.saveStandingPieces({ standingToken: read.standingToken, places: [] }, EDITOR);
+    });
+  });
+
+  // FIX-R2-1 (chal-r2/VERDICT.md): B-1 at each of its three layers, the challenger's surviving mutants (S-1), the
+  // collision of a standing cover place with an edition's (S-3), and the frozen read of a taken-down pin (N-6).
+  describe('FIX-R2-1', () => {
+    /** A new live version of the piece, of this visibility and text (a page widened or tightened, as any can be). */
+    const republish = async (itemId: string, title: string, words: string, visibility: ItemVisibility, editionId?: string): Promise<void> => {
+      await content.saveDraft({ itemId, title, bodyMarkup: words, visibility }, PUB);
+      const hash = (await content.markReady({ itemId, ...(editionId ? { editionId } : {}), targets: { website: true, newsletter: editionId !== undefined, email: false } }, PUB)).item?.working
+        ?.contentHash as Uint8Array;
+      await content.approve({ itemId, contentHash: hash }, WEBMASTER);
+      await content.publish({ itemId, contentHash: hash }, WEBMASTER);
+    };
+    /** A published page of this visibility, its text carrying `words`. */
+    const page = async (visibility: ItemVisibility, words: string): Promise<string> => {
+      n += 1;
+      const itemId = (await content.createItem({ kind: ContentKind.PAGE, officeId: publications, slug: `fix-page-${n}`, title: `Made-up fix page ${n}` }, PUB)).item?.id as string;
+      await republish(itemId, `Made-up fix page ${n}`, words, visibility);
+      return itemId;
+    };
+    /** Made standing by the owner's hand, past SaveStandingPieces (the freeze's own filter is what is tested). */
+    const forceStanding = (itemId: string, section: string, position: number) =>
+      api.pool.query(`INSERT INTO standing_piece (item_id, section, position) VALUES ($1, $2, $3)`, [itemId, section, position]);
+    const clearStanding = () => api.pool.query(`DELETE FROM standing_piece`);
+
+    it('B-1 layer 1: the freeze never pins an officers-only standing page, nor counts it', async () => {
+      const ed = await edition();
+      const officers = await page(ItemVisibility.OFFICERS, 'FIXOFFICERSONE officers-only words.');
+      await forceStanding(officers, 'back', 7);
+      try {
+        expect((await content.getEditionIssue({ editionId: ed, audience: Audience.MEMBERS }, EDITOR)).pinCount).toBe(0);
+        expect((await content.freezeEdition({ editionId: ed }, EDITOR)).pinnedItems).toBe(0);
+        expect((await api.pool.query(`SELECT item_id FROM edition_item WHERE edition_id = $1`, [ed])).rows).toEqual([]);
+      } finally {
+        await clearStanding();
+      }
+    });
+
+    it('B-1 layer 2: SaveStandingPieces refuses an officers-only, a taken-down or a withheld page, and the list offers none of them', async () => {
+      const ed = await edition();
+      const officers = await page(ItemVisibility.OFFICERS, 'FIXOFFICERSTWO officers-only words.');
+      const down = await page(ItemVisibility.PUBLIC, 'Made-up words.');
+      await content.withdraw({ itemId: down }, PUB);
+      const hidden = await page(ItemVisibility.PUBLIC, 'Made-up words.');
+      await api
+        .client(RedactionPolicyService)
+        .addRedactionMark({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: hidden, field: MarkField.UNSPECIFIED, quote: '', category: RedactionCategory.MEMBER_PHONE }, OFFICER);
+      const opened = await content.getEditionLayout({ editionId: ed }, EDITOR);
+      expect(opened.pageItems.map((i) => i.id)).not.toContain(officers);
+      expect(opened.pageItems.map((i) => i.id)).not.toContain(down);
+      expect((await content.getEditionLayout({ editionId: ed }, LONE_ADMIN)).pageItems.map((i) => i.id)).not.toContain(hidden);
+      await expect(content.saveStandingPieces({ standingToken: opened.standingToken, places: [place(officers, LayoutSection.BACK, 1)] }, EDITOR)).rejects.toMatchObject({
+        code: Code.FailedPrecondition,
+        rawMessage: 'An officers-only page is never printed in the newsletter.',
+      });
+      await expect(content.saveStandingPieces({ standingToken: opened.standingToken, places: [place(down, LayoutSection.BACK, 1)] }, EDITOR)).rejects.toMatchObject({
+        code: Code.FailedPrecondition,
+        rawMessage: 'A page that was taken down cannot be printed in every issue.',
+      });
+      // N-5: the caller's view of the NAMED page, not only of the rows already standing.
+      await expect(content.saveStandingPieces({ standingToken: opened.standingToken, places: [place(hidden, LayoutSection.BACK, 1)] }, LONE_ADMIN)).rejects.toMatchObject({
+        code: Code.FailedPrecondition,
+        rawMessage: 'A page withheld from you cannot be added; an officer who can see all of it must add it.',
+      });
+      expect(await standingRows()).toEqual([]);
+    });
+
+    it('B-1 layer 3: a pin whose PINNED version is officers-only stays out of both copies after the page is widened', async () => {
+      const ed = await edition();
+      const officers = await page(ItemVisibility.OFFICERS, 'FIXOFFICERSTHREE officers-only words.');
+      // Pinned by hand while open, then frozen (the freeze itself would not pin it: layer 1).
+      await api.pool.query(`INSERT INTO edition_item (edition_id, item_id, version_id, section, position, size) SELECT $1, id, live_version_id, 'back', 1, 'normal' FROM content_item WHERE id = $2`, [ed, officers]);
+      await api.pool.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [ed]);
+      await republish(officers, 'Made-up widened page', 'FIXMEMBERSNOW now for members.', ItemVisibility.MEMBERS);
+      for (const audience of [Audience.MEMBERS, Audience.PUBLIC]) {
+        const issue = await content.getEditionIssue({ editionId: ed, audience }, EDITOR);
+        expect(issue.contentJson, String(audience)).not.toContain('FIXOFFICERSTHREE');
+        expect(issue.items.map((i) => i.itemId), String(audience)).not.toContain(officers);
+      }
+    });
+
+    it('B-1 end to end (the challenger\'s probe): an officers-only page cannot be made standing, nor reach either copy once widened', async () => {
+      const ed = await edition();
+      const officers = await page(ItemVisibility.OFFICERS, 'FIXOFFICERSPROBE officers-only words.');
+      const opened = await content.getEditionLayout({ editionId: ed }, EDITOR);
+      expect(opened.pageItems.some((i) => i.id === officers)).toBe(false);
+      await expect(content.saveStandingPieces({ standingToken: opened.standingToken, places: [place(officers, LayoutSection.BACK, 7)] }, EDITOR)).rejects.toMatchObject({ code: Code.FailedPrecondition });
+      await content.freezeEdition({ editionId: ed }, EDITOR);
+      const pins = (await api.pool.query(`SELECT v.visibility FROM edition_item ei JOIN content_version v ON v.id = ei.version_id WHERE ei.edition_id = $1`, [ed])).rows;
+      expect(pins).toEqual([]);
+      await republish(officers, 'Made-up widened probe', 'FIXMEMBERSPROBE now for members.', ItemVisibility.MEMBERS);
+      for (const audience of [Audience.MEMBERS, Audience.PUBLIC]) {
+        expect((await content.getEditionIssue({ editionId: ed, audience }, EDITOR)).contentJson).not.toContain('FIXOFFICERSPROBE');
+      }
+    });
+
+    it('S-1 (C1): a withdrawn standing page is never pinned', async () => {
+      const ed = await edition();
+      const down = await page(ItemVisibility.PUBLIC, 'Made-up words.');
+      await forceStanding(down, 'cover', 4);
+      await content.withdraw({ itemId: down }, PUB);
+      try {
+        expect((await content.freezeEdition({ editionId: ed }, EDITOR)).pinnedItems).toBe(0);
+      } finally {
+        await clearStanding();
+      }
+    });
+
+    it('S-1 (C2): the edition\'s own place beats the standing place', async () => {
+      const ed = await edition();
+      const both = await piece(ed, 'published', ContentKind.PAGE);
+      await forceStanding(both, 'back', 3);
+      try {
+        const { layoutToken } = await content.getEditionLayout({ editionId: ed }, EDITOR);
+        await content.saveEditionLayout({ editionId: ed, layoutToken, places: [place(both, LayoutSection.FRONT, 2, PieceSize.LARGE)] }, EDITOR);
+        await content.freezeEdition({ editionId: ed }, EDITOR);
+        expect((await api.pool.query(`SELECT section, position, size FROM edition_item WHERE edition_id = $1`, [ed])).rows).toEqual([{ section: 'front', position: 2, size: 'large' }]);
+      } finally {
+        await clearStanding();
+      }
+    });
+
+    it('S-1 (C5): the freeze reads its own edition\'s layout, never another\'s (a piece picked for two editions)', async () => {
+      const [x, y] = [await edition(), await edition()];
+      const a = await piece(x);
+      await content.saveDraft({ itemId: a, title: 'Made-up next version', bodyMarkup: 'Made-up next text.' }, PUB);
+      await content.markReady({ itemId: a, editionId: y, targets: { website: true, newsletter: true, email: false } }, PUB);
+      await content.saveEditionLayout({ editionId: y, layoutToken: (await content.getEditionLayout({ editionId: y }, EDITOR)).layoutToken, places: [place(a, LayoutSection.END, 9)] }, EDITOR);
+      await content.saveEditionLayout({ editionId: x, layoutToken: (await content.getEditionLayout({ editionId: x }, EDITOR)).layoutToken, places: [place(a, LayoutSection.FRONT, 1)] }, EDITOR);
+      expect((await content.freezeEdition({ editionId: x }, EDITOR)).pinnedItems).toBe(1);
+      expect((await api.pool.query(`SELECT section, position FROM edition_item WHERE edition_id = $1 AND item_id = $2`, [x, a])).rows).toEqual([{ section: 'front', position: 1 }]);
+    });
+
+    it('S-1 (C4): a layout save waits for the edition\'s row lock, then sees the freeze and saves nothing', async () => {
+      const ed = await edition();
+      const a = await piece(ed);
+      const { layoutToken } = await content.getEditionLayout({ editionId: ed }, EDITOR);
+      const holder = await api.pool.connect();
+      try {
+        await holder.query('BEGIN');
+        await holder.query(`SELECT 1 FROM edition WHERE id = $1 FOR UPDATE`, [ed]);
+        let settled = false;
+        const save = content.saveEditionLayout({ editionId: ed, layoutToken, places: [place(a, LayoutSection.FRONT, 1)] }, EDITOR).finally(() => {
+          settled = true;
+        });
+        save.catch(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        expect(settled, 'the save went ahead of the edition row lock').toBe(false);
+        await holder.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [ed]);
+        await holder.query('COMMIT');
+        await expect(save).rejects.toMatchObject({ code: Code.FailedPrecondition });
+      } finally {
+        holder.release();
+      }
+      expect(await layoutRows(ed)).toEqual([]);
+    });
+
+    it('S-1 (C3): a standing save behind another\'s change is refused as stale (Aborted), never as a clash', async () => {
+      const ed = await edition();
+      const [p1, p2] = [await page(ItemVisibility.PUBLIC, 'Made-up words.'), await page(ItemVisibility.PUBLIC, 'Made-up words.')];
+      const { standingToken } = await content.getEditionLayout({ editionId: ed }, EDITOR);
+      const holder = await api.pool.connect();
+      try {
+        await holder.query('BEGIN');
+        await holder.query(`INSERT INTO standing_piece (item_id, section, position) VALUES ($1, 'back', 1)`, [p1]);
+        const save = content.saveStandingPieces({ standingToken, places: [place(p2, LayoutSection.BACK, 1)] }, EDITOR);
+        save.catch(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await holder.query('COMMIT');
+        await expect(save).rejects.toMatchObject({ code: Code.Aborted });
+      } finally {
+        holder.release();
+        await clearStanding();
+      }
+    });
+
+    it('S-3: a cover place held by a standing piece is refused in an issue\'s layout, and the other way round', async () => {
+      const ed = await edition();
+      const a = await piece(ed);
+      const p1 = await page(ItemVisibility.PUBLIC, 'Made-up words.');
+      const opened = await content.getEditionLayout({ editionId: ed }, EDITOR);
+      const st = await content.saveStandingPieces({ standingToken: opened.standingToken, places: [place(p1, LayoutSection.COVER, 1)] }, EDITOR);
+      await expect(content.saveEditionLayout({ editionId: ed, layoutToken: opened.layoutToken, places: [place(a, LayoutSection.COVER, 1)] }, EDITOR)).rejects.toMatchObject({
+        code: Code.FailedPrecondition,
+        rawMessage: 'Page 1 place 1 holds a piece printed in every issue. Choose another place on page 1.',
+      });
+      await content.saveEditionLayout({ editionId: ed, layoutToken: opened.layoutToken, places: [place(a, LayoutSection.COVER, 2)] }, EDITOR);
+      await expect(content.saveStandingPieces({ standingToken: st.standingToken, places: [place(p1, LayoutSection.COVER, 2)] }, EDITOR)).rejects.toMatchObject({
+        code: Code.FailedPrecondition,
+        rawMessage: 'Page 1 place 2 is used in the layout of an issue not frozen yet. Choose another place on page 1.',
+      });
+      await content.saveStandingPieces({ standingToken: st.standingToken, places: [] }, EDITOR);
+      await content.saveEditionLayout({ editionId: ed, layoutToken: (await content.getEditionLayout({ editionId: ed }, EDITOR)).layoutToken, places: [] }, EDITOR);
+    });
+
+    it('S-3: a tie at one place in a frozen issue (pins made by hand) reads back in item id order', async () => {
+      const ed = await edition();
+      const [a, b] = [await piece(ed), await piece(ed)];
+      await api.pool.query(
+        `INSERT INTO edition_item (edition_id, item_id, version_id, section, position, size) SELECT $1, id, live_version_id, 'cover', 1, 'normal' FROM content_item WHERE id = ANY($2)`,
+        [ed, [a, b]],
+      );
+      await api.pool.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [ed]);
+      expect((await content.getEditionLayout({ editionId: ed }, EDITOR)).pieces.map((p) => p.item?.id)).toEqual([a, b].sort());
+    });
+
+    it('N-6: the frozen layout leaves out a taken-down pin, as the issue does', async () => {
+      const ed = await edition();
+      const [a, b] = [await piece(ed), await piece(ed)];
+      const { layoutToken } = await content.getEditionLayout({ editionId: ed }, EDITOR);
+      await content.saveEditionLayout({ editionId: ed, layoutToken, places: [place(a, LayoutSection.FRONT, 1), place(b, LayoutSection.FRONT, 2)] }, EDITOR);
+      await content.freezeEdition({ editionId: ed }, EDITOR);
+      await content.withdraw({ itemId: a }, PUB);
+      expect((await content.getEditionLayout({ editionId: ed }, EDITOR)).pieces.map((p) => p.item?.id)).toEqual([b]);
     });
   });
 

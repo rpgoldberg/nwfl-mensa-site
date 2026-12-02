@@ -25,9 +25,11 @@
 --   * edition_layout and standing_piece hold ids, a smallint and fixed words only, so they are NOT_LISTED
 --     (no RLS), with that reason (test/migrations/edition-layout-0038.test.ts). venue, whose phone CHECK can
 --     fail with a typed value, is already LISTED (0037): RLS enabled and forced, so the error carries no DETAIL.
---   * The new edition_item columns are under 0011's pin trigger, unchanged: on a frozen edition any UPDATE
---     of them fails with 55000, and the trigger's message names only the edition id. The one change it lets
---     through is the takedown mark; the takedown statement sets taken_down_at alone (N1, a test).
+--   * The new edition_item columns are under 0011's pin trigger, unchanged: on a frozen edition an UPDATE
+--     of them fails with 55000, and the trigger's message names only the edition id. The trigger does let
+--     through ONE UPDATE that sets the takedown mark, even if that same UPDATE also changes these columns
+--     (it compares only the pin columns). The guard there is the API's takedown statement, which sets
+--     taken_down_at alone (N1, a test); a taken-down pin never prints.
 --   Conclusion: nothing here can raise a value-bearing error on a listed table.
 --
 -- No transaction control here: migrate.sh wraps the file and its ledger row in one psql -1.

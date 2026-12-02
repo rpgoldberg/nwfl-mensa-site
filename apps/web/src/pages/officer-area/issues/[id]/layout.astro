@@ -7,6 +7,7 @@
 //     section; "Save the layout" saves the choices;
 //   - the pieces printed in every issue (page 1's boxes and the policy boxes): pages on the cover or the
 //     back, with the same controls, "Take it out", and "Add a page".
+// FIX-R2-1 S-2: element ids carry their form (lay-, st-): a page both picked and standing sits in both forms.
 // Each post is sent with the token the page was read with: a page opened before someone else's save saves
 // nothing and says so, showing the layout as it now is. A saved form goes back to this page (303) saying
 // so. Once frozen, the layout as the freeze copied it, read only.
@@ -148,8 +149,8 @@ const sectionWord = (section: string) => (section === NOT_PLACED ? 'Not placed y
                 <legend>Section</legend>
                 {[...EDITION_SECTIONS, NOT_PLACED].map((s) => (
                   <div class="choice">
-                    <input type="radio" id={`section-${r.id}-${s}`} name={`section-${r.id}`} value={s} checked={r.section === s} />
-                    <label for={`section-${r.id}-${s}`}>{sectionWord(s)}</label>
+                    <input type="radio" id={`lay-section-${r.id}-${s}`} name={`section-${r.id}`} value={s} checked={r.section === s} />
+                    <label for={`lay-section-${r.id}-${s}`}>{sectionWord(s)}</label>
                   </div>
                 ))}
               </fieldset>
@@ -157,8 +158,8 @@ const sectionWord = (section: string) => (section === NOT_PLACED ? 'Not placed y
                 <legend>Size</legend>
                 {SIZES.map((z) => (
                   <div class="choice">
-                    <input type="radio" id={`size-${r.id}-${z}`} name={`size-${r.id}`} value={z} checked={r.size === z} />
-                    <label for={`size-${r.id}-${z}`}>{SIZE_WORDS[z]}</label>
+                    <input type="radio" id={`lay-size-${r.id}-${z}`} name={`size-${r.id}`} value={z} checked={r.size === z} />
+                    <label for={`lay-size-${r.id}-${z}`}>{SIZE_WORDS[z]}</label>
                   </div>
                 ))}
               </fieldset>
@@ -188,8 +189,8 @@ const sectionWord = (section: string) => (section === NOT_PLACED ? 'Not placed y
               <legend>Where</legend>
               {[...STANDING_SECTIONS, TAKE_OUT].map((s) => (
                 <div class="choice">
-                  <input type="radio" id={`section-${r.id}-${s}`} name={`section-${r.id}`} value={s} checked={r.section === s} />
-                  <label for={`section-${r.id}-${s}`}>{s === TAKE_OUT ? 'Take it out' : sectionWord(s)}</label>
+                  <input type="radio" id={`st-section-${r.id}-${s}`} name={`section-${r.id}`} value={s} checked={r.section === s} />
+                  <label for={`st-section-${r.id}-${s}`}>{s === TAKE_OUT ? 'Take it out' : sectionWord(s)}</label>
                 </div>
               ))}
             </fieldset>
@@ -197,8 +198,8 @@ const sectionWord = (section: string) => (section === NOT_PLACED ? 'Not placed y
               <legend>Size</legend>
               {SIZES.map((z) => (
                 <div class="choice">
-                  <input type="radio" id={`size-${r.id}-${z}`} name={`size-${r.id}`} value={z} checked={r.size === z} />
-                  <label for={`size-${r.id}-${z}`}>{SIZE_WORDS[z]}</label>
+                  <input type="radio" id={`st-size-${r.id}-${z}`} name={`size-${r.id}`} value={z} checked={r.size === z} />
+                  <label for={`st-size-${r.id}-${z}`}>{SIZE_WORDS[z]}</label>
                 </div>
               ))}
             </fieldset>
