@@ -110,6 +110,16 @@ function str(value: unknown, at: string, max = MAX_STRING): string {
   if (typeof value !== 'string' || value.length > max) throw new RenderInputError(at);
   return value;
 }
+/**
+ * A title under its stored cap, counted as the database counts it (Postgres length(): code points, so an emoji is one
+ * character, not its two UTF-16 units). A code point is one or two units, so past twice the cap in units it is over
+ * without counting, and within the cap it is under.
+ */
+function title(value: unknown, at: string, max: number): string {
+  const s = str(value, at, 2 * max);
+  if (s.length > max && [...s].length > max) throw new RenderInputError(at);
+  return s;
+}
 function int(value: unknown, at: string, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) throw new RenderInputError(at);
   return value;
@@ -309,6 +319,7 @@ export function prepareIssue(input: unknown, options: PrepareOptions): Prepared 
     accepted: new Set(accepted.keys()),
   };
   const p = (value: unknown, at: string, max = MAX_STRING): string => printed(c, str(value, at, max));
+  const t = (value: unknown, at: string, max: number): string => printed(c, title(value, at, max));
   const top = fieldsOf(input, '$', ['schema', 'audience', 'edition', 'standing', 'offices', 'pieces', 'treasurer', 'events', 'puzzle', 'ballot']);
   if (top['schema'] !== SCHEMA) throw new RenderInputError('$.schema');
   const audience = oneOf(top['audience'], '$.audience', ['members', 'public'] as const);
@@ -317,8 +328,8 @@ export function prepareIssue(input: unknown, options: PrepareOptions): Prepared 
   const mastheadImage = nullable(e['mastheadImage'], (v) => str(v, '$.edition.mastheadImage'));
   if (mastheadImage !== null && !c.accepted.has(mastheadImage)) c.refusedImages++;
   const edition = {
-    masthead: p(e['masthead'], '$.edition.masthead', MAX_EDITION_TITLE),
-    title: p(e['title'], '$.edition.title', MAX_EDITION_TITLE),
+    masthead: t(e['masthead'], '$.edition.masthead', MAX_EDITION_TITLE),
+    title: t(e['title'], '$.edition.title', MAX_EDITION_TITLE),
     volume: int(e['volume'], '$.edition.volume', 1, 999),
     issueNumber: int(e['issueNumber'], '$.edition.issueNumber', 1, 99),
     calendarMonths: list(e['calendarMonths'], '$.edition.calendarMonths', 3, (m, at) => {
@@ -334,7 +345,7 @@ export function prepareIssue(input: unknown, options: PrepareOptions): Prepared 
   });
   const pieces = list(top['pieces'], '$.pieces', MAX_ITEMS, (x, at) => {
     const piece = fieldsOf(x, at, ['slot', 'title', 'tree']);
-    return { slot: oneOf(piece['slot'], `${at}.slot`, SLOTS), title: p(piece['title'], `${at}.title`, MAX_BOX_TITLE), tree: printTree(c, piece['tree'], `${at}.tree`) };
+    return { slot: oneOf(piece['slot'], `${at}.slot`, SLOTS), title: t(piece['title'], `${at}.title`, MAX_BOX_TITLE), tree: printTree(c, piece['tree'], `${at}.tree`) };
   });
   const treasurer = nullable(top['treasurer'], (t) => {
     const at = '$.treasurer';
@@ -362,7 +373,7 @@ export function prepareIssue(input: unknown, options: PrepareOptions): Prepared 
   const ballot = nullable(top['ballot'], (x) => {
     const b = fieldsOf(x, '$.ballot', ['title', 'rows']);
     return {
-      title: p(b['title'], '$.ballot.title', MAX_BOX_TITLE),
+      title: t(b['title'], '$.ballot.title', MAX_BOX_TITLE),
       rows: list(b['rows'], '$.ballot.rows', MAX_ITEMS, (r, at) => {
         const row = fieldsOf(r, at, ['position', 'name']);
         return { position: p(row['position'], `${at}.position`), name: p(row['name'], `${at}.name`) };

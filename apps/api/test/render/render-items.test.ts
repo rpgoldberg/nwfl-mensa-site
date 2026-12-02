@@ -242,6 +242,22 @@ describe.skipIf(!HAVE_TYPST)('item 10: glyph coverage', () => {
   }, 60_000);
 });
 
+describe.skipIf(!HAVE_TYPST)('FIX-R0-2 item 4: titles at their caps, counted in characters as the database counts them', () => {
+  const emoji = '\u{1F600}';
+  const titled = (edition: number, piece: number): Json => {
+    const e = withPiece([para(text('x'))]);
+    (e['edition'] as Json)['title'] = emoji.repeat(edition);
+    (e['pieces'] as Json[])[0] = { ...((e['pieces'] as Json[])[0] as Json), title: emoji.repeat(piece) };
+    return e;
+  };
+  it('renders a 120-emoji edition title and a 200-emoji piece title; 121 or 201 is refused as input', async () => {
+    const outcome = await realRender(titled(120, 200), images(), scratch.dir);
+    expect(outcome.kind, JSON.stringify({ ...outcome, pdf: undefined })).toBe('pdf');
+    expect(await realRender(titled(121, 200), images(), scratch.dir)).toEqual({ kind: 'refused', code: 'input', warnings: [], detail: 'issue-render input refused at $.edition.title' });
+    expect(await realRender(titled(120, 201), images(), scratch.dir)).toEqual({ kind: 'refused', code: 'input', warnings: [], detail: 'issue-render input refused at $.pieces[0].title' });
+  }, 60_000);
+});
+
 describe.skipIf(!HAVE_TYPST)('S5: what stands where a part is not shown', () => {
   const body = [
     para(text('QQA before '), { type: 'link', href: 'javascript:alert(1)', children: [text('hidden')] }, text(' after QQZ')),

@@ -194,6 +194,16 @@ describe('prepareIssue: the titles set as headings keep their stored caps (S4)',
     expect(() => prepare(edition((e) => set(e, 'x'.repeat(cap))))).not.toThrow();
     expect(() => prepare(edition((e) => set(e, 'x'.repeat(cap + 1))))).toThrow(new RenderInputError(at));
   });
+  // The site's CHECKs count characters (Postgres length(): code points), so an emoji is one, not its two UTF-16 units.
+  it.each(cases)('%s: counts characters as the database does: %i emoji print, one more is refused', (_name, cap, set, at) => {
+    const emoji = '\u{1F600}';
+    expect(() => prepare(edition((e) => set(e, emoji.repeat(cap))))).not.toThrow();
+    expect(() => prepare(edition((e) => set(e, emoji.repeat(cap + 1))))).toThrow(new RenderInputError(at));
+    expect(() => prepare(edition((e) => set(e, `${emoji.repeat(cap - 1)}xx`)))).toThrow(new RenderInputError(at));
+  });
+  it('refuses a title of millions of characters without counting them one by one', () => {
+    expect(() => prepare(edition((e) => (firstPiece(e)['title'] = 'x'.repeat(3_000_000))))).toThrow(new RenderInputError('$.pieces[0].title'));
+  });
 });
 
 describe('prepareIssue: nested quotes (S3)', () => {
