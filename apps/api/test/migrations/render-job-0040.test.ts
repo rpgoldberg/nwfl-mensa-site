@@ -296,6 +296,20 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5a (0040)', () => {
       expect(await sqlstate(worker, `SELECT render_job_finish($1, $2, NULL, NULL, '[]', 'input')`, [randomUUID(), randomUUID()])).toBe('ok');
     });
 
+    // A16 (c): worker-only definers with a fixed search_path; EXECUTE revoked from PUBLIC and from the app role.
+    it('makes the three definers SECURITY DEFINER with a fixed search_path, executable by neither PUBLIC nor the app role', async () => {
+      const { rows } = await owner.query<{ name: string; definer: boolean; config: string[] | null; pub: boolean; app: boolean; worker: boolean }>(
+        `SELECT p.proname AS name, p.prosecdef AS definer, p.proconfig AS config,
+                (p.proacl IS NULL OR EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE')) AS pub,
+                has_function_privilege('nwfl', p.oid, 'EXECUTE') AS app,
+                has_function_privilege('nwfl_worker', p.oid, 'EXECUTE') AS worker
+           FROM pg_proc p WHERE p.proname IN ('render_job_claim', 'render_job_input', 'render_job_finish') ORDER BY p.proname`,
+      );
+      expect(rows).toEqual(
+        ['render_job_claim', 'render_job_finish', 'render_job_input'].map((name) => ({ name, definer: true, config: ['search_path=pg_catalog, public, pg_temp'], pub: false, app: false, worker: true })),
+      );
+    });
+
     it('takes one snapshot per edition and audience, and the app role cannot change it', async () => {
       const ed = await edition();
       const input = JSON.stringify({ schema: 'issue-render/1' });

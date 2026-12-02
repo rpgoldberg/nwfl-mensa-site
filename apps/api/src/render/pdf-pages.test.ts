@@ -44,3 +44,17 @@ describe('pdfPageCount', () => {
     expect(pdfPageCount(bytes)).toBeNull();
   });
 });
+
+// A16 (a): the page count reads only the render sidecar's own output, in the worker's render job: no other module
+// imports it, so it never meets stored_file, pdf_original or pdf_copy bytes (UNTRUSTED-PDF-GATE's).
+describe('pdfPageCount: where it runs', () => {
+  it('is imported by render/render-job.ts alone', async () => {
+    const { readdir, readFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const root = join(import.meta.dirname, '..');
+    const files = (await readdir(root, { recursive: true })).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.startsWith('gen/'));
+    const users: string[] = [];
+    for (const f of files) if (/from '[^']*pdf-pages(\.js)?'/.test(await readFile(join(root, f), 'utf8'))) users.push(f.replaceAll('\\', '/'));
+    expect(users).toEqual(['render/render-job.ts']);
+  });
+});
