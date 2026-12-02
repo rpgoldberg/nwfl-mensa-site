@@ -55,6 +55,12 @@ const AREA_LABELS: Record<string, string> = {
 
 const clock = new Intl.DateTimeFormat('en-US', { timeZone: ZONE, hour: 'numeric', minute: '2-digit' });
 
+/** An entry's area as printed: its venue's, else its series'; '' when unknown. */
+export const areaLabel = (entry: Entry): string => AREA_LABELS[entry.venue?.area ?? entry.series?.area ?? ''] ?? '';
+
+/** An entry's start as printed ("6:30 PM", local time), or null when it has none. */
+export const startTime = (entry: Entry): string | null => (entry.startsAt === null ? null : clock.format(entry.startsAt).replace(/\u202f/g, ' '));
+
 export interface ExportInput {
   audience: ExportAudience;
   edition: { slug: string; title: string; volume: number | null; issueNumber: number | null; calendarMonths: Array<{ year: number; month: number }> };
@@ -83,7 +89,7 @@ type ExportEvent = ExportInput['events'][number];
  */
 export function exportEvent(entry: Entry, aliasOf: ReadonlyMap<string, string>): ExportEvent {
   const { venue } = entry;
-  const area = AREA_LABELS[venue?.area ?? entry.series?.area ?? ''] ?? '';
+  const area = areaLabel(entry);
   let location = '';
   let venueUrl = '';
   if (venue?.kind === 'member_home') {
@@ -95,7 +101,7 @@ export function exportEvent(entry: Entry, aliasOf: ReadonlyMap<string, string>):
   }
   return {
     date: entry.localDate,
-    time: entry.startsAt === null ? null : clock.format(entry.startsAt).replace(/\u202f/g, ' '),
+    time: startTime(entry),
     title: entry.title,
     location,
     url: entry.url !== '' ? entry.url : venueUrl,
@@ -188,7 +194,8 @@ export function treeText(tree: Tree, audience: ExportAudience): string {
     .join('\n\n');
 }
 
-function eventTitle(event: ExportEvent): string {
+/** An event's title as printed, with its status and note when it is not simply scheduled. */
+export function eventTitle(event: Pick<ExportEvent, 'title' | 'status' | 'statusNote'>): string {
   if (event.status === 'scheduled') return event.statusNote === '' ? event.title : `${event.title} (${event.statusNote})`;
   return event.statusNote === '' ? `${event.title} (${event.status})` : `${event.title} (${event.status}: ${event.statusNote})`;
 }
