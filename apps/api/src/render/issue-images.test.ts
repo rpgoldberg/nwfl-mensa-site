@@ -177,6 +177,24 @@ describe('decodePng: 8-bit, non-interlaced, every colour type and filter', () =>
     expect(decodePng(header(0, 1))).toBeNull();
   });
 
+  it(`S-2: with an IDAT that inflates correctly, ${MAX_SIDE} pixels a side is read and one more is refused from the header`, () => {
+    const grey = (w: number, h: number): Buffer => Buffer.concat([SIGNATURE, ihdr(w, h, 0), chunk('IDAT', deflateSync(Buffer.alloc(h * (w + 1)))), chunk('IEND', Buffer.alloc(0))]);
+    expect(decodePng(grey(MAX_SIDE, 1))).toMatchObject({ width: MAX_SIDE, height: 1, channels: 1 });
+    expect(decodePng(grey(1, MAX_SIDE))).toMatchObject({ width: 1, height: MAX_SIDE, channels: 1 });
+    expect(decodePng(grey(MAX_SIDE + 1, 1))).toBeNull();
+    expect(decodePng(grey(1, MAX_SIDE + 1))).toBeNull();
+  });
+
+  it('S-2: a 20000 x 20000 PNG of valid deflate (about 400 MB of pixels from a small file) is refused before it is inflated', () => {
+    const ihdrOnly = ihdr(20_000, 20_000, 0);
+    // The IDAT really inflates to the header's size: only the header check can refuse it quickly.
+    const bomb = Buffer.concat([SIGNATURE, ihdrOnly, chunk('IDAT', deflateSync(Buffer.alloc(20_000 * 20_001), { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
+    expect(bomb.length).toBeLessThan(1_000_000);
+    const started = Date.now();
+    expect(decodePng(bomb)).toBeNull();
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
   it('refuses a bomb: an IDAT that inflates past what the header allows', () => {
     const bomb = Buffer.concat([SIGNATURE, ihdr(10, 10, 0), chunk('IDAT', deflateSync(Buffer.alloc(50_000_000))), chunk('IEND', Buffer.alloc(0))]);
     expect(decodePng(bomb)).toBeNull();

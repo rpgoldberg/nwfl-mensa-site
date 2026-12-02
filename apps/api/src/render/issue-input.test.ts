@@ -12,7 +12,7 @@ import type { Office } from '../gen/nwfl/mensa/v1/roster_pb.js';
 import { MEMBERS_EVENT_TITLE } from '../newsletter/content-json.js';
 import type { IssueView } from '../newsletter/export.js';
 import type { Lens } from '../redaction/render.js';
-import { MASTHEAD, SLOT_OF, buildIssueRender, imageIds, issueRenderInput, renderEvent } from './issue-input.js';
+import { MASTHEAD, SLOT_OF, buildIssueRender, imageIds, issueRenderInput, overlappingCalendar, renderEvent } from './issue-input.js';
 
 const IMG_A = '0b9c6f1e-2a44-4c1d-9e0f-5a1b2c3d4e5f';
 const IMG_B = '7d3e2f10-8b6a-4f5c-a1e2-0c9d8b7a6f54';
@@ -218,6 +218,46 @@ describe('renderEvent: an event as each copy prints it', () => {
     const cancelled = renderEvent(entry({ status: 'cancelled', statusNote: 'Storm', venue: undefined, startsAt: null }), alias, 'members');
     expect(cancelled).toEqual({ date: '2099-02-03', time: '', title: 'Games Night (cancelled: Storm)', venue: '', location: '', phone: '', url: '' });
     expect(JSON.stringify(cancelled)).not.toContain('Detail');
+  });
+});
+
+describe('S-3: events that span days, or began before the grid', () => {
+  const alias = new Map<string, string>();
+
+  it('prints a multi-day event on its first day with its end; a stay that ends at midnight ends the day before', () => {
+    const gathering = entry({ title: 'Regional Gathering', localDate: '2099-02-20', startsAt: new Date('2099-02-20T15:00:00Z'), endsAt: new Date('2099-02-22T20:00:00Z') });
+    expect(renderEvent(gathering, alias, 'members', '2099-02-01')).toMatchObject({ date: '2099-02-20', time: '9:00 AM', title: 'Regional Gathering (through Sun Feb 22)' });
+    const toMidnight = entry({ title: 'Weekend', localDate: '2099-02-20', startsAt: new Date('2099-02-20T15:00:00Z'), endsAt: new Date('2099-02-22T06:00:00Z') });
+    expect(renderEvent(toMidnight, alias, 'members', '2099-02-01').title).toBe('Weekend (through Sat Feb 21)');
+    // One day, or no end: no suffix; an end before the start is read as the start day.
+    expect(renderEvent(entry({ endsAt: new Date('2099-02-04T02:00:00Z') }), alias, 'members', '2099-02-01').title).toBe('Games Night');
+    expect(renderEvent(entry({ endsAt: new Date('2099-01-01T00:00:00Z') }), alias, 'members', '2099-02-01').title).toBe('Games Night');
+    expect(renderEvent(entry({ endsAt: null }), alias, 'members').title).toBe('Games Night');
+  });
+
+  it('puts one already running on the grid’s first day, with no time and both dates', () => {
+    const retreat = entry({ title: 'Straddling Retreat', localDate: '2099-01-31', startsAt: new Date('2099-01-31T15:00:00Z'), endsAt: new Date('2099-02-02T20:00:00Z'), status: 'cancelled', statusNote: 'Flooding' });
+    expect(renderEvent(retreat, alias, 'members', '2099-02-01')).toMatchObject({ date: '2099-02-01', time: '', title: 'Straddling Retreat (cancelled: Flooding) (Sat Jan 31 through Mon Feb 2)' });
+    // A members one in the public copy: still its date (the first day) and area only.
+    expect(renderEvent({ ...retreat, visibility: 'members' }, alias, 'public', '2099-02-01')).toEqual({ date: '2099-02-01', time: '', title: MEMBERS_EVENT_TITLE, venue: '', location: 'Okaloosa', phone: '', url: '' });
+  });
+
+  it('overlappingCalendar asks for the 92 days before too, and keeps only what ends inside the range or starts in it', async () => {
+    const asked: Array<[string, string]> = [];
+    const inner = {
+      calendar: (from: string, to: string) => {
+        asked.push([from, to]);
+        return Promise.resolve([
+          entry({ id: 'over', localDate: '2099-01-20', endsAt: new Date('2099-01-25T20:00:00Z') }),
+          entry({ id: 'running', localDate: '2099-01-31', endsAt: new Date('2099-02-02T20:00:00Z') }),
+          entry({ id: 'no-end-before', localDate: '2099-01-31', endsAt: null }),
+          entry({ id: 'inside', localDate: '2099-02-03', endsAt: null }),
+        ]);
+      },
+    };
+    const kept = await overlappingCalendar(inner).calendar('2099-02-01', '2099-03-31');
+    expect(asked).toEqual([['2098-11-01', '2099-03-31']]);
+    expect(kept.map((e) => e.id)).toEqual(['running', 'inside']);
   });
 });
 

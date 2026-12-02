@@ -9,13 +9,16 @@
 //              a members piece in the public copy is its summary and the
 //              members placeholder, never its body;
 //   offices    the roster on the first day of the first grid month;
-//   events     every entry in the grids, no per-day cap; in the public copy a
-//              members event is its date and area only. A member's home is
-//              "A member's home" and its area, with the host office's role
+//   events     every entry in the grids, no per-day cap, and one still
+//              running when the grids begin (on their first day); a
+//              multi-day event prints its end. In the public copy a members
+//              event is its date and area only. A member's home is "A
+//              member's home" and its area, with the host office's role
 //              alias; a business is its name, address and city;
 //   images     each picture drawn under the audience's image policy
-//              (issue-images.ts), and only from a stored picture the
-//              audience may read; a hidden one leaves the tree.
+//              (issue-images.ts), and only from a file of the piece's own
+//              version that the audience may read (FIX-R1-1 B-1); a hidden
+//              one leaves the tree.
 //
 // Who may build one: the Editor or the Admin (item 20), never for an
 // audience wider than their own. Not audited here: the RPC or job that
@@ -28,8 +31,9 @@ import type { EditionRow } from '../content/editions.js';
 import type { Block, Tree } from '../content/tree.js';
 import type { Db } from '../db/pool.js';
 import type { Entry } from '../events/service.js';
+import { addDays, localDateOf } from '../events/zone.js';
 import { MEMBERS_EVENT_TITLE, type ExportAudience, areaLabel, eventTitle, monthsBetween, startTime } from '../newsletter/content-json.js';
-import { type CalendarReader, type IssueView, issueView } from '../newsletter/export.js';
+import { type CalendarReader, type IssueView, type PinnedRow, issueView } from '../newsletter/export.js';
 import type { ImageAction } from '../pdf/images.js';
 import { printImage } from './issue-images.js';
 import type { RenderImage } from './prepare.js';
@@ -81,12 +85,43 @@ export interface IssueRenderInput {
   ballot: null;
 }
 
-/** An event as `audience` reads it in print. */
-export function renderEvent(entry: Entry, aliasOf: ReadonlyMap<string, string>, audience: ExportAudience): RenderEvent {
+/** How far back the issue looks for an event still running when its grid begins (S-3): a quarter. */
+export const LOOKBACK_DAYS = 92;
+
+/** The local day an entry ends on: its start day when it has no end; an end at local midnight ends the day before. */
+function lastDay(entry: Entry): string {
+  if (entry.endsAt === null) return entry.localDate;
+  const day = localDateOf(new Date(entry.endsAt.getTime() - 1));
+  return day > entry.localDate ? day : entry.localDate;
+}
+
+/** "Sun Feb 22" for an ISO date. */
+const dayLabel = (iso: string): string => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '');
+
+/**
+ * The calendar for an issue (S-3): what the reader gives from LOOKBACK_DAYS before the range, kept when it starts
+ * in the range or is still running on its first day. The web's calendar reader itself is unchanged.
+ */
+export function overlappingCalendar(calendar: CalendarReader, lookbackDays = LOOKBACK_DAYS): CalendarReader {
+  return {
+    calendar: async (from, to) => (await calendar.calendar(addDays(from, -lookbackDays), to)).filter((entry) => entry.localDate >= from || lastDay(entry) >= from),
+  };
+}
+
+/**
+ * An event as `audience` reads it in print. One running over several days prints on its first day with
+ * "(through Sun Feb 22)"; one already running when the grid begins (`gridFrom`) prints on the grid's first day,
+ * with no time and "(Sat Jan 31 through Mon Feb 2)" (S-3).
+ */
+export function renderEvent(entry: Entry, aliasOf: ReadonlyMap<string, string>, audience: ExportAudience, gridFrom?: string): RenderEvent {
   const area = areaLabel(entry);
+  const carried = gridFrom !== undefined && entry.localDate < gridFrom;
+  const date = carried ? gridFrom : entry.localDate;
   if (audience === 'public' && entry.visibility === 'members') {
-    return { date: entry.localDate, time: '', title: MEMBERS_EVENT_TITLE, venue: '', location: area, phone: '', url: '' };
+    return { date, time: '', title: MEMBERS_EVENT_TITLE, venue: '', location: area, phone: '', url: '' };
   }
+  const end = lastDay(entry);
+  const span = carried ? ` (${dayLabel(entry.localDate)} through ${dayLabel(end)})` : end > entry.localDate ? ` (through ${dayLabel(end)})` : '';
   const { venue } = entry;
   let name = '';
   let location = '';
@@ -101,9 +136,9 @@ export function renderEvent(entry: Entry, aliasOf: ReadonlyMap<string, string>, 
     venueUrl = venue.url ?? '';
   }
   return {
-    date: entry.localDate,
-    time: startTime(entry) ?? '',
-    title: eventTitle(entry),
+    date,
+    time: carried ? '' : (startTime(entry) ?? ''),
+    title: `${eventTitle(entry)}${span}`,
     venue: name,
     location,
     // venue.phone comes with R2 (0038); a member's phone never prints (D3).
@@ -170,7 +205,7 @@ export function issueRenderInput(view: IssueView, imageAction: ImageAction = 'sh
       return { slot: SLOT_OF[item.kind] ?? 'general', title: item.title, outline: item.kind === 'minutes', tree: { blocks } };
     }),
     treasurer: null,
-    events: view.entries.map((entry) => renderEvent(entry, view.aliasOf, audience)),
+    events: view.entries.map((entry) => renderEvent(entry, view.aliasOf, audience, view.grid.from)),
     puzzle: null,
     ballot: null,
   };
@@ -198,15 +233,23 @@ export interface BuildDeps {
   now?: () => Date;
 }
 
-/** The pictures the input draws, each read and printed under `action`; those that cannot be leave the input. */
-async function printedImages(db: Queryable, view: IssueView, action: ImageAction, read: ImageReader): Promise<Map<string, Buffer>> {
+/**
+ * The pictures the input draws, each read and printed under `action`. A piece draws only a file of its own
+ * version (B-1, as content/service.ts filesFor serves them), of a type it can print, that the audience may
+ * read, and only from a tree the copy prints; any other picture is left for the renderer to refuse with
+ * an image-refused warning.
+ */
+async function printedImages(db: Queryable, view: IssueView, input: IssueRenderInput, action: ImageAction, read: ImageReader): Promise<Map<string, Buffer>> {
   const printed = new Map<string, Buffer>();
   if (action === 'hide') return printed;
-  const ids = [...new Set(view.items.flatMap((item) => imageIds(item.tree)))];
-  if (ids.length === 0) return printed;
+  // input.pieces and view.rows are the same pieces, in the same order (issueRenderInput maps view.items, built from view.rows).
+  const pairs = input.pieces.flatMap((piece, index) => imageIds(piece.tree).map((id) => [id, (view.rows[index] as PinnedRow).version_id] as const));
+  if (pairs.length === 0) return printed;
   const { rows } = await db.query<{ id: string; object_key: string; mime_type: string }>(
-    `SELECT id, object_key, mime_type FROM stored_file WHERE id = ANY($1::uuid[]) AND audience = ANY($2::text[]) AND mime_type IN ('image/png', 'image/jpeg')`,
-    [ids, READABLE_FILES[view.audience]],
+    `SELECT DISTINCT f.id, f.object_key, f.mime_type FROM stored_file f JOIN unnest($1::uuid[], $2::uuid[]) AS named (file_id, version_id)
+       ON f.id = named.file_id AND f.version_id = named.version_id
+     WHERE f.audience = ANY($3::text[]) AND f.mime_type IN ('image/png', 'image/jpeg')`,
+    [pairs.map(([id]) => id), pairs.map(([, version]) => version), READABLE_FILES[view.audience]],
   );
   for (const row of rows) {
     const bytes = await read(row.id, row.object_key);
@@ -224,10 +267,10 @@ export async function buildIssueRender(deps: BuildDeps, caller: Caller, edition:
   requireEditor(caller);
   // Never an audience wider than the caller's own (as GetEditionIssue): the Admin without the members group builds the public copy only.
   if (audience === 'members' && caller.audience === 'public') throw new ConnectError('not permitted', Code.PermissionDenied);
-  const view = await issueView(deps.db, deps.calendar, edition, audience);
+  const view = await issueView(deps.db, overlappingCalendar(deps.calendar), edition, audience);
   const imageAction = view.lens.action('image') as ImageAction;
-  const printed = await printedImages(deps.db, view, imageAction, deps.readImage);
   const input = issueRenderInput(view, imageAction);
+  const printed = await printedImages(deps.db, view, input, imageAction, deps.readImage);
   const at = edition.frozen_at ?? (deps.now ?? (() => new Date()))();
   return { input, images: [...printed].map(([id, bytes]) => ({ id, bytes })), imageAction, creationSeconds: Math.floor(at.getTime() / 1000) };
 }

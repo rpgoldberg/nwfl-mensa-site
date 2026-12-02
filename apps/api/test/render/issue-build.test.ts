@@ -18,7 +18,7 @@
 //
 // Every name, place and value here is made up.
 // ============================================================================
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
@@ -51,14 +51,25 @@ const C = {
   eventTitle: 'MembersSupperOtter',
   exif: 'GpsExifCanary7731',
   xmp: 'XmpCreatorCanary5521',
+  // FIX-R1-1 S-1: marks on a piece title, on a members piece's summary (an address and a phone) and on an event title.
+  titleAddress: 'Wren Hollow 4402',
+  summaryAddress: 'Cypress Knoll 3356',
+  summaryPhone: '850-555-0142',
+  eventTitleAddress: 'Mulberry Yard 6021',
 } as const;
 const MEMBERS_ONLY = [C.inline, C.block, C.piece, C.eventTitle];
-const WITHHELD_FROM_MEMBERS = [C.address, C.eventAddress];
+const WITHHELD_FROM_MEMBERS = [C.address, C.eventAddress, C.titleAddress, C.summaryAddress, C.eventTitleAddress];
+/** member_phone: redacted for the public, shown to members (0012); the members copy does not print a summary. */
+const WITHHELD_FROM_PUBLIC = [...WITHHELD_FROM_MEMBERS, C.summaryPhone];
 const FROM_UPLOADS = [C.exif, C.xmp];
 /** D1's floor: no text under 9 pt (item 9). Fixed here, not read from the theme, so lowering the theme's floor fails. */
 const FLOOR = 9;
 const LONG_VENUE = 'Supercalifragilisticexpialidociousannex';
 const BODY_TEXT = 'The made-up article body is set at the body size';
+/** FIX-R1-1 B-1: pictures of pieces the report does not own, each stored public, by its size. */
+const FOREIGN_SIZES: Record<string, [number, number]> = { membersItem: [40, 30], withdrawn: [44, 33], draft: [48, 36], markHidden: [52, 39], otherEdition: [56, 42] };
+/** FIX-R1-1 N-1: enough events on one day that February's grid runs onto a continuation page. */
+const VALENTINES = Array.from({ length: 30 }, (_, n) => `Valentine Event ${String(n + 1).padStart(2, '0')}`);
 const FIVE = ['Lunch Bunch', 'Board Games', `Members Supper ${C.eventTitle}`, 'Trivia Hour', 'Book Talk'];
 
 const caller = (groups: string[], audience: 'members' | 'public' = 'members'): Caller => ({ kind: 'user', subject: 'sub-x', groups, scopes: [], audience });
@@ -132,6 +143,7 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
   let api: Api;
   let edition: EditionRow;
   const files = new Map<string, Buffer>();
+  const foreign: Record<string, string> = {};
   const scratch = scratchDir();
   const built: Record<string, BuiltIssue> = {};
   const pdfs: Record<string, Buffer> = {};
@@ -173,32 +185,17 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
     const png = taggedPng(64, 48);
     const jpg = taggedJpeg(32, 24);
     const membersPng = taggedPng(16, 12);
-    // The pictures are stored first, as an attachment piece's files (not in the edition), so the report's body can
-    // name their ids; the builder reads a file by its id and its audience, not its owner.
-    await publishItem(pool, {
-      slug: 'r1-attachments',
-      officeId: office,
-      title: 'Attachments',
-      body: { blocks: [para(txt('Files.'))] },
-      files: [
-        { objectKey: 'r1-photo.png', audience: 'public', mimeType: 'image/png', bytes: png },
-        { objectKey: 'r1-harbor.jpg', audience: 'public', mimeType: 'image/jpeg', bytes: jpg },
-        { objectKey: 'r1-members.png', audience: 'members', mimeType: 'image/png', bytes: membersPng },
-      ],
-    });
-    const fileId = async (key: string) => (await pool.query<{ id: string }>(`SELECT id FROM stored_file WHERE object_key = $1`, [key])).rows[0]?.id as string;
-    const pngId = await fileId('r1-photo.png');
-    const jpgId = await fileId('r1-harbor.jpg');
+    // The report's own pictures: files of its own version, so its body names their ids (B-1: a piece draws only those).
+    const [pngId, jpgId, membersFile] = [randomUUID(), randomUUID(), randomUUID()];
     files.set(pngId, png);
     files.set(jpgId, jpg);
-    const membersFile = await fileId('r1-members.png');
     files.set(membersFile, membersPng);
-    // The photo's alt names the marked address too (B1; S2's /Alt).
+    // The photo's alt names the marked address too (B1; S2's /Alt). The title carries a marked address (S-1).
     const report = await publishItem(pool, {
       slug: 'r1-report',
       kind: 'president_report',
       officeId: office,
-      title: 'President’s Report',
+      title: `President’s Report from ${C.titleAddress}`,
       editionId,
       body: {
         blocks: [
@@ -211,8 +208,59 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
           { type: 'image', fileId: membersFile, alt: 'A made-up members-only snapshot' },
         ],
       },
+      files: [
+        { id: pngId, objectKey: 'r1-photo.png', audience: 'public', mimeType: 'image/png', bytes: png },
+        { id: jpgId, objectKey: 'r1-harbor.jpg', audience: 'public', mimeType: 'image/jpeg', bytes: jpg },
+        { id: membersFile, objectKey: 'r1-members.png', audience: 'members', mimeType: 'image/png', bytes: membersPng },
+      ],
     });
-    await publishItem(pool, { slug: 'r1-members', officeId: office, title: 'For Members', editionId, visibility: 'members', summary: 'A summary everyone may read', body: { blocks: [para(txt(`${C.piece} is the members piece body.`))] } });
+
+    // B-1: pictures stored public that belong to pieces the report is not, each named by a public piece in the edition.
+    const other = await insertId(
+      pool,
+      `INSERT INTO edition (slug, title, kind, period_start, period_end, status, volume, issue_number)
+       VALUES ('2099-04', 'April-May 2099', 'regular', '2099-04-01', '2099-05-31', 'collecting', 99, 2) RETURNING id`,
+    );
+    const pic = (k: string): Buffer => taggedPng(...(FOREIGN_SIZES[k] as [number, number]));
+    for (const k of Object.keys(FOREIGN_SIZES)) foreign[k] = randomUUID();
+    const own = (k: string) => ({ id: foreign[k] as string, objectKey: `x-${k}.png`, audience: 'public' as const, mimeType: 'image/png', bytes: pic(k) });
+    // (a) a members-visibility piece of another edition: a top-level picture stays a public file at approval.
+    await publishItem(pool, { slug: 'x-members', officeId: office, title: 'Members Gallery', visibility: 'members', editionId: other, body: { blocks: [{ type: 'image', fileId: foreign['membersItem'], alt: 'A gallery picture' }] }, files: [own('membersItem')] });
+    // (b) a withdrawn piece.
+    const withdrawn = await publishItem(pool, { slug: 'x-withdrawn', officeId: office, title: 'Taken Down', body: { blocks: [para(txt('Taken down.'))] }, files: [own('withdrawn')] });
+    await pool.query(`UPDATE content_item SET state = 'withdrawn', withdrawn_at = now() WHERE id = $1`, [withdrawn.itemId]);
+    // (c) a draft never approved.
+    const draft = await insertId(pool, `INSERT INTO content_item (slug, kind, office_id) VALUES ('x-draft', 'article', $1) RETURNING id`, [office]);
+    const draftVersion = await insertId(pool, `INSERT INTO content_version (item_id, n, title, visibility, body_ast, created_by_sub, acting_office_id) VALUES ($1, 1, 'Draft', 'public', '{"blocks":[]}', 'sub-author', $2) RETURNING id`, [draft, office]);
+    const draftPic = pic('draft');
+    await pool.query(`INSERT INTO stored_file (id, version_id, object_key, filename, mime_type, size_bytes, sha256, audience) VALUES ($1, $2, 'x-draft.png', 'x-draft.png', 'image/png', $3, $4, 'public')`, [
+      foreign['draft'],
+      draftVersion,
+      draftPic.length,
+      createHash('sha256').update(draftPic).digest(),
+    ]);
+    // (d) a piece the public may not read: a whole-item member_phone mark.
+    const hidden = await publishItem(pool, { slug: 'x-hidden', officeId: office, title: 'Hidden By Mark', body: { blocks: [para(txt('Hidden.'))] }, files: [own('markHidden')] });
+    await policy.addRedactionMark({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: hidden.itemId, category: RedactionCategory.MEMBER_PHONE }, OFFICER);
+    // (e) a public piece of another edition.
+    await publishItem(pool, { slug: 'x-other', officeId: office, title: 'Other Edition', editionId: other, body: { blocks: [para(txt('April.'))] }, files: [own('otherEdition')] });
+    for (const k of Object.keys(FOREIGN_SIZES)) files.set(foreign[k] as string, pic(k));
+    await publishItem(pool, {
+      slug: 'r1-borrower',
+      officeId: office,
+      title: 'A Borrowing Piece',
+      editionId,
+      body: { blocks: [para(txt('A public piece naming other pieces’ pictures.')), ...Object.entries(foreign).map(([k, id]) => ({ type: 'image', fileId: id, alt: `Borrowed ${k}` }))] },
+    });
+    const membersPiece = await publishItem(pool, {
+      slug: 'r1-members',
+      officeId: office,
+      title: 'For Members',
+      editionId,
+      visibility: 'members',
+      summary: `A summary everyone may read: call ${C.summaryPhone} or drop by ${C.summaryAddress}`,
+      body: { blocks: [para(txt(`${C.piece} is the members piece body.`))] },
+    });
     const item = (s: string) => [para(txt(s))];
     await publishItem(pool, {
       slug: 'r1-minutes',
@@ -251,11 +299,24 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
     const trivia = await event(FIVE[3] as string, '2099-02-10T21:00:00Z', business, { note: `Meet at ${C.eventAddress}` });
     await event(FIVE[4] as string, '2099-02-10T22:00:00Z', business);
     await event('Lunchers', '2099-03-15T17:30:00Z', business);
+    const picnic = await event(`Picnic at ${C.eventTitleAddress}`, '2099-02-05T18:00:00Z', business);
+    for (const [n, title] of VALENTINES.entries()) await event(title, `2099-02-14T${String(12 + Math.floor(n / 4)).padStart(2, '0')}:${String((n % 4) * 15).padStart(2, '0')}:00Z`, business);
+    // S-3: a multi-day event inside the grid, one already running when the grid begins, and one over before it.
+    const span = (title: string, from: string, to: string) =>
+      pool.query(`INSERT INTO event_occurrence (title, starts_at, ends_at, visibility, venue_id, owner_office_id) VALUES ($1, $2, $3, 'public', $4, $5)`, [title, from, to, business, host]);
+    await span('Regional Gathering', '2099-02-20T15:00:00Z', '2099-02-22T20:00:00Z');
+    await span('Straddling Retreat', '2099-01-31T15:00:00Z', '2099-02-02T20:00:00Z');
+    await span('January Retreat', '2099-01-20T15:00:00Z', '2099-01-25T20:00:00Z');
 
     // The marks: an address in the piece (its text and the photo's alt) and in an event's note. 0012: member_address
     // is redacted for members AND the public.
     await policy.addRedactionMark({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: report.itemId, field: MarkField.BODY, quote: C.address, category: RedactionCategory.MEMBER_ADDRESS }, OFFICER);
     await policy.addRedactionMark({ subjectKind: MarkSubjectKind.EVENT_OCCURRENCE, subjectId: trivia, field: MarkField.STATUS_NOTE, quote: C.eventAddress, category: RedactionCategory.MEMBER_ADDRESS }, OFFICER);
+    // S-1: a piece title, a members piece's summary (an address; a phone, redacted for the public only) and an event title.
+    await policy.addRedactionMark({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: report.itemId, field: MarkField.TITLE, quote: C.titleAddress, category: RedactionCategory.MEMBER_ADDRESS }, OFFICER);
+    await policy.addRedactionMark({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: membersPiece.itemId, field: MarkField.SUMMARY, quote: C.summaryAddress, category: RedactionCategory.MEMBER_ADDRESS }, OFFICER);
+    await policy.addRedactionMark({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: membersPiece.itemId, field: MarkField.SUMMARY, quote: C.summaryPhone, category: RedactionCategory.MEMBER_PHONE }, OFFICER);
+    await policy.addRedactionMark({ subjectKind: MarkSubjectKind.EVENT_OCCURRENCE, subjectId: picnic, field: MarkField.TITLE, quote: C.eventTitleAddress, category: RedactionCategory.MEMBER_ADDRESS }, OFFICER);
 
     edition = (await pool.query<EditionRow>(`${EDITION_SELECT} WHERE e.id = $1`, [editionId])).rows[0] as EditionRow;
     for (const audience of ['members', 'public'] as const) {
@@ -302,7 +363,7 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
   describe('item 6, B1 and S1: what each copy holds', () => {
     it('S1: the public issue.json, as built and as the template reads it, holds no members canary, no marked address, nothing from an upload', () => {
       for (const json of [JSON.stringify(built['public']?.input), issueJson(built['public'] as BuiltIssue)]) {
-        for (const canary of [...MEMBERS_ONLY, ...WITHHELD_FROM_MEMBERS, ...FROM_UPLOADS, 'Stored home name']) expect(json, canary).not.toContain(canary);
+        for (const canary of [...MEMBERS_ONLY, ...WITHHELD_FROM_PUBLIC, ...FROM_UPLOADS, 'Stored home name']) expect(json, canary).not.toContain(canary);
         expect(json).toContain('A summary everyone may read');
       }
     });
@@ -315,7 +376,7 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
     });
 
     it('item 6: the public PDF passes the gate for every canary; the members PDF for the marked addresses (B1: the gate on both copies)', async () => {
-      expect(await checkCopy(pdfs['public'] as Buffer, [...MEMBERS_ONLY, ...WITHHELD_FROM_MEMBERS, ...FROM_UPLOADS])).toBeNull();
+      expect(await checkCopy(pdfs['public'] as Buffer, [...MEMBERS_ONLY, ...WITHHELD_FROM_PUBLIC, ...FROM_UPLOADS])).toBeNull();
       expect(await checkCopy(pdfs['members'] as Buffer, [...WITHHELD_FROM_MEMBERS, ...FROM_UPLOADS])).toBeNull();
       // The gate sees what is there: each members passage IS in the members copy.
       for (const canary of MEMBERS_ONLY) expect(await checkCopy(pdfs['members'] as Buffer, [canary]), canary).not.toBeNull();
@@ -365,6 +426,22 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
     });
   });
 
+  describe('B-1: a piece draws only its own version’s pictures', () => {
+    for (const audience of ['members', 'public'] as const) {
+      it(`${audience}: none of the five borrowed pictures is given, listed in issue.json or drawn`, async () => {
+        const ids = Object.values(foreign);
+        expect(ids).toHaveLength(5);
+        const given = built[audience]?.images.map((i) => i.id) ?? [];
+        for (const id of ids) expect(given, id).not.toContain(id);
+        const listed = (JSON.parse(issueJson(built[audience] as BuiltIssue)) as { images: string[] }).images;
+        for (const id of ids) expect(listed, id).not.toContain(id);
+        expect(issueJson(built[audience] as BuiltIssue)).not.toMatch(new RegExp(ids.join('|')));
+        const sizes = new Set(Object.values(FOREIGN_SIZES).map(([w, h]) => `${w}x${h}`));
+        expect((await pictures(pdfs[audience] as Buffer)).filter((p) => sizes.has(`${p.width}x${p.height}`))).toEqual([]);
+      });
+    }
+  });
+
   describe('S9: pictures', () => {
     it('no EXIF, GPS or XMP from the upload in any picture stream, in either copy; each picture drawn at its size', async () => {
       const expected = { members: [[16, 12], [32, 24], [64, 48]], public: [[32, 24], [64, 48]] };
@@ -378,9 +455,12 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
 
     it('a picture stored for members is not drawn in the public copy, which names it in an image-refused warning', async () => {
       const outcome = await realRender(built['public']?.input, built['public']?.images ?? [], scratch.dir, {}, built['public']?.creationSeconds);
-      expect(outcome.warnings).toContainEqual({ code: 'image-refused', count: 1 });
+      // Refused: the members file, and the borrowed pictures (B-1); the members copy refuses only the borrowed five.
+      expect(outcome.warnings).toContainEqual({ code: 'image-refused', count: 6 });
       expect(built['public']?.images).toHaveLength(2);
       expect(built['members']?.images).toHaveLength(3);
+      const members = await realRender(built['members']?.input, built['members']?.images ?? [], scratch.dir, {}, built['members']?.creationSeconds);
+      expect(members.warnings).toContainEqual({ code: 'image-refused', count: 5 });
     });
 
     it('the public image cell changes the public render: show draws them whole, blur at most 24 pixels a side, hide not at all', async () => {
@@ -417,28 +497,60 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
       expect(shown).not.toContain("Amember'shome");
     });
 
-    it('S10: every glyph in the calendar grids lies inside its cell, at the 9 pt floor or more', async () => {
+    it('item 14: thirty events on one day, every one in the grid and the summary, in both copies', async () => {
+      for (const audience of ['members', 'public'] as const) {
+        const flat = squeeze((await inspect(pdfs[audience] as Buffer)).text);
+        expect(VALENTINES.map((t) => occurrences(flat, squeeze(t)))).toEqual(VALENTINES.map(() => 2));
+      }
+    });
+
+    it('S-3: a multi-day event prints its end; one already running when the grid begins is on the first day, with its dates; one over before it is absent', async () => {
+      for (const audience of ['members', 'public'] as const) {
+        const events = built[audience]?.input.events ?? [];
+        const named = (t: string) => events.filter((e) => e.title.startsWith(t)).map((e) => [e.date, e.time, e.title]);
+        expect(named('Regional Gathering')).toEqual([['2099-02-20', '9:00 AM', 'Regional Gathering (through Sun Feb 22)']]);
+        expect(named('Straddling Retreat')).toEqual([['2099-02-01', '', 'Straddling Retreat (Sat Jan 31 through Mon Feb 2)']]);
+        expect(named('January Retreat')).toEqual([]);
+        const flat = squeeze((await inspect(pdfs[audience] as Buffer)).text);
+        expect(occurrences(flat, squeeze('Regional Gathering (through Sun Feb 22)'))).toBe(2);
+        expect(occurrences(flat, squeeze('Straddling Retreat (Sat Jan 31 through Mon Feb 2)'))).toBe(2);
+      }
+    });
+
+    it('S10: every glyph in the calendar grids lies inside its cell, at the 9 pt floor or more, continuation pages included', async () => {
       for (const audience of ['members', 'public'] as const) {
         const seen = await inspect(pdfs[audience] as Buffer);
         const gridPages = [...new Set(seen.items.filter((i) => i.str === 'Sun').map((i) => i.page))];
         expect(gridPages).toHaveLength(2);
-        for (const page of gridPages) {
+        // The columns, from the first grid page's header row. A continuation page repeats that row as an Artifact,
+        // which inspect() does not read, so every page from the first grid to the end is checked against these
+        // columns (N-1); the calendars are the issue's last pages here.
+        const first = seen.items.filter((i) => i.page === gridPages[0] && i.str.trim() !== '');
+        const heads = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => first.find((i) => i.str === d) as Glyphs);
+        expect(heads.every((h) => h !== undefined)).toBe(true);
+        const centre = (g: Glyphs): number => g.x + g.width / 2;
+        const width = (centre(heads[6] as Glyphs) - centre(heads[0] as Glyphs)) / 6;
+        const left = centre(heads[0] as Glyphs) - width / 2;
+        const continuation: number[] = [];
+        for (let page = gridPages[0] as number; page <= seen.pages; page++) {
           const on = seen.items.filter((i) => i.page === page && i.str.trim() !== '');
-          const heads = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => on.find((i) => i.str === d) as Glyphs);
-          expect(heads.every((h) => h !== undefined)).toBe(true);
-          const centre = (g: Glyphs): number => g.x + g.width / 2;
-          const width = (centre(heads[6] as Glyphs) - centre(heads[0] as Glyphs)) / 6;
-          const left = centre(heads[0] as Glyphs) - width / 2;
-          const cells = on.filter((i) => i.y < (heads[0] as Glyphs).y - 1);
-          expect(cells.length).toBeGreaterThan(28);
+          const sun = on.find((i) => i.str === 'Sun');
+          if (sun === undefined) continuation.push(page);
+          // On a page that starts a grid, its box title and header row stand above the cells.
+          const cells = sun === undefined ? on : on.filter((i) => i.y < sun.y - 1);
+          expect(cells.length, `${audience} page ${page}`).toBeGreaterThan(5);
           for (const glyph of cells) {
             const column = Math.floor((glyph.x - left) / width);
-            expect(column, glyph.str).toBeGreaterThanOrEqual(0);
-            expect(column, glyph.str).toBeLessThan(7);
-            expect(glyph.x + glyph.width, `${audience} "${glyph.str}" runs past its cell`).toBeLessThanOrEqual(left + (column + 1) * width + 0.01);
+            expect(column, `${audience} p${page} ${glyph.str}`).toBeGreaterThanOrEqual(0);
+            expect(column, `${audience} p${page} ${glyph.str}`).toBeLessThan(7);
+            expect(glyph.x + glyph.width, `${audience} p${page} "${glyph.str}" runs past its cell`).toBeLessThanOrEqual(left + (column + 1) * width + 0.01);
+            expect(glyph.y, `${audience} p${page} ${glyph.str}`).toBeGreaterThanOrEqual(0);
+            expect(glyph.y, `${audience} p${page} ${glyph.str}`).toBeLessThanOrEqual(seen.size.height);
             expect(glyph.size, glyph.str).toBeGreaterThanOrEqual(FLOOR - 0.01);
           }
         }
+        // February's grid runs onto at least one continuation page (the thirty events of the 14th).
+        expect(continuation.length, audience).toBeGreaterThanOrEqual(1);
         // The long venue name is in the members grid, broken inside its cell, every letter kept.
         if (audience === 'members') expect(squeeze(seen.text)).toContain(LONG_VENUE);
       }
