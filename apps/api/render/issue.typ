@@ -12,7 +12,7 @@
 #let pts(n) = n * 1pt
 #let months = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 #let placeholder = text(style: "italic")[Members-only passage, in the members' copy.]
-// S5: where a part is withheld from the members copy too (a redacted node), what the web reader says there.
+// S5: where a part is withheld from every copy (a redacted node), what the web reader says, in both audiences.
 #let not-shown-inline = text(style: "italic")[(not shown)]
 #let not-shown-block = text(style: "italic")[Part of this text is not shown.]
 
@@ -43,7 +43,7 @@
     safe-link(n.href, n.children.map(inl).join())
   } else if n.type == "members" {
     if aud == "members" { n.children.map(inl).join() } else { placeholder }
-  } else if aud == "members" { not-shown-inline } else { placeholder }
+  } else { not-shown-inline }
 }
 #let inls(xs) = xs.map(inl).join()
 
@@ -59,7 +59,7 @@
   else if b.type == "members" {
     if aud == "members" { b.children.map(x => blk(x, depth: depth)).join() } else { par(placeholder) }
   }
-  else if aud == "members" { par(not-shown-block) } else { par(placeholder) }
+  else { par(not-shown-block) }
 }
 #let tree(t) = t.blocks.map(b => blk(b)).join()
 

@@ -988,9 +988,10 @@ the way:
   link's percent-encoded form (non-ASCII, controls and bidi characters are
   never raw in a link target); an event url prints as stored, through the
   same normalising and marking as any text;
-- where a part is withheld from the members copy too (a redacted node), the
-  members copy says what the web reader says: "(not shown)" in a line, "Part
-  of this text is not shown." for a block;
+- where a part is withheld from every copy (a redacted node), both copies
+  say what the web reader says: "(not shown)" in a line, "Part of this text
+  is not shown." for a block; the public copy's "Members-only passage, in
+  the members' copy." stands only for a members passage;
 - officers' text reaches the page only as Typst strings, never markup: the
   template loads one file, `/issue.json`, and builds every image path itself
   (`test/render/template.test.ts`).

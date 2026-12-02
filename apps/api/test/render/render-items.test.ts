@@ -258,7 +258,7 @@ describe.skipIf(!HAVE_TYPST)('S5: what stands where a part is not shown', () => 
     expect(flat).not.toContain('Members-onlypassage');
   });
 
-  it('keeps the members-only placeholder in the public copy, for the members passage and what is not shown alike', async () => {
+  it('says the same in the public copy for what is not shown, and keeps the members-only placeholder for the members passage alone', async () => {
     const publicText = async (blocks: Json[]): Promise<string> => {
       const pub = withPiece(blocks);
       pub['audience'] = 'public';
@@ -269,8 +269,10 @@ describe.skipIf(!HAVE_TYPST)('S5: what stands where a part is not shown', () => 
     const placeholders = (flat: string): number => flat.split('Members-onlypassage,inthemembers\u2019copy.').length - 1;
     const flat = await publicText(body);
     expect(flat).not.toContain('QQM');
-    expect(flat).not.toContain('notshown');
-    expect(placeholders(flat) - placeholders(await publicText([para(text('plain'))]))).toBe(3);
+    // A redacted node is not in the members copy either: saying it is would be false.
+    expect(flat).toContain('QQAbefore(notshown)afterQQZ');
+    expect(flat).toContain('Partofthistextisnotshown.');
+    expect(placeholders(flat) - placeholders(await publicText([para(text('plain'))]))).toBe(1);
   });
 });
 
