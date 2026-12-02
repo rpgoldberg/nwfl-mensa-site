@@ -112,6 +112,13 @@ describe.skipIf(!live)('the save rules for text (P10)', () => {
     expect(await stored(itemId)).toEqual({ title: text, summary: text, body_src: `Line ${text}.`, on_behalf_of: `Pat${ch}Example` });
   });
 
+  it('keeps the Unicode tag characters of a subdivision flag (R0 N8: removed only when printed)', async () => {
+    const flag = '\u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}';
+    const itemId = await create(`Flag ${flag}`, `Pat ${flag}`);
+    await content.saveDraft({ itemId, title: `Flag ${flag}`, summary: flag, bodyMarkup: `Text ${flag}.` }, PUB);
+    expect(await stored(itemId)).toEqual({ title: `Flag ${flag}`, summary: flag, body_src: `Text ${flag}.`, on_behalf_of: `Pat ${flag}` });
+  });
+
   it('keeps a newline in the text, a family emoji, and U+FEFF (removed only when printed)', async () => {
     const family = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}';
     const itemId = await create();
