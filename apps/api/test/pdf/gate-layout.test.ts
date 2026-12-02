@@ -7,6 +7,7 @@
 import { PDFDict, PDFDocument, PDFName } from '@cantoo/pdf-lib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type PlacedLabel, labelMarks, layoutOf, pageLabels } from '../../src/pdf/gate-labels.js';
+import { GATE_TIMEOUT_MS } from '../../src/pdf/gate-isolated.js';
 import { gateReply, gateVerdict } from '../../src/pdf/gate-rules.js';
 import type { ImageAction } from '../../src/pdf/images.js';
 import type { Box, PageChar } from '../../src/pdf/match.js';
@@ -1532,13 +1533,27 @@ describe('text develop refused stays refused, judged as PDFium draws it (fix rou
     expect(await labelMarks(grouped, grouped)).toBe(UNSEEN());
   });
 
-  it('judges 16,000 dark glyphs drawn at one place on a cell, each by its own text object, in well under the gate\'s time (fix round 1: 21 s)', async () => {
+  it('judges 16,000 dark glyphs drawn at one place on a cell, each by its own text object, in time linear in their count and well under the gate\'s (fix round 1: 21 s, quadratic)', async () => {
+    // A ratio, not a clock: runners differ in speed several times over, and a busy one slows both runs alike.
+    // Four times the glyphs: about 4 times the time if linear, 16 if quadratic; 8 lies between. Each count's
+    // best of two runs, interleaved, after a warm-up that loads PDFium; the absolute bound is a quarter of the gate's.
     const tag = (k: number): string => Array.from({ length: 4 }, (_, d) => String.fromCharCode(97 + (Math.floor(k / 26 ** d) % 26))).join('');
-    const pdf = await fitPdf(`0 g 10 10 380 120 re f*\nq 0 g\n${Array.from({ length: 16_000 }, (_, k) => `BT /F1 4 Tf 100 60 Td [(n) -100000 (${tag(k)})] TJ ET`).join('\n')}\nQ`);
-    const started = performance.now();
-    expect(await labelMarks(pdf, pdf)).toMatch(/^page 1: (text nobody can see|too much is drawn)/u);
-    expect(performance.now() - started).toBeLessThan(8000);
-  }, 120_000);
+    const glyphs = (n: number): Promise<Uint8Array> => fitPdf(`0 g 10 10 380 120 re f*\nq 0 g\n${Array.from({ length: n }, (_, k) => `BT /F1 4 Tf 100 60 Td [(n) -100000 (${tag(k)})] TJ ET`).join('\n')}\nQ`);
+    const [warm, small, large] = await Promise.all([glyphs(500), glyphs(4_000), glyphs(16_000)]);
+    await labelMarks(warm, warm);
+    const timed = async (pdf: Uint8Array): Promise<number> => {
+      const started = performance.now();
+      expect(await labelMarks(pdf, pdf)).toMatch(/^page 1: (text nobody can see|too much is drawn)/u);
+      return performance.now() - started;
+    };
+    const best = { small: Infinity, large: Infinity };
+    for (let round = 0; round < 2; round++) {
+      best.small = Math.min(best.small, await timed(small));
+      best.large = Math.min(best.large, await timed(large));
+    }
+    expect(best.large / best.small, JSON.stringify(best)).toBeLessThan(8);
+    expect(best.large, JSON.stringify(best)).toBeLessThan(GATE_TIMEOUT_MS / 4);
+  }, GATE_TIMEOUT_MS);
 });
 
 describe('only what a glyph paints itself, inside the page, in bounded time (fix round 3)', () => {
