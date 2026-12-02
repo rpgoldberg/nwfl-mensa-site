@@ -85,6 +85,9 @@ const OFFICE_ID = '11111111-1111-4111-8111-111111111111';
 const HASH = new Uint8Array(32).fill(7);
 const EDITION_ID = 'e0000000-0000-4000-8000-000000000001';
 const JOB_ID = 'f0000000-0000-4000-8000-0000000000aa';
+/** R3a (S11): two made-up input hashes, as hex. */
+const HASH_M = 'a1'.repeat(32);
+const HASH_P = 'b2'.repeat(32);
 const READY_AT = new Date('2026-11-10T16:00:00Z');
 const WITHDRAWN_AT = new Date('2026-11-11T17:30:00Z');
 const para = (text: string) => ({ kind: { case: 'paragraph' as const, value: { inlines: [{ kind: { case: 'text' as const, value: { text } } }] } } });
@@ -582,12 +585,17 @@ const CALLS: Record<string, (api: EditorApi) => Promise<unknown>> = {
   SaveVenue: (api) => api.saveVenue(OFFICER, { id: 'x' }),
   ListOpenEditions: (api) => api.listOpenEditions(OFFICER),
   GetEditionIssue: (api) => api.getEditionIssue(OFFICER, EDITION_ID, 'members'),
-  FreezeEdition: (api) => api.freezeEdition(OFFICER, EDITION_ID),
+  FreezeEdition: (api) => api.freezeEdition(OFFICER, EDITION_ID, { members: HASH_M, public: HASH_P }),
   GetEditionLayout: (api) => api.getEditionLayout(OFFICER, EDITION_ID),
   SaveEditionLayout: (api) => api.saveEditionLayout(OFFICER, EDITION_ID, 'token', []),
   SaveStandingPieces: (api) => api.saveStandingPieces(OFFICER, 'token', []),
   BuildProof: (api) => api.buildProof(OFFICER, EDITION_ID, 'members'),
   GetProof: (api) => api.getProof(OFFICER, EDITION_ID, JOB_ID),
+  GetTreasurerReport: (api) => api.getTreasurerReport(OFFICER, EDITION_ID),
+  SaveTreasurerReport: (api) => api.saveTreasurerReport(OFFICER, EDITION_ID, { periodLabel: 'p', beginningCents: 0, depositsCents: 0, checksCents: 0, endingCents: 0 }),
+  GetMembershipStats: (api) => api.getMembershipStats(OFFICER, EDITION_ID),
+  SaveMembershipStats: (api) => api.saveMembershipStats(OFFICER, EDITION_ID, { periodLabel: 'p', entered: 0, exited: 0, total: 0 }),
+  GetFreezeCheck: (api) => api.getFreezeCheck(OFFICER, EDITION_ID),
 };
 
 /** An API that refuses every call with `code`, its message carrying words that must never reach a log. */
@@ -595,7 +603,7 @@ async function refusingServer(code: Code) {
   const refuse = () => {
     throw new ConnectError('SECRET-MESSAGE for officer.tok-en', code);
   };
-  const content = Object.fromEntries(['createItem', 'saveDraft', 'markReady', 'sendBack', 'approve', 'publish', 'getItemLinks', 'confirmLinks', 'withdraw', 'listWorkingItems', 'getWorkingItem', 'listItemHistory', 'previewWorkingItem', 'listOpenEditions', 'getEditionIssue', 'freezeEdition', 'getEditionLayout', 'saveEditionLayout', 'saveStandingPieces', 'buildProof', 'getProof'].map((m) => [m, refuse]));
+  const content = Object.fromEntries(['createItem', 'saveDraft', 'markReady', 'sendBack', 'approve', 'publish', 'getItemLinks', 'confirmLinks', 'withdraw', 'listWorkingItems', 'getWorkingItem', 'listItemHistory', 'previewWorkingItem', 'listOpenEditions', 'getEditionIssue', 'freezeEdition', 'getEditionLayout', 'saveEditionLayout', 'saveStandingPieces', 'getTreasurerReport', 'saveTreasurerReport', 'getMembershipStats', 'saveMembershipStats', 'getFreezeCheck', 'buildProof', 'getProof'].map((m) => [m, refuse]));
   const events = Object.fromEntries(['saveOccurrence', 'saveSeries', 'saveVenue'].map((m) => [m, refuse]));
   return grpcServer((router) => {
     router.service(ContentService, content);
@@ -820,7 +828,7 @@ describe('grpcEditor: the issue (PR2a)', () => {
           };
         },
         freezeEdition: (req) => {
-          seen.push(['freeze', req.editionId]);
+          seen.push(['freeze', req.editionId, req.membersInputSha256, req.publicInputSha256]);
           return { edition: { ...EDITION, status: EditionStatus.PROOF }, pinnedItems: 3 };
         },
       }),
@@ -837,11 +845,14 @@ describe('grpcEditor: the issue (PR2a)', () => {
     expect(issue.pending.map((i) => i.id)).toEqual([ITEM_ID]);
     expect(issue.unplaced).toHaveLength(2);
     await api.getEditionIssue(OFFICER, EDITION_ID, 'members');
-    expect(await api.freezeEdition(OFFICER, EDITION_ID)).toEqual({ pinnedItems: 3 });
+    expect(await api.freezeEdition(OFFICER, EDITION_ID, { members: HASH_M, public: HASH_P })).toEqual({ pinnedItems: 3 });
+    // R3a (S11): a hash that is not 64 hex characters is sent as none (the API then refuses the freeze).
+    await api.freezeEdition(OFFICER, EDITION_ID, { members: 'zz', public: HASH_P.toUpperCase() });
     expect(seen).toEqual([
       [EDITION_ID, Audience.PUBLIC],
       [EDITION_ID, Audience.MEMBERS],
-      ['freeze', EDITION_ID],
+      ['freeze', EDITION_ID, HASH_M, HASH_P],
+      ['freeze', EDITION_ID, '', ''],
     ]);
   });
 
@@ -862,7 +873,7 @@ describe('grpcEditor: the issue (PR2a)', () => {
     );
     const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
     await expect(api.getEditionIssue(OFFICER, 'next', 'members')).rejects.toBeInstanceOf(ApiNotFound);
-    await expect(api.freezeEdition(OFFICER, 'next')).rejects.toBeInstanceOf(ApiNotFound);
+    await expect(api.freezeEdition(OFFICER, 'next', { members: HASH_M, public: HASH_P })).rejects.toBeInstanceOf(ApiNotFound);
     expect(asked).toBe(0);
     await expect(api.getEditionIssue(OFFICER, EDITION_ID, 'members')).rejects.toBeInstanceOf(ApiUnavailable);
     await expect(api.listOpenEditions(OFFICER)).rejects.toBeInstanceOf(ApiUnavailable);
@@ -1150,6 +1161,97 @@ describe('grpcEditor: the layout (NEWS-RENDER R2)', () => {
     await expect(api.getEditionLayout(OFFICER, EDITION_ID)).rejects.toBeInstanceOf(ApiUnavailable);
     await expect(api.getEditionLayout(OFFICER, EDITION_ID)).rejects.toBeInstanceOf(ApiUnavailable);
     await expect(api.saveEditionLayout(OFFICER, EDITION_ID, 't', [])).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+});
+
+describe('grpcEditor: the issue figures and the freeze check (NEWS-RENDER R3a)', () => {
+  const EDITION = create(EditionSchema, { id: EDITION_ID, slug: '2027-02', title: 'February–March 2027', volume: 31, issueNumber: 1, status: EditionStatus.COLLECTING, kind: EditionKind.REGULAR });
+  const REPORT = { periodLabel: 'Made-up period', beginningCents: 731911n, depositsCents: 4417n, checksCents: 919n, endingCents: 735409n };
+  const STATS = { periodLabel: 'Made-up period', entered: 4, exited: 2, total: 131 };
+
+  it('reads and saves each form\'s figures, amounts in cents both ways', async () => {
+    const seen: unknown[] = [];
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        getTreasurerReport: (req) => {
+          seen.push(['get-t', req.editionId]);
+          return { edition: EDITION };
+        },
+        saveTreasurerReport: (req) => {
+          seen.push(['save-t', req.editionId, req.report]);
+          return { edition: EDITION, report: REPORT };
+        },
+        getMembershipStats: (req) => {
+          seen.push(['get-m', req.editionId]);
+          return { edition: EDITION, stats: STATS };
+        },
+        saveMembershipStats: (req) => {
+          seen.push(['save-m', req.editionId, req.stats]);
+          return { edition: EDITION, stats: STATS };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect(await api.getTreasurerReport(OFFICER, EDITION_ID)).toEqual({ edition: expect.objectContaining({ id: EDITION_ID, status: 'collecting' }) });
+    const report = { periodLabel: 'Made-up period', beginningCents: 731911, depositsCents: 4417, checksCents: 919, endingCents: 735409 };
+    expect(await api.saveTreasurerReport(OFFICER, EDITION_ID, report)).toMatchObject({ figures: report });
+    expect(await api.getMembershipStats(OFFICER, EDITION_ID)).toMatchObject({ figures: STATS });
+    expect(await api.saveMembershipStats(OFFICER, EDITION_ID, STATS)).toMatchObject({ figures: STATS });
+    expect(seen.map((x) => JSON.stringify(x, (k, v: unknown) => (k === '$typeName' ? undefined : typeof v === 'bigint' ? `${v}n` : v)))).toEqual([
+      JSON.stringify(['get-t', EDITION_ID]),
+      JSON.stringify(['save-t', EDITION_ID, { periodLabel: 'Made-up period', beginningCents: '731911n', depositsCents: '4417n', checksCents: '919n', endingCents: '735409n' }]),
+      JSON.stringify(['get-m', EDITION_ID]),
+      JSON.stringify(['save-m', EDITION_ID, STATS]),
+    ]);
+  });
+
+  it('reads the freeze check: the figures, and both hashes as hex (none while the issue cannot be built, or not hex)', async () => {
+    let call = 0;
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        getFreezeCheck: () => {
+          call += 1;
+          return call === 1
+            ? { edition: EDITION, treasurer: REPORT, membership: STATS, membersInputSha256: HASH_M, publicInputSha256: HASH_P }
+            : { edition: EDITION, membersInputSha256: 'not-hex', publicInputSha256: HASH_P.toUpperCase() };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect(await api.getFreezeCheck(OFFICER, EDITION_ID)).toEqual({
+      edition: expect.objectContaining({ id: EDITION_ID }),
+      treasurer: { periodLabel: 'Made-up period', beginningCents: 731911, depositsCents: 4417, checksCents: 919, endingCents: 735409 },
+      membership: STATS,
+      hashes: { members: HASH_M, public: HASH_P },
+    });
+    expect(await api.getFreezeCheck(OFFICER, EDITION_ID)).toEqual({ edition: expect.objectContaining({ id: EDITION_ID }), hashes: { members: '', public: '' } });
+  });
+
+  it('never sends an edition id that is not one, and refuses an answer with no edition or an amount it cannot hold exactly', async () => {
+    let asked = 0;
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        getTreasurerReport: () => {
+          asked += 1;
+          return asked === 1 ? {} : { edition: EDITION, report: { ...REPORT, endingCents: 2n ** 60n } };
+        },
+        getFreezeCheck: () => ({}),
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    for (const call of [
+      () => api.getTreasurerReport(OFFICER, 'next'),
+      () => api.saveTreasurerReport(OFFICER, 'next', { periodLabel: 'p', beginningCents: 0, depositsCents: 0, checksCents: 0, endingCents: 0 }),
+      () => api.getMembershipStats(OFFICER, 'next'),
+      () => api.saveMembershipStats(OFFICER, 'next', { periodLabel: 'p', entered: 0, exited: 0, total: 0 }),
+      () => api.getFreezeCheck(OFFICER, 'next'),
+    ]) {
+      await expect(call()).rejects.toBeInstanceOf(ApiNotFound);
+    }
+    expect(asked).toBe(0);
+    await expect(api.getTreasurerReport(OFFICER, EDITION_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(api.getTreasurerReport(OFFICER, EDITION_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(api.getFreezeCheck(OFFICER, EDITION_ID)).rejects.toBeInstanceOf(ApiUnavailable);
   });
 });
 

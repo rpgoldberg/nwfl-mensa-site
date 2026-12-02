@@ -100,8 +100,8 @@ const issue = {
   schema: 'issue-render/1', audience: 'members',
   edition: { masthead: 'Pensa Mensa', title: 'Smoke 2099', volume: 1, issueNumber: 1, calendarMonths: [{ year: 2099, month: 2 }], mastheadImage: null },
   standing: [], offices: [{ title: 'President', holders: ['Quill Ambersmith'] }],
-  pieces: [{ slot: 'front', title: 'A Report', tree: { blocks: [{ type: 'paragraph', children: [text('Made-up text, owl \u{1f989}, kanji \u6f22.')] }] } }],
-  treasurer: null, events: [{ date: '2099-02-03', time: '6:00 PM', title: 'Games Night', venue: 'Hall', location: 'Niceville', phone: '', url: '' }],
+  pieces: [{ section: 'front', position: 1, size: 'normal', title: 'A Report', pictures: [], tree: { blocks: [{ type: 'paragraph', children: [text('Made-up text, owl \u{1f989}, kanji \u6f22.')] }] } }],
+  treasurer: null, membership: null, events: [{ date: '2099-02-03', time: '6:00 PM', title: 'Games Night', venue: 'Hall', location: 'Niceville', phone: '', url: '' }],
   puzzle: null, ballot: null,
 };
 const outcome = await socketRender({ path: renderSocketPath(process.env) })({ issue, creationSeconds: 4070908800, images: [] });
@@ -114,7 +114,7 @@ EOF
 )
 # shellcheck disable=SC2086
 out=$(docker run --rm $LOCKED --user 10001:10001 --group-add 10003 -v "$render_vol:/run/news-render" -e NEWS_RENDER_SOCKET=$SOCK \
-  "$IMAGE_UNDER_TEST" node --input-type=module -e "$CLIENT" 2>&1)
+  "$IMAGE_UNDER_TEST" node --input-type=module -e "$CLIENT" 2>&1) || { printf '%s\n' "$out" >&2; echo 'smoke-render: the client failed' >&2; exit 1; }
 printf '%s\n' "$out"
 printf '%s\n' "$out" | grep -q 'a PDF/UA-1 issue' || { echo 'smoke-render: no PDF' >&2; exit 1; }
 

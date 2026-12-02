@@ -181,11 +181,11 @@ describe.skipIf(!live)('schema after NEWS-RENDER R2 (0038)', () => {
             await client.end();
           }
         };
-        // What 0038 itself adds: the tree up to it against the tree below it (a later migration's tables are its own).
+        // R3a: against the tree at 0038, not the latest (0039 on add tables of their own).
         const at38 = await freshDatabase('nwfl_layout0038_at38');
         try {
-          const upTo = await migrate(at38, await treeBelow(`${at38}-tree`, 39));
-          expect(upTo.code, upTo.stderr).toBe(0);
+          const run38 = await migrate(at38, await treeBelow(`${at38}-tree`, 39));
+          expect(run38.code, run38.stderr).toBe(0);
           const before = new Set(await tables(at37));
           expect((await tables(at38)).filter((t) => !before.has(t))).toEqual(Object.keys(NOT_LISTED_0038).sort());
         } finally {

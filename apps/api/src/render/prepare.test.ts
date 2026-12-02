@@ -60,7 +60,25 @@ describe('prepareIssue: the input', () => {
     ['a month 13', () => edition((e) => ((e['edition'] as Json)['calendarMonths'] = [{ year: 2099, month: 13 }])), '$.edition.calendarMonths[0].month'],
     ['four calendar months', () => edition((e) => ((e['edition'] as Json)['calendarMonths'] = Array.from({ length: 4 }, () => ({ year: 2099, month: 1 })))), '$.edition.calendarMonths'],
     ['a masthead image that is not a string', () => edition((e) => ((e['edition'] as Json)['mastheadImage'] = 7)), '$.edition.mastheadImage'],
-    ['an unknown slot', () => edition((e) => (firstPiece(e)['slot'] = 'sidebar')), '$.pieces[0].slot'],
+    ['an unknown section (R3a)', () => edition((e) => (firstPiece(e)['section'] = 'sidebar')), '$.pieces[0].section'],
+    ['the back for a piece (R3a: standing boxes only)', () => edition((e) => (firstPiece(e)['section'] = 'back')), '$.pieces[0].section'],
+    ['a piece with no position (R3a)', () => edition((e) => delete firstPiece(e)['position']), '$.pieces[0].position'],
+    ['a position 0 (R3a)', () => edition((e) => (firstPiece(e)['position'] = 0)), '$.pieces[0].position'],
+    ['a position past 9999 (R3a)', () => edition((e) => (firstPiece(e)['position'] = 10_000)), '$.pieces[0].position'],
+    ['an unknown size (R3a)', () => edition((e) => (firstPiece(e)['size'] = 'huge')), '$.pieces[0].size'],
+    ['a standing box in the front section (R3a)', () => edition((e) => ((e['standing'] as Json[])[0] = { ...(e['standing'] as Json[])[0], section: 'front' })), '$.standing[0].section'],
+    ['a standing box with a title (R3a)', () => edition((e) => ((e['standing'] as Json[])[0] = { ...(e['standing'] as Json[])[0], title: 'x' })), '$.standing[0].title'],
+    ['a treasurer table with no section (R3a)', () => edition((e) => delete (e['treasurer'] as Json)['section']), '$.treasurer.section'],
+    ['a negative membership count (R3a)', () => edition((e) => ((e['membership'] as Json)['exited'] = -1)), '$.membership.exited'],
+    ['a membership note (R3a, S12: none)', () => edition((e) => ((e['membership'] as Json)['note'] = 'x')), '$.membership.note'],
+    ['the treasurer table in a public input (R3a, D5)', () => edition((e) => {
+      e['audience'] = 'public';
+      e['membership'] = null;
+    }), '$.treasurer'],
+    ['the membership table in a public input (R3a, D5)', () => edition((e) => {
+      e['audience'] = 'public';
+      e['treasurer'] = null;
+    }), '$.membership'],
     ['an outline flag that is not a boolean (R1)', () => edition((e) => (firstPiece(e)['outline'] = 'yes')), '$.pieces[0].outline'],
     ['a holder that is not a string', () => edition((e) => ((e['offices'] as Json[])[0] = { title: 'President', holders: [3] })), '$.offices[0].holders[0]'],
     ['an impossible date', () => edition((e) => ((e['events'] as Json[])[0] = { ...(e['events'] as Json[])[0], date: '2099-02-30' })), '$.events[0].date'],
@@ -92,16 +110,18 @@ describe('prepareIssue: the input', () => {
     expect((out.data['pieces'] as Json[]).map((p) => p['outline'])).toEqual([true, false, false, false]);
   });
 
-  it('takes a missing treasurer, puzzle, ballot and masthead image as none', () => {
+  it('takes a missing treasurer, membership, puzzle, ballot and masthead image as none', () => {
     const out = prepare(
       edition((e) => {
         e['treasurer'] = null;
+        delete e['membership'];
         e['puzzle'] = null;
         e['ballot'] = null;
         (e['edition'] as Json)['mastheadImage'] = null;
       }),
     );
     expect(out.data['treasurer']).toBeNull();
+    expect(out.data['membership']).toBeNull();
     expect((out.data['edition'] as Json)['mastheadImage']).toBeNull();
   });
 
@@ -217,7 +237,10 @@ describe('prepareIssue: a picture is drawn only where its owning piece names it 
   it('keeps the rule on the standing pages and the puzzle', () => {
     const out = prepare(
       edition((e) => {
-        e['standing'] = [{ tree: tree(pictureOf(PHOTO_ID)) }, { tree: tree(pictureOf(PHOTO_ID)), pictures: [PHOTO_ID] }];
+        e['standing'] = [
+          { section: 'cover', position: 1, size: 'normal', tree: tree(pictureOf(PHOTO_ID)) },
+          { section: 'back', position: 1, size: 'normal', tree: tree(pictureOf(PHOTO_ID)), pictures: [PHOTO_ID] },
+        ];
         e['puzzle'] = { tree: tree(pictureOf(PHOTO_ID)) };
       }),
     );

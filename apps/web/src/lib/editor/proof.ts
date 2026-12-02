@@ -17,7 +17,7 @@ export const PROOF_LINKS = {
 
 const NEVER_STORED = { 'Cache-Control': 'private, no-store' };
 const COPY_WORDS: Record<IssueAudience, string> = { members: 'the members copy', public: 'the public copy' };
-const PART_WORDS: Record<string, string> = { front: 'the front pages', general: 'the articles', end: 'the end pages', calendar: 'the calendar' };
+const PART_WORDS: Record<string, string> = { front: 'the front pages', article: 'the articles', end: 'the end pages', calendar: 'the calendar' };
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 

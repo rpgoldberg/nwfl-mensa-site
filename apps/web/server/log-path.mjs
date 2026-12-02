@@ -12,10 +12,10 @@
  */
 export const ROUTE_WORDS = new Set([
   '404', '500', '500.html', 'about', 'account', 'approval-rules', 'approvals', 'auth', 'autosave', 'calendar',
-  'calendar.ics', 'callback', 'documents', 'download', 'event', 'events', 'events.ics', 'finances', 'freeze', 'gone', 'governance',
-  'healthz', 'help', 'home-screen', 'issues', 'join', 'layout', 'member-records', 'minutes', 'more', 'new', 'news', 'newsletter',
+  'calendar.ics', 'callback', 'documents', 'download', 'event', 'events', 'events.ics', 'figures', 'finances', 'freeze', 'gone', 'governance',
+  'healthz', 'help', 'home-screen', 'issues', 'join', 'layout', 'member-records', 'membership', 'minutes', 'more', 'new', 'news', 'newsletter',
   'officer-area', 'officers', 'out', 'prefs', 'preview', 'privacy', 'proof', 'publish', 'read', 'robots.txt', 'search',
-  'series', 'sign-in', 'sign-out', 'sign-ups', 'signed-out', 'sitemap.xml', 'take-down',
+  'series', 'sign-in', 'sign-out', 'sign-ups', 'signed-out', 'sitemap.xml', 'take-down', 'treasurer',
   '_astro', 'fonts', 'icons', 'licences', 'manifest.webmanifest', 'scripts',
   'nwfl.mensa.v1.LinkCheckService', 'nwfl.mensa.v1.NewsletterService',
 ]);
@@ -42,6 +42,8 @@ export const PARAM_ROUTES = Object.freeze({
   '/officer-area/issues/[id]/proof': 'uuid',
   '/officer-area/issues/[id]/proof/[job]': 'uuid',
   '/officer-area/issues/[id]/proof/[job].pdf': 'uuid',
+  '/officer-area/figures/[id]/treasurer': 'uuid',
+  '/officer-area/figures/[id]/membership': 'uuid',
   '/officer-area/news/[id]': 'uuid',
   '/officer-area/news/[id]/autosave': 'uuid',
   '/officer-area/news/[id]/preview': 'uuid',

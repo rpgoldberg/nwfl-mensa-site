@@ -26,7 +26,7 @@ import { createStructuredLogger } from '../../src/platform/logger.js';
 import { proofOf } from '../../src/render/proof.js';
 import { drainRenderJobs, localRender } from '../../src/render/render-job.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
-import { paragraph, publishItem, text } from '../helpers/content.js';
+import { freezeChecked, paragraph, publishItem, text } from '../helpers/content.js';
 import { live, url } from '../helpers/pg.js';
 import { HAVE_TYPST, TYPST, inspect, scratchDir } from './inspect.js';
 import { tinyPdf } from './tiny-pdf.js';
@@ -140,22 +140,22 @@ describe.skipIf(!live)('the Editor’s proof, fix round 1 (FIX-R5a-1)', () => {
       const tight = await publishItem(api.pool, { slug: 'fix1-tight', officeId: office, title: 'Tightened', editionId: ed, body: words(`${C.tight} was public at the freeze.`) });
       const narrowed = await publishItem(api.pool, { slug: 'fix1-narrowed', officeId: office, title: 'Narrowed', editionId: ed, body: words(`${C.narrowed} was public at the freeze.`) });
       const down = await publishItem(api.pool, { slug: 'fix1-down', officeId: office, title: 'Taken Down', editionId: ed, body: words(`${C.down} was public at the freeze.`) });
-      await content().freezeEdition({ editionId: ed }, EDITOR);
+      await freezeChecked(content(), ed, EDITOR);
       await content().withdraw({ itemId: down.itemId }, ADMIN);
       await tighten(tight.itemId, tight.versionId, 'officers');
       await tighten(narrowed.itemId, narrowed.versionId, 'members');
     }, 60_000);
 
     it('keeps each piece’s pin beside the snapshot', async () => {
-      const { rows } = await owner.query<{ audience: string; pins: Array<{ item: string; version: string }>; n: number }>(
-        `SELECT audience, pins, jsonb_array_length(input -> 'pieces') AS n FROM edition_snapshot WHERE edition_id = $1 ORDER BY audience`,
+      const { rows } = await owner.query<{ audience: string; pins: { standing: unknown[]; pieces: Array<{ item: string; version: string }> }; n: number }>(
+        `SELECT audience, pins, json_array_length(input -> 'pieces') AS n FROM edition_snapshot WHERE edition_id = $1 ORDER BY audience`,
         [ed],
       );
-      expect(rows.map((r) => [r.audience, r.pins.length, r.n])).toEqual([
+      expect(rows.map((r) => [r.audience, r.pins.pieces.length, r.n])).toEqual([
         ['members', 4, 4],
         ['public', 4, 4],
       ]);
-      for (const pin of rows[0]?.pins ?? []) expect(Object.keys(pin).sort()).toEqual(['item', 'version']);
+      for (const pin of rows[0]?.pins.pieces ?? []) expect(Object.keys(pin).sort()).toEqual(['item', 'version']);
     });
 
     it('drops both from the public-copy Admin’s public proof, and says how many were dropped', async () => {
@@ -192,7 +192,7 @@ describe.skipIf(!live)('the Editor’s proof, fix round 1 (FIX-R5a-1)', () => {
     }, 120_000);
 
     it('builds from the pins, with a note, when the snapshot’s pins do not match its pieces', async () => {
-      await owner.query(`UPDATE edition_snapshot SET pins = '[]' WHERE edition_id = $1 AND audience = 'public'`, [ed]);
+      await owner.query(`UPDATE edition_snapshot SET pins = '{"standing":[],"pieces":[]}' WHERE edition_id = $1 AND audience = 'public'`, [ed]);
       const job = (await content().buildProof({ editionId: ed, audience: Audience.PUBLIC }, LONE_ADMIN)).job;
       const input = await payload(job?.id as string);
       expect(input).toContain(C.kept);
@@ -223,7 +223,7 @@ describe.skipIf(!live)('the Editor’s proof, fix round 1 (FIX-R5a-1)', () => {
         files: [{ id: file, objectKey: 'fix1-red.png', audience: 'public', mimeType: 'image/png', bytes: png([200, 30, 30]) }],
       });
       await waiting('fix1-unpinned', ed, words(`${C.unpinned} waits.`));
-      await content().freezeEdition({ editionId: ed }, EDITOR);
+      await freezeChecked(content(), ed, EDITOR);
     }, 60_000);
 
     it('draws the piece’s own picture in both frozen proofs', async () => {
@@ -335,11 +335,13 @@ describe.skipIf(!live)('the Editor’s proof, fix round 1 (FIX-R5a-1)', () => {
       const page = await publishItem(api.pool, { slug: 'fix1-page-own', kind: 'page', officeId: office, title: 'Also In The Issue', editionId: own, body: words('A page of this issue and every issue.') });
       await api.pool.query(`INSERT INTO standing_piece (item_id, section, position) VALUES ($1, 'back', 2)`, [page.itemId]);
       const job = (await content().buildProof({ editionId: own, audience: Audience.MEMBERS }, EDITOR)).job;
-      const input = JSON.parse(await payload(job?.id as string)) as { pieces: Array<{ title: string }> };
+      const input = JSON.parse(await payload(job?.id as string)) as { standing: unknown[]; pieces: unknown[] };
       const text = JSON.stringify(input);
       expect(text).toContain(`${C.news} as revised.`);
       expect(text).not.toContain(`${C.kept} as published.`);
-      expect(input.pieces.filter((p) => p.title === 'Also In The Issue')).toHaveLength(1);
+      // Once in the whole input: a page on the back is a standing box (R3a), which has no title.
+      expect(text.split('A page of this issue and every issue.')).toHaveLength(2);
+      expect(input.standing.filter((box) => JSON.stringify(box).includes('A page of this issue and every issue.'))).toHaveLength(1);
       // Waiting: the revised piece. Shown live in every issue: only the page that is not this issue's own.
       expect(job?.warnings.map((w) => [w.code, w.count])).toContainEqual(['pending', 1]);
       expect(job?.warnings.map((w) => [w.code, w.count])).toContainEqual(['standing-live', 1]);

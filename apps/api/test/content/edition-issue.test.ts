@@ -14,6 +14,7 @@ import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_
 import { NewsletterService } from '../../src/gen/nwfl/mensa/v1/newsletter_pb.js';
 import { type Api, as, insertId, linksCheckedOk, startApi } from '../helpers/api.js';
 import { MIGRATOR, MIGRATOR_PW, live, urlFor } from '../helpers/pg.js';
+import { freezeChecked } from '../helpers/content.js';
 
 const EDITOR = as('editor-token');
 const ADMIN = as('admin-token');
@@ -198,7 +199,7 @@ describe.skipIf(!live)('putting an issue together (PR2a)', () => {
       expect(members.contentJson).toContain(secret);
       expect(pub.contentJson).not.toContain(secret);
       for (const frozen of [false, true]) {
-        if (frozen) await content.freezeEdition({ editionId }, EDITOR);
+        if (frozen) await freezeChecked(content, editionId, EDITOR);
         const again = await content.getEditionIssue({ editionId, audience: Audience.PUBLIC }, EDITOR);
         expect(again.contentJson, frozen ? 'frozen' : 'open').not.toContain(secret);
       }
@@ -216,7 +217,7 @@ describe.skipIf(!live)('putting an issue together (PR2a)', () => {
         }
       };
       await same();
-      const frozen = await content.freezeEdition({ editionId }, EDITOR);
+      const frozen = await freezeChecked(content, editionId, EDITOR);
       expect(frozen.pinnedItems).toBe(1);
       await same();
       const issue = await content.getEditionIssue({ editionId, audience: Audience.MEMBERS }, ADMIN);
@@ -273,7 +274,7 @@ describe.skipIf(!live)('putting an issue together (PR2a)', () => {
       expect(rows[0]).toEqual({ status: 'drafting', frozen: false, pins: 0 });
       // With both set it freezes.
       await content.saveEdition({ edition: { ...edition(slug, { year: 2028, month: 1 }, { status: EditionStatus.DRAFTING }), id: editionId, volume: 32, issueNumber: 1 } }, ADMIN);
-      expect((await content.freezeEdition({ editionId }, EDITOR)).pinnedItems).toBe(1);
+      expect((await freezeChecked(content, editionId, EDITOR)).pinnedItems).toBe(1);
     });
   });
 });

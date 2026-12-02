@@ -10,8 +10,10 @@
 --                    the audience's lens, the creation time, its pictures, the warnings, and the PDF. The
 --                    proof is never a stored_file, so it can never be an edition's public_pdf_file_id; the
 --                    API reads it to the Editor and the Admin only (ReadProof), never stored by a browser.
---   edition_snapshot The freeze's issue-render/1 input per audience copy (B2(1)), and each printed piece's pin
---                    (its item and version ids, in the input's order: FIX-R5a-1 B-1, A18). Every read of it
+--   edition_snapshot The freeze's issue-render/1 input per audience copy (B2(1)), as the very text whose
+--                    sha256 the edition keeps (0039, S11; json, not jsonb, which would reorder it), and the pin
+--                    of each printed piece and standing page (its item and version ids, in the input's order:
+--                    FIX-R5a-1 B-1, A18). Every read of it
 --                    (the frozen proof now, R5b's finals) drops the pieces taken down since and re-checks each
 --                    piece's visibility now for that copy, as GetEditionIssue does: a raw read is never rendered.
 --
@@ -85,9 +87,9 @@ ALTER TABLE render_payload ALTER COLUMN pdf SET STORAGE EXTERNAL;
 CREATE TABLE edition_snapshot (
   edition_id   uuid        NOT NULL REFERENCES edition (id),
   audience     text        NOT NULL CONSTRAINT edition_snapshot_audience CHECK (audience IN ('members', 'public')),
-  input        jsonb       NOT NULL CONSTRAINT edition_snapshot_input CHECK (jsonb_typeof(input) = 'object'),
+  input        json        NOT NULL CONSTRAINT edition_snapshot_input CHECK (json_typeof(input) = 'object'),
   input_sha256 bytea       NOT NULL CONSTRAINT edition_snapshot_sha256 CHECK (octet_length(input_sha256) = 32),
-  pins         jsonb       NOT NULL CONSTRAINT edition_snapshot_pins CHECK (jsonb_typeof(pins) = 'array'),
+  pins         jsonb       NOT NULL CONSTRAINT edition_snapshot_pins CHECK (jsonb_typeof(pins) = 'object'),
   created_at   timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (edition_id, audience)
 );

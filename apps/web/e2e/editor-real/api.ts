@@ -86,3 +86,9 @@ export async function codeOf(run: () => Promise<unknown>): Promise<string> {
     return Code[ConnectError.from(error).code];
   }
 }
+
+/** NEWS-RENDER R3a (S11): the freeze as the Editor's page makes it: the freeze check, then the freeze with its hashes. */
+export async function freezeChecked(editionId: string, token: string): Promise<void> {
+  const check = await content.getFreezeCheck({ editionId }, as(token));
+  await content.freezeEdition({ editionId, membersInputSha256: check.membersInputSha256, publicInputSha256: check.publicInputSha256 }, as(token));
+}

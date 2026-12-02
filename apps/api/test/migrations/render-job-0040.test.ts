@@ -260,7 +260,7 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5a (0040)', () => {
           expect([e.code, e.constraint, e.detail]).toEqual([CHECK_VIOLATION, 'render_payload_input', undefined]);
         }
         try {
-          await client.query(`INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, 'members', '"Made-up canary 0040"', $2, '[]')`, [ed, Buffer.alloc(32)]);
+          await client.query(`INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, 'members', '"Made-up canary 0040"', $2, '{}')`, [ed, Buffer.alloc(32)]);
           expect.unreachable();
         } catch (error) {
           const e = error as { code?: string; constraint?: string; detail?: string };
@@ -321,9 +321,9 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5a (0040)', () => {
       const ed = await edition();
       const input = JSON.stringify({ schema: 'issue-render/1' });
       const sha = createHash('sha256').update(input).digest();
-      expect(await sqlstate(app, `INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, 'members', $2, $3, '[]')`, [ed, input, sha])).toBe('ok');
-      expect(await sqlstate(app, `INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, 'members', $2, $3, '[]')`, [ed, input, sha])).toBe('23505');
-      expect(await sqlstate(app, `INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, 'officers', $2, $3, '[]')`, [ed, input, sha])).toBe(CHECK_VIOLATION);
+      expect(await sqlstate(app, `INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, 'members', $2, $3, '{}')`, [ed, input, sha])).toBe('ok');
+      expect(await sqlstate(app, `INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, 'members', $2, $3, '{}')`, [ed, input, sha])).toBe('23505');
+      expect(await sqlstate(app, `INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, 'officers', $2, $3, '{}')`, [ed, input, sha])).toBe(CHECK_VIOLATION);
       expect(await sqlstate(app, `UPDATE edition_snapshot SET input = '{}' WHERE edition_id = $1`, [ed])).toBe(NOT_PERMITTED);
       expect(await sqlstate(app, `DELETE FROM edition_snapshot WHERE edition_id = $1`, [ed])).toBe(NOT_PERMITTED);
     });

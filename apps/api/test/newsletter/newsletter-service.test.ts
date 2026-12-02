@@ -16,6 +16,7 @@ import { PUBLIC_PLACEHOLDER } from '../../src/newsletter/content-json.js';
 import { type Api, as, insertId, linksCheckedOk, startApi } from '../helpers/api.js';
 import pg from 'pg';
 import { MIGRATOR, MIGRATOR_PW, live, urlFor } from '../helpers/pg.js';
+import { freezeChecked } from '../helpers/content.js';
 
 const AGENT = as('agent-token');
 const PUB = as('pub-token');
@@ -244,7 +245,7 @@ describe.skipIf(!live)('NewsletterService', () => {
     });
 
     it('pins the frozen edition: a revision approved later is not exported', async () => {
-      await content.freezeEdition({ editionId }, ADMIN);
+      await freezeChecked(content, editionId, ADMIN);
       const item = items['presidents-report'] as { id: string; version: string };
       await content.saveDraft({ itemId: item.id, title: 'presidents report', bodyMarkup: 'A revision after print.' }, PUB);
       const hash = (await content.markReady({ itemId: item.id }, PUB)).item?.working?.contentHash as Uint8Array;

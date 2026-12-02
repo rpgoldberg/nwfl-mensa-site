@@ -86,6 +86,10 @@ export const OFFICER: Readonly<Record<string, readonly string[]>> = {
   '/officer-area/issues/[id]/proof': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/proof'],
   '/officer-area/issues/[id]/proof/[job]': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/proof/f0e20000-0000-4000-8000-000000000001'],
   '/officer-area/issues/[id]/proof/[job].pdf': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/proof/f0e20000-0000-4000-8000-000000000001.pdf'],
+  // NEWS-RENDER R3a: the issue figures' list and its two forms, read with the officer's own token.
+  '/officer-area/figures': ['/officer-area/figures'],
+  '/officer-area/figures/[id]/treasurer': ['/officer-area/figures/e0e20000-0000-4000-8000-000000000001/treasurer'],
+  '/officer-area/figures/[id]/membership': ['/officer-area/figures/e0e20000-0000-4000-8000-000000000001/membership'],
 };
 
 /**

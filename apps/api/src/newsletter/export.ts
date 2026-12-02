@@ -82,6 +82,22 @@ export function inPrintOrder<T extends PinnedRow>(rows: readonly T[], lens: Lens
 }
 
 /**
+ * What the freeze pins (editions.ts): the live version of each published item with the newsletter target in the
+ * edition, and of each published piece printed in every issue (NEWS-RENDER R2, standing_piece) whose live version is
+ * not officers-only (FIX-R2-1 B-1: 0003 keeps an officers version out of the newsletter). `l` is the piece's place in
+ * the edition's layout and `s` its standing place, when it has them. $1 is the edition.
+ */
+export const PINNABLE = `FROM content_item i JOIN content_version v ON v.id = i.live_version_id
+     LEFT JOIN edition_layout l ON l.edition_id = $1 AND l.item_id = i.id
+     LEFT JOIN standing_piece s ON s.item_id = i.id
+   WHERE i.state = 'published' AND ((v.target_newsletter AND v.edition_id = $1) OR (s.item_id IS NOT NULL AND v.visibility <> 'officers'))`;
+const placeOf = (column: 'section' | 'position' | 'size'): string => `CASE WHEN l.item_id IS NOT NULL THEN l.${column} ELSE s.${column} END`;
+/** The place a pin keeps (R2), over PINNABLE: its place in the edition's layout, else its standing place, else none. */
+export const PLACE = `${placeOf('section')}, ${placeOf('position')}, ${placeOf('size')}`;
+/** PLACE, each column named. */
+export const PLACE_NAMED = `${placeOf('section')} AS section, ${placeOf('position')} AS position, ${placeOf('size')} AS size`;
+
+/**
  * The edition's items in print order: pinned versions once frozen, live ones
  * before; only approved versions either way. A takedown beats the pin
  * (API-FIX3 ruling): a pin marked taken down when its item was withdrawn
@@ -89,9 +105,14 @@ export function inPrintOrder<T extends PinnedRow>(rows: readonly T[], lens: Lens
  * item's visibility now, so a pin tightened since is left out where it may no
  * longer be read (see readable).
  */
-export async function editionItems(db: Queryable, edition: EditionRow): Promise<PinnedRow[]> {
+export async function editionItems(db: Queryable, edition: EditionRow, asFrozen = false): Promise<PinnedRow[]> {
   const columns = `i.id AS item_id, v.id AS version_id, i.kind, i.office_id, v.title, v.summary, v.visibility, v.n, v.content_hash, v.body_ast, v.public_ast,
     v.on_behalf_of, i.slug`;
+  // A17 (S11): an open edition as its freeze would pin it, read as the frozen edition is read (the same versions, status
+  // and visibility rule), so the check's input is the frozen input when nothing changes in between.
+  if (asFrozen && !FROZEN.has(edition.status)) {
+    return (await db.query<PinnedRow>(`SELECT ${columns}, v.visibility AS live_visibility ${PINNABLE} AND v.status IN ('approved', 'superseded') ${PRINT_ORDER}`, [edition.id, KIND_ORDER])).rows;
+  }
   const { rows } = FROZEN.has(edition.status)
     ? await db.query<PinnedRow>(
         `SELECT ${columns}, lv.visibility AS live_visibility
@@ -201,12 +222,16 @@ export const itemTree = (row: PinnedRow, audience: ExportAudience, lens: Lens): 
   lens.tree(audience === 'public' ? filterForPublic(normalizeTree(row.public_ast)) : normalizeTree(row.body_ast), [subjectKey('content_item', row.item_id)]);
 
 /**
- * The edition as `audience` sees it. Not audited here: each caller records its read first. `proof` (R5a, the Editor's
- * proof of an OPEN edition only): its pieces as proofItems gives them; a frozen edition's are its pins either way.
+ * How an edition is read: as it stands ('now': a frozen one's pins, an open one's live pieces); an open one as its
+ * freeze would pin it ('frozen': A17, the freeze check's hash); or an open one as the Editor's proof shows it ('proof':
+ * R5a, proofItems; never a members or public read). A frozen edition is its pins whichever is asked.
  */
-export async function issueView(db: Queryable, calendar: CalendarReader, edition: EditionRow, audience: ExportAudience, options: { proof?: boolean } = {}): Promise<IssueView> {
+export type ReadAs = 'now' | 'frozen' | 'proof';
+
+/** The edition as `audience` sees it. Not audited here: each caller records its read first. */
+export async function issueView(db: Queryable, calendar: CalendarReader, edition: EditionRow, audience: ExportAudience, as: ReadAs = 'now'): Promise<IssueView> {
   const grid = await gridRange(db, edition);
-  const pieces = options.proof === true && !FROZEN.has(edition.status) ? proofItems(db, edition) : editionItems(db, edition);
+  const pieces = as === 'proof' && !FROZEN.has(edition.status) ? proofItems(db, edition) : editionItems(db, edition, as === 'frozen');
   const [items, offices, entries] = await Promise.all([pieces, rosterAsOf(db, `${grid.from.slice(0, 7)}-01`), calendar.calendar(grid.from, grid.to)]);
   // The export audience's lens: every item and event is built from its view, never the stored text.
   const lens = await lensOf(db, audience, items);

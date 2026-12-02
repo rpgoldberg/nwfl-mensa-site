@@ -16,7 +16,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { type Page, expect, test } from '@playwright/test';
 import { ContentKind, ItemVisibility, LayoutSection, PieceSize } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
-import { as, content, tokenFor } from './api';
+import { as, content, freezeChecked, tokenFor } from './api';
 import { marker, person } from './helpers';
 import { EDITOR_REAL } from './servers';
 
@@ -261,7 +261,7 @@ test('a label in "Printed in every issue" changes only that form, for a page als
   })).toEqual([]);
   await editor.context.close();
   // Frozen, so no issue of this spec is left open: issue-setup.spec.ts starts from one open issue.
-  await content.freezeEdition({ editionId: e }, as(await tokenFor('editor')));
+  await freezeChecked(e, await tokenFor('editor'));
 });
 
 test.afterAll(async () => {

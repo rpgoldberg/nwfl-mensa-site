@@ -114,6 +114,10 @@ describe.skipIf(!live)('the redaction leak contract', () => {
       // else; test/render/proof.test.ts holds a proof's own canaries).
       GetProof: () => [{ editionId: ids['edition'], jobId: ids['edition'] }],
       ReadProof: () => [{ editionId: ids['edition'], jobId: ids['edition'] }],
+      // NEWS-RENDER R3a: the figures (no marked text: marks never anchor on them) and the freeze check.
+      GetTreasurerReport: () => [{ editionId: ids['edition'] }],
+      GetMembershipStats: () => [{ editionId: ids['edition'] }],
+      GetFreezeCheck: () => [{ editionId: ids['edition'] }],
     },
     'nwfl.mensa.v1.MembershipService': {
       GetMyAccount: () => [{}],
@@ -202,6 +206,9 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     'ContentService.SaveStandingPieces',
     // NEWS-RENDER R5a: queues a proof; its answer is the job (ids, status, counts and warning codes), no issue text.
     'ContentService.BuildProof',
+    // NEWS-RENDER R3a: the figure forms; their answer is the figures as entered, which hold no marked text.
+    'ContentService.SaveTreasurerReport',
+    'ContentService.SaveMembershipStats',
     'MembershipService.SubmitSignup',
     'MembershipService.ApproveSignup',
     'MembershipService.RejectSignup',

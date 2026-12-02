@@ -14,6 +14,7 @@ import {
 } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { type Api, as, dump, insertId, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
+import { freezeChecked } from '../helpers/content.js';
 
 const PUB = as('pub-token');
 const ADMIN = as('admin-token');
@@ -445,7 +446,7 @@ describe.skipIf(!live)('the publishing workflow', () => {
       const item = await create();
       await save(item.id, 'Late text.');
       const hash = await ready(item.id, PUB, { editionId: march, targets: { website: true, newsletter: true, email: false } });
-      await content.freezeEdition({ editionId: march }, ADMIN);
+      await freezeChecked(content, march, ADMIN);
       await expect(content.approve({ itemId: item.id, contentHash: hash }, WEBMASTER)).rejects.toMatchObject({
         code: Code.FailedPrecondition,
         rawMessage: 'March 2027 is already frozen for print: pick an open edition, then approve',

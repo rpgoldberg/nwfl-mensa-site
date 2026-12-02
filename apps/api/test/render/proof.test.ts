@@ -31,7 +31,7 @@ import { ContentService, ProofStatus } from '../../src/gen/nwfl/mensa/v1/content
 import { NewsletterService } from '../../src/gen/nwfl/mensa/v1/newsletter_pb.js';
 import { drainRenderJobs, localRender } from '../../src/render/render-job.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
-import { paragraph, publishItem, text } from '../helpers/content.js';
+import { freezeChecked, paragraph, publishItem, text } from '../helpers/content.js';
 import { live, url } from '../helpers/pg.js';
 import { HAVE_TYPST, TYPST, inspect, scratchDir } from './inspect.js';
 import { tinyPdf } from './tiny-pdf.js';
@@ -255,7 +255,7 @@ describe.skipIf(!live)('the Editor’s proof (NEWS-RENDER R5a)', () => {
     it('names the empty sections of an edition with no piece of its own and no event', async () => {
       const job = (await content().buildProof({ editionId: empty, audience: Audience.PUBLIC }, EDITOR)).job;
       const note = job?.warnings.find((w) => w.code === 'empty-section');
-      expect(note).toMatchObject({ code: 'empty-section', count: 3, detail: 'front, general, calendar' });
+      expect(note).toMatchObject({ code: 'empty-section', count: 4, detail: 'front, article, end, calendar' });
       expect(job?.warnings.map((w) => w.code)).not.toContain('pending');
     });
   });
@@ -267,7 +267,7 @@ describe.skipIf(!live)('the Editor’s proof (NEWS-RENDER R5a)', () => {
     beforeAll(async () => {
       frozen = await edition('2034-08', 42, 4);
       await publishItem(api.pool, { slug: 'proof-frozen', officeId: office, title: 'A Frozen Piece', editionId: frozen, body: words(`${C.published} in the frozen issue.`) });
-      await content().freezeEdition({ editionId: frozen }, EDITOR);
+      await freezeChecked(content(), frozen, EDITOR);
       snapshots = Object.fromEntries(
         (await owner.query<{ audience: string; input: Record<string, unknown>; input_sha256: Buffer }>(`SELECT audience, input, input_sha256 FROM edition_snapshot WHERE edition_id = $1`, [frozen])).rows.map((r) => [r.audience, { input: r.input, input_sha256: r.input_sha256 }]),
       );

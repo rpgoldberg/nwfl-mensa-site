@@ -43,7 +43,7 @@ describe('warningWords (item 23)', () => {
     [{ code: 'pending', count: 3, detail: '' }, '3 pieces in this proof still wait for approval. They are shown here only, and are in no members or public copy until they are approved.'],
     [{ code: 'standing-live', count: 2, detail: '' }, 'The 2 pages printed in every issue are shown as they read now. Freezing the issue keeps them as they read then.'],
     [{ code: 'no-volume', count: 1, detail: '' }, 'The volume and issue number are not set yet. Set them on the issue before it is frozen.'],
-    [{ code: 'empty-section', count: 3, detail: 'front, general, calendar' }, 'Nothing is in these parts yet: the front pages, the articles, the calendar.'],
+    [{ code: 'empty-section', count: 3, detail: 'front, article, calendar' }, 'Nothing is in these parts yet: the front pages, the articles, the calendar.'],
     [{ code: 'glyph-missing', count: 2, detail: 'U+1F989 U+6F22' }, '2 characters have no font to print them. Each shows as its code, such as [U+1F989], and the issue cannot be frozen until they are changed: U+1F989 U+6F22.'],
     [{ code: 'image-refused', count: 1, detail: '' }, '1 picture was not drawn. A picture is drawn only from a file of the piece that shows it.'],
     [{ code: 'long-word', count: 4, detail: '' }, '4 very long words were split across lines.'],

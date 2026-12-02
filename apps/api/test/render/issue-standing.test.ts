@@ -26,7 +26,7 @@ import { ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { createStructuredLogger } from '../../src/platform/logger.js';
 import { type BuiltIssue, buildIssueRender } from '../../src/render/issue-input.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
-import { publishItem } from '../helpers/content.js';
+import { freezeChecked, publishItem } from '../helpers/content.js';
 import { live } from '../helpers/pg.js';
 import { HAVE_TYPST, realRender, scratchDir } from './inspect.js';
 
@@ -103,7 +103,7 @@ describe.skipIf(!live || !HAVE_TYPST)('A13: a standing page draws its own pinned
     const borrower = await publishItem(pool, { slug: 'st-borrower', kind: 'page', officeId: office, title: 'Standing Borrower Page', body: { blocks: [para('A standing page borrowing.'), image('other')] } });
     await pool.query(`INSERT INTO standing_piece (item_id, section, position) VALUES ($1, 'back', 1), ($2, 'back', 2)`, [owner.itemId, borrower.itemId]);
 
-    const frozen = await api.client(ContentService).freezeEdition({ editionId }, EDITOR);
+    const frozen = await freezeChecked(api.client(ContentService), editionId, EDITOR);
     expect(frozen.pinnedItems).toBe(3);
 
     // After the freeze the owner page is republished: version 2 owns `later` and goes live; version 1 stays pinned.
@@ -166,8 +166,13 @@ describe.skipIf(!live || !HAVE_TYPST)('A13: a standing page draws its own pinned
 
   for (const audience of ['members', 'public'] as const) {
     describe(`the ${audience} copy`, () => {
+      // R3a LAYOUT-RENDER: the standing pages print as boxes on the back by their positions, untitled; the article as a piece.
       it('prints both standing pages', () => {
-        expect(built[audience]?.input.pieces.map((p) => p.title)).toEqual(['A Made-up Article', 'Standing Borrower Page', 'Standing Owner Page']);
+        expect(built[audience]?.input.pieces.map((p) => p.title)).toEqual(['A Made-up Article']);
+        expect(built[audience]?.input.standing.map((s) => [s.section, s.position, JSON.stringify(s.tree).match(/A standing page (with its own picture|borrowing)/)?.[0]])).toEqual([
+          ['back', 1, 'A standing page with its own picture'],
+          ['back', 2, 'A standing page borrowing'],
+        ]);
       });
 
       it('gives and draws the standing page’s own pinned picture, once, beside the article’s', async () => {

@@ -18,7 +18,7 @@ import { type Page, expect, test } from '@playwright/test';
 import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
 import { ContentKind, ItemVisibility } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
-import { as, content, tokenFor } from './api';
+import { as, content, freezeChecked, tokenFor } from './api';
 import { UUID, marker, person } from './helpers';
 import { EDITOR_REAL } from './servers';
 
@@ -64,7 +64,7 @@ test.beforeAll(async ({ playwright }) => {
 // The edition is frozen at the end: an open one would be the picker's default for every later piece in the run
 // (editionChoice: the only open edition), and its far period would widen each piece's event window.
 test.afterAll(async () => {
-  if (ids['e']) await content.freezeEdition({ editionId: ids['e'] }, as(await tokenFor('admin')));
+  if (ids['e']) await freezeChecked(ids['e'], await tokenFor('admin'));
 });
 
 /** A piece by the Treasurer in the edition: published, or (pending) sent for approval and not approved. */

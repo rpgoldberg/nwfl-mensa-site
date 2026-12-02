@@ -91,44 +91,83 @@
   header: context { if here().page() > 1 { align(center, text(size: pts(th.floorSize), ed.masthead + ", " + ed.title + ", " + volno)) } },
   footer: context { align(center, text(size: pts(th.floorSize), str(here().page()))) })
 
+// ---------- R3a LAYOUT-RENDER: places ----------
+// Every piece, standing box and table carries its place: a section, a position in it, and (a piece or a box) a
+// size. A section prints its entries by position (the input's order breaks a tie). small: half the width;
+// large: a new page first; normal: the whole width. The tables print in the members copy only (D5).
+// A whole number of 0 or more with its thousands grouped: 1,234.
+#let grouped(n) = {
+  let whole = str(n)
+  let groups = ()
+  while whole.len() > 3 { groups.insert(0, whole.slice(whole.len() - 3)); whole = whole.slice(0, whole.len() - 3) }
+  groups.insert(0, whole)
+  groups.join(",")
+}
+// Cents as dollars, grouped; below zero in parentheses, as accounts print it: (999.93).
+#let money(c) = {
+  let a = calc.abs(c)
+  let s = grouped(calc.quo(a, 100)) + "." + str(calc.rem(a, 100) + 100).slice(1)
+  if c < 0 { "(" + s + ")" } else { s }
+}
+// A figures table is a few rows: it never splits over two pages (its period, which can be long, may).
+#let treasurer-box(t) = boxed(title: "Treasurer's Report", {
+  par(lines(t.period))
+  block(breakable: false, table(columns: (2.5in, 1.5in), align: (left, right), stroke: 0.5pt,
+    table.header([*Item*], [*Amount*]),
+    [Beginning balance], money(t.beginningCents),
+    [Deposits], money(t.depositsCents),
+    [Checks and deductions], money(t.checksCents),
+    [Ending balance], money(t.endingCents)))
+})
+#let membership-box(m) = boxed(title: "Membership Report", {
+  par(lines(m.period))
+  block(breakable: false, table(columns: (2.5in, 1.5in), align: (left, right), stroke: 0.5pt,
+    table.header([*Item*], [*Count*]),
+    [New members], grouped(m.entered),
+    [Members who left], grouped(m.exited),
+    [Total members], grouped(m.total)))
+})
+#let entries(section) = {
+  let xs = d.standing.filter(s => s.section == section).map(s => (kind: "standing", position: s.position, size: s.size, v: s))
+  xs += d.pieces.filter(p => p.section == section).map(p => (kind: "piece", position: p.position, size: p.size, v: p))
+  if aud == "members" and d.treasurer != none and d.treasurer.section == section { xs.push((kind: "treasurer", position: d.treasurer.position, size: "normal", v: d.treasurer)) }
+  if aud == "members" and d.at("membership", default: none) != none and d.membership.section == section { xs.push((kind: "membership", position: d.membership.position, size: "normal", v: d.membership)) }
+  xs.sorted(key: x => x.position)
+}
+#let entry-body(x) = {
+  if x.kind == "standing" { boxed(tree(x.v.tree)) }
+  else if x.kind == "piece" { boxed(title: x.v.title, tree(x.v.tree, outline: x.v.at("outline", default: false) == true)) }
+  else if x.kind == "treasurer" { treasurer-box(x.v) }
+  else { membership-box(x.v) }
+}
+#let entry(x) = {
+  if x.size == "large" { pagebreak(weak: true) }
+  if x.size == "small" { block(width: 50%, entry-body(x)) } else { entry-body(x) }
+}
+// A section's entries; each on its own page when `each-page`.
+#let section-entries(section, each-page: false) = for x in entries(section) {
+  if each-page { pagebreak(weak: true) }
+  entry(x)
+}
+
 // ---------- cover ----------
 #if drawable(ed.mastheadImage) { align(center, image("/img/" + ed.mastheadImage + ".png", width: 5in, alt: ed.masthead)) }
 #align(center, heading(level: 1, brk(ed.masthead + ", " + ed.title)))
 #align(center, text(size: pts(th.bodySize), volno))
-#for s in d.standing { boxed(tree(s.tree)) }
+#section-entries("cover")
 #if d.ballot != none { align(center, text(size: pts(th.boxTitleSize), weight: "bold", fill: rgb(col.banner), "This issue holds the election ballot.")) }
 
-// ---------- officers and front matter ----------
+// ---------- officers, then the front, columns, articles, flyers and notes ----------
 #pagebreak()
 #boxed(title: "Executive Committee", d.offices.map(o => brk(o.title) + ": " + if o.holders.len() == 0 { "Vacant" } else { o.holders.map(brk).join(" and ") }).join(linebreak()))
-#for p in d.pieces.filter(p => p.slot == "front") { boxed(title: p.title, tree(p.tree, outline: p.at("outline", default: false) == true)) }
-#let money(c) = {
-  let a = calc.abs(c)
-  let whole = str(calc.quo(a, 100))
-  let groups = ()
-  while whole.len() > 3 { groups.insert(0, whole.slice(whole.len() - 3)); whole = whole.slice(0, whole.len() - 3) }
-  groups.insert(0, whole)
-  let s = groups.join(",") + "." + str(calc.rem(a, 100) + 100).slice(1)
-  if c < 0 { "(" + s + ")" } else { s }
-}
-#if d.treasurer != none {
-  let t = d.treasurer
-  boxed(title: "Treasurer's Report", {
-    par(lines(t.period))
-    table(columns: (2.5in, 1.5in), align: (left, right), stroke: 0.5pt,
-      table.header([*Item*], [*Amount*]),
-      [Beginning balance], money(t.beginningCents),
-      [Deposits], money(t.depositsCents),
-      [Checks and deductions], money(t.checksCents),
-      [Ending balance], money(t.endingCents))
-  })
-}
-
-// ---------- columns, articles ----------
-#for p in d.pieces.filter(p => p.slot == "column" or p.slot == "general") {
+#section-entries("front")
+#{
   set par(justify: true)
-  boxed(title: p.title, tree(p.tree, outline: p.at("outline", default: false) == true))
+  section-entries("column")
+  section-entries("article")
 }
+#section-entries("flyer")
+#section-entries("notes")
 
 // ---------- event summary ----------
 #let short-date(iso) = months.at(int(iso.slice(5, 7)) - 1).slice(0, 3) + " " + str(int(iso.slice(8, 10)))
@@ -169,14 +208,13 @@
 }
 #for cm in ed.calendarMonths { cal(cm.year, cm.month) }
 
-// ---------- puzzle ----------
-#if d.puzzle != none {
-  pagebreak()
-  boxed(title: "Mensa Moments", tree(d.puzzle.tree))
-}
+// ---------- filler: the puzzle, then the filler section ----------
+#if d.puzzle != none or entries("filler").len() > 0 { pagebreak() }
+#if d.puzzle != none { boxed(title: "Mensa Moments", tree(d.puzzle.tree)) }
+#section-entries("filler")
 
-// ---------- end pieces, ballot ----------
-#for p in d.pieces.filter(p => p.slot == "end") { pagebreak(); boxed(title: p.title, tree(p.tree, outline: p.at("outline", default: false) == true)) }
+// ---------- end pieces (each on its own page), ballot, back ----------
+#section-entries("end", each-page: true)
 #if d.ballot != none {
   let b = d.ballot
   pagebreak()
@@ -184,4 +222,8 @@
     table(columns: (2.3in, 3in, 1.2in), stroke: 0.75pt, inset: 6pt,
       table.header([*Position*], [*Name*], [*X to select*]),
       ..b.rows.map(r => (lines(r.position), lines(r.name), [])).flatten()))
+}
+#if entries("back").len() > 0 {
+  pagebreak()
+  section-entries("back")
 }
