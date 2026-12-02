@@ -18,7 +18,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { type Page, expect, test } from '@playwright/test';
 import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
 import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
-import { as, codeOf, content, tokenFor } from './api';
+import { as, codeOf, content, freezeChecked, tokenFor } from './api';
 import { LIST, createItem, marker, person, saveTop, textBox } from './helpers';
 import { addDays, centralToday } from '../stand-in';
 import { EDITOR_REAL } from './servers';
@@ -373,6 +373,6 @@ test.afterAll(async () => {
     const e = (await content.getEditionIssue({ editionId: id, audience: Audience.MEMBERS }, admin)).edition;
     if (e === undefined || e.status === EditionStatus.PROOF) continue;
     await content.saveEdition({ edition: { ...e, volume: e.volume || 41, issueNumber: e.issueNumber || 9 } }, admin);
-    await content.freezeEdition({ editionId: id }, admin);
+    await freezeChecked(id, await tokenFor('admin'));
   }
 });

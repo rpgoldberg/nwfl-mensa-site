@@ -49,7 +49,7 @@ describe.skipIf(!HAVE_TYPST)('item 3: the template draws only listed uuid images
     const prepared = prepareIssue(syntheticEdition(), { coverage: loadCoverage(), images: images() });
     const offList = '11111111-2222-4333-8444-555555555555';
     const bad = ['../issue.json', '/etc/passwd', 'logo.svg', 'logo', offList, `../img/${PHOTO_ID}`].map((fileId) => ({ type: 'image', fileId, alt: 'x' }));
-    const data = { ...prepared.data, pieces: [{ slot: 'front', title: 'Images', tree: { blocks: [{ type: 'paragraph', children: [{ type: 'text', text: 'before', bold: false, italic: false }] }, ...bad] } }] };
+    const data = { ...prepared.data, pieces: [{ section: 'front', position: 1, size: 'normal', title: 'Images', tree: { blocks: [{ type: 'paragraph', children: [{ type: 'text', text: 'before', bold: false, italic: false }] }, ...bad] } }] };
     const files = { [`img/${MASTHEAD_ID}.png`]: images()[0]?.bytes as Buffer, [`img/${offList}.png`]: images()[1]?.bytes as Buffer };
     const { run, pdf } = await compileRaw(data, files);
     expect(run.code).toBe(0);
@@ -63,7 +63,7 @@ describe.skipIf(!HAVE_TYPST)('S3/N7: the template itself links https: and mailto
     const link = (href: string) => ({ type: 'link', href, children: [{ type: 'text', text: `L-${href.slice(0, 4)}`, bold: false, italic: false }] });
     const hrefs = ['javascript:alert(1)', 'file:///etc/passwd', 'data:text/html,x', 'https://ok.example/', 'mailto:a@example.org'];
     const events = [{ date: '2099-02-03', time: '6 PM', title: 'Games', venue: '', location: '', phone: '', url: 'javascript:alert(2)', urlText: 'javascript:alert(2)' }];
-    const data = { ...prepared.data, events, pieces: [{ slot: 'front', title: 'Links', tree: { blocks: [{ type: 'paragraph', children: hrefs.map(link) }] } }] };
+    const data = { ...prepared.data, events, pieces: [{ section: 'front', position: 1, size: 'normal', title: 'Links', tree: { blocks: [{ type: 'paragraph', children: hrefs.map(link) }] } }] };
     const { run, pdf } = await compileRaw(data, { [`img/${MASTHEAD_ID}.png`]: images()[0]?.bytes as Buffer, [`img/${PHOTO_ID}.png`]: images()[1]?.bytes as Buffer });
     expect(run.code).toBe(0);
     expect((await inspect(pdf as Buffer)).links.sort()).toEqual(['https://ok.example/', 'mailto:a@example.org']);
@@ -154,10 +154,10 @@ describe.skipIf(!HAVE_TYPST)('item 8: PDF/UA-1, and its structure', () => {
     expect(cat.fonts.length).toBeGreaterThan(0);
     for (const font of cat.fonts) expect(font, font.name).toMatchObject({ embedded: true });
     expect(nodes(seen.structure, 'H1')).toHaveLength(1);
-    // Executive Committee, 4 pieces, the treasurer, the event summary, 2 calendars, the puzzle, the ballot.
-    expect(nodes(seen.structure, 'H2')).toHaveLength(11);
+    // Executive Committee, 4 pieces, the treasurer, the membership figures (R3a), the event summary, 2 calendars, the puzzle, the ballot.
+    expect(nodes(seen.structure, 'H2')).toHaveLength(12);
     const tables = nodes(seen.structure, 'Table');
-    expect(tables).toHaveLength(4);
+    expect(tables).toHaveLength(5);
     for (const table of tables) expect(nodes([table], 'TH').length).toBeGreaterThan(0);
     expect(nodes(seen.structure, 'Figure').map((f) => f.alt).sort()).toEqual(['A blue square standing in for a photograph', 'Pensa Mensa'].sort());
     expect(String(seen.info['Title'])).toBe('Pensa Mensa, February-March 2099, Volume 99, Issue 1');
@@ -235,7 +235,7 @@ describe.skipIf(!HAVE_TYPST)('item 10: glyph coverage', () => {
     const all = drawn.join(' ');
     const e = withPiece([para(text(all)), para(text(all, { bold: true })), para(text(all, { italic: true })), para(text(all, { bold: true, italic: true })), { type: 'heading', level: 2, children: [text(all)] }]);
     // The box titles (Lexend, the heading face), in pieces of the title cap (S4).
-    for (let at = 0; at < 2000; at += MAX_BOX_TITLE) (e['pieces'] as Json[]).push({ slot: 'column', title: all.slice(at, at + MAX_BOX_TITLE), tree: tree(para(text('x'))) });
+    for (let at = 0; at < 2000; at += MAX_BOX_TITLE) (e['pieces'] as Json[]).push({ section: 'column', position: 1, size: 'normal', title: all.slice(at, at + MAX_BOX_TITLE), tree: tree(para(text('x'))) });
     const outcome = await realRender(e, images(), scratch.dir);
     expect(outcome.kind, JSON.stringify({ ...outcome, pdf: undefined })).toBe('pdf');
     expect(outcome.warnings.filter((w) => w.code === 'glyph-missing')).toEqual([]);
@@ -278,6 +278,9 @@ describe.skipIf(!HAVE_TYPST)('S5: what stands where a part is not shown', () => 
     const publicText = async (blocks: Json[]): Promise<string> => {
       const pub = withPiece(blocks);
       pub['audience'] = 'public';
+      // R3a (D5): a public input carries no figures (issue-input.ts never gives them; prepare.ts refuses them).
+      pub['treasurer'] = null;
+      pub['membership'] = null;
       const outcome = await realRender(pub, images(), scratch.dir);
       if (outcome.kind !== 'pdf') throw new Error(outcome.code);
       return squeeze((await inspect(outcome.pdf)).text);

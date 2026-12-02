@@ -1894,6 +1894,20 @@ export declare type FreezeEditionRequest = Message<"nwfl.mensa.v1.FreezeEditionR
    * @generated from field: string edition_id = 1;
    */
   editionId: string;
+
+  /**
+   * NEWS-RENDER R3a (S11): the input hashes GetFreezeCheck gave, each 64
+   * lowercase hex characters. A freeze whose hashes are not the issue's as it
+   * stands now is refused (ABORTED): something changed since the Editor looked.
+   *
+   * @generated from field: string members_input_sha256 = 2;
+   */
+  membersInputSha256: string;
+
+  /**
+   * @generated from field: string public_input_sha256 = 3;
+   */
+  publicInputSha256: string;
 };
 
 /**
@@ -2239,6 +2253,306 @@ export declare type SaveStandingPiecesResponse = Message<"nwfl.mensa.v1.SaveStan
  * Use `create(SaveStandingPiecesResponseSchema)` to create a new message.
  */
 export declare const SaveStandingPiecesResponseSchema: GenMessage<SaveStandingPiecesResponse>;
+
+/**
+ * NEWS-RENDER R3a: the Treasurer's report of an edition, in cents.
+ * beginning + deposits - checks = ending; deposits and checks are 0 or more.
+ *
+ * @generated from message nwfl.mensa.v1.TreasurerReport
+ */
+export declare type TreasurerReport = Message<"nwfl.mensa.v1.TreasurerReport"> & {
+  /**
+   * The period it covers, as printed ("October and November 2026").
+   *
+   * @generated from field: string period_label = 1;
+   */
+  periodLabel: string;
+
+  /**
+   * @generated from field: int64 beginning_cents = 2;
+   */
+  beginningCents: bigint;
+
+  /**
+   * @generated from field: int64 deposits_cents = 3;
+   */
+  depositsCents: bigint;
+
+  /**
+   * @generated from field: int64 checks_cents = 4;
+   */
+  checksCents: bigint;
+
+  /**
+   * @generated from field: int64 ending_cents = 5;
+   */
+  endingCents: bigint;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.TreasurerReport.
+ * Use `create(TreasurerReportSchema)` to create a new message.
+ */
+export declare const TreasurerReportSchema: GenMessage<TreasurerReport>;
+
+/**
+ * R3a: the membership figures of an edition. Counts only, nothing per member.
+ *
+ * @generated from message nwfl.mensa.v1.MembershipStats
+ */
+export declare type MembershipStats = Message<"nwfl.mensa.v1.MembershipStats"> & {
+  /**
+   * @generated from field: string period_label = 1;
+   */
+  periodLabel: string;
+
+  /**
+   * Members who joined in the period.
+   *
+   * @generated from field: int32 entered = 2;
+   */
+  entered: number;
+
+  /**
+   * Members who left in the period.
+   *
+   * @generated from field: int32 exited = 3;
+   */
+  exited: number;
+
+  /**
+   * Members at its end.
+   *
+   * @generated from field: int32 total = 4;
+   */
+  total: number;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.MembershipStats.
+ * Use `create(MembershipStatsSchema)` to create a new message.
+ */
+export declare const MembershipStatsSchema: GenMessage<MembershipStats>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetTreasurerReportRequest
+ */
+export declare type GetTreasurerReportRequest = Message<"nwfl.mensa.v1.GetTreasurerReportRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetTreasurerReportRequest.
+ * Use `create(GetTreasurerReportRequestSchema)` to create a new message.
+ */
+export declare const GetTreasurerReportRequestSchema: GenMessage<GetTreasurerReportRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetTreasurerReportResponse
+ */
+export declare type GetTreasurerReportResponse = Message<"nwfl.mensa.v1.GetTreasurerReportResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * Unset while none is entered.
+   *
+   * @generated from field: nwfl.mensa.v1.TreasurerReport report = 2;
+   */
+  report?: TreasurerReport | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetTreasurerReportResponse.
+ * Use `create(GetTreasurerReportResponseSchema)` to create a new message.
+ */
+export declare const GetTreasurerReportResponseSchema: GenMessage<GetTreasurerReportResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveTreasurerReportRequest
+ */
+export declare type SaveTreasurerReportRequest = Message<"nwfl.mensa.v1.SaveTreasurerReportRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.TreasurerReport report = 2;
+   */
+  report?: TreasurerReport | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveTreasurerReportRequest.
+ * Use `create(SaveTreasurerReportRequestSchema)` to create a new message.
+ */
+export declare const SaveTreasurerReportRequestSchema: GenMessage<SaveTreasurerReportRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveTreasurerReportResponse
+ */
+export declare type SaveTreasurerReportResponse = Message<"nwfl.mensa.v1.SaveTreasurerReportResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.TreasurerReport report = 2;
+   */
+  report?: TreasurerReport | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveTreasurerReportResponse.
+ * Use `create(SaveTreasurerReportResponseSchema)` to create a new message.
+ */
+export declare const SaveTreasurerReportResponseSchema: GenMessage<SaveTreasurerReportResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetMembershipStatsRequest
+ */
+export declare type GetMembershipStatsRequest = Message<"nwfl.mensa.v1.GetMembershipStatsRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetMembershipStatsRequest.
+ * Use `create(GetMembershipStatsRequestSchema)` to create a new message.
+ */
+export declare const GetMembershipStatsRequestSchema: GenMessage<GetMembershipStatsRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetMembershipStatsResponse
+ */
+export declare type GetMembershipStatsResponse = Message<"nwfl.mensa.v1.GetMembershipStatsResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * Unset while none are entered.
+   *
+   * @generated from field: nwfl.mensa.v1.MembershipStats stats = 2;
+   */
+  stats?: MembershipStats | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetMembershipStatsResponse.
+ * Use `create(GetMembershipStatsResponseSchema)` to create a new message.
+ */
+export declare const GetMembershipStatsResponseSchema: GenMessage<GetMembershipStatsResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveMembershipStatsRequest
+ */
+export declare type SaveMembershipStatsRequest = Message<"nwfl.mensa.v1.SaveMembershipStatsRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.MembershipStats stats = 2;
+   */
+  stats?: MembershipStats | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveMembershipStatsRequest.
+ * Use `create(SaveMembershipStatsRequestSchema)` to create a new message.
+ */
+export declare const SaveMembershipStatsRequestSchema: GenMessage<SaveMembershipStatsRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveMembershipStatsResponse
+ */
+export declare type SaveMembershipStatsResponse = Message<"nwfl.mensa.v1.SaveMembershipStatsResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.MembershipStats stats = 2;
+   */
+  stats?: MembershipStats | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveMembershipStatsResponse.
+ * Use `create(SaveMembershipStatsResponseSchema)` to create a new message.
+ */
+export declare const SaveMembershipStatsResponseSchema: GenMessage<SaveMembershipStatsResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetFreezeCheckRequest
+ */
+export declare type GetFreezeCheckRequest = Message<"nwfl.mensa.v1.GetFreezeCheckRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetFreezeCheckRequest.
+ * Use `create(GetFreezeCheckRequestSchema)` to create a new message.
+ */
+export declare const GetFreezeCheckRequestSchema: GenMessage<GetFreezeCheckRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetFreezeCheckResponse
+ */
+export declare type GetFreezeCheckResponse = Message<"nwfl.mensa.v1.GetFreezeCheckResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * Unset while none is entered.
+   *
+   * @generated from field: nwfl.mensa.v1.TreasurerReport treasurer = 2;
+   */
+  treasurer?: TreasurerReport | undefined;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.MembershipStats membership = 3;
+   */
+  membership?: MembershipStats | undefined;
+
+  /**
+   * The sha256 of the issue's render input (issue-render/1) per audience, as
+   * 64 lowercase hex characters; empty while the issue cannot be built (no
+   * volume or issue number).
+   *
+   * @generated from field: string members_input_sha256 = 4;
+   */
+  membersInputSha256: string;
+
+  /**
+   * @generated from field: string public_input_sha256 = 5;
+   */
+  publicInputSha256: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetFreezeCheckResponse.
+ * Use `create(GetFreezeCheckResponseSchema)` to create a new message.
+ */
+export declare const GetFreezeCheckResponseSchema: GenMessage<GetFreezeCheckResponse>;
 
 /**
  * @generated from message nwfl.mensa.v1.ReadFileRequest
@@ -3119,6 +3433,67 @@ export declare const ContentService: GenService<{
     methodKind: "unary";
     input: typeof SaveStandingPiecesRequestSchema;
     output: typeof SaveStandingPiecesResponseSchema;
+  },
+  /**
+   * NEWS-RENDER R3a: an edition's Treasurer's report (the Treasurer or the
+   * Admin), printed in the members' copy only; no report while none is
+   * entered.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetTreasurerReport
+   */
+  getTreasurerReport: {
+    methodKind: "unary";
+    input: typeof GetTreasurerReportRequestSchema;
+    output: typeof GetTreasurerReportResponseSchema;
+  },
+  /**
+   * Sets an OPEN edition's Treasurer's report whole (the Treasurer or the
+   * Admin). Refused when the edition is frozen, or when beginning + deposits
+   * - checks is not the ending balance. Audited with no amount.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.SaveTreasurerReport
+   */
+  saveTreasurerReport: {
+    methodKind: "unary";
+    input: typeof SaveTreasurerReportRequestSchema;
+    output: typeof SaveTreasurerReportResponseSchema;
+  },
+  /**
+   * An edition's membership figures (the Membership Officer or the Admin),
+   * printed in the members' copy only; none while none are entered.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetMembershipStats
+   */
+  getMembershipStats: {
+    methodKind: "unary";
+    input: typeof GetMembershipStatsRequestSchema;
+    output: typeof GetMembershipStatsResponseSchema;
+  },
+  /**
+   * Sets an OPEN edition's membership figures whole (the Membership Officer
+   * or the Admin): counts only, 0 or more. Refused when the edition is
+   * frozen. Audited with no count.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.SaveMembershipStats
+   */
+  saveMembershipStats: {
+    methodKind: "unary";
+    input: typeof SaveMembershipStatsRequestSchema;
+    output: typeof SaveMembershipStatsResponseSchema;
+  },
+  /**
+   * What the Editor checks before the freeze (the Editor or the Admin, who
+   * reads the members' copy): the figures as the members' copy prints them,
+   * and the sha256 of the issue's render input per audience, which
+   * FreezeEdition must be sent back. Refused for a caller who does not read
+   * the members' copy.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetFreezeCheck
+   */
+  getFreezeCheck: {
+    methodKind: "unary";
+    input: typeof GetFreezeCheckRequestSchema;
+    output: typeof GetFreezeCheckResponseSchema;
   },
   /**
    * A PDF file's bytes as the caller's audience may have them (REDACT R3c):

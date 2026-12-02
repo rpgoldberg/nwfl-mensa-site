@@ -46,6 +46,8 @@ import {
   ItemState,
   ItemVisibility,
   type GetEditionLayoutResponse,
+  type MembershipStats,
+  type TreasurerReport,
   type LayoutPiece,
   type LayoutPlace,
   LayoutSection,
@@ -365,6 +367,43 @@ export interface EditionLayout {
   standingToken: string;
 }
 
+/** NEWS-RENDER R3a: the Treasurer's report of an issue, in cents (under 10^12 in size: exact as numbers). */
+export interface TreasurerFigures {
+  periodLabel: string;
+  beginningCents: number;
+  depositsCents: number;
+  checksCents: number;
+  endingCents: number;
+}
+
+/** R3a: the membership figures of an issue: counts only. */
+export interface MembershipFigures {
+  periodLabel: string;
+  entered: number;
+  exited: number;
+  total: number;
+}
+
+/** R3a: an issue and its figures, none while none are entered. */
+export interface IssueFigures<T> {
+  edition: EditionSummary;
+  figures?: T;
+}
+
+/** R3a (S11): the sha256 of each copy's render input, as 64 hex characters; empty while the issue cannot be built. */
+export interface FreezeHashes {
+  members: string;
+  public: string;
+}
+
+/** R3a: what the Editor checks before the freeze. */
+export interface FreezeCheck {
+  edition: EditionSummary;
+  treasurer?: TreasurerFigures;
+  membership?: MembershipFigures;
+  hashes: FreezeHashes;
+}
+
 export interface EditorApi {
   createItem(as: Reader, item: { kind: KindName; officeId: string; slug: string; title: string; onBehalfOf?: string }): Promise<EditorItem>;
   /** `base`: the version's base as the form opened it (a changed one is refused: DraftChanged); `auto`: an automatic save, of a draft only. */
@@ -416,14 +455,24 @@ export interface EditorApi {
   listOpenEditions(as: Reader): Promise<EditionSummary[]>;
   /** PR2a: the Editor's or the Admin's view of one edition, with its JSON for the audience asked (audited by the API). */
   getEditionIssue(as: Reader, editionId: string, audience: IssueAudience): Promise<EditionIssue>;
-  /** PR2a: freezes the edition for print; how many pieces it pinned. */
-  freezeEdition(as: Reader, editionId: string): Promise<{ pinnedItems: number }>;
+  /** PR2a: freezes the edition for print; how many pieces it pinned. R3a (S11): with the hashes the freeze check gave. */
+  freezeEdition(as: Reader, editionId: string, hashes: FreezeHashes): Promise<{ pinnedItems: number }>;
   /** NEWS-RENDER R2: the edition's layout and the standing pieces (the Editor or the Admin). */
   getEditionLayout(as: Reader, editionId: string): Promise<EditionLayout>;
   /** R2: replaces an open edition's layout whole; a stale token is VersionChanged. */
   saveEditionLayout(as: Reader, editionId: string, layoutToken: string, places: readonly Place[]): Promise<EditionLayout>;
   /** R2: replaces the standing pieces whole; a stale token is VersionChanged. */
   saveStandingPieces(as: Reader, standingToken: string, places: readonly Place[]): Promise<{ standing: PlacedPiece[]; standingToken: string }>;
+  /** NEWS-RENDER R3a: the issue's Treasurer's report (the Treasurer or the Admin). */
+  getTreasurerReport(as: Reader, editionId: string): Promise<IssueFigures<TreasurerFigures>>;
+  /** R3a: sets it whole; refused once the issue is frozen, or when the sum does not hold. */
+  saveTreasurerReport(as: Reader, editionId: string, report: TreasurerFigures): Promise<IssueFigures<TreasurerFigures>>;
+  /** R3a: the issue's membership figures (the Membership Officer or the Admin). */
+  getMembershipStats(as: Reader, editionId: string): Promise<IssueFigures<MembershipFigures>>;
+  /** R3a: sets them whole; refused once the issue is frozen. */
+  saveMembershipStats(as: Reader, editionId: string, stats: MembershipFigures): Promise<IssueFigures<MembershipFigures>>;
+  /** R3a: the freeze check (the Editor or the Admin who reads the members' copy). */
+  getFreezeCheck(as: Reader, editionId: string): Promise<FreezeCheck>;
 }
 
 const SECTIONS: Record<SectionName, LayoutSection> = {
@@ -542,6 +591,32 @@ function editionOf(edition: Edition | undefined): EditionSummary {
   const e = present(edition, 'edition');
   return { id: e.id, slug: e.slug, title: e.title, volume: e.volume, issueNumber: e.issueNumber, status: nameOf(EDITION_STATUSES, e.status) };
 }
+
+/** R3a: cents from the API as a number, exact; an amount past 10^12 in size is not one the API stores, and fails the call. */
+function centsOf(value: bigint): number {
+  if (value <= -1_000_000_000_000n || value >= 1_000_000_000_000n) throw new ConnectError('an amount out of range in the answer', Code.DataLoss);
+  return Number(value);
+}
+
+/** R3a: a report from the API. */
+const reportOf = (r: TreasurerReport): TreasurerFigures => ({
+  periodLabel: r.periodLabel,
+  beginningCents: centsOf(r.beginningCents),
+  depositsCents: centsOf(r.depositsCents),
+  checksCents: centsOf(r.checksCents),
+  endingCents: centsOf(r.endingCents),
+});
+const statsOf = (m: MembershipStats): MembershipFigures => ({ periodLabel: m.periodLabel, entered: m.entered, exited: m.exited, total: m.total });
+const reportOut = (r: TreasurerFigures) => ({
+  periodLabel: r.periodLabel,
+  beginningCents: BigInt(r.beginningCents),
+  depositsCents: BigInt(r.depositsCents),
+  checksCents: BigInt(r.checksCents),
+  endingCents: BigInt(r.endingCents),
+});
+const HEX64 = /^[0-9a-f]{64}$/;
+/** R3a (S11): a hash as 64 lowercase hex characters, both ways; anything else is none (the API then refuses the freeze). */
+const hashOf = (hex: string): string => (HEX64.test(hex) ? hex : '');
 
 /** R2: a place from the API; none when it has no section; a section or size the site cannot read fails the call. */
 function placeOf(place: LayoutPlace | undefined): Place | undefined {
@@ -819,7 +894,13 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
         },
         editionId,
       ),
-    freezeEdition: (as, editionId) => call('FreezeEdition', as, async (o) => ({ pinnedItems: (await content.freezeEdition({ editionId }, o)).pinnedItems }), editionId),
+    freezeEdition: (as, editionId, hashes) =>
+      call(
+        'FreezeEdition',
+        as,
+        async (o) => ({ pinnedItems: (await content.freezeEdition({ editionId, membersInputSha256: hashOf(hashes.members), publicInputSha256: hashOf(hashes.public) }, o)).pinnedItems }),
+        editionId,
+      ),
     getEditionLayout: (as, editionId) => call('GetEditionLayout', as, async (o) => layoutOf(await content.getEditionLayout({ editionId }, o)), editionId),
     saveEditionLayout: (as, editionId, layoutToken, places) =>
       call('SaveEditionLayout', as, async (o) => layoutOf(present((await content.saveEditionLayout({ editionId, layoutToken, places: places.map(placeOut) }, o)).layout, 'layout')), editionId),
@@ -828,6 +909,61 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
         const answer = await content.saveStandingPieces({ standingToken, places: places.map(placeOut) }, o);
         return { standing: answer.standing.map(pieceOf), standingToken: answer.standingToken };
       }),
+    getTreasurerReport: (as, editionId) =>
+      call(
+        'GetTreasurerReport',
+        as,
+        async (o) => {
+          const answer = await content.getTreasurerReport({ editionId }, o);
+          return { edition: editionOf(answer.edition), ...(answer.report ? { figures: reportOf(answer.report) } : {}) };
+        },
+        editionId,
+      ),
+    saveTreasurerReport: (as, editionId, report) =>
+      call(
+        'SaveTreasurerReport',
+        as,
+        async (o) => {
+          const answer = await content.saveTreasurerReport({ editionId, report: reportOut(report) }, o);
+          return { edition: editionOf(answer.edition), figures: reportOf(present(answer.report, 'report')) };
+        },
+        editionId,
+      ),
+    getMembershipStats: (as, editionId) =>
+      call(
+        'GetMembershipStats',
+        as,
+        async (o) => {
+          const answer = await content.getMembershipStats({ editionId }, o);
+          return { edition: editionOf(answer.edition), ...(answer.stats ? { figures: statsOf(answer.stats) } : {}) };
+        },
+        editionId,
+      ),
+    saveMembershipStats: (as, editionId, stats) =>
+      call(
+        'SaveMembershipStats',
+        as,
+        async (o) => {
+          const answer = await content.saveMembershipStats({ editionId, stats }, o);
+          return { edition: editionOf(answer.edition), figures: statsOf(present(answer.stats, 'stats')) };
+        },
+        editionId,
+      ),
+    getFreezeCheck: (as, editionId) =>
+      call(
+        'GetFreezeCheck',
+        as,
+        async (o) => {
+          const answer = await content.getFreezeCheck({ editionId }, o);
+          return {
+            edition: editionOf(answer.edition),
+            ...(answer.treasurer ? { treasurer: reportOf(answer.treasurer) } : {}),
+            ...(answer.membership ? { membership: statsOf(answer.membership) } : {}),
+            hashes: { members: hashOf(answer.membersInputSha256), public: hashOf(answer.publicInputSha256) },
+          };
+        },
+        editionId,
+      ),
   };
 }
 
@@ -871,6 +1007,11 @@ export function unavailableEditor(): EditorApi {
     getEditionLayout: fail('GetEditionLayout'),
     saveEditionLayout: fail('SaveEditionLayout'),
     saveStandingPieces: fail('SaveStandingPieces'),
+    getTreasurerReport: fail('GetTreasurerReport'),
+    saveTreasurerReport: fail('SaveTreasurerReport'),
+    getMembershipStats: fail('GetMembershipStats'),
+    saveMembershipStats: fail('SaveMembershipStats'),
+    getFreezeCheck: fail('GetFreezeCheck'),
   };
 }
 

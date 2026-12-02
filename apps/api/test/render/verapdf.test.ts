@@ -58,6 +58,9 @@ describe.skipIf(!HAVE_TYPST)('item 8: veraPDF, PDF/UA-1', () => {
   it('passes the members and the public copy with 0 failed rules, and fails an untagged PDF', async () => {
     const pub = syntheticEdition();
     pub['audience'] = 'public';
+    // R3a (D5): a public input carries no figures.
+    pub['treasurer'] = null;
+    pub['membership'] = null;
     for (const [name, input] of [['members.pdf', syntheticEdition()], ['public.pdf', pub]] as const) {
       const outcome = await realRender(input, images(), scratch.dir);
       if (outcome.kind !== 'pdf') throw new Error(`${name}: ${outcome.code}`);

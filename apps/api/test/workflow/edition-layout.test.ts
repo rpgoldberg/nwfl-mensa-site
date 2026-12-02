@@ -21,6 +21,7 @@ import { EditionKind } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
 import { MarkField, MarkSubjectKind, RedactionCategory, RedactionPolicyService } from '../../src/gen/nwfl/mensa/v1/redaction_pb.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
 import { live, sqlstate } from '../helpers/pg.js';
+import { freezeChecked } from '../helpers/content.js';
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src');
 const PUB = as('pub-token');
@@ -183,7 +184,7 @@ describe.skipIf(!live)('the Editor\'s layout of an issue (NEWS-RENDER R2)', () =
       const ed = await edition();
       const a = await piece(ed);
       const opened = await content.getEditionLayout({ editionId: ed }, EDITOR);
-      await content.freezeEdition({ editionId: ed }, EDITOR);
+      await freezeChecked(content, ed, EDITOR);
       await expect(content.saveEditionLayout({ editionId: ed, layoutToken: opened.layoutToken, places: [place(a, LayoutSection.FRONT, 1)] }, EDITOR)).rejects.toMatchObject({
         code: Code.FailedPrecondition,
         rawMessage: 'This issue is frozen for print: its layout cannot be changed now.',
@@ -336,7 +337,7 @@ describe.skipIf(!live)('the Editor\'s layout of an issue (NEWS-RENDER R2)', () =
       await content.saveStandingPieces({ standingToken: opened.standingToken, places: [place(cover, LayoutSection.COVER, 1), place(back, LayoutSection.BACK, 2, PieceSize.SMALL), place(draftPage, LayoutSection.BACK, 3)] }, EDITOR);
       expect((await content.getEditionIssue({ editionId: ed, audience: Audience.MEMBERS }, EDITOR)).pinCount).toBe(5);
 
-      const frozen = await content.freezeEdition({ editionId: ed }, EDITOR);
+      const frozen = await freezeChecked(content, ed, EDITOR);
       expect(frozen.pinnedItems).toBe(5);
       const pins = await api.pool.query(`SELECT item_id, section, position, size FROM edition_item WHERE edition_id = $1 ORDER BY item_id`, [ed]);
       expect(pins.rows).toEqual(
@@ -377,7 +378,7 @@ describe.skipIf(!live)('the Editor\'s layout of an issue (NEWS-RENDER R2)', () =
       const page = await piece(ed, 'published', ContentKind.PAGE);
       const opened = await content.getEditionLayout({ editionId: ed }, EDITOR);
       await content.saveStandingPieces({ standingToken: opened.standingToken, places: [place(page, LayoutSection.BACK, 1)] }, EDITOR);
-      expect((await content.freezeEdition({ editionId: ed }, EDITOR)).pinnedItems).toBe(1);
+      expect((await freezeChecked(content, ed, EDITOR)).pinnedItems).toBe(1);
       expect((await api.pool.query(`SELECT section FROM edition_item WHERE edition_id = $1`, [ed])).rows).toEqual([{ section: 'back' }]);
       const read = await content.getEditionLayout({ editionId: ed }, EDITOR);
       await content.saveStandingPieces({ standingToken: read.standingToken, places: [] }, EDITOR);
@@ -413,7 +414,7 @@ describe.skipIf(!live)('the Editor\'s layout of an issue (NEWS-RENDER R2)', () =
       await forceStanding(officers, 'back', 7);
       try {
         expect((await content.getEditionIssue({ editionId: ed, audience: Audience.MEMBERS }, EDITOR)).pinCount).toBe(0);
-        expect((await content.freezeEdition({ editionId: ed }, EDITOR)).pinnedItems).toBe(0);
+        expect((await freezeChecked(content, ed, EDITOR)).pinnedItems).toBe(0);
         expect((await api.pool.query(`SELECT item_id FROM edition_item WHERE edition_id = $1`, [ed])).rows).toEqual([]);
       } finally {
         await clearStanding();
@@ -469,7 +470,7 @@ describe.skipIf(!live)('the Editor\'s layout of an issue (NEWS-RENDER R2)', () =
       const opened = await content.getEditionLayout({ editionId: ed }, EDITOR);
       expect(opened.pageItems.some((i) => i.id === officers)).toBe(false);
       await expect(content.saveStandingPieces({ standingToken: opened.standingToken, places: [place(officers, LayoutSection.BACK, 7)] }, EDITOR)).rejects.toMatchObject({ code: Code.FailedPrecondition });
-      await content.freezeEdition({ editionId: ed }, EDITOR);
+      await freezeChecked(content, ed, EDITOR);
       const pins = (await api.pool.query(`SELECT v.visibility FROM edition_item ei JOIN content_version v ON v.id = ei.version_id WHERE ei.edition_id = $1`, [ed])).rows;
       expect(pins).toEqual([]);
       await republish(officers, 'Made-up widened probe', 'FIXMEMBERSPROBE now for members.', ItemVisibility.MEMBERS);
@@ -484,7 +485,7 @@ describe.skipIf(!live)('the Editor\'s layout of an issue (NEWS-RENDER R2)', () =
       await forceStanding(down, 'cover', 4);
       await content.withdraw({ itemId: down }, PUB);
       try {
-        expect((await content.freezeEdition({ editionId: ed }, EDITOR)).pinnedItems).toBe(0);
+        expect((await freezeChecked(content, ed, EDITOR)).pinnedItems).toBe(0);
       } finally {
         await clearStanding();
       }
@@ -497,7 +498,7 @@ describe.skipIf(!live)('the Editor\'s layout of an issue (NEWS-RENDER R2)', () =
       try {
         const { layoutToken } = await content.getEditionLayout({ editionId: ed }, EDITOR);
         await content.saveEditionLayout({ editionId: ed, layoutToken, places: [place(both, LayoutSection.FRONT, 2, PieceSize.LARGE)] }, EDITOR);
-        await content.freezeEdition({ editionId: ed }, EDITOR);
+        await freezeChecked(content, ed, EDITOR);
         expect((await api.pool.query(`SELECT section, position, size FROM edition_item WHERE edition_id = $1`, [ed])).rows).toEqual([{ section: 'front', position: 2, size: 'large' }]);
       } finally {
         await clearStanding();
@@ -511,7 +512,7 @@ describe.skipIf(!live)('the Editor\'s layout of an issue (NEWS-RENDER R2)', () =
       await content.markReady({ itemId: a, editionId: y, targets: { website: true, newsletter: true, email: false } }, PUB);
       await content.saveEditionLayout({ editionId: y, layoutToken: (await content.getEditionLayout({ editionId: y }, EDITOR)).layoutToken, places: [place(a, LayoutSection.END, 9)] }, EDITOR);
       await content.saveEditionLayout({ editionId: x, layoutToken: (await content.getEditionLayout({ editionId: x }, EDITOR)).layoutToken, places: [place(a, LayoutSection.FRONT, 1)] }, EDITOR);
-      expect((await content.freezeEdition({ editionId: x }, EDITOR)).pinnedItems).toBe(1);
+      expect((await freezeChecked(content, x, EDITOR)).pinnedItems).toBe(1);
       expect((await api.pool.query(`SELECT section, position FROM edition_item WHERE edition_id = $1 AND item_id = $2`, [x, a])).rows).toEqual([{ section: 'front', position: 1 }]);
     });
 
@@ -593,7 +594,7 @@ describe.skipIf(!live)('the Editor\'s layout of an issue (NEWS-RENDER R2)', () =
       const [a, b] = [await piece(ed), await piece(ed)];
       const { layoutToken } = await content.getEditionLayout({ editionId: ed }, EDITOR);
       await content.saveEditionLayout({ editionId: ed, layoutToken, places: [place(a, LayoutSection.FRONT, 1), place(b, LayoutSection.FRONT, 2)] }, EDITOR);
-      await content.freezeEdition({ editionId: ed }, EDITOR);
+      await freezeChecked(content, ed, EDITOR);
       await content.withdraw({ itemId: a }, PUB);
       expect((await content.getEditionLayout({ editionId: ed }, EDITOR)).pieces.map((p) => p.item?.id)).toEqual([b]);
     });
@@ -605,7 +606,7 @@ describe.skipIf(!live)('the Editor\'s layout of an issue (NEWS-RENDER R2)', () =
       const a = await piece(ed);
       const { layoutToken } = await content.getEditionLayout({ editionId: ed }, EDITOR);
       await content.saveEditionLayout({ editionId: ed, layoutToken, places: [place(a, LayoutSection.COLUMN, 3, PieceSize.LARGE)] }, EDITOR);
-      await content.freezeEdition({ editionId: ed }, EDITOR);
+      await freezeChecked(content, ed, EDITOR);
       const row = async () => (await api.pool.query(`SELECT * FROM edition_item WHERE edition_id = $1 AND item_id = $2`, [ed, a])).rows[0] as Record<string, unknown>;
       const before = await row();
       expect(before).toMatchObject({ section: 'column', position: 3, size: 'large', taken_down_at: null });

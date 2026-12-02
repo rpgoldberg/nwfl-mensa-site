@@ -1,0 +1,157 @@
+---
+// NEWS-RENDER R3a: the membership figures for one issue (ContentService GetMembershipStats, SaveMembershipStats),
+// printed in the members' copy only. One form, posted whole, no script: the period, then the members who joined,
+// the members who left and the total, each a whole number (counts only: nothing about any one member). Each error
+// is said on its own field. A saved form comes back here (303) saying so. Once the issue is frozen for print, the
+// figures as they print, read only.
+// Not signed in: sign in first (303). Not the Membership Officer or the Admin: told it is not theirs (403). An id that is
+// not one, or no such issue: the plain not-found page. Astro's origin check refuses a cross-site post.
+import PasswordNote from '../../../../components/PasswordNote.astro';
+import Unavailable from '../../../../components/Unavailable.astro';
+import Base from '../../../../layouts/Base.astro';
+import { ApiNotFound } from '../../../../lib/api/client';
+import { type IssueFigures, type MembershipFigures, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../../lib/api/editor';
+import { markUnavailable, signInFirst } from '../../../../lib/api/page';
+import { runtimeDeps } from '../../../../lib/auth/flow';
+import { FIGURE_LINKS, type FigureOutcome, type MembershipField, countText, figuresGate, planMembership, runFigureSave, savedFigures } from '../../../../lib/editor/figures';
+import { editionLabel } from '../../../../lib/editor/issue';
+import { readForm } from '../../../../lib/form';
+
+export const prerender = false;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** Four short fields. */
+const FORM_LIMIT = 4096;
+
+const id = Astro.params.id ?? '';
+const HERE = FIGURE_LINKS.membership(id);
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+const session = Astro.locals.session;
+if (!session) return signInFirst(SIGN_IN);
+const gate = figuresGate(session, 'membership');
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+if (gate === 'ok' && !UUID.test(id)) return Astro.rewrite('/404');
+
+let problem: 'sign-in' | 'unavailable' | undefined;
+let outcome: Exclude<FigureOutcome, { redirect: string }> | undefined;
+let current: IssueFigures<MembershipFigures> | undefined;
+let errors: Partial<Record<MembershipField, string>> = {};
+let typed: Record<MembershipField, string> | undefined;
+if (gate === 'forbidden') Astro.response.status = 403;
+else {
+  const api = editorApi();
+  const { reader } = editorReader(session, runtimeDeps());
+  if (api === undefined) problem = 'unavailable';
+  else if (reader === undefined) problem = 'sign-in';
+  else {
+    const read = async () => {
+      try {
+        current = await api.getMembershipStats(reader, id);
+      } catch (error) {
+        if (error instanceof ApiNotFound) return 'gone';
+        if (error instanceof NotAllowed) Astro.response.status = 403;
+        else problem = error instanceof SignInAgain ? 'sign-in' : 'unavailable';
+      }
+      return undefined;
+    };
+    if ((await read()) === 'gone' && Astro.request.method !== 'POST') return Astro.rewrite('/404');
+    if (Astro.request.method === 'POST' && current !== undefined) {
+      const posted = await readForm(Astro.request, FORM_LIMIT);
+      if (!posted.ok) return new Response(posted.status === 413 ? 'Too large.' : 'Send the form.', { status: posted.status, headers: posted.status === 413 ? { Connection: 'close' } : {} });
+      const field = (name: MembershipField) => posted.field(name) ?? '';
+      typed = { period: field('period'), entered: field('entered'), exited: field('exited'), total: field('total') };
+      const plan = planMembership(posted.field);
+      if (!plan.ok) {
+        errors = plan.errors;
+        outcome = { status: 400, notice: 'Nothing was saved: please correct the boxes marked below.' };
+      } else {
+        const done = await runFigureSave(api, reader, id, { form: 'membership', stats: plan.stats });
+        if ('redirect' in done) return Astro.redirect(done.redirect, 303);
+        outcome = done;
+        // S-4: the API's refusal of the period is said on the period's own field.
+        if (done.errors) errors = done.errors;
+        if (!done.signIn) await read();
+      }
+      Astro.response.status = outcome.status;
+    }
+  }
+}
+if (problem === 'unavailable' || outcome?.unavailable) markUnavailable(Astro.response);
+
+const edition = current?.edition;
+const open = edition !== undefined && edition.status !== 'proof' && edition.status !== 'published';
+const stats = current?.figures;
+const values: Record<MembershipField, string> = typed ?? {
+  period: stats?.periodLabel ?? '',
+  entered: stats ? String(stats.entered) : '',
+  exited: stats ? String(stats.exited) : '',
+  total: stats ? String(stats.total) : '',
+};
+const saved = savedFigures(Astro.url.searchParams);
+const title = edition ? editionLabel(edition) : 'Issue';
+const errorId = (name: MembershipField) => (errors[name] ? `${name}-error` : undefined);
+const describedBy = (...ids: (string | undefined)[]) => ids.filter(Boolean).join(' ') || undefined;
+const invalid = (name: MembershipField) => (errors[name] ? 'true' : undefined);
+const COUNTS: { name: MembershipField; label: string; hint: string }[] = [
+  { name: 'entered', label: 'Members who joined, a whole number', hint: 'How many joined or rejoined during the period, like 4. Type 0 for none.' },
+  { name: 'exited', label: 'Members who left, a whole number', hint: 'How many left during the period, like 2. Type 0 for none.' },
+  { name: 'total', label: 'Total members, a whole number', hint: 'How many members the group has at the end of the period, like 131.' },
+];
+---
+<Base path={HERE} title={`Membership figures: ${title}`} description="The membership figures printed in the members' copy of the newsletter.">
+  <h1>Membership figures: {title}</h1>
+  {(gate === 'forbidden' || Astro.response.status === 403) && !outcome?.notice && <p class="lead">This page is for the Membership Officer and the Admin.</p>}
+  {outcome?.gone && <p class="lead">This issue is no longer there. Nothing was saved.</p>}
+  {(problem === 'sign-in' || outcome?.signIn) && (
+    <>
+      <p class="notice" role="alert">Your sign-in has run out. Nothing was saved. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>
+      <PasswordNote />
+    </>
+  )}
+  {problem === 'unavailable' && <Unavailable what="These figures" />}
+  {outcome?.notice && <p class="notice" role="alert">{outcome.notice}</p>}
+  {saved && !outcome && <p class="notice" role="status">{saved}</p>}
+
+  {current && edition && !open && (
+    <>
+      <p class="lead">This issue is frozen for print. These are its membership figures as they print; they cannot be changed now.</p>
+      {stats ? (
+        <table class="figures">
+          <caption>{stats.periodLabel}</caption>
+          <thead><tr><th scope="col">Item</th><th scope="col">Count</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">New members</th><td>{countText(stats.entered)}</td></tr>
+            <tr><th scope="row">Members who left</th><td>{countText(stats.exited)}</td></tr>
+            <tr><th scope="row">Total members</th><td>{countText(stats.total)}</td></tr>
+          </tbody>
+        </table>
+      ) : <p>No membership figures were entered for it.</p>}
+    </>
+  )}
+
+  {current && edition && open && (
+    <>
+      <p class="lead">Type the figures for this issue: counts only, nothing about any one member. They print in the members' copy only. You can change them until the Newsletter Editor freezes the issue for print.</p>
+      <form method="post" action={HERE} class="rule-form figures-form" novalidate>
+        <div class="field">
+          <label for="period">Period</label>
+          <p class="hint" id="period-hint">The months the figures cover, as they should print, such as October and November 2026.</p>
+          {errors.period && <p class="error" id="period-error">Problem: {errors.period}</p>}
+          <input type="text" id="period" name="period" maxlength="120" autocomplete="off" required value={values.period} aria-invalid={invalid('period')} aria-describedby={describedBy('period-hint', errorId('period'))} />
+        </div>
+        {COUNTS.map((m) => (
+          <div class="field">
+            <label for={m.name}>{m.label}</label>
+            <p class="hint" id={`${m.name}-hint`}>{m.hint}</p>
+            {errors[m.name] && <p class="error" id={`${m.name}-error`}>Problem: {errors[m.name]}</p>}
+            <input type="text" inputmode="numeric" id={m.name} name={m.name} maxlength="9" autocomplete="off" required value={values[m.name]} aria-invalid={invalid(m.name)} aria-describedby={describedBy(`${m.name}-hint`, errorId(m.name))} />
+          </div>
+        ))}
+        <div class="btns">
+          <button class="button button--wide" type="submit">Save the figures</button>
+        </div>
+      </form>
+    </>
+  )}
+  {gate === 'ok' && <p><a class="button button--secondary" href={FIGURE_LINKS.list}>Back to the issues' figures</a></p>}
+</Base>

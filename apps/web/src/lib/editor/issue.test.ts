@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiNotFound, ApiUnavailable } from '../api/client';
-import { type EditionIssue, type EditionSummary, type EditorApi, type EditorItem, EditorRefused, NotAllowed, SignInAgain } from '../api/editor';
+import { type EditionIssue, type EditionSummary, type EditorApi, type EditorItem, EditorRefused, NotAllowed, SignInAgain, VersionChanged } from '../api/editor';
 import { ISSUE_LINKS, NO_EDITION, editionChoice, editionLabel, mayPutIssue, parseDownload, parseEdition, parseFreeze, downloadName, EDITION_STATUS_WORDS, frozenLine, issueGate, leftOut, parseSend, pickerOptions, readerAudience, runDownload, runFreeze } from './issue';
 
 const edition = (id: string, extra: Partial<EditionSummary> = {}): EditionSummary => ({
@@ -205,12 +205,22 @@ describe('runFreeze (the confirm page\'s post)', () => {
   const READER = { bearer: 'editor.tok-en' };
   const api = (freezeEdition: EditorApi['freezeEdition']) => ({ freezeEdition }) as unknown as EditorApi;
 
-  it('freezes only with the confirm field, then goes to the issue saying how many were pinned', async () => {
+  const M = 'a1'.repeat(32);
+  const P = 'b2'.repeat(32);
+
+  it('freezes only with the confirm field, carrying the hashes the page was given (S11), then goes to the issue saying how many were pinned', async () => {
     const freeze = vi.fn().mockResolvedValue({ pinnedItems: 3 });
     expect(await runFreeze(api(freeze), READER, A, fields({}))).toEqual({ status: 400, notice: 'Nothing was frozen: use the Freeze for print button.' });
     expect(freeze).not.toHaveBeenCalled();
-    expect(await runFreeze(api(freeze), READER, A, fields({ confirm: 'yes' }))).toEqual({ redirect: `${ISSUE_LINKS.issue(A)}?frozen=3` });
-    expect(freeze).toHaveBeenCalledWith(READER, A);
+    expect(await runFreeze(api(freeze), READER, A, fields({ confirm: 'yes', members_hash: M, public_hash: P }))).toEqual({ redirect: `${ISSUE_LINKS.issue(A)}?frozen=3` });
+    expect(freeze).toHaveBeenCalledWith(READER, A, { members: M, public: P });
+  });
+
+  it('says plainly that nothing was frozen when the issue changed since the page was opened (S11)', async () => {
+    expect(await runFreeze(api(vi.fn().mockRejectedValue(new VersionChanged('FreezeEdition'))), READER, A, fields({ confirm: 'yes', members_hash: M, public_hash: P }))).toEqual({
+      status: 409,
+      notice: 'Nothing was frozen: the issue changed since this page was opened (a figure or a piece). Look at it again below, then freeze it.',
+    });
   });
 
   it('says each refusal in words, freezing nothing', async () => {

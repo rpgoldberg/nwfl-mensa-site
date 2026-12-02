@@ -121,7 +121,9 @@ function edition(field: Field, value: string): Json {
     offices: [{ title: at('officeTitle', 'President'), holders: [at('holder', 'Quill Ambersmith')] }],
     pieces: [
       {
-        slot: 'general',
+        section: 'article',
+        position: 1,
+        size: 'normal',
         title: at('pieceTitle', 'Corpus piece'),
         tree: tree(
           { type: 'heading', level: 2, children: [text(at('heading', 'A heading'))] },
@@ -130,7 +132,7 @@ function edition(field: Field, value: string): Json {
         ),
       },
     ],
-    treasurer: { period: at('treasurerPeriod', 'January 2099'), beginningCents: 100, depositsCents: 0, checksCents: 0, endingCents: 100 },
+    treasurer: { section: 'front', position: 2000, period: at('treasurerPeriod', 'January 2099'), beginningCents: 100, depositsCents: 0, checksCents: 0, endingCents: 100 },
     events: [
       {
         date: '2099-02-03',

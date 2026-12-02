@@ -19,7 +19,7 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, type HandlerContext, type ServiceImpl } from '@connectrpc/connect';
 import { recordAudit } from '../audit/audit.js';
 import { type Caller, callerOf } from '../auth/caller.js';
-import { requireEditorReader, requireUser } from '../auth/roles.js';
+import { EDITOR_OFFICE, requireEditor, requireEditorReader, requireMembersReader } from '../auth/roles.js';
 import { dbError } from '../db/errors.js';
 import type { Db } from '../db/pool.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
@@ -29,32 +29,20 @@ import { type ContentItem, type ContentService, EditionItemSchema } from '../gen
 import type { Date as ProtoDate } from '../gen/nwfl/mensa/v1/common_pb.js';
 import { type Edition, EditionKind, EditionSchema, EditionStatus } from '../gen/nwfl/mensa/v1/edition_pb.js';
 import { CONTRACT_VERSION } from '../newsletter/content-json.js';
-import { contentJsonText, exportAudienceOf, exportContent } from '../newsletter/export.js';
+import { PINNABLE, PLACE, contentJsonText, exportAudienceOf, exportContent } from '../newsletter/export.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import { subjectKey } from '../redaction/render.js';
+import { issueInputHashes } from '../render/issue-input.js';
 import { EDITION_KINDS, EDITION_STATUSES, KINDS, namesOf } from './enums.js';
 import { asLf, refuseHidden } from './save-text.js';
 import { officerItem } from './workflow.js';
 
-export const EDITOR_OFFICE = 'editor';
 const KIND_NAMES = namesOf(EDITION_KINDS);
 const STATUS_NAMES = namesOf(EDITION_STATUSES);
 const OPEN = new Set(['planning', 'collecting', 'drafting']);
+/** S11: the freeze's hashes are not the issue's now. */
+export const STALE_FREEZE = 'The issue changed since you checked it (a figure, a piece or a standing page). Nothing was frozen: check it again, then freeze it.';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-/**
- * What the freeze pins: the live version of each published item with the newsletter target in the edition, and of
- * each published piece printed in every issue (NEWS-RENDER R2, standing_piece) whose live version is not officers-only
- * (FIX-R2-1 B-1: 0003 keeps an officers version out of the newsletter). `l` is the piece's place in the
- * edition's layout and `s` its standing place, when it has them.
- */
-const PINNABLE = `FROM content_item i JOIN content_version v ON v.id = i.live_version_id
-     LEFT JOIN edition_layout l ON l.edition_id = $1 AND l.item_id = i.id
-     LEFT JOIN standing_piece s ON s.item_id = i.id
-   WHERE i.state = 'published' AND ((v.target_newsletter AND v.edition_id = $1) OR (s.item_id IS NOT NULL AND v.visibility <> 'officers'))`;
-/** The place a pin keeps (R2): its place in the edition's layout, else its standing place, else none. */
-const PLACE = `CASE WHEN l.item_id IS NOT NULL THEN l.section ELSE s.section END,
-     CASE WHEN l.item_id IS NOT NULL THEN l.position ELSE s.position END,
-     CASE WHEN l.item_id IS NOT NULL THEN l.size ELSE s.size END`;
 /**
  * Ticked for the newsletter with no edition: by the version being sent (ready or approved) when there is
  * one, else by the live one. The newest first, at most 200.
@@ -124,11 +112,9 @@ export async function editionMessages(db: Queryable, rows: EditionRow[]): Promis
 
 const invalid = (message: string): ConnectError => new ConnectError(message, Code.InvalidArgument);
 
-/** The Editor or the Admin (PR2a's GetEditionIssue; NEWS-RENDER item 20). */
-export function requireEditor(caller: Caller): void {
-  const roles = requireUser(caller);
-  if (!roles.admin && !roles.offices.includes(EDITOR_OFFICE)) throw new ConnectError('not permitted', Code.PermissionDenied);
-}
+// The Editor or the Admin: requireEditor lives in auth/roles.ts (NEWS-RENDER R3a), so render/issue-input.ts reads it
+// without importing this file, which imports the render input for the freeze (S11).
+export { EDITOR_OFFICE, requireEditor };
 
 function date(value: ProtoDate | undefined, field: string, need: boolean): string | null {
   if (value === undefined) {
@@ -219,6 +205,8 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
     freezeEdition: async (request, ctx) => {
       const caller = callerIn(ctx);
       requireEditor(caller);
+      // R3a (S11, D2): the Editor checks the members' figures before the freeze; so does whoever freezes.
+      requireMembersReader(caller);
       return tx(async (client) => {
         const edition = await load(client, request.editionId);
         if (!OPEN.has(edition.status)) throw new ConnectError('the edition is already frozen', Code.FailedPrecondition);
@@ -232,6 +220,13 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
           edition.id,
         ]);
         await client.query(`UPDATE edition SET status = 'proof', frozen_at = now(), updated_at = now() WHERE id = $1`, [edition.id]);
+        // S11 (A17): each copy's input is built from what was just pinned, in this transaction and under the edition's
+        // row lock (the figure forms wait on it, B2(3)), and must hash to what GetFreezeCheck gave the Editor; else
+        // something changed since they checked it, and the transaction is rolled back: nothing is pinned or frozen.
+        const hashes = (await issueInputHashes(client, calendarSource(client, deps.logger), await load(client, edition.id))) as { members: Buffer; public: Buffer };
+        const same = (sent: string, now: Buffer): boolean => sent === now.toString('hex');
+        if (!same(request.membersInputSha256, hashes.members) || !same(request.publicInputSha256, hashes.public)) throw new ConnectError(STALE_FREEZE, Code.Aborted);
+        await client.query(`UPDATE edition SET frozen_members_input_sha256 = $2, frozen_public_input_sha256 = $3 WHERE id = $1`, [edition.id, hashes.members, hashes.public]);
         const pinnedItems = pinned.rowCount ?? 0;
         await recordAudit(client, caller, { action: 'freeze', subjectKind: 'edition', subjectId: edition.id, fromState: edition.status, toState: 'proof', payload: { pinned_items: pinnedItems } });
         const [message] = await editionMessages(client, [await load(client, edition.id)]);

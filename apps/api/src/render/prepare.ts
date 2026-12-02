@@ -3,7 +3,10 @@
 // template (render/issue.typ).
 //
 // The input is `issue-render/1`, R0's skeleton fields; R1 builds it from the
-// edition through the audience lens (PR2a's export). It is validated to the
+// edition through the audience lens (PR2a's export). R3a: every piece, standing
+// box and table carries its place (section, position; a piece and a box their
+// size), and the figures (treasurer, membership) are refused in a public input
+// (D5: members only). It is validated to the
 // field: exactly the fields named here, each of its type and within its cap,
 // or the render is refused (RenderInputError names where, never what). Every
 // body tree is rebuilt by the site's own normaliser (content/tree.ts), so a
@@ -52,7 +55,12 @@ export const MAX_QUOTE_DEPTH = 12;
 const MAX_LISTED_GLYPHS = 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const SLOTS = ['front', 'column', 'general', 'end'] as const;
+/** An edition's sections (0038), in print order; a standing box's are the cover and the back (R3a LAYOUT-RENDER). */
+const SECTIONS = ['cover', 'front', 'column', 'article', 'flyer', 'notes', 'end', 'filler'] as const;
+const STANDING_SECTIONS = ['cover', 'back'] as const;
+const SIZES = ['small', 'normal', 'large'] as const;
+/** A place's position: the Editor's 1-999, an unplaced piece's 1000 on, the tables' 2000 on (issue-input.ts). */
+export const MAX_POSITION = 9999;
 const GRAPHEMES = new Intl.Segmenter('en', { granularity: 'grapheme' });
 const IGNORABLE = /\p{Default_Ignorable_Code_Point}/u;
 
@@ -320,7 +328,7 @@ export function prepareIssue(input: unknown, options: PrepareOptions): Prepared 
   };
   const p = (value: unknown, at: string, max = MAX_STRING): string => printed(c, str(value, at, max));
   const t = (value: unknown, at: string, max: number): string => printed(c, title(value, at, max));
-  const top = fieldsOf(input, '$', ['schema', 'audience', 'edition', 'standing', 'offices', 'pieces', 'treasurer', 'events', 'puzzle', 'ballot']);
+  const top = fieldsOf(input, '$', ['schema', 'audience', 'edition', 'standing', 'offices', 'pieces', 'treasurer', 'membership', 'events', 'puzzle', 'ballot']);
   if (top['schema'] !== SCHEMA) throw new RenderInputError('$.schema');
   const audience = oneOf(top['audience'], '$.audience', ['members', 'public'] as const);
 
@@ -338,23 +346,64 @@ export function prepareIssue(input: unknown, options: PrepareOptions): Prepared 
     }),
     mastheadImage: mastheadImage !== null && c.accepted.has(mastheadImage) ? mastheadImage : null,
   };
-  const standing = list(top['standing'], '$.standing', MAX_ITEMS, (s, at) => ({ tree: printTree(c, fieldsOf(s, at, ['tree'])['tree'], `${at}.tree`) }));
+  const position = (value: unknown, at: string): number => int(value, at, 1, MAX_POSITION);
+  const standing = list(top['standing'], '$.standing', MAX_ITEMS, (x, at) => {
+    const s = fieldsOf(x, at, ['section', 'position', 'size', 'tree']);
+    return {
+      section: oneOf(s['section'], `${at}.section`, STANDING_SECTIONS),
+      position: position(s['position'], `${at}.position`),
+      size: oneOf(s['size'], `${at}.size`, SIZES),
+      tree: printTree(c, s['tree'], `${at}.tree`),
+    };
+  });
   const offices = list(top['offices'], '$.offices', MAX_ITEMS, (o, at) => {
     const office = fieldsOf(o, at, ['title', 'holders']);
     return { title: p(office['title'], `${at}.title`), holders: list(office['holders'], `${at}.holders`, MAX_ITEMS, p) };
   });
   const pieces = list(top['pieces'], '$.pieces', MAX_ITEMS, (x, at) => {
-    const piece = fieldsOf(x, at, ['slot', 'title', 'outline', 'tree']);
+    const piece = fieldsOf(x, at, ['section', 'position', 'size', 'title', 'outline', 'tree']);
     const outline = piece['outline'] ?? false;
     if (typeof outline !== 'boolean') throw new RenderInputError(`${at}.outline`);
-    return { slot: oneOf(piece['slot'], `${at}.slot`, SLOTS), title: t(piece['title'], `${at}.title`, MAX_BOX_TITLE), outline, tree: printTree(c, piece['tree'], `${at}.tree`) };
+    return {
+      section: oneOf(piece['section'], `${at}.section`, SECTIONS),
+      position: position(piece['position'], `${at}.position`),
+      size: oneOf(piece['size'], `${at}.size`, SIZES),
+      title: t(piece['title'], `${at}.title`, MAX_BOX_TITLE),
+      outline,
+      tree: printTree(c, piece['tree'], `${at}.tree`),
+    };
   });
+  // R3a: each table takes a section and a position like any piece.
   const treasurer = nullable(top['treasurer'], (t) => {
     const at = '$.treasurer';
-    const r = fieldsOf(t, at, ['period', 'beginningCents', 'depositsCents', 'checksCents', 'endingCents']);
+    const r = fieldsOf(t, at, ['section', 'position', 'period', 'beginningCents', 'depositsCents', 'checksCents', 'endingCents']);
     const cents = (key: string): number => int(r[key], `${at}.${key}`, -1e13, 1e13);
-    return { period: p(r['period'], `${at}.period`), beginningCents: cents('beginningCents'), depositsCents: cents('depositsCents'), checksCents: cents('checksCents'), endingCents: cents('endingCents') };
+    return {
+      section: oneOf(r['section'], `${at}.section`, SECTIONS),
+      position: position(r['position'], `${at}.position`),
+      period: p(r['period'], `${at}.period`),
+      beginningCents: cents('beginningCents'),
+      depositsCents: cents('depositsCents'),
+      checksCents: cents('checksCents'),
+      endingCents: cents('endingCents'),
+    };
   });
+  const membership = nullable(top['membership'], (x) => {
+    const at = '$.membership';
+    const m = fieldsOf(x, at, ['section', 'position', 'period', 'entered', 'exited', 'total']);
+    const count = (key: string): number => int(m[key], `${at}.${key}`, 0, 1e9);
+    return {
+      section: oneOf(m['section'], `${at}.section`, SECTIONS),
+      position: position(m['position'], `${at}.position`),
+      period: p(m['period'], `${at}.period`),
+      entered: count('entered'),
+      exited: count('exited'),
+      total: count('total'),
+    };
+  });
+  // D5: the figures print in the members copy only; a public input carrying one is refused, never printed.
+  if (audience === 'public' && treasurer !== null) throw new RenderInputError('$.treasurer');
+  if (audience === 'public' && membership !== null) throw new RenderInputError('$.membership');
   const events = list(top['events'], '$.events', MAX_EVENTS, (x, at) => {
     const ev = fieldsOf(x, at, ['date', 'time', 'title', 'venue', 'location', 'phone', 'url']);
     const url = linkTarget(str(ev['url'], `${at}.url`), ['https:']);
@@ -392,7 +441,7 @@ export function prepareIssue(input: unknown, options: PrepareOptions): Prepared 
   if (c.longWords > 0) warnings.push({ code: 'long-word', count: c.longWords });
   if (c.flattenedQuotes > 0) warnings.push({ code: 'quote-depth', count: c.flattenedQuotes });
   return {
-    data: { schema: SCHEMA, audience, theme: THEME, images: [...accepted.keys()].sort(), edition, standing, offices, pieces, treasurer, events, puzzle, ballot },
+    data: { schema: SCHEMA, audience, theme: THEME, images: [...accepted.keys()].sort(), edition, standing, offices, pieces, treasurer, membership, events, puzzle, ballot },
     images: accepted,
     warnings,
   };
