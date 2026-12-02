@@ -44,8 +44,13 @@ function count(sql: string): Promise<number> {
   });
 }
 
-const auditRows = (action: string, subjectId: string) =>
-  count(`SELECT count(*) FROM audit_event WHERE action = '${action}' AND subject_id = '${subjectId.replace(/[^0-9a-f-]/g, '')}'`);
+const uuid = (id: string) => id.replace(/[^0-9a-f-]/g, '');
+/** export_read rows on an edition. */
+const auditRows = (action: string, editionId: string) =>
+  count(`SELECT count(*) FROM audit_event WHERE action = '${action}' AND subject_kind = 'edition' AND subject_id = '${uuid(editionId)}'`);
+/** edition_changed rows on a piece (its version is the subject; the item is named beside it), to this edition. */
+const editionChanges = (itemId: string, to: string) =>
+  count(`SELECT count(*) FROM audit_event WHERE action = 'edition_changed' AND item_id = '${uuid(itemId)}' AND payload->>'to' = '${uuid(to)}'`);
 
 /** An edition, set up by the Admin on the API (its setup page is not in this unit). */
 async function edition(slug: string, numbers: { volume?: number; issueNumber?: number } = { volume: 41, issueNumber: 1 }): Promise<string> {
@@ -99,7 +104,7 @@ async function accessible(page: Page, path: string): Promise<void> {
     expect(body, `${path} body text`).toBeGreaterThanOrEqual(18);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${path} sideways at ${width}`).toBeLessThanOrEqual(0);
     const found = await page.locator('main').evaluate((main) =>
-      [...main.querySelectorAll('a, button, .choice label')]
+      [...main.querySelectorAll('a, button, .choice')]
         .filter((el) => (el as HTMLElement).offsetParent !== null)
         .map((el) => {
           const r = el.getBoundingClientRect();
@@ -164,11 +169,11 @@ test('the Approve page moves a piece into an issue, and the API audits the chang
   // Sent in no issue: "Not in an issue yet" is offered and, with two open, preselected.
   await expect(picker(p).getByRole('radio', { name: 'Not in an issue yet' })).toBeChecked();
   await accessible(p, `/officer-area/approvals/${ids['two']}`);
-  expect(await auditRows('edition_changed', ids['two'] as string)).toBe(0);
+  expect(await editionChanges(ids['two'] as string, ids['y'] as string)).toBe(0);
   await picker(p).getByRole('radio', { name: 'Issue 2031-04 (Volume 41, Issue 2)' }).check();
   await p.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(p).toHaveURL(new RegExp(`/officer-area/approvals/${ids['two']}\\?done=approved$`));
-  expect(await auditRows('edition_changed', ids['two'] as string)).toBe(1);
+  expect(await editionChanges(ids['two'] as string, ids['y'] as string)).toBe(1);
   expect((await issue(ids['y'] as string)).pending.map((i) => i.id)).toContain(ids['two']);
   expect((await issue(ids['x'] as string)).unplaced.map((i) => i.id)).not.toContain(ids['two']);
 
@@ -178,7 +183,7 @@ test('the Approve page moves a piece into an issue, and the API audits the chang
   await expect(picker(p).getByRole('radio', { name: 'Not in an issue yet' })).toHaveCount(0);
   await p.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(p).toHaveURL(new RegExp(`\\?done=approved$`));
-  expect(await auditRows('edition_changed', ids['one'] as string)).toBe(0);
+  expect(await count(`SELECT count(*) FROM audit_event WHERE action = 'edition_changed' AND item_id = '${uuid(ids['one'] as string)}'`)).toBe(0);
   await president.context.close();
   const hash = (await content.getWorkingItem({ itemId: ids['one'] }, as(await tokenFor('webmaster')))).item?.working?.contentHash as Uint8Array;
   await content.publish({ itemId: ids['one'] as string, contentHash: hash }, as(await tokenFor('webmaster')));
@@ -237,6 +242,9 @@ test('the issue page and the freeze: opening the confirm page changes nothing; o
   expect((await issue(x)).edition?.status).toBe(EditionStatus.COLLECTING);
   expect(await count(`SELECT count(*) FROM edition_item WHERE edition_id = '${x}'`)).toBe(0);
   await accessible(e, `${ISSUES}/${x}/freeze`);
+  // A cross-site post freezes nothing (Astro's origin check).
+  const crossSite = await e.request.post(`${ISSUES}/${x}/freeze`, { form: { confirm: 'yes' }, headers: { Origin: 'https://evil.example' }, maxRedirects: 0 });
+  expect(crossSite.status()).toBe(403);
   // A post without the confirm field freezes nothing.
   const bare = await e.request.post(`${ISSUES}/${x}/freeze`, { form: {}, headers: { Origin: EDITOR_REAL.siteUrl }, maxRedirects: 0 });
   expect(bare.status()).toBe(400);
