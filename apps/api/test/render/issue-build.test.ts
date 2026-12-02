@@ -69,6 +69,8 @@ const BODY_TEXT = 'The made-up article body is set at the body size';
 /** FIX-R1-1 B-1: pictures of pieces the report does not own, each stored public, by its size. */
 const FOREIGN_SIZES: Record<string, [number, number]> = { membersItem: [40, 30], withdrawn: [44, 33], draft: [48, 36], markHidden: [52, 39], otherEdition: [56, 42] };
 /** FIX-R1-1 N-1: enough events on one day that February's grid runs onto a continuation page. */
+/** The in-edition owners' pictures (B-1 pairing case). */
+const OWNER_SIZES = { members: [60, 45], public: [68, 51] } as const satisfies Record<string, [number, number]>;
 const VALENTINES = Array.from({ length: 30 }, (_, n) => `Valentine Event ${String(n + 1).padStart(2, '0')}`);
 const FIVE = ['Lunch Bunch', 'Board Games', `Members Supper ${C.eventTitle}`, 'Trivia Hour', 'Book Talk'];
 
@@ -144,6 +146,7 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
   let edition: EditionRow;
   const files = new Map<string, Buffer>();
   const foreign: Record<string, string> = {};
+  const owners = { members: '', public: '' };
   const scratch = scratchDir();
   const built: Record<string, BuiltIssue> = {};
   const pdfs: Record<string, Buffer> = {};
@@ -245,12 +248,47 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
     // (e) a public piece of another edition.
     await publishItem(pool, { slug: 'x-other', officeId: office, title: 'Other Edition', editionId: other, body: { blocks: [para(txt('April.'))] }, files: [own('otherEdition')] });
     for (const k of Object.keys(FOREIGN_SIZES)) files.set(foreign[k] as string, pic(k));
+    // B-1 inside the edition (the recheck's pairing case): a members announcement, printed before the articles and
+    // withheld from the public copy, and a public article, each owning a top-level picture stored public. A pairing
+    // that drifts from the printed pieces (d04: pieces without pictures dropped before the zip) gives the borrower
+    // the withheld owner's version, so its picture would print in the public copy.
+    const [membersOwnerPng, publicOwnerPng] = [taggedPng(...OWNER_SIZES.members), taggedPng(...OWNER_SIZES.public)];
+    owners.members = randomUUID();
+    owners.public = randomUUID();
+    files.set(owners.members, membersOwnerPng);
+    files.set(owners.public, publicOwnerPng);
+    await publishItem(pool, {
+      slug: 'r1-members-owner',
+      kind: 'announcement',
+      officeId: office,
+      title: 'Members Owner',
+      visibility: 'members',
+      editionId,
+      summary: 'An owner summary',
+      body: { blocks: [{ type: 'image', fileId: owners.members, alt: 'The members owner’s picture' }] },
+      files: [{ id: owners.members, objectKey: 'r1-members-owner.png', audience: 'public', mimeType: 'image/png', bytes: membersOwnerPng }],
+    });
+    await publishItem(pool, {
+      slug: 'r1-public-owner',
+      officeId: office,
+      title: 'Owner Piece',
+      editionId,
+      body: { blocks: [{ type: 'image', fileId: owners.public, alt: 'The public owner’s picture' }] },
+      files: [{ id: owners.public, objectKey: 'r1-public-owner.png', audience: 'public', mimeType: 'image/png', bytes: publicOwnerPng }],
+    });
     await publishItem(pool, {
       slug: 'r1-borrower',
       officeId: office,
       title: 'A Borrowing Piece',
       editionId,
-      body: { blocks: [para(txt('A public piece naming other pieces’ pictures.')), ...Object.entries(foreign).map(([k, id]) => ({ type: 'image', fileId: id, alt: `Borrowed ${k}` }))] },
+      body: {
+        blocks: [
+          para(txt('A public piece naming other pieces’ pictures.')),
+          ...Object.entries(foreign).map(([k, id]) => ({ type: 'image', fileId: id, alt: `Borrowed ${k}` })),
+          { type: 'image', fileId: owners.members, alt: 'Borrowed from the members owner' },
+          { type: 'image', fileId: owners.public, alt: 'Borrowed from the public owner' },
+        ],
+      },
     });
     const membersPiece = await publishItem(pool, {
       slug: 'r1-members',
@@ -442,9 +480,29 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
     }
   });
 
+  describe('B-1: the owners in this edition, one withheld from the public copy', () => {
+    it('public: the withheld members owner’s picture is neither given, listed nor drawn; the public owner’s is, once', async () => {
+      const given = built['public']?.images.map((i) => i.id) ?? [];
+      expect(given).not.toContain(owners.members);
+      expect(given).toContain(owners.public);
+      const listed = (JSON.parse(issueJson(built['public'] as BuiltIssue)) as { images: string[] }).images;
+      expect(listed).not.toContain(owners.members);
+      const drawn = (await pictures(pdfs['public'] as Buffer)).map((p) => `${p.width}x${p.height}`);
+      expect(drawn).not.toContain(OWNER_SIZES.members.join('x'));
+      expect(drawn.filter((d) => d === OWNER_SIZES.public.join('x'))).toHaveLength(1);
+    });
+
+    it('members: both owners’ pictures are given and drawn, each by its own piece', async () => {
+      const given = built['members']?.images.map((i) => i.id) ?? [];
+      expect(given).toEqual(expect.arrayContaining([owners.members, owners.public]));
+      const drawn = (await pictures(pdfs['members'] as Buffer)).map((p) => `${p.width}x${p.height}`);
+      for (const size of [OWNER_SIZES.members, OWNER_SIZES.public]) expect(drawn).toContain(size.join('x'));
+    });
+  });
+
   describe('S9: pictures', () => {
     it('no EXIF, GPS or XMP from the upload in any picture stream, in either copy; each picture drawn at its size', async () => {
-      const expected = { members: [[16, 12], [32, 24], [64, 48]], public: [[32, 24], [64, 48]] };
+      const expected = { members: [[16, 12], [32, 24], [60, 45], [64, 48], [68, 51]], public: [[32, 24], [64, 48], [68, 51]] };
       for (const audience of ['members', 'public'] as const) {
         const drawn = await pictures(pdfs[audience] as Buffer);
         expect(drawn.map((p) => [p.width, p.height]).sort()).toEqual(expected[audience]);
@@ -455,11 +513,14 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
 
     it('a picture stored for members is not drawn in the public copy, which names it in an image-refused warning', async () => {
       const outcome = await realRender(built['public']?.input, built['public']?.images ?? [], scratch.dir, {}, built['public']?.creationSeconds);
-      // Refused: the members file, and the borrowed pictures (B-1); the members copy refuses only the borrowed five.
-      expect(outcome.warnings).toContainEqual({ code: 'image-refused', count: 6 });
-      expect(built['public']?.images).toHaveLength(2);
-      expect(built['members']?.images).toHaveLength(3);
+      // Refused: the members file, the five borrowed from outside the edition and the withheld owner's (B-1). The
+      // borrower's node naming the public owner's picture is not refused: that picture is given for its owner, and
+      // the renderer draws a given picture wherever the copy names it (re-use inside one copy, recorded in the report).
+      expect(outcome.warnings).toContainEqual({ code: 'image-refused', count: 7 });
+      expect(built['public']?.images).toHaveLength(3);
+      expect(built['members']?.images).toHaveLength(5);
       const members = await realRender(built['members']?.input, built['members']?.images ?? [], scratch.dir, {}, built['members']?.creationSeconds);
+      // The members copy gives both owners' pictures, so it refuses only the five from outside the edition.
       expect(members.warnings).toContainEqual({ code: 'image-refused', count: 5 });
     });
 
@@ -469,9 +530,9 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
         const issue = await build(EDITOR, 'public');
         return (await pictures(await render(issue))).map((p) => [p.width, p.height]).sort();
       };
-      expect(await sizes()).toEqual([[32, 24], [64, 48]]);
+      expect(await sizes()).toEqual([[32, 24], [64, 48], [68, 51]]);
       await policy.proposeRedactionChange({ audience: RedactionAudience.PUBLIC, category: RedactionCategory.IMAGE, action: RedactionAction.BLUR }, OFFICER);
-      expect(await sizes()).toEqual([[24, 18], [24, 18]]);
+      expect(await sizes()).toEqual([[24, 18], [24, 18], [24, 18]]);
       await policy.proposeRedactionChange({ audience: RedactionAudience.PUBLIC, category: RedactionCategory.IMAGE, action: RedactionAction.HIDE }, OFFICER);
       const hidden = await build(EDITOR, 'public');
       expect(hidden.images).toEqual([]);
@@ -479,7 +540,7 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
       expect(await pictures(pdf)).toEqual([]);
       expect((await inspect(pdf)).images).toBe(0);
       // The members copy is untouched (0012: members show).
-      expect((await pictures(await render(await build(EDITOR, 'members')))).length).toBe(3);
+      expect((await pictures(await render(await build(EDITOR, 'members')))).length).toBe(5);
     });
   });
 
