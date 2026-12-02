@@ -39,6 +39,8 @@ export const PEOPLE: Record<string, VerifiedToken> = {
     scopes: [],
   },
   // People signing up: pending, with the name and email their token carries.
+  // The Newsletter Editor alone (PR2a): the edition setup, the issue read and the freeze, without the Admin.
+  'editor-token': { client: 'site', subject: 'sub-editor', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-editor'], scopes: [] },
   'joiner-token': { client: 'site', subject: 'sub-joiner', groups: ['nwfl-pending'], scopes: [], name: 'Jamie Example', email: 'jamie@example.org' },
   'joiner2-token': { client: 'site', subject: 'sub-joiner2', groups: ['nwfl-pending'], scopes: [], name: 'Robin Sample', email: 'robin@example.org' },
   'joiner3-token': { client: 'site', subject: 'sub-joiner3', groups: ['nwfl-pending'], scopes: [], name: 'Morgan Fictional', email: 'morgan@example.org' },

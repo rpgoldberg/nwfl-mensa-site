@@ -51,6 +51,16 @@ describe.skipIf(!live)('editions and the freeze', () => {
     return { id: itemId, version: live };
   };
 
+  // R0 refuses at render an edition (masthead) title over 120, edition.title's cap: the save refuses it first,
+  // counted in characters (code points) as the column counts them.
+  it('refuses an edition title over 120 characters, and keeps one of 120 (emoji counted as one)', async () => {
+    await expect(content.saveEdition({ edition: { ...edition('2029-02'), title: 'x'.repeat(121) } }, ADMIN)).rejects.toMatchObject({ code: Code.InvalidArgument });
+    const { rows } = await api.pool.query(`SELECT 1 FROM edition WHERE slug = '2029-02'`);
+    expect(rows).toEqual([]);
+    const emoji = '\u{1F989}'.repeat(120);
+    expect((await content.saveEdition({ edition: { ...edition('2029-02'), title: emoji } }, ADMIN)).edition?.title).toBe(emoji);
+  });
+
   it('lets the Editor or the Admin set up an edition, and nobody else', async () => {
     const created = (await content.saveEdition({ edition: edition('2027-02') }, ADMIN)).edition;
     expect(created).toMatchObject({ slug: '2027-02', status: EditionStatus.PLANNING, kind: EditionKind.REGULAR });
@@ -74,7 +84,8 @@ describe.skipIf(!live)('editions and the freeze', () => {
   });
 
   it('pins exactly the approved newsletter items of the edition, and freezes it', async () => {
-    const target = (await content.saveEdition({ edition: edition('2027-08') }, ADMIN)).edition?.id as string;
+    // D4 (PR2a): an edition is frozen only with its volume and issue.
+    const target = (await content.saveEdition({ edition: edition('2027-08', { volume: 31, issueNumber: 4 }) }, ADMIN)).edition?.id as string;
     const other = (await content.saveEdition({ edition: edition('2027-10') }, ADMIN)).edition?.id as string;
     const a = await approved(target);
     const b = await approved(target);

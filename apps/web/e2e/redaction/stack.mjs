@@ -502,6 +502,8 @@ try {
 
   // The original too, so the test can show its PDF check finds the canaries in it.
   const fixture = JSON.stringify({
+    // PR2a: the stack's own database, for a spec that reads its audit rows (docker exec psql, as above).
+    database: db,
     canaries: C,
     shown: S,
     ids,

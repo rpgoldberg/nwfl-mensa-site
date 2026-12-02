@@ -6,7 +6,9 @@
 // The rules:
 //   - seven services, each with a separate caller (the BFF, the newsletter
 //     agent, the membership verifier);
-//   - no RPC takes an audience from the caller, except ExportEdition, and no
+//   - no RPC takes an audience from the caller, except the two issue exports
+//     (the agent's ExportEdition, and PR2a's GetEditionIssue for the Editor,
+//     which never gives an audience wider than the caller's own), and no
 //     read RPC takes a visibility filter either (P17: the audience comes from
 //     the verified token);
 //   - the membership number reaches only the verifier's pending list (out),
@@ -326,18 +328,20 @@ describe(`${PKG}: the audience comes from the token`, () => {
   const enumsIn = (message: DescMessage): string[] =>
     reachableFields(message).flatMap((f) => fieldEnum(f)?.typeName ?? []);
 
-  it('lets only NewsletterService.ExportEdition take an Audience', () => {
+  it('lets only the two issue exports take an Audience: NewsletterService.ExportEdition and ContentService.GetEditionIssue', () => {
     const takers = methods()
       .filter((m) => enumsIn(m.input).includes(AUDIENCE))
       .map(rpc);
-    expect(takers).toEqual(['NewsletterService.ExportEdition']);
+    expect(takers.sort()).toEqual(['ContentService.GetEditionIssue', 'NewsletterService.ExportEdition']);
     const exportEdition = service('NewsletterService')?.methods.find((m) => m.name === 'ExportEdition');
     expect(fieldNames(exportEdition?.input)).toEqual(['edition_id', 'audience']);
+    const issue = service('ContentService')?.methods.find((m) => m.name === 'GetEditionIssue');
+    expect(fieldNames(issue?.input)).toEqual(['edition_id', 'audience']);
   });
 
   it('gives no other read RPC a visibility or audience filter', () => {
     const offenders = methods()
-      .filter((m) => m.idempotency === Idempotency.NO_SIDE_EFFECTS && rpc(m) !== 'NewsletterService.ExportEdition')
+      .filter((m) => m.idempotency === Idempotency.NO_SIDE_EFFECTS && !['NewsletterService.ExportEdition', 'ContentService.GetEditionIssue'].includes(rpc(m)))
       .filter((m) => enumsIn(m.input).some((name) => VISIBILITY.has(name)))
       .map(rpc);
     expect(offenders).toEqual([]);
@@ -376,11 +380,11 @@ describe(`${PKG}: rules by name as well as by type`, () => {
   const AUDIENCE_LIKE = /audience|visibility|member|officer|role|redact|public|private|as_/;
   const NUMBER_LIKE = /^(member(ship)?_?(number|num|no|nr|id)|mensa_?(number|num|no|id)|aml_?(number|id))$/;
 
-  it('gives no read RPC an audience-like field of any type, except ExportEdition.audience', () => {
+  it('gives no read RPC an audience-like field of any type, except the two issue exports\' audience', () => {
     const offenders = methods()
       .filter((m) => m.idempotency === Idempotency.NO_SIDE_EFFECTS)
       .flatMap((m) => reachableFields(m.input).filter((f) => AUDIENCE_LIKE.test(f.name)).map((f) => `${rpc(m)}.${f.name}`));
-    expect(offenders).toEqual(['NewsletterService.ExportEdition.audience']);
+    expect(offenders.sort()).toEqual(['ContentService.GetEditionIssue.audience', 'NewsletterService.ExportEdition.audience']);
   });
 
   it('returns the verifier exactly its pending list of five fields (VET: the email; OFFICER-VERIFY: the first name), nothing reachable besides', () => {

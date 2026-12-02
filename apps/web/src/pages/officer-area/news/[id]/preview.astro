@@ -1,10 +1,11 @@
 ---
 // EDITOR E3, S5: preview and send. "What the public sees", then "What members see", each a frame headed
 // in words, from the API's own filter (PreviewWorkingItem, E2's Previews.astro). Under them, for a draft:
-// "Show on": Website (ticked) and "Also in the newsletter" (ticked; never for an officers-only item),
-// which goes in the next issue being put together (an edition picker comes with A2's ListOpenEditions;
-// until then no edition is sent, and the Newsletter Editor places it); then Send for approval, which marks
-// it ready (MarkReady) and goes back to Our news (303). While the text has problems, they are listed and
+// "Show on": Website (ticked) and "Also in the newsletter" (ticked; never for an officers-only item);
+// then "Which issue" (PR2a): the issues still open (ListOpenEditions) and "Not in an issue yet", the one
+// open issue preselected when there is exactly one (sent only with the newsletter ticked; when the list
+// cannot be read, it is sent in no issue and an approver can pick one); then Send for approval, which
+// marks it ready (MarkReady, with the issue picked) and goes back to Our news (303). While the text has problems, they are listed and
 // there is nothing to send: a post is refused before the API is asked (409). An item already sent, or
 // approved, says so; a version marked "print as is" says it can no longer be edited.
 //
@@ -16,10 +17,11 @@ import Previews from '../../../../components/Previews.astro';
 import Unavailable from '../../../../components/Unavailable.astro';
 import Base from '../../../../layouts/Base.astro';
 import { ApiNotFound } from '../../../../lib/api/client';
-import { EditorRefused, type EditorItem, NotAllowed, type Preview, SignInAgain, editorAdmits, editorApi, editorReader } from '../../../../lib/api/editor';
+import { type EditionSummary, EditorRefused, type EditorItem, NotAllowed, type Preview, SignInAgain, editorAdmits, editorApi, editorReader } from '../../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
-import { editFormFor, parseSubmit, problemLines } from '../../../../lib/editor/form';
+import { editFormFor, problemLines } from '../../../../lib/editor/form';
+import { parseSend, pickerOptions } from '../../../../lib/editor/issue';
 import { EDIT_LINKS, type RosterOffice, mayWriteFor, postingOffices, submitTargets } from '../../../../lib/editor/writer';
 import { readForm } from '../../../../lib/form';
 
@@ -62,6 +64,9 @@ const working = item?.working;
 const draft = working?.status === 'draft';
 const blocked = (preview?.problems.length ?? 0) > 0;
 const newsletter = working !== undefined && submitTargets(working.visibility).newsletter;
+/** PR2a: the issues still open, for the picker; undefined when the list could not be read. */
+let open: EditionSummary[] | undefined;
+if (draft && !blocked && newsletter && api !== undefined && reader !== undefined) open = await api.listOpenEditions(reader).catch(() => undefined);
 
 if (Astro.request.method === 'POST' && item !== undefined && api !== undefined && reader !== undefined) {
   const read = await readForm(Astro.request, MAX_FORM_BYTES);
@@ -70,14 +75,13 @@ if (Astro.request.method === 'POST' && item !== undefined && api !== undefined &
     // Nothing to send, or not until the problems are fixed: the API is not asked.
     Astro.response.status = 409;
   } else {
-    const parsed = parseSubmit(read.field);
+    const parsed = parseSend(read.field, open, newsletter);
     if (!parsed.ok) {
       errors = parsed.errors;
       Astro.response.status = 400;
     } else {
-      const targets = { ...parsed.value.targets, newsletter: newsletter && parsed.value.targets.newsletter };
       try {
-        await api.markReady(reader, { itemId: id, targets, editionId: parsed.value.editionId });
+        await api.markReady(reader, { itemId: id, targets: parsed.value.targets, editionId: parsed.value.editionId });
         return Astro.redirect(`${EDIT_LINKS.list}?sent=1`, 303);
       } catch (error) {
         // The body is read: Astro.rewrite cannot follow this post, so the page says it in place.
@@ -109,10 +113,13 @@ const title = working?.title ?? item?.live?.title ?? 'Preview';
   {problem === 'sign-in' && <PasswordNote />}
   {problem === 'unavailable' && <Unavailable what="The preview" />}
   {refused !== undefined && <p class="notice" role="alert">It was not sent: {refused}</p>}
-  {errors['targets'] && (
+  {(errors['targets'] || errors['edition']) && (
     <section class="error-summary" aria-labelledby="error-summary-title" tabindex="-1" data-error-summary>
       <h2 id="error-summary-title">There is a problem</h2>
-      <ul><li><a href="#website">{errors['targets']}</a></li></ul>
+      <ul>
+        {errors['targets'] && <li><a href="#website">{errors['targets']}</a></li>}
+        {errors['edition'] && <li><a href="#edition">{errors['edition']}</a></li>}
+      </ul>
     </section>
   )}
   {!gone && item && preview && working && (
@@ -142,14 +149,32 @@ const title = working?.title ?? item?.live?.title ?? 'Preview';
               ? (
                 <>
                   <div class="choice">
-                    <input type="checkbox" id="newsletter" name="newsletter" value="yes" checked aria-describedby="newsletter-hint" />
+                    <input type="checkbox" id="newsletter" name="newsletter" value="yes" checked aria-describedby={open !== undefined && open.length > 0 ? "edition-hint" : "edition"} />
                     <label for="newsletter">Also in the newsletter</label>
                   </div>
-                  <p class="hint" id="newsletter-hint">It goes in the next issue that is still being put together. The Newsletter Editor places it.</p>
                 </>
               )
               : <p class="hint">Officers-only items are not printed in the newsletter.</p>}
           </fieldset>
+          {newsletter && (
+            open === undefined
+              ? <p class="hint" id="edition">The list of issues could not be read just now. It is sent in no issue; an approver can pick one.</p>
+              : open.length === 0
+                ? <p class="hint" id="edition">No issue is being put together yet. It is listed for the Newsletter Editor as ticked for the newsletter, and an approver can pick an issue later.</p>
+                : (
+                  <fieldset id="edition" aria-describedby={errors['edition'] ? 'edition-hint edition-error' : 'edition-hint'}>
+                    <legend>Which issue of the newsletter</legend>
+                    <p class="hint" id="edition-hint">The issue it goes in, used only when "Also in the newsletter" is ticked.</p>
+                    {errors['edition'] && <p class="error" id="edition-error">Problem: {errors['edition']}</p>}
+                    {pickerOptions(open, working.editionId, true).map((o, i) => (
+                      <div class="choice">
+                        <input type="radio" id={`edition-${i}`} name="edition" value={o.value} checked={o.checked} />
+                        <label for={`edition-${i}`}>{o.label}</label>
+                      </div>
+                    ))}
+                  </fieldset>
+                )
+          )}
           <div class="btns"><button class="button button--wide" type="submit">Send for approval</button></div>
         </form>
       )}

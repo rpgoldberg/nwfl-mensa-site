@@ -23,12 +23,13 @@
 // The API checks every step again: this only decides what the pages offer and say.
 import { createHash } from 'node:crypto';
 import { ApiNotFound } from '../api/client';
-import { EditorRefused, type EditorApi, type EditorItem, type EditorVersion, type HistoryStep, type LinkAnswer, LinksChanged, NotAllowed, type PieceLink, type PieceLinks, SignInAgain, VersionChanged } from '../api/editor';
+import { EditorRefused, type EditionSummary, type EditorApi, type EditorItem, type EditorVersion, type HistoryStep, type LinkAnswer, LinksChanged, NotAllowed, type PieceLink, type PieceLinks, SignInAgain, VersionChanged } from '../api/editor';
 import type { Reader } from '../api/client';
 import { formatSetDate } from '../approval-rules';
 import { NOTE_MAX, hashFromHex, parseApprove, parseSendBack } from './form';
 import { type StatusKey, statusOf } from './status';
 import type { RosterOffice } from './writer';
+import { parseEdition } from './issue';
 
 export const REVIEW_LINKS = {
   queue: '/officer-area/approvals',
@@ -531,7 +532,14 @@ const signInAgain = (kept: Kept): Outcome => ({ status: 401, signIn: true, notic
  * (Approve my own change, with the reason), Send back. Approve pressed with links answered in the form
  * saves those answers first, as the reviewer means them, and approves only once they are kept.
  */
-export async function runReview(api: EditorApi, reader: Reader | undefined, itemId: string, given: Field, choice: ActingChoice): Promise<Outcome> {
+export async function runReview(
+  api: EditorApi,
+  reader: Reader | undefined,
+  itemId: string,
+  given: Field,
+  choice: ActingChoice,
+  open?: readonly EditionSummary[],
+): Promise<Outcome> {
   const kept = keptOf(given);
   if (reader === undefined) return signInAgain(kept);
   const step = given('step');
@@ -590,16 +598,19 @@ export async function runReview(api: EditorApi, reader: Reader | undefined, item
     const parsed = parseApprove(field);
     if (!parsed.ok && parsed.errors['hash'] !== undefined) return { status: 409, notice: OUT_OF_DATE, kept };
     const answered = parseAnswers(field);
-    if (!parsed.ok || !acting.ok || (!answered.ok && answered.errors['answers'] === undefined)) {
+    // PR2a: the issue picked here; none picked keeps the one chosen when it was sent.
+    const edition = parseEdition(field, open);
+    if (!parsed.ok || !acting.ok || !edition.ok || (!answered.ok && answered.errors['answers'] === undefined)) {
       const answerErrors = answered.ok ? {} : Object.fromEntries(Object.entries(answered.errors).filter(([key]) => key !== 'answers'));
-      return { status: 400, errors: { ...actingError, ...answerErrors, ...(parsed.ok ? {} : (parsed.errors as Record<string, string>)) }, kept };
+      const editionError = edition.ok ? {} : { edition: edition.error };
+      return { status: 400, errors: { ...actingError, ...answerErrors, ...editionError, ...(parsed.ok ? {} : (parsed.errors as Record<string, string>)) }, kept };
     }
     if (answered.ok) {
       const unsaved = await saveAnswers(answered.value.answers, true);
       if (unsaved !== undefined) return unsaved;
     }
     try {
-      await api.approve(reader, { itemId, ...parsed.value, actingAsOfficeId });
+      await api.approve(reader, { itemId, ...parsed.value, actingAsOfficeId, ...(edition.editionId === '' ? {} : { editionId: edition.editionId }) });
       return { redirect: `${REVIEW_LINKS.review(itemId)}?done=approved` };
     } catch (error) {
       return refused(error, 'approved', 'approve', kept);

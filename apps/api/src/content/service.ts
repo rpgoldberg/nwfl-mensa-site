@@ -268,7 +268,7 @@ export function contentRoutes(deps: ContentDeps): (router: ConnectRouter) => voi
       // The officers' workflow (A4b): writes, working reads and the history.
       ...workflowHandlers({ db, logger: deps.logger, now: deps.now }),
       ...linkGateHandlers({ db, logger: deps.logger, now: deps.now }),
-      ...editionHandlers({ db }),
+      ...editionHandlers({ db, logger: deps.logger }),
       ...fileHandlers({ db }),
       ...linkHandlers({ db }),
       getRoster: async () => ({ offices: await rosterAsOf(db, todayIn(deps.now())) }),

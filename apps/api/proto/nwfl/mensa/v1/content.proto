@@ -5,6 +5,7 @@ syntax = "proto3";
 package nwfl.mensa.v1;
 
 import "google/protobuf/timestamp.proto";
+import "nwfl/mensa/v1/common.proto";
 import "nwfl/mensa/v1/edition.proto";
 import "nwfl/mensa/v1/roster.proto";
 
@@ -310,6 +311,21 @@ service ContentService {
   // Moves the edition to proof and pins the live version of each item with
   // the newsletter target in it.
   rpc FreezeEdition(FreezeEditionRequest) returns (FreezeEditionResponse);
+  // The editions still open (planning, collecting, drafting), soonest first:
+  // the edition picker's list. Whoever reads working items.
+  rpc ListOpenEditions(ListOpenEditionsRequest) returns (ListOpenEditionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // One edition as the Editor puts it together (the Editor or the Admin):
+  // its pieces in print order, the pieces picked for it that wait for
+  // approval or publication, the newsletter-ticked pieces in no edition, and
+  // the issue JSON for MEMBERS or PUBLIC, built through that audience's lens
+  // by the same build as NewsletterService.ExportEdition. No caller is given
+  // an audience wider than their own. Audited as export_read with the
+  // audience; a read that cannot be audited is not given.
+  rpc GetEditionIssue(GetEditionIssueRequest) returns (GetEditionIssueResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // A PDF file's bytes as the caller's audience may have them (REDACT R3c):
   // its current redacted copy, or the original only when the audience's
   // policy shows everything. The first message is the head or "not ready";
@@ -684,6 +700,33 @@ message FreezeEditionRequest {
 message FreezeEditionResponse {
   Edition edition = 1;
   int32 pinned_items = 2;
+}
+
+message ListOpenEditionsRequest {}
+
+message ListOpenEditionsResponse {
+  repeated Edition editions = 1;
+}
+
+message GetEditionIssueRequest {
+  string edition_id = 1;
+  // MEMBERS or PUBLIC.
+  Audience audience = 2;
+}
+
+message GetEditionIssueResponse {
+  Edition edition = 1;
+  // In print order, as the audience gets them: the pinned versions once the
+  // edition is frozen, the live ones before. No content hash.
+  repeated EditionItem items = 2;
+  // Picked for this edition, ready or approved, not yet published.
+  repeated ContentItem pending = 3;
+  // Ticked for the newsletter with no edition: ready, approved or live.
+  repeated ContentItem unplaced = 4;
+  // The pieces the freeze pins now (while open) or pinned (once frozen).
+  int32 pin_count = 5;
+  string content_json = 6;
+  string contract_version = 7;
 }
 
 message ReadFileRequest {

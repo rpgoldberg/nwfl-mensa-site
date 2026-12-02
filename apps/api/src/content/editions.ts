@@ -6,28 +6,56 @@
 // published item that targets the newsletter in this edition; a revision
 // approved afterwards does not change the printed issue. Proof and published
 // are reached only through the freeze (and, later, the PDF upload), never by
-// editing.
+// editing. The freeze needs the volume and issue number (D4).
+//
+// PR2a: ListOpenEditions, the edition picker's list (whoever reads working
+// items); GetEditionIssue, the Editor's or the Admin's view of one edition
+// (its pieces in print order, those waiting, the ticked ones in no edition,
+// and the issue JSON from newsletter/export.ts, the build ExportEdition uses),
+// audited as export_read before it is given.
 // ============================================================================
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, type HandlerContext, type ServiceImpl } from '@connectrpc/connect';
 import { recordAudit } from '../audit/audit.js';
 import { type Caller, callerOf } from '../auth/caller.js';
-import { requireUser } from '../auth/roles.js';
+import { requireEditorReader, requireUser } from '../auth/roles.js';
 import { dbError } from '../db/errors.js';
 import type { Db } from '../db/pool.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
+import { calendarSource } from '../events/service.js';
 import { isoDate, protoDate } from '../events/zone.js';
-import type { ContentService } from '../gen/nwfl/mensa/v1/content_pb.js';
+import { type ContentItem, type ContentService, EditionItemSchema } from '../gen/nwfl/mensa/v1/content_pb.js';
 import type { Date as ProtoDate } from '../gen/nwfl/mensa/v1/common_pb.js';
 import { type Edition, EditionKind, EditionSchema, EditionStatus } from '../gen/nwfl/mensa/v1/edition_pb.js';
-import { EDITION_KINDS, EDITION_STATUSES, namesOf } from './enums.js';
+import { CONTRACT_VERSION } from '../newsletter/content-json.js';
+import { contentJsonText, exportAudienceOf, exportContent } from '../newsletter/export.js';
+import type { StructuredLogger } from '../platform/logger.js';
+import { subjectKey } from '../redaction/render.js';
+import { EDITION_KINDS, EDITION_STATUSES, KINDS, namesOf } from './enums.js';
+import { asLf, refuseHidden } from './save-text.js';
+import { officerItem } from './workflow.js';
 
 export const EDITOR_OFFICE = 'editor';
 const KIND_NAMES = namesOf(EDITION_KINDS);
 const STATUS_NAMES = namesOf(EDITION_STATUSES);
 const OPEN = new Set(['planning', 'collecting', 'drafting']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** What the freeze pins: the live version of each published item with the newsletter target in the edition. */
+const PINNABLE = `FROM content_item i JOIN content_version v ON v.id = i.live_version_id WHERE i.state = 'published' AND v.target_newsletter AND v.edition_id = $1`;
+/**
+ * Ticked for the newsletter with no edition: by the version being sent (ready or approved) when there is
+ * one, else by the live one. The newest first, at most 200.
+ */
+const UNPLACED = `SELECT i.id FROM content_item i
+     LEFT JOIN content_version w ON w.id = i.working_version_id
+     LEFT JOIN content_version l ON l.id = i.live_version_id
+   WHERE CASE WHEN w.status IN ('ready', 'cleared') THEN w.target_newsletter AND w.edition_id IS NULL
+              ELSE i.state = 'published' AND l.target_newsletter AND l.edition_id IS NULL END
+   ORDER BY i.updated_at DESC, i.id LIMIT 200`;
+/** Picked for the edition and not yet live: the version being sent is ready or approved. */
+const PENDING = `SELECT i.id FROM content_item i JOIN content_version w ON w.id = i.working_version_id
+   WHERE w.status IN ('ready', 'cleared') AND w.edition_id = $1 ORDER BY i.updated_at DESC, i.id`;
 
 export interface EditionRow {
   id: string;
@@ -109,8 +137,9 @@ async function load(client: TxClient, id: string): Promise<EditionRow> {
   return row;
 }
 
-export function editionHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof ContentService>> {
+export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Partial<ServiceImpl<typeof ContentService>> {
   const callerIn = (ctx: HandlerContext): Caller => callerOf(ctx.values);
+  const calendar = calendarSource(deps.db, deps.logger);
   const tx = async <T>(fn: (client: TxClient) => Promise<T>): Promise<T> => {
     try {
       return await inTransaction(deps.db, fn);
@@ -125,6 +154,9 @@ export function editionHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof Co
       requireEditor(caller);
       const edition = request.edition;
       if (edition === undefined) throw invalid('edition is required');
+      // FIX-PR2A-1: the pieces' save rule on the masthead: line breaks as LF, no hidden control or direction character.
+      const title = asLf(edition.title);
+      refuseHidden([['issueTitle', title]]);
       const kind = KIND_NAMES.get(edition.kind);
       if (kind === undefined || edition.kind === EditionKind.UNSPECIFIED) throw invalid('kind is required');
       const status = edition.status === EditionStatus.UNSPECIFIED ? undefined : STATUS_NAMES.get(edition.status);
@@ -134,7 +166,7 @@ export function editionHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof Co
         edition.slug,
         edition.volume === 0 ? null : edition.volume,
         edition.issueNumber === 0 ? null : edition.issueNumber,
-        edition.title.trim(),
+        title.trim(),
         kind,
         date(edition.periodStart, 'period_start', true),
         date(edition.periodEnd, 'period_end', true),
@@ -177,19 +209,74 @@ export function editionHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof Co
       return tx(async (client) => {
         const edition = await load(client, request.editionId);
         if (!OPEN.has(edition.status)) throw new ConnectError('the edition is already frozen', Code.FailedPrecondition);
+        // D4: the printed issue carries both; nothing is pinned without them.
+        if (edition.volume === null || edition.issue_number === null) {
+          throw new ConnectError('set the volume and issue number before the edition is frozen', Code.FailedPrecondition);
+        }
         // Pin while the edition is still open, then freeze it: a frozen edition's pins are frozen (0011).
-        const pinned = await client.query(
-          `INSERT INTO edition_item (edition_id, item_id, version_id)
-           SELECT $1, i.id, i.live_version_id FROM content_item i JOIN content_version v ON v.id = i.live_version_id
-           WHERE i.state = 'published' AND v.target_newsletter AND v.edition_id = $1`,
-          [edition.id],
-        );
+        const pinned = await client.query(`INSERT INTO edition_item (edition_id, item_id, version_id) SELECT $1, i.id, i.live_version_id ${PINNABLE}`, [edition.id]);
         await client.query(`UPDATE edition SET status = 'proof', frozen_at = now(), updated_at = now() WHERE id = $1`, [edition.id]);
         const pinnedItems = pinned.rowCount ?? 0;
         await recordAudit(client, caller, { action: 'freeze', subjectKind: 'edition', subjectId: edition.id, fromState: edition.status, toState: 'proof', payload: { pinned_items: pinnedItems } });
         const [message] = await editionMessages(client, [await load(client, edition.id)]);
         return { edition: message, pinnedItems };
       });
+    },
+
+    listOpenEditions: async (_request, ctx) => {
+      requireEditorReader(callerIn(ctx));
+      const { rows } = await deps.db.query<EditionRow>(`${EDITION_SELECT} WHERE e.status = ANY($1) ORDER BY e.period_start, e.id`, [[...OPEN]]);
+      return { editions: await editionMessages(deps.db, rows) };
+    },
+
+    getEditionIssue: async (request, ctx) => {
+      const caller = callerIn(ctx);
+      requireEditor(caller);
+      const audience = exportAudienceOf(request.audience);
+      if (audience === undefined) throw invalid('audience must be MEMBERS or PUBLIC');
+      // Never an audience wider than the caller's own: the Admin without the members group reads the public issue only.
+      if (audience === 'members' && caller.audience === 'public') throw new ConnectError('not permitted', Code.PermissionDenied);
+      if (!UUID.test(request.editionId)) throw invalid('edition_id is not an id');
+      const { db } = deps;
+      const edition = (await db.query<EditionRow>(`${EDITION_SELECT} WHERE e.id = $1`, [request.editionId])).rows[0];
+      if (edition === undefined) throw new ConnectError('edition not found', Code.NotFound);
+      const { content, rows, lens } = await exportContent(db, calendar, edition, audience);
+      const officerItems = (sql: string, values: unknown[]): Promise<ContentItem[]> =>
+        tx(async (client) => {
+          const items: ContentItem[] = [];
+          for (const { id } of (await client.query<{ id: string }>(sql, values)).rows) {
+            const item = await officerItem(client, id, caller);
+            if (item !== undefined) items.push(item);
+          }
+          return items;
+        });
+      const pending = await officerItems(PENDING, [edition.id]);
+      const unplaced = await officerItems(UNPLACED, []);
+      const count = OPEN.has(edition.status)
+        ? await db.query<{ n: number }>(`SELECT count(*)::int AS n ${PINNABLE}`, [edition.id])
+        : await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM edition_item WHERE edition_id = $1`, [edition.id]);
+      // Recorded before anything is returned, as ExportEdition records it: a read that cannot be audited is not given.
+      await inTransaction(db, (client) => recordAudit(client, caller, { action: 'export_read', subjectKind: 'edition', subjectId: edition.id, payload: { audience } }));
+      const [message] = await editionMessages(db, [edition]);
+      return {
+        edition: message,
+        items: rows.map((row) =>
+          create(EditionItemSchema, {
+            editionId: edition.id,
+            itemId: row.item_id,
+            versionId: row.version_id,
+            kind: KINDS[row.kind],
+            officeId: row.office_id,
+            title: lens.text(row.title, [subjectKey('content_item', row.item_id)]),
+            versionNumber: row.n,
+          }),
+        ),
+        pending,
+        unplaced,
+        pinCount: count.rows[0]?.n ?? 0,
+        contentJson: contentJsonText(content),
+        contractVersion: CONTRACT_VERSION,
+      };
     },
   };
 }

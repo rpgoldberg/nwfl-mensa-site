@@ -508,8 +508,8 @@ test.describe('fix 1: the officer area admits each role, with only its own links
     { login: 'lone-approver', links: ['Sign-ups to approve'] },
     { login: 'lone-webmaster', links: ['Write news', queue] },
     // PROFILE-ERASE: "Member records" for the Admin alone.
-    { login: 'lone-admin', links: ['Write news', queue, 'Our events', 'Sign-ups to approve', 'Member records', 'Approval setting'] },
-    { login: 'admin', links: ['Write news', queue, 'Our events', 'Sign-ups to approve', 'Member records', 'Approval setting'] },
+    { login: 'lone-admin', links: ['Write news', queue, 'Put together an issue', 'Our events', 'Sign-ups to approve', 'Member records', 'Approval setting'] },
+    { login: 'admin', links: ['Write news', queue, 'Put together an issue', 'Our events', 'Sign-ups to approve', 'Member records', 'Approval setting'] },
     { login: 'approver', links: ['Write news', queue, 'Our events', 'Sign-ups to approve'] },
     { login: 'officer', links: ['Write news', queue, 'Our events'] },
     { login: 'webmaster', links: ['Write news', queue, 'Our events'] },

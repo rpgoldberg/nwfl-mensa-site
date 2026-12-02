@@ -942,6 +942,12 @@ export function createWorkflow({ offices, now = () => new Date(), ruleFor = () =
       return { entries: load(req.itemId).history.map((e) => ({ ...e, at: timestamp(e.at) })) };
     },
 
+    // PR2a: the edition picker's list. The stand-in has no editions: none is open (the picker says so).
+    listOpenEditions: async (/** @type {any} */ _req, /** @type {import('@connectrpc/connect').HandlerContext} */ ctx) => {
+      requireReader(await callerOf(ctx));
+      return { editions: [] };
+    },
+
     previewWorkingItem: async (/** @type {any} */ req, /** @type {import('@connectrpc/connect').HandlerContext} */ ctx) => {
       const caller = await callerOf(ctx);
       requireReader(caller);

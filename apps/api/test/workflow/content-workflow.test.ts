@@ -440,7 +440,7 @@ describe.skipIf(!live)('the publishing workflow', () => {
     it('refuses to approve a version whose edition was frozen after it was marked ready, and says to pick an open one', async () => {
       const march = await insertId(
         api.pool,
-        `INSERT INTO edition (slug, title, kind, period_start, period_end, status) VALUES ('2027-03', 'March 2027', 'regular', '2027-03-01', '2027-03-31', 'collecting') RETURNING id`,
+        `INSERT INTO edition (slug, title, kind, period_start, period_end, status, volume, issue_number) VALUES ('2027-03', 'March 2027', 'regular', '2027-03-01', '2027-03-31', 'collecting', 31, 2) RETURNING id`,
       );
       const item = await create();
       await save(item.id, 'Late text.');

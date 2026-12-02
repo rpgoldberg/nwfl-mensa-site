@@ -73,6 +73,9 @@ describe.skipIf(!live)('the members-only canary', () => {
       GetPublishedItem: () => [{ slug: 'canary-public' }, { slug: 'canary-link' }, { slug: 'canary-members' }, { slug: 'canary-officers' }],
       GetRoster: () => [{}],
       ListPublishedEditions: () => [{}],
+      // PR2a: the edition picker's list, and the Editor's issue in both audiences (refused to the public and a member).
+      ListOpenEditions: () => [{}],
+      GetEditionIssue: () => [{ editionId: ids['publicItem'], audience: Audience.MEMBERS }, { editionId: ids['publicItem'], audience: Audience.PUBLIC }],
       ListWorkingItems: () => [{}],
       GetWorkingItem: () => [{ itemId: ids['publicItem'] }],
       ListItemHistory: () => [{ itemId: ids['publicItem'] }],
