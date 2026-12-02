@@ -242,7 +242,7 @@ test('an issue whose dates cover more than 3 months: the freeze page says what t
   ids['g'] = saved.edition?.id as string;
   const editor = await person(browser, 'editor');
   await editor.page.goto(`${ISSUES}/${ids['g']}/freeze`);
-  await expect(editor.page.getByRole('note').filter({ hasText: "The issue's dates cover more than 3 months" })).toContainText("Shorten the issue's dates or its calendar months");
+  await expect(editor.page.getByRole('note').filter({ hasText: "The issue's dates cover more than 3 months" })).toHaveText("The issue's dates cover more than 3 months; shorten them.");
   await expect(editor.page.getByRole('button', { name: 'Freeze for print' })).toHaveCount(0);
   await editor.context.close();
   // Shortened, so the afterAll can freeze it and leave no issue open.

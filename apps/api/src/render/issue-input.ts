@@ -254,8 +254,11 @@ export interface InputExtras {
  * the tree; otherwise each stays, and the renderer draws those it is given and names the rest in an
  * image-refused warning.
  */
-/** S-2 (A17): what the Editor is told when an issue's calendar would print more months than it can. */
-export const CALENDAR_TOO_LONG = `The issue's dates cover more than ${MAX_CALENDAR_MONTHS} months, and its calendar prints at most ${MAX_CALENDAR_MONTHS}. Shorten the issue's dates or its calendar months, then check it again.`;
+/**
+ * S-2 (A17, A18): the one refusal of an issue whose calendar would print more months than it can, with what to
+ * change; the freeze check, the freeze and the proof (R5a) all say this.
+ */
+export const CALENDAR_TOO_LONG = `The issue's dates cover more than ${MAX_CALENDAR_MONTHS} months; shorten them.`;
 
 export function issueRenderInput(view: IssueView, imageAction: ImageAction = 'show', extras: InputExtras = {}): IssueRenderInput {
   const { audience, edition } = view;

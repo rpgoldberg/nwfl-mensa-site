@@ -23,7 +23,7 @@ import { calendarSource } from '../../src/events/service.js';
 import { ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
 import { createStructuredLogger } from '../../src/platform/logger.js';
-import { issueInputFor, issueInputHashes } from '../../src/render/issue-input.js';
+import { CALENDAR_TOO_LONG, issueInputFor, issueInputHashes } from '../../src/render/issue-input.js';
 import { type Api, as, fakeVerifier, insertId, startApi } from '../helpers/api.js';
 import { publishItem } from '../helpers/content.js';
 import { live, url } from '../helpers/pg.js';
@@ -333,7 +333,9 @@ describe.skipIf(!live)('FIX-R3a-1: the freeze freezes exactly what the Editor ch
 
     it('refuses an issue whose dates cover more than 3 months, saying what to change', async () => {
       const id = await edition({ year: 2036, month: 4, day: 30 });
-      const told = { code: Code.FailedPrecondition, rawMessage: "The issue's dates cover more than 3 months, and its calendar prints at most 3. Shorten the issue's dates or its calendar months, then check it again." };
+      const told = { code: Code.FailedPrecondition, rawMessage: CALENDAR_TOO_LONG };
+      // A18: one rule and one message, shared with the proof (R5a).
+      expect(CALENDAR_TOO_LONG).toBe("The issue's dates cover more than 3 months; shorten them.");
       await expect(content.getFreezeCheck({ editionId: id }, EDITOR)).rejects.toMatchObject(told);
       await expect(freezeWith(id, { membersInputSha256: '', publicInputSha256: '' })).rejects.toMatchObject(told);
       expect((await row(id)).status).toBe('planning');
