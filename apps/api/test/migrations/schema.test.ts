@@ -202,12 +202,18 @@ describe.skipIf(!live)('schema', () => {
   });
 
   describe('nothing National-sourced has a column (R13, P14)', () => {
-    it('has no phone, birthday, Mensaversary or home-address column anywhere', async () => {
+    it('has no phone, birthday, Mensaversary or home-address column anywhere, but a business venue\'s phone', async () => {
       const { rows } = await app.query<{ col: string }>(
         `SELECT table_name || '.' || column_name AS col FROM information_schema.columns
          WHERE table_schema = 'public' AND column_name ~ '(phone|birth|dob|mensaversary|home_address|street)'`,
       );
-      expect(rows.map((r) => r.col)).toEqual([]);
+      // NEWS-RENDER R2 (D3, 0038): venue.phone is a BUSINESS venue's phone, typed by an officer, never National-sourced:
+      // venue_phone_only_for_a_business refuses it on a member's home or a virtual venue (below).
+      expect(rows.map((r) => r.col)).toEqual(['venue.phone']);
+      const { rows: checks } = await app.query<{ name: string }>(
+        `SELECT conname AS name FROM pg_constraint WHERE conrelid = 'venue'::regclass AND conname = 'venue_phone_only_for_a_business'`,
+      );
+      expect(checks).toEqual([{ name: 'venue_phone_only_for_a_business' }]);
     });
 
     it('gives the membership tables no free-text note or address column', async () => {
