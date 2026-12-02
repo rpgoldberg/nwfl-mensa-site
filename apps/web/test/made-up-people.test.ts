@@ -22,7 +22,7 @@ describe('made-up people only', () => {
   it('scans the tracked text files of the whole repository, both apps included', async () => {
     const { report } = await scan(process.cwd());
     expect(report.files).toEqual(expect.arrayContaining(['apps/web/src/lib/site.ts', 'apps/web/src/layouts/Base.astro', 'apps/api/migrations/0005_membership.sql']));
-    expect(report.files.filter((file) => /package-lock\.json$|\/OFL-|apps\/api\/vendor\/|apps\/api\/src\/gen\//.test(file))).toEqual([]);
+    expect(report.files.filter((file) => /package-lock\.json$|\/OFL-|\/fonts\/LICENSE-|apps\/api\/vendor\/|apps\/api\/src\/gen\//.test(file))).toEqual([]);
   });
 
   it('finds no real-looking email address or phone number, and is run by CI', async () => {
