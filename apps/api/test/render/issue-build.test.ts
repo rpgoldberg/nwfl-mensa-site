@@ -513,15 +513,16 @@ describe.skipIf(!live || !HAVE_TYPST)('NEWS-RENDER R1: a synthetic edition built
 
     it('a picture stored for members is not drawn in the public copy, which names it in an image-refused warning', async () => {
       const outcome = await realRender(built['public']?.input, built['public']?.images ?? [], scratch.dir, {}, built['public']?.creationSeconds);
-      // Refused: the members file, the five borrowed from outside the edition and the withheld owner's (B-1). The
-      // borrower's node naming the public owner's picture is not refused: that picture is given for its owner, and
-      // the renderer draws a given picture wherever the copy names it (re-use inside one copy, recorded in the report).
-      expect(outcome.warnings).toContainEqual({ code: 'image-refused', count: 7 });
+      // Refused: the members file, the five borrowed from outside the edition, the withheld owner's (B-1), and (R5a,
+      // A14 PIC-PER-PIECE) the borrower's node naming the public owner's picture: that picture is given for its owner,
+      // and drawn only where its owner names it, never re-used by another piece of the copy.
+      expect(outcome.warnings).toContainEqual({ code: 'image-refused', count: 8 });
       expect(built['public']?.images).toHaveLength(3);
       expect(built['members']?.images).toHaveLength(5);
       const members = await realRender(built['members']?.input, built['members']?.images ?? [], scratch.dir, {}, built['members']?.creationSeconds);
-      // The members copy gives both owners' pictures, so it refuses only the five from outside the edition.
-      expect(members.warnings).toContainEqual({ code: 'image-refused', count: 5 });
+      // The members copy gives both owners' pictures, so it refuses the five from outside the edition and the
+      // borrower's two nodes naming the owners' pictures (A14).
+      expect(members.warnings).toContainEqual({ code: 'image-refused', count: 7 });
     });
 
     it('the public image cell changes the public render: show draws them whole, blur at most 24 pixels a side, hide not at all', async () => {
