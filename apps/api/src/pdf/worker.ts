@@ -23,6 +23,12 @@
 // every file with no copy for its current inputs is queued, so an engine bump
 // or a new origin is made good without waiting for a trigger.
 //
+// NEWS-RENDER R5a: when NEWS_RENDER_SOCKET names the render sidecar's socket
+// (directly in /run/news-render; render/socket-render.ts), the worker also
+// runs the render job (render/render-job.ts) on the same pool, one render at a
+// time, once the tenant is verified; without it, no render job runs (queued
+// proofs wait). The worker never renders in its own process: only the sidecar.
+//
 // ARCHIVE-SEARCH S2: the worker also keeps the search index's issue text
 // (search/pages.ts): the text of each copy an audience is served, read by the
 // gate (workerText: the sidecar, or the in-pod child), never here, and written
@@ -39,6 +45,8 @@ import { socketRedact, workerSockets } from './socket-engine.js';
 import { socketGate, socketText } from './socket-gate.js';
 import { type Texter, indexFile, indexSweeper } from '../search/pages.js';
 import { type TenantGate, type TenantGateOptions, policyTenants, startTenantGate } from '../tenant.js';
+import { startRenderJobs } from '../render/render-job.js';
+import { renderSocketPath, socketRender } from '../render/socket-render.js';
 import { UNTRUSTED_PDF_READY } from './untrusted.js';
 
 export const WORKER_ROLE = 'nwfl_worker';
@@ -95,6 +103,10 @@ export interface EngineOptions {
   gateRss?: (pid: number) => number;
   /** UNTRUSTED_PDF_READY (default the flag itself); injected, for tests only. */
   ready?: boolean;
+  /** Where NEWS_RENDER_SOCKET may point (default /run/news-render); another, for tests. */
+  renderSocketDirs?: readonly string[];
+  /** How often the render job looks for queued proofs (default 2 s). */
+  renderIntervalMs?: number;
 }
 
 /**
@@ -161,14 +173,15 @@ export function runWorker(
 ): { stop(): Promise<void> } {
   const redact = workerRedact(options.env, options);
   const text = workerText(options.env, options);
+  const renderSocket = renderSocketPath(options.env, options.renderSocketDirs);
   const origin = options.origin ?? linkOrigin(options.env);
   const pool = createWorkerPool(options.env, options.warn);
   const indexing = { text, origin, ...(options.warn === undefined ? {} : { warn: options.warn }) };
   // The boot sweep runs before the first drain (regenerate.ts startRegenerator). Each copy made is indexed once its
   // run is done, and the index's own sweep (search/pages.ts) goes a batch at a time after each drain until it is
   // through, so a first deploy or a new TEXT_VERSION never holds the copies up.
-  const start = (): { stop(): Promise<void> } =>
-    startRegenerator({
+  const start = (): { stop(): Promise<void> } => {
+    const regenerating = startRegenerator({
       ...options,
       origin,
       redact,
@@ -177,6 +190,17 @@ export function runWorker(
       index: (fileId) => indexFile(pool, fileId, indexing),
       after: indexSweeper(pool, indexing),
     });
+    const rendering =
+      renderSocket === undefined
+        ? undefined
+        : startRenderJobs({
+            db: pool,
+            render: socketRender({ path: renderSocket }),
+            ...(options.renderIntervalMs === undefined ? {} : { intervalMs: options.renderIntervalMs }),
+            ...(options.onError === undefined ? {} : { onError: options.onError }),
+          });
+    return { stop: async () => void (await Promise.all([regenerating.stop(), rendering?.stop()])) };
+  };
   let job: { stop(): Promise<void> } | undefined;
   let gate: TenantGate | undefined;
   let stopping = false;
