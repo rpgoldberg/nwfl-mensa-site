@@ -121,6 +121,16 @@ describe.skipIf(!HAVE_TYPST)('R3a: the figures print in the members copy, as tab
     expect(all).toContain('ItemCount');
   });
 
+  it('prints a balance below zero in parentheses (S-3), and groups counts as money is grouped (N-5)', async () => {
+    const e = syntheticEdition();
+    const t = e['treasurer'] as Record<string, unknown>;
+    e['treasurer'] = { ...t, beginningCents: -100000, depositsCents: 7, checksCents: 0, endingCents: -99993 };
+    e['membership'] = { ...(e['membership'] as Record<string, unknown>), entered: 1234, exited: 0, total: 999999 };
+    const all = squeeze((await inspect(await pdfOf(e))).text);
+    for (const words of ['Beginningbalance(1,000.00)', 'Deposits0.07', 'Checksanddeductions0.00', 'Endingbalance(999.93)']) expect(all).toContain(words);
+    for (const words of ['Newmembers1,234', 'Memberswholeft0', 'Totalmembers999,999']) expect(all).toContain(words);
+  });
+
   it('prints neither table in a public copy, even if the data handed to the template carries them (D5, the template\'s own guard)', async () => {
     const prepared = prepareIssue({ ...syntheticEdition(), treasurer: null, membership: null }, { coverage: loadCoverage(), images: images() });
     const leaked: Json = {

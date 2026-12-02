@@ -92,13 +92,18 @@
 // Every piece, standing box and table carries its place: a section, a position in it, and (a piece or a box) a
 // size. A section prints its entries by position (the input's order breaks a tie). small: half the width;
 // large: a new page first; normal: the whole width. The tables print in the members copy only (D5).
-#let money(c) = {
-  let a = calc.abs(c)
-  let whole = str(calc.quo(a, 100))
+// A whole number of 0 or more with its thousands grouped: 1,234.
+#let grouped(n) = {
+  let whole = str(n)
   let groups = ()
   while whole.len() > 3 { groups.insert(0, whole.slice(whole.len() - 3)); whole = whole.slice(0, whole.len() - 3) }
   groups.insert(0, whole)
-  let s = groups.join(",") + "." + str(calc.rem(a, 100) + 100).slice(1)
+  groups.join(",")
+}
+// Cents as dollars, grouped; below zero in parentheses, as accounts print it: (999.93).
+#let money(c) = {
+  let a = calc.abs(c)
+  let s = grouped(calc.quo(a, 100)) + "." + str(calc.rem(a, 100) + 100).slice(1)
   if c < 0 { "(" + s + ")" } else { s }
 }
 // A figures table is a few rows: it never splits over two pages (its period, which can be long, may).
@@ -115,9 +120,9 @@
   par(lines(m.period))
   block(breakable: false, table(columns: (2.5in, 1.5in), align: (left, right), stroke: 0.5pt,
     table.header([*Item*], [*Count*]),
-    [New members], str(m.entered),
-    [Members who left], str(m.exited),
-    [Total members], str(m.total)))
+    [New members], grouped(m.entered),
+    [Members who left], grouped(m.exited),
+    [Total members], grouped(m.total)))
 })
 #let entries(section) = {
   let xs = d.standing.filter(s => s.section == section).map(s => (kind: "standing", position: s.position, size: s.size, v: s))

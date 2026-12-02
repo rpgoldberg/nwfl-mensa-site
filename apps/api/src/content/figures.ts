@@ -2,12 +2,12 @@
 // NEWS-RENDER R3a: the issue's figures (0039) and the freeze check (S11).
 //
 //   GetTreasurerReport / SaveTreasurerReport   the Treasurer (nwfl-office-
-//       treasurer) or the Admin. Amounts in cents: deposits and checks 0 or
+//       treasurer) or the Admin, who reads the members' copy (A17). Amounts in cents: deposits and checks 0 or
 //       more, every amount under 10^12 cents in size, and beginning +
 //       deposits - checks = ending, checked here with the officer's own
 //       message before the database's CHECK (item 15).
 //   GetMembershipStats / SaveMembershipStats   the Membership Officer
-//       (nwfl-office-membership) or the Admin. Counts only, 0 or more (16).
+//       (nwfl-office-membership) or the Admin, who reads the members' copy. Counts only, 0 or more (16).
 //   A save sets the edition's row whole, only while the edition is OPEN, read
 //   under its row lock (SELECT ... FOR UPDATE, the freeze's lock: B2(3)), so a
 //   save racing the freeze waits for it and is then refused. One audit row per
@@ -16,9 +16,10 @@
 //
 //   GetFreezeCheck   the Editor or the Admin, who reads the members' copy:
 //       the figures as that copy prints them, and the sha256 of each
-//       audience's issue-render input. FreezeEdition (editions.ts) takes the
-//       two hashes back and refuses a freeze when the issue no longer hashes
-//       to them (S11): a figure or a piece changed since the Editor checked.
+//       audience's issue-render input as the freeze would pin it (A17: the
+//       edition's pieces and the standing pages at their live version), all
+//       from one snapshot. FreezeEdition (editions.ts) pins, then hashes what
+//       it pinned, and rolls back when that is not what the Editor checked.
 // The figures print in the members' copy only (D5); the public copy never
 // carries them (render/issue-input.ts).
 // ============================================================================
@@ -68,8 +69,9 @@ const LIMIT = dollars(MAX_CENTS);
 
 /** The period as stored: line breaks as LF, no hidden character (item 26), trimmed, 1 to 120 characters. */
 function periodOf(value: string): string {
-  refuseHidden([['period', value]]);
-  const period = asLf(value).trim();
+  const lf = asLf(value);
+  refuseHidden([['period', lf]]);
+  const period = lf.trim();
   if (period === '') throw invalid('The period is required: for example, "October and November 2026".');
   if ([...period].length > MAX_PERIOD) throw invalid(`The period is at most ${MAX_PERIOD} characters.`);
   return period;
@@ -116,6 +118,15 @@ const reportMessage = (t: NonNullable<Figures['treasurer']>): TreasurerReport =>
   });
 const statsMessage = (m: NonNullable<Figures['membership']>): MembershipStats => create(MembershipStatsSchema, { periodLabel: m.periodLabel, entered: m.entered, exited: m.exited, total: m.total });
 
+/**
+ * A17: a form's office holder or the Admin, who reads the members' copy (the figures print in it only); whoever reads
+ * only the public copy is refused the forms as the freeze check and the freeze refuse them.
+ */
+function figureReader(caller: Caller, office: string): void {
+  requireOffice(caller, office);
+  requireMembersReader(caller);
+}
+
 async function loadEdition(client: Pick<Db, 'query'>, id: string, lock: boolean): Promise<EditionRow> {
   if (!UUID.test(id)) throw invalid('edition_id is not an id');
   const { rows } = await client.query<EditionRow>(`${EDITION_SELECT} WHERE e.id = $1${lock ? ' FOR UPDATE OF e' : ''}`, [id]);
@@ -144,7 +155,7 @@ export function figureHandlers(deps: { db: Db; logger: StructuredLogger }): Part
 
   return {
     getTreasurerReport: async (request, ctx) => {
-      requireOffice(callerIn(ctx), TREASURER_OFFICE);
+      figureReader(callerIn(ctx), TREASURER_OFFICE);
       const edition = await loadEdition(deps.db, request.editionId, false);
       const { treasurer } = await figuresOf(deps.db, edition.id);
       return { edition: await editionMessage(deps.db, edition), ...(treasurer === null ? {} : { report: reportMessage(treasurer) }) };
@@ -152,7 +163,7 @@ export function figureHandlers(deps: { db: Db; logger: StructuredLogger }): Part
 
     saveTreasurerReport: async (request, ctx) => {
       const caller = callerIn(ctx);
-      requireOffice(caller, TREASURER_OFFICE);
+      figureReader(caller, TREASURER_OFFICE);
       const r = checkReport(request.report);
       return tx(async (client) => {
         const edition = await openForWrite(client, request.editionId);
@@ -172,7 +183,7 @@ export function figureHandlers(deps: { db: Db; logger: StructuredLogger }): Part
     },
 
     getMembershipStats: async (request, ctx) => {
-      requireOffice(callerIn(ctx), MEMBERSHIP_OFFICE);
+      figureReader(callerIn(ctx), MEMBERSHIP_OFFICE);
       const edition = await loadEdition(deps.db, request.editionId, false);
       const { membership } = await figuresOf(deps.db, edition.id);
       return { edition: await editionMessage(deps.db, edition), ...(membership === null ? {} : { stats: statsMessage(membership) }) };
@@ -180,7 +191,7 @@ export function figureHandlers(deps: { db: Db; logger: StructuredLogger }): Part
 
     saveMembershipStats: async (request, ctx) => {
       const caller = callerIn(ctx);
-      requireOffice(caller, MEMBERSHIP_OFFICE);
+      figureReader(caller, MEMBERSHIP_OFFICE);
       const m = checkStats(request.stats);
       return tx(async (client) => {
         const edition = await openForWrite(client, request.editionId);
@@ -206,7 +217,8 @@ export function figureHandlers(deps: { db: Db; logger: StructuredLogger }): Part
         await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
         const edition = await loadEdition(client, request.editionId, false);
         const { treasurer, membership } = await figuresOf(client, edition.id);
-        const hashes = await issueInputHashes(client, calendarSource(client, deps.logger), edition);
+        // A17: hashed as the freeze would pin it (standing pages at their live version), from this one snapshot.
+        const hashes = await issueInputHashes(client, calendarSource(client, deps.logger), edition, true);
         return {
           edition: await editionMessage(client, edition),
           ...(treasurer === null ? {} : { treasurer: reportMessage(treasurer) }),

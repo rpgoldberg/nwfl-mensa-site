@@ -16,10 +16,10 @@ import PasswordNote from '../../../../components/PasswordNote.astro';
 import Unavailable from '../../../../components/Unavailable.astro';
 import Base from '../../../../layouts/Base.astro';
 import { ApiNotFound } from '../../../../lib/api/client';
-import { type EditionIssue, type FreezeCheck, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../../lib/api/editor';
+import { EditorRefused, type EditionIssue, type FreezeCheck, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
-import { FIGURE_LINKS, dollars } from '../../../../lib/editor/figures';
+import { FIGURE_LINKS, countText, dollars } from '../../../../lib/editor/figures';
 import { type FreezeOutcome, ISSUE_LINKS, editionLabel, issueGate, leftOut, readerAudience, runFreeze } from '../../../../lib/editor/issue';
 import { readForm } from '../../../../lib/form';
 
@@ -66,7 +66,9 @@ else {
           try {
             check = await api.getFreezeCheck(reader, id);
           } catch (error) {
-            if (!(error instanceof NotAllowed)) throw error;
+            // Not the caller's to freeze, or an issue that cannot be frozen as it stands (S-2: dates over 3 months):
+            // said in words, with no freeze button.
+            if (!(error instanceof NotAllowed) && !(error instanceof EditorRefused)) throw error;
             checkRefused = error.reason;
           }
         }
@@ -126,9 +128,9 @@ const membership = check?.membership;
             <caption>Membership figures: {membership.periodLabel}</caption>
             <thead><tr><th scope="col">Item</th><th scope="col">Count</th></tr></thead>
             <tbody>
-              <tr><th scope="row">New members</th><td>{membership.entered}</td></tr>
-              <tr><th scope="row">Members who left</th><td>{membership.exited}</td></tr>
-              <tr><th scope="row">Total members</th><td>{membership.total}</td></tr>
+              <tr><th scope="row">New members</th><td>{countText(membership.entered)}</td></tr>
+              <tr><th scope="row">Members who left</th><td>{countText(membership.exited)}</td></tr>
+              <tr><th scope="row">Total members</th><td>{countText(membership.total)}</td></tr>
             </tbody>
           </table>
         ) : <p>No membership figures are entered: the issue will print none. <a href={FIGURE_LINKS.membership(id)}>The membership figures page</a>.</p>}

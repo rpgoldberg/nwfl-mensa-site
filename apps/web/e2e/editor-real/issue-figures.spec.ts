@@ -90,6 +90,8 @@ test('by role: 303 for the public; each page admits its office holders and the A
     ['treasurer', 200, 200, 403],
     ['approver', 200, 403, 200],
     ['admin', 200, 200, 200],
+    // A17: the Admin who reads only the public copy is not offered the members-only figures.
+    ['lone-admin', 403, 403, 403],
     ['editor', 403, 403, 403],
     ['webmaster', 403, 403, 403],
   ];
@@ -148,6 +150,23 @@ test("the Treasurer's report: a bad sum is refused on the ending balance's own f
   await expect(p.getByLabel('Ending balance, in dollars and cents')).toHaveValue('7,354.09');
   expect(await report()).toMatchObject({ periodLabel: 'January and February 2035', beginningCents: 731911n, depositsCents: 4417n, checksCents: 919n, endingCents: 735409n });
   await treasurer.context.close();
+});
+
+test("the API's refusal of the period (a hidden character) is said on the period's own field (S-4)", async ({ browser }) => {
+  const officer = await person(browser, 'approver');
+  const p = officer.page;
+  await p.goto(membershipPath());
+  const period = p.getByLabel('Period');
+  await period.fill('Made-up \u202Eperiod');
+  await p.getByLabel('Members who joined, a whole number').fill('1');
+  await p.getByLabel('Members who left, a whole number').fill('0');
+  await p.getByLabel('Total members, a whole number').fill('1,204');
+  await p.getByRole('button', { name: 'Save the figures' }).click();
+  await expect(p.getByRole('alert')).toHaveText('Nothing was saved: please correct the boxes marked below.');
+  await expect(period).toHaveAttribute('aria-invalid', 'true');
+  await expect(period).toHaveAccessibleDescription(/The period has a hidden character/);
+  expect(await stats()).toBeUndefined();
+  await officer.context.close();
 });
 
 test('the membership figures: whole numbers, an error on its own field, then saved', async ({ browser }) => {
@@ -217,6 +236,19 @@ test('the freeze shows both tables, refuses a stale page (S11), then freezes; th
   await treasurer.context.close();
 });
 
+test('an issue whose dates cover more than 3 months: the freeze page says what to change, and gives no button (S-2)', async ({ browser }) => {
+  const long = { slug: '2035-06-xtra-9', title: 'Issue 2035-06 extra', kind: EditionKind.XTRA, status: EditionStatus.COLLECTING, periodStart: { year: 2035, month: 6, day: 1 }, periodEnd: { year: 2035, month: 9, day: 30 }, volume: 44, issueNumber: 3 };
+  const saved = await content.saveEdition({ edition: long }, as(await tokenFor('admin')));
+  ids['g'] = saved.edition?.id as string;
+  const editor = await person(browser, 'editor');
+  await editor.page.goto(`${ISSUES}/${ids['g']}/freeze`);
+  await expect(editor.page.getByRole('note').filter({ hasText: "The issue's dates cover more than 3 months" })).toContainText("Shorten the issue's dates or its calendar months");
+  await expect(editor.page.getByRole('button', { name: 'Freeze for print' })).toHaveCount(0);
+  await editor.context.close();
+  // Shortened, so the afterAll can freeze it and leave no issue open.
+  await content.saveEdition({ edition: { ...long, id: ids['g'], periodEnd: { year: 2035, month: 7, day: 31 } } }, as(await tokenFor('admin')));
+});
+
 test('the Admin who does not read the members’ copy is told they cannot freeze, and is given no button', async ({ browser }) => {
   ids['f'] = await edition('2035-04');
   const lone = await person(browser, 'lone-admin');
@@ -228,7 +260,7 @@ test('the Admin who does not read the members’ copy is told they cannot freeze
 
 // Leave no issue of this spec open: issue-setup.spec.ts starts from one open issue.
 test.afterAll(async () => {
-  for (const key of ['e', 'f']) {
+  for (const key of ['e', 'f', 'g']) {
     const id = ids[key];
     if (id === undefined) continue;
     const issue = await content.getEditionIssue({ editionId: id, audience: Audience.MEMBERS }, as(await tokenFor('editor')));

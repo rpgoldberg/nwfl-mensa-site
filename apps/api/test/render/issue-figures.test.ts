@@ -7,6 +7,7 @@
 //     as tables, in dollars and cents;
 //   - the public PDF shows neither table and none of the figures;
 //   - the PDFs are built from the very input the freeze stored the hash of.
+// Counts print grouped as money is (FIX-R3a-1 N-5): 4,413.
 // With PROBE_OUT set, both PDFs are written there for the report.
 // Every name and figure here is made up.
 // ============================================================================
@@ -95,14 +96,14 @@ describe.skipIf(!live || !HAVE_TYPST)('the 12-15 next proof: the Treasurer form 
     const seen = await inspect(pdfs['members'] as Buffer);
     const all = squeeze(seen.text).replace(/’/g, "'");
     for (const words of ["Treasurer'sReport", 'JanuaryandFebruary2099', 'Beginningbalance7,319.11', 'Deposits44.17', 'Checksanddeductions9.19', 'Endingbalance7,354.09']) expect(all).toContain(words);
-    for (const words of ['MembershipReport', 'Newmembers4413', 'Memberswholeft2917', 'Totalmembers6271']) expect(all).toContain(words);
+    for (const words of ['MembershipReport', 'Newmembers4,413', 'Memberswholeft2,917', 'Totalmembers6,271']) expect(all).toContain(words);
     expect(nodes(seen.structure, 'Table').length).toBeGreaterThanOrEqual(3);
   });
 
   it('the public PDF shows neither table and none of the figures', async () => {
     const all = squeeze((await inspect(pdfs['public'] as Buffer)).text).replace(/’/g, "'");
     expect(all).toContain('AMade-upArticle');
-    for (const words of ["Treasurer'sReport", 'MembershipReport', '7,319.11', '7,354.09', '4413', '2917', '6271', 'JanuaryandFebruary2099']) expect(all).not.toContain(words);
+    for (const words of ["Treasurer'sReport", 'MembershipReport', '7,319.11', '7,354.09', '4,413', '4413', '2,917', '2917', '6,271', '6271', 'JanuaryandFebruary2099']) expect(all).not.toContain(words);
     expect([built['public']?.input.treasurer, built['public']?.input.membership]).toEqual([null, null]);
   });
 

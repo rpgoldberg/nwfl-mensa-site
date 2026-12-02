@@ -8,6 +8,7 @@ import { type EditorApi, EditorRefused, NotAllowed, SignInAgain, VersionChanged 
 import {
   FIGURE_LINKS,
   centsField,
+  countText,
   dollars,
   figuresGate,
   freezeHashes,
@@ -28,7 +29,12 @@ describe('who may open the figure pages', () => {
   it.each([
     [['nwfl-members', 'nwfl-officers', 'nwfl-office-treasurer'], { treasurer: true, membership: false }],
     [['nwfl-members', 'nwfl-officers', 'nwfl-office-membership'], { treasurer: false, membership: true }],
-    [['nwfl-admin'], { treasurer: true, membership: true }],
+    [['nwfl-admin', 'nwfl-members'], { treasurer: true, membership: true }],
+    [['nwfl-admin', 'nwfl-officers'], { treasurer: true, membership: true }],
+    // A17: the figures print in the members' copy only; an Admin or a seat holder who reads only the public copy may not.
+    [['nwfl-admin'], { treasurer: false, membership: false }],
+    [['nwfl-office-treasurer'], { treasurer: false, membership: false }],
+    [['nwfl-office-membership', 'nwfl-users'], { treasurer: false, membership: false }],
     [['nwfl-members', 'nwfl-officers', 'nwfl-office-editor'], { treasurer: false, membership: false }],
     [['nwfl-members', 'nwfl-officers', 'nwfl-webmaster'], { treasurer: false, membership: false }],
     [['nwfl-members', 'nwfl-office-treasurer-x'], { treasurer: false, membership: false }],
@@ -88,13 +94,18 @@ describe('amounts in dollars and cents', () => {
     expect([dollars(123456), dollars(-3000), dollars(999999999999)]).toEqual(['$1,234.56', '-$30.00', '$9,999,999,999.99']);
   });
 
+  it('writes a count grouped as money is (N-5)', () => {
+    expect([countText(0), countText(999), countText(1234), countText(999999)]).toEqual(['0', '999', '1,234', '999,999']);
+  });
+
   it('reads a count as a whole number of 0 or more', () => {
     expect([parseCount('12'), parseCount(' 1,204 '), parseCount('0')]).toEqual([
       { ok: true, count: 12 },
       { ok: true, count: 1204 },
       { ok: true, count: 0 },
     ]);
-    for (const typed of ['', '-1', '1.5', 'twelve', '1000000']) expect(parseCount(typed).ok, typed).toBe(false);
+    for (const typed of ['', '-1', '1.5', 'twelve', '1000000', ',123', '1,23', '12,', '1,,234']) expect(parseCount(typed).ok, typed).toBe(false);
+    expect(parseCount('999,999')).toEqual({ ok: true, count: 999999 });
     expect(parseCount('-1')).toEqual({ ok: false, error: 'Type a whole number, like 12.' });
     expect(parseCount('1000000')).toEqual({ ok: false, error: 'That number is too large.' });
   });
@@ -179,6 +190,22 @@ describe('runFigureSave: a save, then the page again saying so', () => {
     });
     const m = await runFigureSave(api(vi.fn(), vi.fn().mockRejectedValue(new NotAllowed('SaveMembershipStats', 'x'))), READER, A, { form: 'membership', stats: { periodLabel: 'p', entered: 0, exited: 0, total: 0 } });
     expect(m).toEqual({ status: 403, notice: 'Nothing was saved: only the Membership Officer or the Admin can enter the membership figures.' });
+  });
+
+  it("ties the API's refusal of the period to the period's own field (S-4)", async () => {
+    const save = (form: 'treasurer' | 'membership') =>
+      runFigureSave(
+        api(vi.fn().mockRejectedValue(new EditorRefused('SaveTreasurerReport', 'The period has a hidden character in it (U+202E): retype it without it')), vi.fn().mockRejectedValue(new EditorRefused('SaveMembershipStats', 'The period is at most 120 characters.'))),
+        READER,
+        A,
+        form === 'treasurer' ? { form, report } : { form, stats: { periodLabel: 'p', entered: 0, exited: 0, total: 0 } },
+      );
+    expect(await save('treasurer')).toEqual({
+      status: 400,
+      notice: 'Nothing was saved: please correct the boxes marked below.',
+      errors: { period: 'The period has a hidden character in it (U+202E): retype it without it.' },
+    });
+    expect(await save('membership')).toEqual({ status: 400, notice: 'Nothing was saved: please correct the boxes marked below.', errors: { period: 'The period is at most 120 characters.' } });
   });
 
   it('says a save landed only after its redirect', () => {

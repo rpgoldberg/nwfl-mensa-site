@@ -196,7 +196,7 @@ describe.skipIf(!live)('schema after NEWS-RENDER R2 (0038)', () => {
         await dockerExec(['sh', '-c', `rm -rf /tmp/${at37}-*`]);
         await dropDatabase(at37);
       }
-    });
+    }, 120_000);
   });
 
   describe('F3 (PLAN H)', () => {

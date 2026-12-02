@@ -26,7 +26,9 @@
 --   * treasurer_report and membership_stats: a failing CHECK's DETAIL would carry the amounts or counts and the
 --     officer's sub, so both are LISTED: RLS ENABLE and FORCE with 0037's one policy (lgn4_grants_only), and the
 --     error reaches the app role and the owner with no DETAIL (test/migrations/figures-0039.test.ts).
---   * edition stays NOT_LISTED: the new columns hold hashes only.
+--   * edition stays NOT_LISTED. Its two new CHECKs (each hash 32 bytes) would, failing, carry the whole edition row
+--     in their DETAIL, its title included; none can fail from the API (a sha256 is always 32 bytes, and the API
+--     writes no other), and the edition row is one the caller may read in full anyway.
 --   Conclusion: nothing here can raise a value-bearing error on a listed table.
 --
 -- No transaction control here: migrate.sh wraps the file and its ledger row in one psql -1.

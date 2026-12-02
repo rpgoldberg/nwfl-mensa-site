@@ -217,7 +217,7 @@ describe.skipIf(!live)('schema after NEWS-RENDER R3a (0039)', () => {
         await dockerExec(['sh', '-c', `rm -rf /tmp/${at38}-*`]);
         await dropDatabase(at38);
       }
-    });
+    }, 120_000);
 
     it('gives the tables exactly their columns: totals only, no per-member column, no note, no visibility', async () => {
       const { rows } = await owner.query<{ t: string; c: string }>(

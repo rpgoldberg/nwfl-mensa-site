@@ -9,6 +9,7 @@
 // and when (only while the issue is open), and checks the sum itself.
 import { ApiNotFound, type Reader } from '../api/client';
 import { type EditorApi, EditorRefused, type FreezeHashes, type MembershipFigures, NotAllowed, SignInAgain, type TreasurerFigures } from '../api/editor';
+import { readerAudience } from './issue';
 
 type Field = (name: string) => string | undefined;
 
@@ -26,8 +27,12 @@ export const FIGURES_LINK_TEXT = "Enter an issue's figures";
 /** Each form's seat (nwfl-office-<slug>); the Admin may use either. */
 const SEAT: Record<FigureForm, string> = { treasurer: 'nwfl-office-treasurer', membership: 'nwfl-office-membership' };
 
+/**
+ * A17: the form's seat or the Admin, who reads the members' copy (the figures print in it only), as the API decides;
+ * whoever reads only the public copy is not offered the forms.
+ */
 export function mayEnter(groups: readonly string[], form: FigureForm): boolean {
-  return groups.includes('nwfl-admin') || groups.includes(SEAT[form]);
+  return (groups.includes('nwfl-admin') || groups.includes(SEAT[form])) && readerAudience(groups) === 'members';
 }
 
 /** A figure page's gate: one form's, or (the list) either form's. */
@@ -71,10 +76,14 @@ export function parseDollars(typed: string, negative: boolean): { ok: true; cent
   return { ok: true, cents: minus && cents > 0 ? -cents : cents };
 }
 
-/** A count an officer typed: a whole number of 0 or more ("1,204" too). */
+/** A count as the page shows it: grouped as money is, "1,234" (N-5). */
+export const countText = (count: number): string => grouped(String(count));
+
+/** A count an officer typed: a whole number of 0 or more, "1,204" too (grouped in threes, never ",123"). */
 export function parseCount(typed: string): { ok: true; count: number } | { ok: false; error: string } {
-  const plain = typed.trim().replace(/,(?=\d{3}\b)/g, '');
-  if (!/^\d+$/.test(plain)) return { ok: false, error: 'Type a whole number, like 12.' };
+  const trimmed = typed.trim();
+  if (!/^(\d{1,3}(?:,\d{3})+|\d+)$/.test(trimmed)) return { ok: false, error: 'Type a whole number, like 12.' };
+  const plain = trimmed.replace(/,/g, '');
   const count = Number(plain);
   if (count >= MAX_COUNT) return { ok: false, error: 'That number is too large.' };
   return { ok: true, count };
@@ -128,7 +137,11 @@ export function planMembership(field: Field): { ok: true; stats: MembershipFigur
 }
 
 export type FigureSave = { form: 'treasurer'; report: TreasurerFigures } | { form: 'membership'; stats: MembershipFigures };
-export type FigureOutcome = { redirect: string } | { status: number; notice?: string; signIn?: true; gone?: true; unavailable?: true };
+export type FigureOutcome =
+  | { redirect: string }
+  | { status: number; notice?: string; signIn?: true; gone?: true; unavailable?: true; errors?: { period: string } };
+
+const CORRECT = 'Nothing was saved: please correct the boxes marked below.';
 
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 const WHO: Record<FigureForm, string> = {
@@ -147,6 +160,8 @@ export async function runFigureSave(api: EditorApi, reader: Reader | undefined, 
     if (error instanceof SignInAgain) return { status: 401, signIn: true };
     if (error instanceof ApiNotFound) return { status: 404, gone: true };
     if (error instanceof NotAllowed) return { status: 403, notice: `Nothing was saved: ${WHO[save.form]}.` };
+    // S-4: the save rule's refusal of the period (a hidden character, too long) goes on the period's own field.
+    if (error instanceof EditorRefused && error.reason.startsWith('The period ')) return { status: 400, notice: CORRECT, errors: { period: sentence(error.reason) } };
     if (error instanceof EditorRefused) return { status: 409, notice: `Nothing was saved: ${sentence(error.reason)}` };
     return { status: 503, unavailable: true, notice: 'Nothing was saved: the site could not reach its records just now. Try again in a few minutes.' };
   }

@@ -85,6 +85,7 @@ describe.skipIf(!live)('the issue figures and the freeze bound to them (NEWS-REN
     it.each([
       ['the Treasurer', TREASURER, 'ok'],
       ['the Admin', ADMIN, 'ok'],
+      ['the Admin who does not read the members\' copy (A17)', LONE_ADMIN, Code.PermissionDenied],
       ['the Editor', EDITOR, Code.PermissionDenied],
       ['the Membership Officer', MEMBERSHIP, Code.PermissionDenied],
       ['another officer', PUB, Code.PermissionDenied],
@@ -109,6 +110,7 @@ describe.skipIf(!live)('the issue figures and the freeze bound to them (NEWS-REN
     it.each([
       ['the Membership Officer', MEMBERSHIP, 'ok'],
       ['the Admin', ADMIN, 'ok'],
+      ['the Admin who does not read the members\' copy (A17)', LONE_ADMIN, Code.PermissionDenied],
       ['the Editor', EDITOR, Code.PermissionDenied],
       ['the Treasurer', TREASURER, Code.PermissionDenied],
       ['another officer', OFFICER, Code.PermissionDenied],
@@ -195,6 +197,22 @@ describe.skipIf(!live)('the issue figures and the freeze bound to them (NEWS-REN
   });
 
   describe('MEMBERSHIP (item 16)', () => {
+    it('takes a count up to 999,999 and refuses 1,000,000 (N-6)', async () => {
+      const ed = await edition();
+      expect((await content.saveMembershipStats({ editionId: ed, stats: { ...STATS, total: 999_999 } }, MEMBERSHIP)).stats?.total).toBe(999_999);
+      await expect(content.saveMembershipStats({ editionId: ed, stats: { ...STATS, total: 1_000_000 } }, MEMBERSHIP)).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage: 'The total must be less than 1,000,000.',
+      });
+      expect((await content.getMembershipStats({ editionId: ed }, MEMBERSHIP)).stats?.total).toBe(999_999);
+    });
+
+    it('takes a period whose lines end CR LF, storing them as LF, as every other saved text (N-4)', async () => {
+      const ed = await edition();
+      const saved = await content.saveMembershipStats({ editionId: ed, stats: { ...STATS, periodLabel: 'Made-up first line\r\nMade-up second line' } }, MEMBERSHIP);
+      expect(saved.stats?.periodLabel).toBe('Made-up first line\nMade-up second line');
+    });
+
     it('takes zero counts, and replaces the figures whole', async () => {
       const ed = await edition();
       await content.saveMembershipStats({ editionId: ed, stats: STATS }, MEMBERSHIP);

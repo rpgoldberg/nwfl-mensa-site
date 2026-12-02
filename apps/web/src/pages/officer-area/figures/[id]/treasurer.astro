@@ -69,6 +69,8 @@ else {
         const done = await runFigureSave(api, reader, id, { form: 'treasurer', report: plan.report });
         if ('redirect' in done) return Astro.redirect(done.redirect, 303);
         outcome = done;
+        // S-4: the API's refusal of the period is said on the period's own field.
+        if (done.errors) errors = done.errors;
         if (!done.signIn) await read();
       }
       Astro.response.status = outcome.status;

@@ -41,7 +41,7 @@ import type { Db } from '../db/pool.js';
 import type { Entry } from '../events/service.js';
 import { addDays, localDateOf } from '../events/zone.js';
 import { MEMBERS_EVENT_TITLE, type ExportAudience, areaLabel, eventTitle, monthsBetween, startTime } from '../newsletter/content-json.js';
-import { type CalendarReader, type IssueView, type PinnedRow, issueView } from '../newsletter/export.js';
+import { type CalendarReader, type IssueView, PINNABLE, PLACE_NAMED, type PinnedRow, issueView } from '../newsletter/export.js';
 import type { ImageAction } from '../pdf/images.js';
 import { printImage } from './issue-images.js';
 import type { RenderImage } from './prepare.js';
@@ -254,11 +254,14 @@ export interface InputExtras {
  * the tree; otherwise each stays, and the renderer draws those it is given and names the rest in an
  * image-refused warning.
  */
+/** S-2 (A17): what the Editor is told when an issue's calendar would print more months than it can. */
+export const CALENDAR_TOO_LONG = `The issue's dates cover more than ${MAX_CALENDAR_MONTHS} months, and its calendar prints at most ${MAX_CALENDAR_MONTHS}. Shorten the issue's dates or its calendar months, then check it again.`;
+
 export function issueRenderInput(view: IssueView, imageAction: ImageAction = 'show', extras: InputExtras = {}): IssueRenderInput {
   const { audience, edition } = view;
   if (edition.volume === null || edition.issue_number === null) throw new ConnectError('set the volume and issue number before the issue is built', Code.FailedPrecondition);
   const calendarMonths = monthsBetween(view.grid.from, view.grid.to);
-  if (calendarMonths.length > MAX_CALENDAR_MONTHS) throw new ConnectError(`the calendar covers more than ${MAX_CALENDAR_MONTHS} months`, Code.FailedPrecondition);
+  if (calendarMonths.length > MAX_CALENDAR_MONTHS) throw new ConnectError(CALENDAR_TOO_LONG, Code.FailedPrecondition);
   const standing: RenderStanding[] = [];
   const pieces: RenderPiece[] = [];
   const printed = printedBlocks(view, imageAction);
@@ -355,11 +358,13 @@ const FROZEN = new Set(['proof', 'published']);
  * Each piece's place (R3a LAYOUT-RENDER): a frozen edition's pins as the freeze copied them (a pin made before 0038
  * has none); an open edition's layout, else the piece's standing place, as the freeze would copy them (editions.ts PLACE).
  */
-export async function placesOf(db: Queryable, edition: EditionRow): Promise<Map<string, Place>> {
+export async function placesOf(db: Queryable, edition: EditionRow, asFrozen = false): Promise<Map<string, Place>> {
   const { rows } = await db.query<{ item_id: string; section: Place['section']; position: number; size: Size | null }>(
     FROZEN.has(edition.status)
       ? `SELECT item_id, section, position, size FROM edition_item WHERE edition_id = $1 AND section IS NOT NULL AND position IS NOT NULL`
-      : `SELECT item_id, section, position, size FROM edition_layout WHERE edition_id = $1
+      : asFrozen
+        ? `SELECT item_id, section, position, size FROM (SELECT i.id AS item_id, ${PLACE_NAMED} ${PINNABLE}) p WHERE section IS NOT NULL AND position IS NOT NULL`
+        : `SELECT item_id, section, position, size FROM edition_layout WHERE edition_id = $1
          UNION ALL
          SELECT s.item_id, s.section, s.position, s.size FROM standing_piece s
           WHERE NOT EXISTS (SELECT 1 FROM edition_layout l WHERE l.edition_id = $1 AND l.item_id = s.item_id)`,
@@ -396,10 +401,11 @@ export async function issueInputFor(
   calendar: CalendarReader,
   edition: EditionRow,
   audience: ExportAudience,
+  asFrozen = false,
 ): Promise<{ view: IssueView; input: IssueRenderInput; imageAction: ImageAction }> {
-  const view = await issueView(db, overlappingCalendar(calendar), edition, audience);
+  const view = await issueView(db, overlappingCalendar(calendar), edition, audience, asFrozen);
   const imageAction = view.lens.action('image') as ImageAction;
-  const places = await placesOf(db, edition);
+  const places = await placesOf(db, edition, asFrozen);
   const figures = audience === 'members' ? await figuresOf(db, edition.id) : undefined;
   return { view, input: issueRenderInput(view, imageAction, { places, ...(figures === undefined ? {} : { figures }) }), imageAction };
 }
@@ -407,12 +413,15 @@ export async function issueInputFor(
 /** S11: the sha256 of an issue-render input, as the renderer is given it (its JSON). */
 export const inputSha256 = (input: IssueRenderInput): Buffer => createHash('sha256').update(JSON.stringify(input)).digest();
 
-/** S11: the input hash of each audience's copy, as the edition stands in `db`'s view of it; none before the volume and issue are set. */
-export async function issueInputHashes(db: Queryable, calendar: CalendarReader, edition: EditionRow): Promise<{ members: Buffer; public: Buffer } | undefined> {
+/**
+ * S11: the input hash of each audience's copy, as the edition stands in `db`'s view of it (an open one `asFrozen`: as
+ * its freeze would pin it, A17); none before the volume and issue are set.
+ */
+export async function issueInputHashes(db: Queryable, calendar: CalendarReader, edition: EditionRow, asFrozen = false): Promise<{ members: Buffer; public: Buffer } | undefined> {
   if (edition.volume === null || edition.issue_number === null) return undefined;
   return {
-    members: inputSha256((await issueInputFor(db, calendar, edition, 'members')).input),
-    public: inputSha256((await issueInputFor(db, calendar, edition, 'public')).input),
+    members: inputSha256((await issueInputFor(db, calendar, edition, 'members', asFrozen)).input),
+    public: inputSha256((await issueInputFor(db, calendar, edition, 'public', asFrozen)).input),
   };
 }
 

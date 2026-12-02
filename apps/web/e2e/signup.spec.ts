@@ -508,8 +508,8 @@ test.describe('fix 1: the officer area admits each role, with only its own links
     { login: 'lone-approver', links: ['Sign-ups to approve'] },
     { login: 'lone-webmaster', links: ['Write news', queue] },
     // PROFILE-ERASE: "Member records" for the Admin alone. NEWS-RENDER R3a: "Enter an issue's figures" for the Treasurer,
-    // the Membership Officer and the Admin.
-    { login: 'lone-admin', links: ['Write news', queue, 'Put together an issue', "Enter an issue's figures", 'Our events', 'Sign-ups to approve', 'Member records', 'Approval setting'] },
+    // the Membership Officer and the Admin who read the members' copy (A17: not the lone Admin).
+    { login: 'lone-admin', links: ['Write news', queue, 'Put together an issue', 'Our events', 'Sign-ups to approve', 'Member records', 'Approval setting'] },
     { login: 'admin', links: ['Write news', queue, 'Put together an issue', "Enter an issue's figures", 'Our events', 'Sign-ups to approve', 'Member records', 'Approval setting'] },
     { login: 'approver', links: ['Write news', queue, "Enter an issue's figures", 'Our events', 'Sign-ups to approve'] },
     { login: 'treasurer', links: ['Write news', queue, "Enter an issue's figures", 'Our events'] },
