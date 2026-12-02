@@ -78,9 +78,13 @@ else {
       const posted = await readForm(Astro.request, FORM_LIMIT);
       if (!posted.ok) return new Response(posted.status === 413 ? 'Too large.' : 'Send the form.', { status: posted.status, headers: posted.status === 413 ? { Connection: 'close' } : {} });
       const which = posted.field('form');
+      const status = layout.edition.status;
       const plan =
         which === 'layout' ? planLayout(layout.pieces, posted.field) : which === 'standing' ? planStanding(layout.standing, layout.pageItems, posted.field) : { ok: false as const, error: 'Use the buttons on this page.' };
-      if (!plan.ok) {
+      if (status === 'proof' || status === 'published') {
+        // Frozen: nothing to plan; the API would refuse it too.
+        outcome = { status: 409, notice: 'Nothing was saved: this issue is frozen for print, so its layout cannot be changed now.' };
+      } else if (!plan.ok) {
         outcome = { status: 400, notice: `Nothing was saved: ${plan.error}` };
       } else {
         const done = await runLayoutSave(api, reader, id, which === 'standing' ? 'standing' : 'layout', posted.field('token') ?? '', plan.places);
