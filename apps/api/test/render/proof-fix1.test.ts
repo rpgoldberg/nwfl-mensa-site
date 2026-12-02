@@ -319,6 +319,33 @@ describe.skipIf(!live)('the Editor’s proof, fix round 1 (FIX-R5a-1)', () => {
       await stand();
     });
 
+    // S-1: a piece shown once: a published piece of the edition with a newer version waiting is shown as waiting; a
+    // page printed in every issue that is also the edition's own piece is shown once.
+    it('shows a published piece’s waiting version in its place, and a page in every issue that is also the issue’s piece once', async () => {
+      const own = await edition('2035-08');
+      const piece = await publishItem(api.pool, { slug: 'fix1-revised', officeId: office, title: 'Revised', editionId: own, body: words(`${C.kept} as published.`) });
+      const next = await insertId(
+        api.pool,
+        `INSERT INTO content_version (item_id, n, title, visibility, body_ast, created_by_sub, acting_office_id, target_newsletter, edition_id)
+         VALUES ($1, 2, 'Revised', 'public', $2, 'sub-author', $3, true, $4) RETURNING id`,
+        [piece.itemId, JSON.stringify(words(`${C.news} as revised.`)), office, own],
+      );
+      await api.pool.query(`UPDATE content_version SET status = 'ready', content_hash = $2, ready_at = now() WHERE id = $1`, [next, Buffer.alloc(32, 1)]);
+      await api.pool.query(`UPDATE content_item SET working_version_id = $2 WHERE id = $1`, [piece.itemId, next]);
+      const page = await publishItem(api.pool, { slug: 'fix1-page-own', kind: 'page', officeId: office, title: 'Also In The Issue', editionId: own, body: words('A page of this issue and every issue.') });
+      await api.pool.query(`INSERT INTO standing_piece (item_id, section, position) VALUES ($1, 'back', 2)`, [page.itemId]);
+      const job = (await content().buildProof({ editionId: own, audience: Audience.MEMBERS }, EDITOR)).job;
+      const input = JSON.parse(await payload(job?.id as string)) as { pieces: Array<{ title: string }> };
+      const text = JSON.stringify(input);
+      expect(text).toContain(`${C.news} as revised.`);
+      expect(text).not.toContain(`${C.kept} as published.`);
+      expect(input.pieces.filter((p) => p.title === 'Also In The Issue')).toHaveLength(1);
+      // Waiting: the revised piece. Shown live in every issue: only the page that is not this issue's own.
+      expect(job?.warnings.map((w) => [w.code, w.count])).toContainEqual(['pending', 1]);
+      expect(job?.warnings.map((w) => [w.code, w.count])).toContainEqual(['standing-live', 1]);
+      await stand();
+    });
+
     it('builds one proof per copy under 12 concurrent requests (S-4)', async () => {
       const results = await Promise.allSettled(Array.from({ length: 12 }, () => content().buildProof({ editionId: ed, audience: Audience.MEMBERS }, EDITOR)));
       expect(results.filter((r) => r.status === 'rejected')).toEqual([]);

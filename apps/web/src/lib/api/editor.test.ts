@@ -926,6 +926,48 @@ describe('grpcEditor: the proof (NEWS-RENDER R5a)', () => {
     expect(server.headers.every((h) => h['authorization'] === 'Bearer officer.tok-en')).toBe(true);
   });
 
+  // FIX-R5a-1 S-1: the other answers a page acts on.
+  it('reads a job with no times, refuses one of no copy, and never sends a job id that is not one', async () => {
+    let asked = 0;
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        buildProof: () => ({ job: { ...JOB, status: ProofStatus.QUEUED, createdAt: undefined, finishedAt: undefined } }),
+        getProof: () => {
+          asked += 1;
+          return { job: { ...JOB, audience: Audience.UNSPECIFIED } };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect(await api.buildProof(OFFICER, EDITION_ID, 'members')).toMatchObject({ status: 'queued', createdAt: undefined, finishedAt: undefined });
+    await expect(api.getProof(OFFICER, EDITION_ID, JOB_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(api.getProof(OFFICER, EDITION_ID, '../x')).rejects.toBeInstanceOf(ApiNotFound);
+    expect(asked).toBe(1);
+  });
+
+  it('refuses a proof stream that ends before its head, sends a second head, or runs past its size', async () => {
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        async *readProof(req) {
+          if (req.editionId === EDITION_ID) return;
+          yield { part: { case: 'head', value: { filename: 'x.pdf', sizeBytes: 4n } } };
+          if (req.editionId === 'e0000000-0000-4000-8000-000000000002') yield { part: { case: 'head', value: { filename: 'y.pdf', sizeBytes: 4n } } };
+          else yield { part: { case: 'chunk', value: new Uint8Array(8) } };
+        },
+      }),
+    );
+    const lines: string[] = [];
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, (line) => lines.push(line));
+    await expect(api.readProof(OFFICER, EDITION_ID, JOB_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+    for (const edition of ['e0000000-0000-4000-8000-000000000002', 'e0000000-0000-4000-8000-000000000003']) {
+      const read = await api.readProof(OFFICER, edition, JOB_ID);
+      if (read.kind !== 'pdf') throw new Error(read.kind);
+      await expect(new Response(read.body).arrayBuffer(), edition).rejects.toBeInstanceOf(ApiUnavailable);
+    }
+    const codes = lines.map((l) => (JSON.parse(l) as { code?: string }).code);
+    expect(codes).toEqual(expect.arrayContaining(['unexpected_message', 'too_long']));
+  });
+
   it('lists the issue\'s proofs', async () => {
     const server = await grpcServer((router) =>
       router.service(ContentService, {

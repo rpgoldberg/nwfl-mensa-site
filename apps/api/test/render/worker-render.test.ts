@@ -75,6 +75,16 @@ describe.skipIf(!live || !HAVE_TYPST)('the worker process runs the render job th
     await api.pool.query(`SELECT 1`);
   });
 
+  // FIX-R5a-1 S-1: as the deployment starts it, with the job's own interval and no error hook.
+  it('renders with the render job’s default interval when none is given', async () => {
+    const id = await queue();
+    const job = runWorker({ env: env({ NEWS_RENDER_SOCKET: sock.socket }), renderSocketDirs: [path.dirname(sock.socket)], intervalMs: 20 });
+    const deadline = Date.now() + 30_000;
+    while ((await status(id)) === 'queued' && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+    await job.stop();
+    expect(await status(id)).toBe('done');
+  }, 60_000);
+
   it('refuses to start with a render socket outside /run/news-render', () => {
     expect(() => runWorker({ env: env({ NEWS_RENDER_SOCKET: sock.socket }), intervalMs: 20 })).toThrow('NEWS_RENDER_SOCKET must be an absolute path directly in /run/news-render');
   });
