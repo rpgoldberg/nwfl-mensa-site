@@ -18,8 +18,9 @@ import AxeBuilder from '@axe-core/playwright';
 import { type Page, expect, test } from '@playwright/test';
 import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
 import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
-import { as, content, tokenFor } from './api';
+import { as, codeOf, content, tokenFor } from './api';
 import { LIST, createItem, marker, person, saveTop, textBox } from './helpers';
+import { addDays, centralToday } from '../stand-in';
 import { EDITOR_REAL } from './servers';
 
 test.describe.configure({ mode: 'serial' });
@@ -244,10 +245,28 @@ test('the issue page and the freeze: opening the confirm page changes nothing; o
   await accessible(e, ISSUES);
   await accessible(e, `${ISSUES}/${x}`);
 
+  // FIX-PR2A-1 (N2): a piece picked for X, approved but not published: the confirm page names it before the freeze.
+  const treasurer = await person(browser, 'treasurer');
+  const left = `Left out ${marker('l')}`;
+  const leftId = await draftAtSend(treasurer.page, left);
+  await picker(treasurer.page).getByRole('radio', { name: 'Issue 2031-02 (Volume 41, Issue 1)' }).check();
+  await treasurer.page.getByRole('button', { name: 'Send for approval' }).click();
+  await expect(treasurer.page).toHaveURL(`${EDITOR_REAL.siteUrl}${LIST}?sent=1`);
+  await treasurer.context.close();
+  const approver = as(await tokenFor('officer'));
+  const leftHash = (await content.getWorkingItem({ itemId: leftId }, approver)).item?.working?.contentHash as Uint8Array;
+  await content.approve({ itemId: leftId, contentHash: leftHash }, approver);
+
   // GET the confirm page, twice: still open, nothing pinned.
   await e.goto(`${ISSUES}/${x}/freeze`);
-  await expect(e.getByRole('note')).toContainText('1 piece will be pinned in this issue');
-  await expect(e.getByRole('note')).toContainText('This cannot be undone.');
+  const confirm = e.getByRole('note').filter({ hasText: 'This cannot be undone.' });
+  await expect(confirm).toContainText('1 piece will be pinned in this issue');
+  const leftOut = e.getByRole('note').filter({ has: e.getByRole('heading', { name: 'Left out of this issue' }) });
+  await expect(leftOut).toContainText('1 piece picked for this issue is not published yet. The freeze leaves it out');
+  await expect(leftOut.getByRole('listitem')).toHaveText([`${left} (approved, not published yet)`]);
+  // Said before the button, in the page's own body text size.
+  expect(await leftOut.evaluate((el, button) => Boolean(el.compareDocumentPosition(button as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await e.getByRole('button', { name: 'Freeze for print' }).elementHandle())).toBe(true);
+  expect(await leftOut.locator('li').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(18);
   await e.reload();
   expect((await issue(x)).edition?.status).toBe(EditionStatus.COLLECTING);
   expect(await count(`SELECT count(*) FROM edition_item WHERE edition_id = '${x}'`)).toBe(0);
@@ -265,8 +284,12 @@ test('the issue page and the freeze: opening the confirm page changes nothing; o
   await expect(e.getByRole('status')).toHaveText('Frozen for print: 1 piece is pinned in it. It cannot be changed now.');
   expect((await issue(x)).edition?.status).toBe(EditionStatus.PROOF);
   expect(await count(`SELECT count(*) FROM edition_item WHERE edition_id = '${x}' AND item_id = '${ids['one']}'`)).toBe(1);
-  // The piece picked into X is pinned by the freeze.
+  // The piece picked into X is pinned by the freeze; the one named as left out is not, and cannot be published in X now.
   expect((await issue(x)).items.map((i) => i.itemId)).toEqual([ids['one']]);
+  expect(await count(`SELECT count(*) FROM edition_item WHERE item_id = '${uuid(leftId)}'`)).toBe(0);
+  const webmaster = as(await tokenFor('webmaster'));
+  const cleared = (await content.getWorkingItem({ itemId: leftId }, webmaster)).item?.working?.contentHash as Uint8Array;
+  expect(await codeOf(() => content.publish({ itemId: leftId, contentHash: cleared }, webmaster))).toBe('FailedPrecondition');
 
   // D4: an issue without its volume and issue number is not frozen, even by a forged post.
   const z = await edition('2031-06', {});
@@ -312,14 +335,33 @@ test('the save rule: a bidi override in the text is refused, with a message the 
   const treasurer = await person(browser, 'treasurer');
   const t = treasurer.page;
   const id = await createItem(t, `Hidden text ${marker('h')}`);
-  await textBox(t).fill('First line.\nSecond ‮line.');
+  await textBox(t).fill('First line.\nSecond \u202Eline.');
   await saveTop(t).click();
   await expect(t.getByRole('alert').or(t.getByRole('status')).filter({ hasText: 'Nothing was saved' })).toHaveText(
     'Nothing was saved: The text has a hidden character on line 2 (U+202E) that cannot be saved. Delete it, or type that part again by hand.',
   );
   const item = (await content.getWorkingItem({ itemId: id }, as(await tokenFor('treasurer')))).item;
-  expect(item?.working?.bodyMarkup).not.toContain('‮');
+  expect(item?.working?.bodyMarkup).not.toContain('\u202E');
   await treasurer.context.close();
+});
+
+test("the save rule on an event (FIX-PR2A-1): a bidi override in its calendar note is refused with the officer's message, the text kept", async ({ browser }) => {
+  const { context, page } = await person(browser, 'officer');
+  const title = `Games night ${marker('g')}`;
+  await page.goto('/officer-area/events/new');
+  await page.getByLabel('Title').fill(title);
+  await page.getByLabel('Date', { exact: true }).fill(addDays(centralToday(), 30));
+  await page.getByLabel('Start time, in Central time').fill('19:00');
+  await page.getByRole('radio', { name: 'Sample Bistro' }).check();
+  await page.getByRole('radio', { name: 'Everyone' }).check();
+  await page.getByLabel('Note shown on the calendar').fill('Bring \u202Edice');
+  await page.getByRole('button', { name: 'Add the event' }).click();
+  await expect(page).toHaveURL(/\/officer-area\/events\/new$/);
+  await expect(page.getByText('Nothing was saved: The note shown on the calendar has a hidden character in it (U+202E) that cannot be saved.')).toBeVisible();
+  await expect(page.getByLabel('Title')).toHaveValue(title);
+  // Nothing was written: the public calendar feed has no such event.
+  expect(await (await page.request.get('/calendar.ics')).text()).not.toContain(title);
+  await context.close();
 });
 
 test.afterAll(async () => {

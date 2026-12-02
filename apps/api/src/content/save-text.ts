@@ -5,13 +5,43 @@
 // or text holding a character content/controls.ts refuses (the C0 and C1
 // controls but tab and newline, and the bidi embeddings, overrides and
 // isolates), with a message the officer can act on. Nothing is written.
+// FIX-PR2A-1: the same rule holds for the other text the issue prints: an
+// edition's title; an event's or a series' title, details, description and
+// calendar note; a venue's name, address and city.
 // ============================================================================
 import { Code, ConnectError } from '@connectrpc/connect';
 import { refusedCharacter } from './controls.js';
 
-export type TextField = 'title' | 'summary' | 'byline' | 'text';
+export type TextField =
+  | 'title'
+  | 'summary'
+  | 'byline'
+  | 'text'
+  // FIX-PR2A-1: the other text the issue prints (an edition, an event or series, a venue).
+  | 'issueTitle'
+  | 'details'
+  | 'description'
+  | 'statusNote'
+  | 'venueName'
+  | 'venueAddress'
+  | 'venueCity';
 
-const NAMES: Record<TextField, string> = { title: 'The title', summary: 'The summary', byline: 'The byline', text: 'The text' };
+const NAMES: Record<TextField, string> = {
+  title: 'The title',
+  summary: 'The summary',
+  byline: 'The byline',
+  text: 'The text',
+  issueTitle: 'The issue title',
+  details: 'The details',
+  description: 'The description',
+  statusNote: 'The note shown on the calendar',
+  venueName: 'The venue name',
+  venueAddress: 'The venue address',
+  venueCity: 'The venue city',
+};
+
+/** The fields of several lines: their message names the line. */
+const LINED = new Set<TextField>(['text', 'details', 'description']);
 
 /** `text` with each CRLF and lone CR as LF. */
 export const asLf = (text: string): string => text.replace(/\r\n?/g, '\n');
@@ -24,7 +54,7 @@ export function refuseHidden(fields: ReadonlyArray<readonly [TextField, string]>
     const cp = refusedCharacter(value);
     if (cp === null) continue;
     // The first refused character is the first of its kind in the value, so indexOf finds it.
-    const where = field === 'text' ? ` on line ${value.slice(0, value.indexOf(String.fromCodePoint(cp))).split('\n').length}` : ' in it';
+    const where = LINED.has(field) ? ` on line ${value.slice(0, value.indexOf(String.fromCodePoint(cp))).split('\n').length}` : ' in it';
     throw new ConnectError(`${NAMES[field]} has a hidden character${where} (${hex(cp)}) that cannot be saved. Delete it, or type that part again by hand.`, Code.InvalidArgument);
   }
 }

@@ -33,6 +33,7 @@ import { contentJsonText, exportAudienceOf, exportContent } from '../newsletter/
 import type { StructuredLogger } from '../platform/logger.js';
 import { subjectKey } from '../redaction/render.js';
 import { EDITION_KINDS, EDITION_STATUSES, KINDS, namesOf } from './enums.js';
+import { asLf, refuseHidden } from './save-text.js';
 import { officerItem } from './workflow.js';
 
 export const EDITOR_OFFICE = 'editor';
@@ -153,6 +154,9 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
       requireEditor(caller);
       const edition = request.edition;
       if (edition === undefined) throw invalid('edition is required');
+      // FIX-PR2A-1: the pieces' save rule on the masthead: line breaks as LF, no hidden control or direction character.
+      const title = asLf(edition.title);
+      refuseHidden([['issueTitle', title]]);
       const kind = KIND_NAMES.get(edition.kind);
       if (kind === undefined || edition.kind === EditionKind.UNSPECIFIED) throw invalid('kind is required');
       const status = edition.status === EditionStatus.UNSPECIFIED ? undefined : STATUS_NAMES.get(edition.status);
@@ -162,7 +166,7 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         edition.slug,
         edition.volume === 0 ? null : edition.volume,
         edition.issueNumber === 0 ? null : edition.issueNumber,
-        edition.title.trim(),
+        title.trim(),
         kind,
         date(edition.periodStart, 'period_start', true),
         date(edition.periodEnd, 'period_end', true),

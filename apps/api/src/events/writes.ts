@@ -17,6 +17,11 @@
 // save is refused with a reason for each. A url holding < > " or ' is refused
 // too (PR2a), where the address parser alone would quietly encode it. Rows
 // already stored are not checked until they are saved again.
+//
+// Text (FIX-PR2A-1): the pieces' save rule (content/save-text.ts) on a venue's
+// name, address and city, a series' title and description, and an
+// occurrence's title, details and calendar note: line breaks saved as LF, and
+// a hidden control or direction character refused with the officer's message.
 // ============================================================================
 import { timestampDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, type HandlerContext, type ServiceImpl } from '@connectrpc/connect';
@@ -25,6 +30,7 @@ import { type Caller, callerOf } from '../auth/caller.js';
 import { requireOffice, requireOfficer, requireUser } from '../auth/roles.js';
 import { dbError } from '../db/errors.js';
 import { refuseLongText } from '../grpc/text-limit.js';
+import { asLf, refuseHidden } from '../content/save-text.js';
 import { shownUrl, textUrlProblems, urlMessage, urlProblem } from '../links/rule.js';
 import type { Db } from '../db/pool.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
@@ -167,11 +173,18 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
       const venue = request.venue;
       if (venue === undefined) throw invalid('venue is required');
       refuseLongText({ name: venue.name, business_address: venue.businessAddress, city: venue.city, url: venue.url, accessibility_note: venue.accessibilityNote });
+      // FIX-PR2A-1: the pieces' save rule on what the issue prints of a venue.
+      const [name, address, city] = [asLf(venue.name), asLf(venue.businessAddress), asLf(venue.city)];
+      refuseHidden([
+        ['venueName', name],
+        ['venueAddress', address],
+        ['venueCity', city],
+      ]);
       const values = [
         required(KIND_NAMES, venue.kind, 'kind'),
-        venue.name.trim(),
-        orNull(venue.businessAddress),
-        orNull(venue.city),
+        name.trim(),
+        orNull(address),
+        orNull(city),
         required(AREA_NAMES, venue.area, 'area'),
         idOrNull(venue.hostOfficeId, 'host_office_id'),
         orNull(venue.url),
@@ -205,6 +218,12 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
       const series = request.series;
       if (series === undefined) throw invalid('series is required');
       refuseLongText({ slug: series.slug, title: series.title, recurrence: series.recurrence, cadence_label: series.cadenceLabel, description: series.description });
+      // FIX-PR2A-1: the pieces' save rule on a series' title and description (its dates print under that title).
+      const [seriesTitle, description] = [asLf(series.title), asLf(series.description)];
+      refuseHidden([
+        ['title', seriesTitle],
+        ['description', description],
+      ]);
       try {
         parseRule(series.recurrence);
       } catch (error) {
@@ -223,7 +242,7 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
       const start = series.defaultStart;
       const values = [
         series.slug,
-        series.title.trim(),
+        seriesTitle.trim(),
         required(CATEGORY_NAMES, series.category, 'category'),
         series.recurrence,
         orNull(series.cadenceLabel),
@@ -233,7 +252,7 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
         idOrNull(series.defaultVenueId, 'default_venue_id'),
         required(AREA_NAMES, series.area, 'area'),
         hostOfficeId,
-        orNull(series.description),
+        orNull(description),
         required(VISIBILITY_NAMES, series.visibility, 'visibility'),
       ];
       return tx(async (client) => {
@@ -271,6 +290,13 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
       const occurrence = request.occurrence;
       if (occurrence === undefined) throw invalid('occurrence is required');
       refuseLongText({ title: occurrence.title, status_note: occurrence.statusNote, detail: occurrence.detail, url: occurrence.url });
+      // FIX-PR2A-1: the pieces' save rule on what the issue and the calendar print of an event.
+      const [title, statusNote, detail] = [asLf(occurrence.title), asLf(occurrence.statusNote), asLf(occurrence.detail)];
+      refuseHidden([
+        ['title', title],
+        ['statusNote', statusNote],
+        ['details', detail],
+      ]);
       const match = occurrence.id === '' ? null : OCCURRENCE_ID.exec(occurrence.id);
       if (occurrence.id !== '' && match === null) throw invalid('malformed occurrence id');
       return tx(async (client) => {
@@ -323,16 +349,16 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
         if (startsAt === null) throw invalid('starts_at is required');
         const visibility = VISIBILITY_NAMES.get(occurrence.visibility) ?? series?.visibility ?? existing?.visibility;
         if (visibility === undefined) throw invalid('visibility is required');
-        checkUrls(orNull(occurrence.url), occurrence.detail);
+        checkUrls(orNull(occurrence.url), detail);
         const values = [
           series?.id ?? null,
-          series !== undefined ? orNull(occurrence.title) : occurrence.title.trim() === '' ? null : occurrence.title.trim(),
+          series !== undefined ? orNull(title) : title.trim() === '' ? null : title.trim(),
           startsAt,
           occurrence.endsAt !== undefined ? timestampDate(occurrence.endsAt) : null,
           idOrNull(occurrence.venueId, 'venue_id') ?? (existing === undefined && date !== undefined && !request.venueDecidedLater ? (series?.default_venue_id ?? null) : null),
           STATUS_NAMES.get(occurrence.status) ?? 'scheduled',
-          orNull(occurrence.statusNote),
-          orNull(occurrence.detail),
+          orNull(statusNote),
+          orNull(detail),
           orNull(occurrence.url),
           visibility,
           series === undefined ? ownerOfficeId : null,

@@ -4,7 +4,7 @@
 // issue's JSON downloaded by a post. The pages are the Editor's and the Admin's alone, as the API's
 // GetEditionIssue and FreezeEdition are; the API decides again.
 import { ApiNotFound, type Reader } from '../api/client';
-import { type EditionIssue, type EditionSummary, type EditorApi, EditorRefused, type IssueAudience, NotAllowed, SignInAgain, type Targets } from '../api/editor';
+import { type EditionIssue, type EditionSummary, type EditorApi, type EditorItem, EditorRefused, type IssueAudience, NotAllowed, SignInAgain, type Targets } from '../api/editor';
 import { parseSubmit } from './form';
 
 type Field = (name: string) => string | undefined;
@@ -168,4 +168,23 @@ const pieces = (n: number) => (n === 1 ? '1 piece is' : `${n} pieces are`);
 export function frozenLine(params: URLSearchParams, issue: Pick<EditionIssue, 'edition' | 'pinCount'> | undefined): string | undefined {
   if (!params.has('frozen') || issue === undefined || issue.edition.status !== 'proof') return undefined;
   return `Frozen for print: ${pieces(issue.pinCount)} pinned in it. It cannot be changed now.`;
+}
+
+/**
+ * FIX-PR2A-1 (N2): the pieces picked for the issue that the freeze leaves out (GetEditionIssue's pending:
+ * ready or approved, not published), approved ones first, each named with its status, said on the confirm
+ * page before the freeze: after it, Publish refuses them in this issue. Undefined when there are none.
+ */
+export function leftOut(pending: readonly EditorItem[]): { lead: string; pieces: { id: string; text: string }[] } | undefined {
+  if (pending.length === 0) return undefined;
+  const approved = (i: EditorItem) => i.working?.status === 'cleared';
+  const pieces = [...pending.filter(approved), ...pending.filter((i) => !approved(i))].map((i) => ({
+    id: i.id,
+    text: `${i.working?.title ?? i.live?.title ?? i.slug} (${approved(i) ? 'approved, not published yet' : 'waiting for approval'})`,
+  }));
+  const lead =
+    pending.length === 1
+      ? '1 piece picked for this issue is not published yet. The freeze leaves it out, and it cannot be published in this issue afterwards:'
+      : `${pending.length} pieces picked for this issue are not published yet. The freeze leaves them out, and they cannot be published in this issue afterwards:`;
+  return { lead, pieces };
 }

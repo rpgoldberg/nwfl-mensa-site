@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiNotFound, ApiUnavailable } from '../api/client';
-import { type EditionIssue, type EditionSummary, type EditorApi, EditorRefused, NotAllowed, SignInAgain } from '../api/editor';
-import { ISSUE_LINKS, NO_EDITION, editionChoice, editionLabel, mayPutIssue, parseDownload, parseEdition, parseFreeze, downloadName, EDITION_STATUS_WORDS, frozenLine, issueGate, parseSend, pickerOptions, readerAudience, runDownload, runFreeze } from './issue';
+import { type EditionIssue, type EditionSummary, type EditorApi, type EditorItem, EditorRefused, NotAllowed, SignInAgain } from '../api/editor';
+import { ISSUE_LINKS, NO_EDITION, editionChoice, editionLabel, mayPutIssue, parseDownload, parseEdition, parseFreeze, downloadName, EDITION_STATUS_WORDS, frozenLine, issueGate, leftOut, parseSend, pickerOptions, readerAudience, runDownload, runFreeze } from './issue';
 
 const edition = (id: string, extra: Partial<EditionSummary> = {}): EditionSummary => ({
   id,
@@ -249,5 +249,27 @@ describe('EDITION_STATUS_WORDS and frozenLine', () => {
     expect(frozenLine(frozen, { edition: edition(A, { status: 'drafting' }), pinCount: 3 })).toBeUndefined();
     expect(frozenLine(new URLSearchParams(''), { edition: edition(A, { status: 'proof' }), pinCount: 3 })).toBeUndefined();
     expect(frozenLine(frozen, undefined)).toBeUndefined();
+  });
+});
+
+describe('leftOut (FIX-PR2A-1 N2: what the freeze leaves out, said before it)', () => {
+  const piece = (id: string, title: string, status: 'ready' | 'cleared') =>
+    ({ id, slug: id, kind: 'article', officeId: A, state: 'ready', working: { title, status } }) as unknown as EditorItem;
+
+  it('names each piece picked for the issue that is not published, approved ones first, with its status in words', () => {
+    expect(leftOut([piece('p1', 'Waiting piece', 'ready'), piece('p2', 'Approved piece', 'cleared')])).toEqual({
+      lead: '2 pieces picked for this issue are not published yet. The freeze leaves them out, and they cannot be published in this issue afterwards:',
+      pieces: [
+        { id: 'p2', text: 'Approved piece (approved, not published yet)' },
+        { id: 'p1', text: 'Waiting piece (waiting for approval)' },
+      ],
+    });
+    expect(leftOut([piece('p2', 'Approved piece', 'cleared')])?.lead).toBe(
+      '1 piece picked for this issue is not published yet. The freeze leaves it out, and it cannot be published in this issue afterwards:',
+    );
+  });
+
+  it('says nothing when every piece picked is published', () => {
+    expect(leftOut([])).toBeUndefined();
   });
 });

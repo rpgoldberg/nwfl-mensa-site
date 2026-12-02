@@ -38,3 +38,26 @@ describe('refuseHidden', () => {
     expect(refusal(() => refuseHidden([['text', '\u2066first']])).rawMessage).toMatch(/^The text has a hidden character on line 1 \(U\+2066\)/);
   });
 });
+
+describe('refuseHidden on the other printed text (FIX-PR2A-1)', () => {
+  it.each([
+    ['issueTitle', 'The issue title'],
+    ['statusNote', 'The note shown on the calendar'],
+    ['venueName', 'The venue name'],
+    ['venueAddress', 'The venue address'],
+    ['venueCity', 'The venue city'],
+  ] as const)('names %s in words for the officer', (field, words) => {
+    expect(refusal(() => refuseHidden([[field, 'a\u202eb']])).rawMessage).toBe(
+      `${words} has a hidden character in it (U+202E) that cannot be saved. Delete it, or type that part again by hand.`,
+    );
+  });
+
+  it.each([
+    ['details', 'The details'],
+    ['description', 'The description'],
+  ] as const)('names the line of %s, as for the text', (field, words) => {
+    expect(refusal(() => refuseHidden([[field, 'one\ntw\u0007o']])).rawMessage).toBe(
+      `${words} has a hidden character on line 2 (U+0007) that cannot be saved. Delete it, or type that part again by hand.`,
+    );
+  });
+});
