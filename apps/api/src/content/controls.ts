@@ -15,10 +15,14 @@
 //   - U+2028 and U+2029 are allowed: Typst sets them as line breaks;
 //   - U+FEFF is allowed at save (a Word paste can carry it) and removed at
 //     render: Typst refuses it in a PDF/UA document.
+//   - the Unicode tag characters U+E0000-E007F (N8) are allowed at save and
+//     removed at render: invisible on the page, they would sit in the PDF's
+//     text layer. A subdivision flag (black flag and tags) prints as the
+//     black flag.
 // ============================================================================
 
 const REFUSED = /(?![\t\n])\p{Cc}|[\u202a-\u202e\u2066-\u2069]/u;
-const REMOVED = /(?![\t\n])\p{Cc}|[\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+const REMOVED = /(?![\t\n])\p{Cc}|[\u202a-\u202e\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
 
 /** The code point of the first character the save rule refuses in `text`, or null. */
 export function refusedCharacter(text: string): number | null {
