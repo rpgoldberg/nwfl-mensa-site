@@ -17,7 +17,7 @@
 // Every subject and value here is made up. Each case's fake values carry its own tag (LGN4L1x, ...), and every value
 // is bound as $n, so the statement text the log keeps never holds one.
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
@@ -685,6 +685,20 @@ async function addNext(dir: string, from: string, label: string): Promise<string
 }
 
 /**
+ * The file name the next free number gets in a tree pinned at `pinned` (its migrations numbered up to and including it), read
+ * from the repo's own migrations on this side, never from the container's copy: so a later migration in the repo (0038 and
+ * on) never moves it, and a tree that kept one would go red (R2, item 19: no hard-coded "0038").
+ */
+function nextAfter(pinned: number, label: string): string {
+  const numbers = readdirSync(path.join(API, 'migrations'))
+    .map((f) => /^(\d{4})_.*\.sql$/.exec(f)?.[1])
+    .filter((n): n is string => n !== undefined)
+    .map(Number)
+    .filter((n) => n <= pinned);
+  return `${String(Math.max(...numbers) + 1).padStart(4, '0')}_${label}.sql`;
+}
+
+/**
  * The repo's migrations plus one benign later file (SELECT 1) at max+1: every phase reads its tree from here, so each run
  * is the case of a later migration existing (F1, the recheck's benign 0038), and pinning or numbering that slips goes red.
  */
@@ -888,7 +902,7 @@ describe.skipIf(!live)('LGN4-RLS (0037): RLS keeps members\' values out of every
   it('applies 0037 and, as the next number, its rollback', () => {
     expect(migrated.code, migrated.stderr).toBe(0);
     expect(rolledBack.code, rolledBack.stderr).toBe(0);
-    expect(rollbackFile).toBe('0038_lgn4_rls_off.sql');
+    expect(rollbackFile).toBe(nextAfter(37, 'lgn4_rls_off'));
   });
 
   it('runs every phase from a tree that holds a later migration, pinned at 0037 (F1)', () => {
@@ -1069,7 +1083,7 @@ UPDATE signup_request SET display_name = display_name WHERE decision = 'pending'
 UPDATE redaction_change SET status = 'superseded', decided_at = now() WHERE status = 'pending';
 UPDATE redaction_policy SET updated_by_sub = 'lgn4-owner' WHERE audience = 'members' AND category = 'member_phone';
 EOF`]);
-      expect(await addNext(dir, `/tmp/${owner}-writes.sql`, 'owner_writes')).toBe('0038_owner_writes.sql');
+      expect(await addNext(dir, `/tmp/${owner}-writes.sql`, 'owner_writes')).toBe(nextAfter(37, 'owner_writes'));
       const run = await migrate(probeDb, dir);
       expect(run.code, run.stderr).toBe(0);
       expect((await pc.root.query(`SELECT 1 FROM audit_event WHERE action = 'owner_write_check'`)).rowCount).toBe(1);
