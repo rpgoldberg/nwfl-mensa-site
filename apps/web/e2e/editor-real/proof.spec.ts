@@ -21,6 +21,26 @@ import { as, content, tokenFor } from './api';
 import { UUID, marker, person } from './helpers';
 import { EDITOR_REAL } from './servers';
 
+type PdfJs = typeof import('pdfjs-dist/legacy/build/pdf.mjs');
+let pdfjs: Promise<PdfJs> | undefined;
+
+/** Every page's text as pdf.js reads it, spaces dropped (Typst may split a word into runs). */
+async function pdfText(bytes: Uint8Array): Promise<string> {
+  const { getDocument } = await (pdfjs ??= import('pdfjs-dist/legacy/build/pdf.mjs'));
+  const task = getDocument({ data: new Uint8Array(bytes), verbosity: 0, disableFontFace: true });
+  try {
+    const doc = await task.promise;
+    const parts: string[] = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      parts.push((await page.getTextContent()).items.map((item) => ('str' in item ? item.str : '')).join(''));
+    }
+    return parts.join('').replace(/\s+/g, '');
+  } finally {
+    await task.destroy();
+  }
+}
+
 test.describe.configure({ mode: 'serial' });
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'wcag2aaa', 'best-practice'];
@@ -138,8 +158,10 @@ test('the Editor clicks Build proof and the PDF opens in the reader; the waiting
   expect(pdf.headers()['cache-control']).toBe('private, no-store');
   expect((await p.request.get(p.url())).headers()['cache-control']).toBe('private, no-store');
   if (renderer === 'typst') {
-    // Typst subsets the fonts, so the text is matched in the reader's own text layer.
-    await expect(pages).toContainText(canary.pending, { timeout: 30_000 });
+    // Read by pdf.js over every page (the reader draws the text of the pages in view only).
+    const text = await pdfText(await pdf.body());
+    expect(text).toContain(canary.pending);
+    expect(text).toContain(canary.published);
   }
   for (const copy of ['members', 'public']) {
     const file = await p.request.post(`${ISSUES}/${e}/download`, { form: { copy }, headers: { Origin: EDITOR_REAL.siteUrl } });
