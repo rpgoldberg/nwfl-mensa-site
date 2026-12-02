@@ -344,8 +344,10 @@ export function prepareIssue(input: unknown, options: PrepareOptions): Prepared 
     return { title: p(office['title'], `${at}.title`), holders: list(office['holders'], `${at}.holders`, MAX_ITEMS, p) };
   });
   const pieces = list(top['pieces'], '$.pieces', MAX_ITEMS, (x, at) => {
-    const piece = fieldsOf(x, at, ['slot', 'title', 'tree']);
-    return { slot: oneOf(piece['slot'], `${at}.slot`, SLOTS), title: t(piece['title'], `${at}.title`, MAX_BOX_TITLE), tree: printTree(c, piece['tree'], `${at}.tree`) };
+    const piece = fieldsOf(x, at, ['slot', 'title', 'outline', 'tree']);
+    const outline = piece['outline'] ?? false;
+    if (typeof outline !== 'boolean') throw new RenderInputError(`${at}.outline`);
+    return { slot: oneOf(piece['slot'], `${at}.slot`, SLOTS), title: t(piece['title'], `${at}.title`, MAX_BOX_TITLE), outline, tree: printTree(c, piece['tree'], `${at}.tree`) };
   });
   const treasurer = nullable(top['treasurer'], (t) => {
     const at = '$.treasurer';

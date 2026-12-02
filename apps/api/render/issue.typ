@@ -47,21 +47,24 @@
 }
 #let inls(xs) = xs.map(inl).join()
 
-#let blk(b, depth: 0) = {
+// R1: a minutes piece is an outline, numbered I., A., 1., a. by list depth, each level indented; any
+// other numbered list counts 1., a., i.
+#let numbered(depth, outline) = if outline { ("I.", "A.", "1.", "a.").at(calc.min(depth, 3)) } else { ("1.", "a.", "i.").at(calc.rem(depth, 3)) }
+#let blk(b, depth: 0, outline: false) = {
   if b.type == "paragraph" { par(inls(b.children)) }
   else if b.type == "heading" { align(center, par(strong(inls(b.children)))) }
   else if b.type == "list" {
-    let items = b.items.map(it => it.map(x => blk(x, depth: depth + 1)).join())
-    if b.ordered { enum(numbering: if depth == 0 { "I." } else { "A." }, ..items) } else { list(..items) }
+    let items = b.items.map(it => it.map(x => blk(x, depth: depth + 1, outline: outline)).join())
+    if b.ordered { enum(numbering: numbered(depth, outline), ..items) } else { list(..items) }
   }
-  else if b.type == "quote" { quote(block: true, b.children.map(x => blk(x, depth: depth)).join()) }
+  else if b.type == "quote" { quote(block: true, b.children.map(x => blk(x, depth: depth, outline: outline)).join()) }
   else if b.type == "image" { if drawable(b.fileId) { figure(image("/img/" + b.fileId + ".png", alt: b.alt, width: 3in)) } }
   else if b.type == "members" {
-    if aud == "members" { b.children.map(x => blk(x, depth: depth)).join() } else { par(placeholder) }
+    if aud == "members" { b.children.map(x => blk(x, depth: depth, outline: outline)).join() } else { par(placeholder) }
   }
   else { par(not-shown-block) }
 }
-#let tree(t) = t.blocks.map(b => blk(b)).join()
+#let tree(t, outline: false) = t.blocks.map(b => blk(b, outline: outline)).join()
 
 // A bordered box; with a title, an H2 in a shaded bar that repeats on later pages as "<title>, continued".
 #let boxc = counter("box")
@@ -95,7 +98,7 @@
 // ---------- officers and front matter ----------
 #pagebreak()
 #boxed(title: "Executive Committee", d.offices.map(o => brk(o.title) + ": " + if o.holders.len() == 0 { "Vacant" } else { o.holders.map(brk).join(" and ") }).join(linebreak()))
-#for p in d.pieces.filter(p => p.slot == "front") { boxed(title: p.title, tree(p.tree)) }
+#for p in d.pieces.filter(p => p.slot == "front") { boxed(title: p.title, tree(p.tree, outline: p.at("outline", default: false) == true)) }
 #let money(c) = {
   let a = calc.abs(c)
   let whole = str(calc.quo(a, 100))
@@ -121,7 +124,7 @@
 // ---------- columns, articles ----------
 #for p in d.pieces.filter(p => p.slot == "column" or p.slot == "general") {
   set par(justify: true)
-  boxed(title: p.title, tree(p.tree))
+  boxed(title: p.title, tree(p.tree, outline: p.at("outline", default: false) == true))
 }
 
 // ---------- event summary ----------
@@ -170,7 +173,7 @@
 }
 
 // ---------- end pieces, ballot ----------
-#for p in d.pieces.filter(p => p.slot == "end") { pagebreak(); boxed(title: p.title, tree(p.tree)) }
+#for p in d.pieces.filter(p => p.slot == "end") { pagebreak(); boxed(title: p.title, tree(p.tree, outline: p.at("outline", default: false) == true)) }
 #if d.ballot != none {
   let b = d.ballot
   pagebreak()

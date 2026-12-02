@@ -19,7 +19,7 @@ export interface PublishOptions {
   /** Overrides the derived public tree, to prove which column a read loads. */
   publicAst?: unknown;
   /** Files attached to the version before it is approved: an approved version's files are frozen (0011). */
-  files?: Array<{ objectKey: string; audience: 'public' | 'members' | 'officers'; mimeType?: string; role?: string; bytes?: Uint8Array }>;
+  files?: Array<{ objectKey: string; audience: 'public' | 'members' | 'officers'; mimeType?: string; role?: string; bytes?: Uint8Array; /** A chosen id, so the body can name the file. */ id?: string }>;
   onBehalfOf?: string;
   editionId?: string;
 }
@@ -42,7 +42,7 @@ export async function publishItem(pool: pg.Pool, options: PublishOptions): Promi
   const versionId = (version.rows[0] as { id: string }).id;
   for (const file of options.files ?? []) {
     await pool.query(
-      `INSERT INTO stored_file (version_id, object_key, filename, mime_type, size_bytes, sha256, audience, role) VALUES ($1, $2, $2, $3, $7, $4, $5, $6)`,
+      `INSERT INTO stored_file (id, version_id, object_key, filename, mime_type, size_bytes, sha256, audience, role) VALUES (coalesce($8::uuid, gen_random_uuid()), $1, $2, $2, $3, $7, $4, $5, $6)`,
       [
         versionId,
         file.objectKey,
@@ -51,6 +51,7 @@ export async function publishItem(pool: pg.Pool, options: PublishOptions): Promi
         file.audience,
         file.role ?? 'primary',
         file.bytes?.length ?? 10,
+        file.id ?? null,
       ],
     );
   }
