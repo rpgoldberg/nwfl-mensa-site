@@ -294,6 +294,15 @@ describe.skipIf(!live)('the Editor’s proof (NEWS-RENDER R5a)', () => {
       expect(job?.warnings.map((w) => w.code)).not.toContain('standing-live');
     });
 
+    it("renders a frozen public proof from the public copy's own snapshot, never the members one", async () => {
+      expect(snapshots['public']?.input).not.toEqual(snapshots['members']?.input);
+      const job = (await content().buildProof({ editionId: frozen, audience: Audience.PUBLIC }, EDITOR)).job;
+      const input = (await payload(job?.id as string)).input;
+      expect(input['audience']).toBe('public');
+      expect(input).toEqual(snapshots['public']?.input);
+      await work();
+    });
+
     it.skipIf(!HAVE_TYPST)('renders the same frozen input to the same bytes, twice (item 13)', async () => {
       const scratch = scratchDir();
       try {
