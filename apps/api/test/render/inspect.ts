@@ -78,6 +78,23 @@ const tidy = (node: RawNode): StructNode[] => {
   return [{ role: node.role, ...(node.alt === undefined ? {} : { alt: node.alt }), children }];
 };
 
+const ACTUAL_TEXT = /\/ActualText\s*<([0-9A-Fa-f\s]*)>/g;
+const fromHex = (hex: string): string => {
+  const clean = hex.replace(/\s/g, '');
+  return Buffer.from(Buffer.from(/^feff/i.test(clean) ? clean.slice(4) : clean, 'hex')).swap16().toString('utf16le');
+};
+
+/** Each page's /ActualText strings, in the order its content stream gives them. */
+async function actualTextsByPage(bytes: Uint8Array): Promise<string[][]> {
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  return doc.getPages().map((page) => {
+    const contents = page.node.Contents();
+    const streams = contents instanceof PDFArray ? contents.asArray().map((ref) => doc.context.lookup(ref)) : [contents];
+    const text = streams.map((stream) => (stream instanceof PDFRawStream ? Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1') : '')).join('\n');
+    return [...text.matchAll(ACTUAL_TEXT)].map((m) => fromHex(m[1] as string));
+  });
+}
+
 /** Every /ActualText string in the PDF's content streams, decoded (Typst writes them as UTF-16BE hex). */
 export async function actualTexts(bytes: Uint8Array): Promise<string[]> {
   const doc = await PDFDocument.load(bytes, { updateMetadata: false });
@@ -90,16 +107,13 @@ export async function actualTexts(bytes: Uint8Array): Promise<string[]> {
     } catch {
       continue;
     }
-    for (const m of content.matchAll(/\/ActualText\s*<([0-9A-Fa-f\s]*)>/g)) {
-      const hex = (m[1] as string).replace(/\s/g, '');
-      const be = Buffer.from(hex.startsWith('FEFF') || hex.startsWith('feff') ? hex.slice(4) : hex, 'hex');
-      out.push(Buffer.from(be).swap16().toString('utf16le'));
-    }
+    for (const m of content.matchAll(ACTUAL_TEXT)) out.push(fromHex(m[1] as string));
   }
   return out;
 }
 
 export async function inspect(bytes: Uint8Array): Promise<Seen> {
+  const actual = await actualTextsByPage(bytes);
   const js = await load();
   const task = js.getDocument({ data: new Uint8Array(bytes), verbosity: 0, disableFontFace: true });
   const doc = await task.promise;
@@ -117,24 +131,36 @@ export async function inspect(bytes: Uint8Array): Promise<Seen> {
       // Marked content: each text run is filed under the marked-content id it sits in (its MCID on this
       // page); text inside an Artifact (the running header and footer) is not the page's content.
       const content = await page.getTextContent({ includeMarkedContent: true });
-      const marks: Array<{ tag: string; mcid: number | undefined }> = [];
+      const marks: Array<{ tag: string; mcid: number | undefined; span?: string }> = [];
+      const pageActual = actual[n - 1] ?? [];
+      let spans = 0;
+      const file = (mcid: number | undefined, str: string): void => {
+        if (mcid !== undefined) byMcid.set(`${n - 1}/${mcid}`, (byMcid.get(`${n - 1}/${mcid}`) ?? '') + str);
+      };
       for (const item of content.items) {
         if (!('str' in item)) {
-          if (item.type === 'endMarkedContent') marks.pop();
-          else {
+          if (item.type === 'endMarkedContent') {
+            // Typst wraps a cluster drawn with more than one glyph (a letter and its marks) in a span carrying
+            // ActualText; pdf.js does not read ActualText and gives per-glyph text instead ("Z\u0335\u0336"
+            // three times, or "q" then the cluster), so the span's text is its ActualText, as a reader gets it.
+            const ended = marks.pop();
+            if (ended?.span !== undefined) {
+              const actual = pageActual[spans++];
+              if (actual === undefined) throw new Error(`page ${n}: more ActualText spans than the content stream has`);
+              if (!marks.some((m) => m.tag === 'Artifact')) file(marks.findLast((m) => m.mcid !== undefined)?.mcid, actual);
+            }
+          } else {
             // pdf.js names a marked content with an MCID "p<page ref>R_mc<mcid>"; one without (a span, an artifact) has no number.
             const mcid = /_mc(\d+)$/.exec(item.id ?? '')?.[1];
-            marks.push({ tag: (item as { tag?: string }).tag ?? '', mcid: mcid === undefined ? undefined : Number(mcid) });
+            const tag = (item as { tag?: string }).tag ?? '';
+            marks.push({ tag, mcid: mcid === undefined ? undefined : Number(mcid), ...(tag === 'Span' && mcid === undefined ? { span: '' } : {}) });
           }
           continue;
         }
         if (marks.some((m) => m.tag === 'Artifact')) continue;
-        const mcid = marks.findLast((m) => m.mcid !== undefined)?.mcid;
-        // Typst wraps a cluster drawn with more than one glyph (a letter and its marks) in a span carrying
-        // ActualText; pdf.js gives that text once per glyph ("Z\u0335\u0336" three times), so in such a span
-        // a cluster repeated back to back is taken once.
-        const str = marks.at(-1)?.tag === 'Span' && marks.at(-1)?.mcid === undefined ? onceEach(item.str) : item.str;
-        if (mcid !== undefined) byMcid.set(`${n - 1}/${mcid}`, (byMcid.get(`${n - 1}/${mcid}`) ?? '') + str);
+        const span = marks.findLast((m) => m.span !== undefined);
+        if (span !== undefined) span.span += item.str;
+        else file(marks.findLast((m) => m.mcid !== undefined)?.mcid, item.str);
         items.push({ str: item.str, size: Math.hypot(item.transform[2] as number, item.transform[3] as number), page: n, x: item.transform[4] as number, y: item.transform[5] as number, width: item.width, height: item.height });
       }
       const ops = await page.getOperatorList();
@@ -151,18 +177,6 @@ export async function inspect(bytes: Uint8Array): Promise<Seen> {
   } finally {
     await task.destroy();
   }
-}
-
-const CLUSTERS = new Intl.Segmenter('en', { granularity: 'grapheme' });
-/** `text` with each run of one grapheme cluster repeated back to back taken once. */
-export function onceEach(text: string): string {
-  let out = '';
-  let last: string | undefined;
-  for (const { segment } of CLUSTERS.segment(text)) {
-    if (segment !== last) out += segment;
-    last = segment;
-  }
-  return out;
 }
 
 /** Every node of a role, depth first. */

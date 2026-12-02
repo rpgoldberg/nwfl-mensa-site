@@ -10,7 +10,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { FONTS_DIR, loadCoverage } from '../../src/render/fonts.js';
-import { prepareIssue } from '../../src/render/prepare.js';
+import { MAX_BOX_TITLE, prepareIssue } from '../../src/render/prepare.js';
 import { TEMPLATE } from '../../src/render/render.js';
 import { DEFAULT_LIMITS, TYPST_ENV, runTypst, typstArgs } from '../../src/render/typst.js';
 import { MASTHEAD_ID, PHOTO_ID, images, para, syntheticEdition, text, tree } from './fixture.js';
@@ -54,6 +54,29 @@ describe.skipIf(!HAVE_TYPST)('item 3: the template draws only listed uuid images
     const { run, pdf } = await compileRaw(data, files);
     expect(run.code).toBe(0);
     expect((await inspect(pdf as Buffer)).images).toBe(1);
+  });
+});
+
+describe.skipIf(!HAVE_TYPST)('S3/N7: the template itself links https: and mailto: only', () => {
+  it('draws no link for javascript:, file: or data: even when the data hands them over unchecked', async () => {
+    const prepared = prepareIssue(syntheticEdition(), { coverage: loadCoverage(), images: images() });
+    const link = (href: string) => ({ type: 'link', href, children: [{ type: 'text', text: `L-${href.slice(0, 4)}`, bold: false, italic: false }] });
+    const hrefs = ['javascript:alert(1)', 'file:///etc/passwd', 'data:text/html,x', 'https://ok.example/', 'mailto:a@example.org'];
+    const events = [{ date: '2099-02-03', time: '6 PM', title: 'Games', venue: '', location: '', phone: '', url: 'javascript:alert(2)', urlText: 'javascript:alert(2)' }];
+    const data = { ...prepared.data, events, pieces: [{ slot: 'front', title: 'Links', tree: { blocks: [{ type: 'paragraph', children: hrefs.map(link) }] } }] };
+    const { run, pdf } = await compileRaw(data, { [`img/${MASTHEAD_ID}.png`]: images()[0]?.bytes as Buffer, [`img/${PHOTO_ID}.png`]: images()[1]?.bytes as Buffer });
+    expect(run.code).toBe(0);
+    expect((await inspect(pdf as Buffer)).links.sort()).toEqual(['https://ok.example/', 'mailto:a@example.org']);
+  });
+});
+
+describe.skipIf(!HAVE_TYPST)('N8: Unicode tag characters', () => {
+  it('leave nothing in the PDF text layer', async () => {
+    const outcome = await realRender(withPiece([para(text('QQA flag \u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f} QQZ'))]), images(), scratch.dir);
+    if (outcome.kind !== 'pdf') throw new Error(outcome.code);
+    const seen = await inspect(outcome.pdf);
+    expect(seen.text + (await actualTexts(outcome.pdf)).join('')).not.toMatch(/[\u{e0000}-\u{e007f}]/u);
+    expect(squeeze(seen.text)).toContain('QQAflag\u{1f3f4}QQZ');
   });
 });
 
@@ -115,7 +138,8 @@ describe.skipIf(!HAVE_TYPST)('item 5: limits', () => {
 
   it('refuses as limit when Typst runs out of address space, as timeout past the wall time, as output past the cap', async () => {
     expect(await realRender(syntheticEdition(), images(), scratch.dir, { limits: { ...DEFAULT_LIMITS, maxMemoryBytes: 16 * 1024 * 1024 } })).toMatchObject({ kind: 'refused', code: 'limit' });
-    expect(await realRender(syntheticEdition(), images(), scratch.dir, { limits: { ...DEFAULT_LIMITS, timeoutMs: 5 } })).toMatchObject({ kind: 'refused', code: 'timeout' });
+    // A clock that stands still: preparing takes none of the 5 ms (S1 counts it), so Typst gets them all and is stopped.
+    expect(await realRender(syntheticEdition(), images(), scratch.dir, { limits: { ...DEFAULT_LIMITS, timeoutMs: 5 }, clock: () => 0 })).toMatchObject({ kind: 'refused', code: 'timeout' });
     expect(await realRender(syntheticEdition(), images(), scratch.dir, { limits: { ...DEFAULT_LIMITS, maxOutputBytes: 10_000 } })).toMatchObject({ kind: 'refused', code: 'output' });
   });
 });
@@ -210,11 +234,66 @@ describe.skipIf(!HAVE_TYPST)('item 10: glyph coverage', () => {
     expect(drawn.length).toBeGreaterThan(342);
     const all = drawn.join(' ');
     const e = withPiece([para(text(all)), para(text(all, { bold: true })), para(text(all, { italic: true })), para(text(all, { bold: true, italic: true })), { type: 'heading', level: 2, children: [text(all)] }]);
-    (e['pieces'] as Json[]).push({ slot: 'column', title: all.slice(0, 2000), tree: tree(para(text('x'))) });
+    // The box titles (Lexend, the heading face), in pieces of the title cap (S4).
+    for (let at = 0; at < 2000; at += MAX_BOX_TITLE) (e['pieces'] as Json[]).push({ slot: 'column', title: all.slice(at, at + MAX_BOX_TITLE), tree: tree(para(text('x'))) });
     const outcome = await realRender(e, images(), scratch.dir);
     expect(outcome.kind, JSON.stringify({ ...outcome, pdf: undefined })).toBe('pdf');
     expect(outcome.warnings.filter((w) => w.code === 'glyph-missing')).toEqual([]);
   }, 60_000);
+});
+
+describe.skipIf(!HAVE_TYPST)('S5: what stands where a part is not shown', () => {
+  const body = [
+    para(text('QQA before '), { type: 'link', href: 'javascript:alert(1)', children: [text('hidden')] }, text(' after QQZ')),
+    { type: 'unknown-block', children: [] },
+    { type: 'members', children: [para(text('QQM members words QQN'))] },
+  ];
+  it('says what the web reader says in the members copy: "(not shown)" inline, "Part of this text is not shown." for a block', async () => {
+    const outcome = await realRender(withPiece(body), images(), scratch.dir);
+    if (outcome.kind !== 'pdf') throw new Error(outcome.code);
+    const flat = squeeze((await inspect(outcome.pdf)).text);
+    expect(flat).toContain('QQAbefore(notshown)afterQQZ');
+    expect(flat).toContain('Partofthistextisnotshown.');
+    expect(flat).toContain('QQMmemberswordsQQN');
+    expect(flat).not.toContain('Members-onlypassage');
+  });
+
+  it('keeps the members-only placeholder in the public copy, for the members passage and what is not shown alike', async () => {
+    const publicText = async (blocks: Json[]): Promise<string> => {
+      const pub = withPiece(blocks);
+      pub['audience'] = 'public';
+      const outcome = await realRender(pub, images(), scratch.dir);
+      if (outcome.kind !== 'pdf') throw new Error(outcome.code);
+      return squeeze((await inspect(outcome.pdf)).text);
+    };
+    const placeholders = (flat: string): number => flat.split('Members-onlypassage,inthemembers\u2019copy.').length - 1;
+    const flat = await publicText(body);
+    expect(flat).not.toContain('QQM');
+    expect(flat).not.toContain('notshown');
+    expect(placeholders(flat) - placeholders(await publicText([para(text('plain'))]))).toBe(3);
+  });
+});
+
+describe.skipIf(!HAVE_TYPST)('S3: nesting at the tree normaliser\u2019s depth', () => {
+  const quotes = (n: number, inner: Json): Json => {
+    let b = inner;
+    for (let i = 0; i < n; i++) b = { type: 'quote', children: [b] };
+    return b;
+  };
+  it('renders 23 nested quotes (the normaliser\u2019s depth 24) with every word, flattened past 12 with a warning', async () => {
+    const outcome = await realRender(withPiece([quotes(23, para(text('QQA deep quote QQZ')))]), images(), scratch.dir);
+    if (outcome.kind !== 'pdf') throw new Error(`${outcome.code} ${outcome.detail ?? ''}`);
+    expect(outcome.warnings).toEqual([{ code: 'quote-depth', count: 11 }]);
+    expect(squeeze((await inspect(outcome.pdf)).text)).toContain('QQAdeepquoteQQZ');
+  });
+
+  it('renders quotes and lists mixed to the same depth', async () => {
+    let b: Json = para(text('QQA mixed QQZ'));
+    for (let i = 0; i < 15; i++) b = i % 2 === 0 ? { type: 'quote', children: [b] } : { type: 'list', ordered: false, items: [[b]] };
+    const outcome = await realRender(withPiece([b]), images(), scratch.dir);
+    if (outcome.kind !== 'pdf') throw new Error(`${outcome.code} ${outcome.detail ?? ''}`);
+    expect(squeeze((await inspect(outcome.pdf)).text)).toContain('QQAmixedQQZ');
+  });
 });
 
 describe.skipIf(!HAVE_TYPST)('item 11: long words', () => {

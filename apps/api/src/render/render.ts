@@ -25,14 +25,15 @@ import { chmodSync, copyFileSync, mkdirSync, readdirSync, rmSync, writeFileSync 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FONTS_DIR, type Coverage, loadCoverage } from './fonts.js';
-import { type RenderImage, type RenderWarning, RenderInputError, prepareIssue } from './prepare.js';
+import { type RenderImage, type RenderWarning, RenderInputError, RenderLimitError, prepareIssue } from './prepare.js';
 import { DEFAULT_LIMITS, type TypstLimits, type TypstRun, runTypst, typstArgs } from './typst.js';
 
 /** The shipped template, from src/render or dist/render alike. */
 export const TEMPLATE = fileURLToPath(new URL('../../render/issue.typ', import.meta.url));
 export const DEFAULT_TYPST = '/usr/local/bin/typst';
 
-export type RefusalCode = 'input' | 'timeout' | 'output' | 'limit' | 'typst' | 'aborted' | 'unavailable' | 'root';
+/** `busy`: the sidecar already holds as many requests as it may (service.ts); the worker retries later. */
+export type RefusalCode = 'input' | 'timeout' | 'output' | 'limit' | 'typst' | 'aborted' | 'unavailable' | 'root' | 'busy';
 export type RenderOutcome = { kind: 'pdf'; pdf: Buffer; warnings: RenderWarning[] } | { kind: 'refused'; code: RefusalCode; warnings: RenderWarning[]; detail?: string };
 
 export interface RenderConfig {
@@ -44,6 +45,10 @@ export interface RenderConfig {
   fonts?: string;
   template?: string;
   coverage?: Coverage;
+  /** Milliseconds; Date.now unless a test says otherwise. */
+  clock?: () => number;
+  /** Tests only: runs on the written root before its listing is checked (N6's planted file). */
+  inspectRoot?: (root: string) => void;
 }
 
 export interface RenderRequest {
@@ -89,13 +94,20 @@ function diagnosed(run: TypstRun): { detail?: string } {
 export async function renderIssue(input: unknown, request: RenderRequest): Promise<RenderOutcome> {
   const { config } = request;
   const limits = config.limits ?? DEFAULT_LIMITS;
+  const clock = config.clock ?? Date.now;
+  // S1: the wall time covers preparing the input too; Typst gets what is left.
+  const deadline = clock() + limits.timeoutMs;
+  const late: RenderOutcome = { kind: 'refused', code: 'limit', warnings: [], detail: new RenderLimitError().message };
   let prepared;
   try {
-    prepared = prepareIssue(input, { coverage: config.coverage ?? (shipped ??= loadCoverage()), images: request.images });
+    prepared = prepareIssue(input, { coverage: config.coverage ?? (shipped ??= loadCoverage()), images: request.images, deadline, now: clock });
   } catch (error) {
     if (error instanceof RenderInputError) return { kind: 'refused', code: 'input', warnings: [], detail: error.message };
+    if (error instanceof RenderLimitError) return late;
     throw error;
   }
+  const left = deadline - clock();
+  if (left <= 0) return late;
   const { warnings } = prepared;
   const job = path.join(config.scratch, `job-${randomBytes(9).toString('base64url')}`);
   const root = path.join(job, 'root');
@@ -108,13 +120,14 @@ export async function renderIssue(input: unknown, request: RenderRequest): Promi
     copyFileSync(config.template ?? TEMPLATE, path.join(root, 'issue.typ'));
     chmodSync(path.join(root, 'issue.typ'), 0o600);
     for (const [id, bytes] of prepared.images) writeFileSync(path.join(root, 'img', `${id}.png`), bytes, { mode: 0o600 });
+    config.inspectRoot?.(root);
     const expected = ['img', 'issue.json', 'issue.typ', ...[...prepared.images.keys()].map((id) => `img/${id}.png`)].sort();
     if (rootListing(root).join('\n') !== expected.join('\n')) return { kind: 'refused', code: 'root', warnings };
     const run = await runTypst({
       typst: config.typst,
       args: typstArgs({ root, fonts: config.fonts ?? FONTS_DIR, packages, creationSeconds: request.creationSeconds }),
       cwd: job,
-      limits,
+      limits: { ...limits, timeoutMs: left },
       ...(config.prlimit === undefined ? {} : { prlimit: config.prlimit }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
     });

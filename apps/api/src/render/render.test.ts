@@ -25,6 +25,44 @@ const render = (typst: string, input: unknown = syntheticEdition(), extra: Parti
   renderIssue(input, { images: images(), creationSeconds: 4073587200, config: config(typst, extra), ...(signal ? { signal } : {}) });
 
 describe('renderIssue', () => {
+  it('refuses as root, before Typst, a root holding anything it did not write (N6)', async () => {
+    const marker = path.join(dir, 'never-ran-root');
+    const outcome = await render(script('root', `exec mkdir "${marker}"`), syntheticEdition(), { inspectRoot: (root) => writeFileSync(path.join(root, 'planted.typ'), 'x') });
+    expect(outcome).toEqual({ kind: 'refused', code: 'root', warnings: [] });
+    expect(existsSync(marker)).toBe(false);
+    expect(readdirSync(scratch)).toEqual([]);
+  });
+
+  it('counts preparing the input inside the wall time: past it, refused as limit and Typst never runs (S1)', async () => {
+    const marker = path.join(dir, 'never-ran-late');
+    let calls = 0;
+    const outcome = await render(script('late', `exec mkdir "${marker}"`), syntheticEdition(), { clock: () => (calls++ === 0 ? 0 : 25_000) });
+    expect(outcome).toEqual({ kind: 'refused', code: 'limit', warnings: [], detail: 'preparing the input took the wall time' });
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('gives Typst only what is left of the wall time', async () => {
+    let calls = 0;
+    const outcome = await render(script('limits', 'exec cat /proc/self/limits'), syntheticEdition(), { clock: () => (calls++ === 0 ? 0 : 12_000) });
+    if (outcome.kind !== 'pdf') throw new Error(outcome.code);
+    // 20 s less the 12 s the clock says preparing took: 8 s, so 8 + 1 CPU seconds (typst.ts prlimitArgs).
+    expect(outcome.pdf.toString('utf8')).toMatch(/Max cpu time\s+9\s+9/);
+  });
+
+  it('refuses as limit, before Typst, when preparing used the whole wall time to the millisecond', async () => {
+    let calls = 0;
+    // Preparing stops only past the deadline; at it exactly, nothing is left for Typst.
+    const outcome = await render(script('never', `printf '%%PDF-1.7 never'`), syntheticEdition(), { clock: () => (calls++ === 0 ? 0 : 20_000) });
+    expect(outcome).toEqual({ kind: 'refused', code: 'limit', warnings: [], detail: 'preparing the input took the wall time' });
+    expect(readdirSync(scratch)).toEqual([]);
+  });
+
+  it('lets an error that is neither the input nor the time through, unchanged', async () => {
+    const broken = new TypeError('a coverage that breaks');
+    const coverage = { missing: () => { throw broken; } } as unknown as RenderConfig['coverage'];
+    await expect(render(script('never', `printf '%%PDF-1.7 never'`), syntheticEdition(), { coverage })).rejects.toBe(broken);
+  });
+
   it('writes a root holding only issue.json, the template and the given images, compiles it, and hands back the PDF from stdout', async () => {
     const outcome = await render(script('ok', `printf '%%PDF-1.7 stand-in'`));
     expect(outcome).toEqual({ kind: 'pdf', pdf: Buffer.from('%PDF-1.7 stand-in'), warnings: [] });

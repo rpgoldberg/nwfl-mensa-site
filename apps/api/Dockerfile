@@ -66,7 +66,7 @@ ARG CARGO_AUDITABLE_VERSION
 # profile runs out of memory on typst-library even with one job (NEWS-RENDER
 # R0); a 2 GB, 2 CPU builder passes --build-arg CARGO_BUILD_JOBS=1
 # --build-arg CODEGEN_UNITS=16 --build-arg LTO=false (about 10 minutes; same
-# crates, same lockfile, a slower binary) for local checks only.
+# crates, same lockfile, another binary) for local checks only.
 ARG CARGO_BUILD_JOBS=2
 ARG CODEGEN_UNITS=1
 ARG LTO=thin
@@ -80,8 +80,11 @@ RUN cargo install cargo-auditable --locked --version "${CARGO_AUDITABLE_VERSION}
 RUN git clone --depth 1 --branch "${TYPST_TAG}" https://github.com/typst/typst.git /typst && \
     test "$(git -C /typst rev-parse HEAD)" = "${TYPST_COMMIT}"
 WORKDIR /typst
-# --no-default-features: no embedded fonts (the renderer passes
-# --ignore-embedded-fonts) and no HTTP server (only `typst watch` uses it).
+# --no-default-features: no embedded fonts (the option to ignore them is gone
+# too; the renderer sets TYPST_IGNORE_EMBEDDED_FONTS for the release binary CI
+# tests with) and no `typst watch` server feature. typst-kit still links its
+# download and HTTP code (ureq, native-tls, env_proxy, tiny_http) whatever the
+# features: the renderer runs it with no network and no CA store (typst.ts).
 # Symbols stripped; the crate list is a section of its own and stays.
 RUN CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS}" CARGO_PROFILE_RELEASE_STRIP=symbols \
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CODEGEN_UNITS}" CARGO_PROFILE_RELEASE_LTO="${LTO}" \

@@ -125,6 +125,11 @@ export interface Protocol<M> {
   decode(frame: Frame): M;
   /** The reply frame; never rejects. */
   run(message: M, signal: AbortSignal): Promise<Buffer>;
+  /**
+   * At most `max` requests held at once, read, queued or running (NEWS-RENDER S1); a connection past it
+   * gets the `busy` frame without a byte of it being read or decoded. Unset: no limit but MAX_CONNECTIONS.
+   */
+  held?: { max: number; busy: (held: number) => Buffer };
 }
 
 const kindOf = (stat: Stats): string => (stat.isSocket() ? 'a socket' : stat.isDirectory() ? 'a directory' : stat.isSymbolicLink() ? 'a link' : 'a file');
@@ -189,6 +194,7 @@ export async function serveFrames<M>(options: ServeOptions, protocol: Protocol<M
   const connections = new Set<net.Socket>();
   const jobs = new Set<AbortController>();
   let queue: Promise<unknown> = Promise.resolve();
+  let held = 0;
   /** The socket as bound, and the timer that watches it; set once it listens. */
   const bound: { socket?: BoundSocket; watch?: NodeJS.Timeout } = {};
   let stopped = false;
@@ -248,6 +254,23 @@ export async function serveFrames<M>(options: ServeOptions, protocol: Protocol<M
       socket.destroy();
       return;
     }
+    if (protocol.held !== undefined && held >= protocol.held.max) {
+      // Unread: what the worker still sends is discarded as it comes, and the answer goes first.
+      log(`answered busy: ${held} requests held`);
+      socket.on('data', () => {});
+      socket.end(protocol.held.busy(held));
+      socket.setTimeout(options.readTimeoutMs ?? READ_TIMEOUT_MS, () => socket.destroy());
+      return;
+    }
+    held++;
+    try {
+      await handle(socket);
+    } finally {
+      held--;
+    }
+  }
+
+  async function handle(socket: net.Socket): Promise<void> {
     let message: M;
     try {
       const frame = await readFrame(socket, {

@@ -21,6 +21,17 @@ describe('refusedCharacter (the save rule, A2)', () => {
   });
 });
 
+describe('Unicode tag characters (N8)', () => {
+  const TAGS = '\u{e0001}\u{e0020}\u{e0041}\u{e007f}';
+  it('are allowed at save, like U+FEFF', () => {
+    expect(refusedCharacter(`a${TAGS}b`)).toBeNull();
+  });
+  it('are removed at render: invisible on the page, they would sit in the PDF text layer', () => {
+    expect(normaliseText(`a${TAGS}b`)).toBe('ab');
+    expect(normaliseText('\u{e0080}')).toBe('\u{e0080}');
+  });
+});
+
 describe('normaliseText (the render backstop, item 1)', () => {
   it('removes what the save rule refuses', () => {
     expect(normaliseText(`a${C0}b\u007fc${C1}d${OVERRIDES}e`)).toBe('a\t\nbcde');

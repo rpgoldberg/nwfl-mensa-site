@@ -6,7 +6,9 @@
 //     in a docker build step, a build-args line REVISION=${{ github.sha }} for docker/build-push-action;
 //   - then has its labels read back against that same sha by scripts/image-labels.ts, from the local
 //     image after a pull-request build and from the registry, by the pushed digest, after a publish, in
-//     a step that cannot be skipped or excused (no if, no continue-on-error);
+//     a step that cannot be skipped or excused (no if, no continue-on-error). The digest is the build's
+//     when it pushes, or else that of the one later step that docker-pushes the tag it built (the api's
+//     publish builds, checks, then pushes that image: NEWS-RENDER S6);
 // and each Dockerfile's last stage takes REVISION with no default, fails without it (${REVISION:?...}),
 // and labels the source as this repository. This fails if any of that is lost.
 // It reads web.yml too; apps/web/test checks the web half again, for a change that runs only web.yml.
@@ -79,6 +81,21 @@ function readBack(build: Build, dir: string): string {
   return build.local !== undefined ? `node ${script} local ${build.local} "$GITHUB_SHA"` : `node ${script} registry "${build.registry}@$DIGEST" "$GITHUB_SHA"`;
 }
 
+/** Whether a build-push-action step pushes (push: true). */
+const pushesItself = (step: Map): boolean => withOf(step)['push'] === true || withOf(step)['push'] === 'true';
+/**
+ * Where the image a publish built is pushed from: the build itself when it pushes, else the one later step
+ * that docker-pushes the tag it built (its env IMAGE). -1 when none.
+ */
+function pusherAt(list: Map[], at: number): number {
+  const built = list[at];
+  if (built === undefined) return -1;
+  if (pushesItself(built)) return at;
+  const tags = withOf(built)['tags'];
+  const tag = typeof tags === 'string' ? tags.trim() : '';
+  return list.findIndex((step, index) => index > at && /(^|\s)docker push\s/.test(runOf(step) ?? '') && isMap(step['env']) && step['env']['IMAGE'] === tag);
+}
+
 /** What keeps this build from being labelled with its commit and read back; empty when nothing does. */
 function buildProblems(workflow: unknown, build: Build): string[] {
   const label = name(build);
@@ -97,8 +114,9 @@ function buildProblems(workflow: unknown, build: Build): string[] {
   for (const step of reads) {
     if ('if' in step || 'continue-on-error' in step) found.push(`${label}: the read-back must not have an if or continue-on-error`);
     if (build.registry === undefined) continue;
-    const digest = `\${{ steps.${String(built['id'])}.outputs.digest }}`;
-    if (typeof built['id'] !== 'string' || !isMap(step['env']) || step['env']['DIGEST'] !== digest) found.push(`${label}: the read-back must read the digest the build pushed (env DIGEST: ${digest}, and an id on the build)`);
+    const pusher = list[pusherAt(list, at[0]!)] ?? {};
+    const digest = `\${{ steps.${String(pusher['id'])}.outputs.digest }}`;
+    if (typeof pusher['id'] !== 'string' || !isMap(step['env']) || step['env']['DIGEST'] !== digest) found.push(`${label}: the read-back must read the digest the build pushed (env DIGEST: ${digest}, and an id on the step that pushes it)`);
   }
   return found;
 }
@@ -189,7 +207,9 @@ describe('the image builds: each passes its commit as REVISION and reads the lab
       const expected = [expect.stringMatching(new RegExp(`^${escape(name(build))}: the read-back must read the digest the build pushed`))];
       expect(buildProblems(changed(build, (list, at) => ((list[readAt(list, at, build)]!['env'] as Map)['DIGEST'] = '${{ steps.other.outputs.digest }}')), build)).toEqual(expected);
       expect(buildProblems(changed(build, (list, at) => delete list[readAt(list, at, build)]!['env']), build)).toEqual(expected);
-      expect(buildProblems(changed(build, (list, at) => delete list[at]!['id']), build)).toEqual(expected);
+      expect(buildProblems(changed(build, (list, at) => delete list[pusherAt(list, at)]!['id']), build)).toEqual(expected);
+      // A push of another tag than the one built pushes something else.
+      expect(buildProblems(changed(build, (list, at) => (pusherAt(list, at) === at ? (withOf(list[at]!)['push'] = false) : ((list[pusherAt(list, at)]!['env'] as Map)['IMAGE'] = 'ghcr.io/other:x'))), build)).toEqual(expected);
     }
   });
 

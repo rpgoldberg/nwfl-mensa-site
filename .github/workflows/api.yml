@@ -262,7 +262,8 @@ jobs:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
     needs: [test, proto, image, migrate-image]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Its build compiles Typst again (NEWS-RENDER R0), as long as the image job's.
+    timeout-minutes: 45
     # The only job that may write packages; it never runs on a pull request.
     permissions:
       contents: read
@@ -287,7 +288,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build the image (pushed only once it is checked)
         id: image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
@@ -295,17 +296,47 @@ jobs:
           build-args: |
             SERVICE_VERSION=${{ steps.sha.outputs.version }}
             REVISION=${{ github.sha }}
-          push: true
+          load: true
+          push: false
           tags: ghcr.io/rpgoldberg/nwfl-mensa-site/api:${{ steps.sha.outputs.short }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version-file: apps/api/.nvmrc
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: This image's render sidecar and its Typst pass, before it is pushed
+        # NEWS-RENDER S6 (A9 F4): one image, built once, checked, then pushed. Its Typst is checked as the
+        # image job's was (scripts/check-render-binary.sh: the corpus, the items, the size, the crates) and
+        # its render sidecar smoke-run (scripts/smoke-render-image.sh); a failure pushes nothing.
+        env:
+          IMAGE: ghcr.io/rpgoldberg/nwfl-mensa-site/api:${{ steps.sha.outputs.short }}
+        run: |
+          docker pull --quiet "$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)"
+          sh scripts/smoke-render-image.sh "$IMAGE"
+          sh scripts/check-render-binary.sh "$IMAGE"
+
+      - name: Push the checked image
+        id: push
+        env:
+          IMAGE: ghcr.io/rpgoldberg/nwfl-mensa-site/api:${{ steps.sha.outputs.short }}
+        run: |
+          docker push --quiet "$IMAGE"
+          echo "digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE" | sed 's/.*@//')" >> "$GITHUB_OUTPUT"
 
       # Deploy by this digest, never by the tag.
       - name: The pushed digest
-        run: echo "ghcr.io/rpgoldberg/nwfl-mensa-site/api@${{ steps.image.outputs.digest }}" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: echo "ghcr.io/rpgoldberg/nwfl-mensa-site/api@${{ steps.push.outputs.digest }}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Read back from the registry by that digest: the line fc-infra's pins cite.
       - name: The pushed image names its commit and this repository
         env:
-          DIGEST: ${{ steps.image.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: node scripts/image-labels.ts registry "ghcr.io/rpgoldberg/nwfl-mensa-site/api@$DIGEST" "$GITHUB_SHA"
 
       - name: Build and push the migration image

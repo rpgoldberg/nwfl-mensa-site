@@ -1,7 +1,7 @@
 // NEWS-RENDER R0: the wire between the worker and the render sidecar.
 import { describe, expect, it } from 'vitest';
 import { FrameError, encodeFrame } from '../pdf/engine-protocol.js';
-import { MAX_RENDER_BODY_BYTES, RENDER_REPLY_MAGIC, RENDER_REQUEST_MAGIC, decodeRenderReply, decodeRenderRequest, encodeRenderReply, encodeRenderRequest } from './protocol.js';
+import { MAX_RENDER_BODY_BYTES, MAX_RENDER_HEADER_BYTES, REFUSAL_CODES, RENDER_REPLY_MAGIC, RENDER_REQUEST_MAGIC, decodeRenderReply, decodeRenderRequest, encodeRenderReply, encodeRenderRequest } from './protocol.js';
 
 const frameOf = (bytes: Buffer) => {
   const headerLength = bytes.readUInt32BE(4);
@@ -34,12 +34,25 @@ describe('render request', () => {
     expect(() => decodeRenderRequest({ header, body })).toThrow(FrameError);
   });
 
+  it('caps the input at 4 MiB of JSON (S1: a 16 MiB one could exhaust the sidecar\u2019s heap before Typst started), and refuses to encode more', () => {
+    expect(MAX_RENDER_HEADER_BYTES).toBe(4 * 1024 * 1024);
+    const filler = (n: number) => ({ issue: 'x'.repeat(n), creationSeconds: 0, images: [] });
+    const overhead = JSON.stringify({ v: 1, ...filler(0) }).length;
+    expect(() => encodeRenderRequest(filler(MAX_RENDER_HEADER_BYTES - overhead))).not.toThrow();
+    expect(() => encodeRenderRequest(filler(MAX_RENDER_HEADER_BYTES - overhead + 1))).toThrow(new FrameError('the input is over the header cap'));
+  });
+
   it('refuses to encode more image bytes than the body cap', () => {
     expect(() => encodeRenderRequest({ issue: {}, creationSeconds: 0, images: [{ id: ID_A, bytes: Buffer.alloc(MAX_RENDER_BODY_BYTES + 1) }] })).toThrow(FrameError);
   });
 });
 
 describe('render reply', () => {
+  it('has a busy refusal, for a request the sidecar would not hold', () => {
+    expect(REFUSAL_CODES).toContain('busy');
+    expect(decodeRenderReply({ header: { v: 1, kind: 'refused', code: 'busy', warnings: [] }, body: Buffer.alloc(0) })).toEqual({ kind: 'refused', code: 'busy', warnings: [] });
+  });
+
   it('carries a PDF with its warnings', () => {
     const bytes = encodeRenderReply({ kind: 'pdf', pdf: Buffer.from('%PDF-x'), warnings: [{ code: 'glyph-missing', count: 1, detail: 'U+1F989' }] });
     expect(bytes.subarray(0, 4)).toEqual(RENDER_REPLY_MAGIC);

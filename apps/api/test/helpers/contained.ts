@@ -107,7 +107,7 @@ export interface ContainedSidecar {
 export async function containedSidecar(
   entry: 'engine' | 'gate' | 'render',
   args: readonly string[] = [],
-  options: { init?: boolean; production?: boolean; withoutFlag?: boolean; timeoutMs?: number; mounts?: readonly string[] } = {},
+  options: { init?: boolean; production?: boolean; withoutFlag?: boolean; timeoutMs?: number; mounts?: readonly string[]; memory?: string } = {},
 ): Promise<ContainedSidecar> {
   const dir = mkdtempSync(path.join(tmpdir(), `nwfl-ct-${entry}-`));
   const inside = { engine: '/run/pdf-engine', gate: '/run/pdf-gate', render: '/run/news-render' }[entry];
@@ -117,6 +117,8 @@ export async function containedSidecar(
   const run = dockerRun([`${dir}:${inside}`, ...(options.mounts ?? [])], ['node', ...flag, ...NODE_FLAGS, script, ...args], [
     ...(options.init === true ? ['--init'] : []),
     ...(options.production === true ? ['-e', 'NODE_ENV=production'] : []),
+    // A tighter memory limit than CAPS' 2 GB (the last --memory given wins): the manifest's, for the render sidecar.
+    ...(options.memory === undefined ? [] : [`--memory=${options.memory}`, `--memory-swap=${options.memory}`]),
   ]);
   const timeoutMs = options.timeoutMs ?? 60_000;
   const handle: ContainedSidecar = {

@@ -21,7 +21,7 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { loadCoverage } from '../../src/render/fonts.js';
-import { forPrint } from '../../src/render/prepare.js';
+import { MAX_BOX_TITLE, MAX_EDITION_TITLE, MAX_STRING, forPrint, linkTarget } from '../../src/render/prepare.js';
 import { MASTHEAD_ID, images, para, text, tree } from './fixture.js';
 import { HAVE_TYPST, between, catalogue, inspect, realRender, scratchDir, squeeze } from './inspect.js';
 
@@ -37,10 +37,78 @@ const cases: Array<[string, string]> = [
 ];
 
 type Json = Record<string, unknown>;
-type Field = 'paragraph' | 'heading' | 'listItem' | 'eventTitle' | 'venue' | 'location' | 'holder' | 'treasurerPeriod' | 'candidate' | 'puzzle';
-/** How often each field prints: an event's title, venue and location appear in the summary and the calendar. */
-const OCCURRENCES: Record<Field, number> = { paragraph: 1, heading: 1, listItem: 1, eventTitle: 2, venue: 2, location: 2, holder: 1, treasurerPeriod: 1, candidate: 1, puzzle: 1 };
+type Field =
+  | 'paragraph'
+  | 'heading'
+  | 'listItem'
+  | 'eventTitle'
+  | 'venue'
+  | 'location'
+  | 'holder'
+  | 'treasurerPeriod'
+  | 'candidate'
+  | 'puzzle'
+  | 'pieceTitle'
+  | 'masthead'
+  | 'editionTitle'
+  | 'officeTitle'
+  | 'eventTime'
+  | 'phone'
+  | 'ballotTitle'
+  | 'eventUrl';
+/**
+ * How often each field prints: an event's title, time, venue, location and phone appear in the summary and
+ * the calendar; its url in the summary only. S4 added every other printed field: piece, edition, office and
+ * ballot titles, the masthead, the event's time, phone and url.
+ */
+const OCCURRENCES: Record<Field, number> = {
+  paragraph: 1,
+  heading: 1,
+  listItem: 1,
+  eventTitle: 2,
+  venue: 2,
+  location: 2,
+  holder: 1,
+  treasurerPeriod: 1,
+  candidate: 1,
+  puzzle: 1,
+  pieceTitle: 1,
+  masthead: 1,
+  editionTitle: 1,
+  officeTitle: 1,
+  eventTime: 2,
+  phone: 2,
+  ballotTitle: 1,
+  eventUrl: 1,
+};
 const FIELDS = Object.keys(OCCURRENCES) as Field[];
+
+/** The fields with a cap of their own (prepare.ts): a case over it is refused as input, naming the field. */
+const CAPPED: Partial<Record<Field, [number, string]>> = {
+  masthead: [MAX_EDITION_TITLE, '$.edition.masthead'],
+  editionTitle: [MAX_EDITION_TITLE, '$.edition.title'],
+  pieceTitle: [MAX_BOX_TITLE, '$.pieces[0].title'],
+  ballotTitle: [MAX_BOX_TITLE, '$.ballot.title'],
+  eventUrl: [MAX_STRING, '$.events[0].url'],
+};
+
+interface Doubled {
+  cluster: string;
+  fields: readonly Field[];
+}
+/**
+ * A known Typst 0.15.1 defect, pinned so a fixed Typst turns this red (fix round 1, reported): a cluster of a
+ * letter and two or more marks with no composed form (q + U+0323 + U+0307), when one font draws it glyph by
+ * glyph, is written twice in the PDF's text layer (pdftotext reads it twice too). Lexend draws it in the
+ * headings; in body text Atkinson lacks U+0323 and the whole cluster falls back, once. NFC (forPrint)
+ * leaves fewer such clusters; this one has no composed form.
+ */
+const KNOWN_DOUBLED: Record<string, Doubled> = {
+  n_combining: { cluster: 'q\u0323\u0307', fields: ['pieceTitle', 'masthead', 'editionTitle', 'ballotTitle'] },
+};
+
+/** The event url a case is printed in: the case inside an https url's query. */
+const caseUrl = (value: string): string => `https://e.example/?q=${A} ${value} ${Z}`;
 
 function edition(field: Field, value: string): Json {
   const marked = `${A} ${value} ${Z}`;
@@ -48,13 +116,13 @@ function edition(field: Field, value: string): Json {
   return {
     schema: 'issue-render/1',
     audience: 'members',
-    edition: { masthead: 'Pensa Mensa', title: 'Corpus 2099', volume: 1, issueNumber: 1, calendarMonths: [{ year: 2099, month: 2 }], mastheadImage: MASTHEAD_ID },
+    edition: { masthead: at('masthead', 'Pensa Mensa'), title: at('editionTitle', 'Corpus 2099'), volume: 1, issueNumber: 1, calendarMonths: [{ year: 2099, month: 2 }], mastheadImage: MASTHEAD_ID },
     standing: [],
-    offices: [{ title: 'President', holders: [at('holder', 'Quill Ambersmith')] }],
+    offices: [{ title: at('officeTitle', 'President'), holders: [at('holder', 'Quill Ambersmith')] }],
     pieces: [
       {
         slot: 'general',
-        title: 'Corpus piece',
+        title: at('pieceTitle', 'Corpus piece'),
         tree: tree(
           { type: 'heading', level: 2, children: [text(at('heading', 'A heading'))] },
           para(text(at('paragraph', 'A paragraph.'))),
@@ -63,9 +131,19 @@ function edition(field: Field, value: string): Json {
       },
     ],
     treasurer: { period: at('treasurerPeriod', 'January 2099'), beginningCents: 100, depositsCents: 0, checksCents: 0, endingCents: 100 },
-    events: [{ date: '2099-02-03', time: '6:00 PM', title: at('eventTitle', 'Games Night'), venue: at('venue', 'The Copper Kettle'), location: at('location', 'Niceville'), phone: '', url: EVENT_URL }],
+    events: [
+      {
+        date: '2099-02-03',
+        time: at('eventTime', '6:00 PM'),
+        title: at('eventTitle', 'Games Night'),
+        venue: at('venue', 'The Copper Kettle'),
+        location: at('location', 'Niceville'),
+        phone: at('phone', ''),
+        url: field === 'eventUrl' ? caseUrl(value) : EVENT_URL,
+      },
+    ],
     puzzle: { tree: tree(para(text(at('puzzle', 'A riddle.')))) },
-    ballot: { title: 'Ballot', rows: [{ position: 'President', name: at('candidate', 'Quill Ambersmith') }] },
+    ballot: { title: at('ballotTitle', 'Ballot'), rows: [{ position: 'President', name: at('candidate', 'Quill Ambersmith') }] },
   };
 }
 
@@ -81,14 +159,23 @@ describe.skipIf(!HAVE_TYPST)('item 1: the corpus, in every field, exact', () => 
   describe.each(cases)('%s', (_name, value) => {
     it.each(FIELDS)('in %s', async (field) => {
       const outcome = await realRender(edition(field, value), images(), scratch.dir);
+      const capped = CAPPED[field];
+      const stored = field === 'eventUrl' ? caseUrl(value) : `${A} ${value} ${Z}`;
+      if (capped !== undefined && stored.length > capped[0]) {
+        expect(outcome).toEqual({ kind: 'refused', code: 'input', warnings: [], detail: `issue-render input refused at ${capped[1]}` });
+        return;
+      }
       if (outcome.kind !== 'pdf') throw new Error(`refused: ${outcome.code} ${outcome.detail ?? ''}`);
       const seen = await inspect(outcome.pdf);
       const got = between(seen.text, A, Z);
-      expect(got, 'occurrences').toHaveLength(OCCURRENCES[field]);
+      // A case that is no https url in a query is not linked, and so not printed (prepare.ts linkTarget).
+      const unprintable = field === 'eventUrl' && linkTarget(caseUrl(value), ['https:']) === '';
+      expect(got, 'occurrences').toHaveLength(unprintable ? 0 : OCCURRENCES[field]);
       const want = nfc(forPrint(coverage, value));
-      for (const occurrence of got) expect(nfc(occurrence)).toBe(want);
+      const known = KNOWN_DOUBLED[_name]?.fields.includes(field) === true ? KNOWN_DOUBLED[_name] : undefined;
+      for (const occurrence of got) expect(nfc(occurrence)).toBe(known === undefined ? want : want.replace(known.cluster, known.cluster + known.cluster));
       expect(seen.images, 'images: the masthead only').toBe(1);
-      for (const link of seen.links) expect([EVENT_URL]).toContain(link);
+      for (const link of seen.links) expect([field === 'eventUrl' ? linkTarget(caseUrl(value)) : EVENT_URL]).toContain(link);
       // S8: every font in the PDF is a vendored one.
       for (const font of (await catalogue(outcome.pdf)).fonts) expect(font.name.replace(/^[A-Z]{6}\+/, ''), 'font').toMatch(/^(AtkinsonHyperlegible|Lexend|DejaVuSans|NotoEmoji)/);
     });

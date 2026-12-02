@@ -5,7 +5,8 @@
 // worker's pod (fc's manifest; README, "The render sidecar"): its own uid,
 // no Secret, a read-only root, no ports, its own emptyDir at /run/news-render
 // that only it and the worker mount, a memory-backed emptyDir at
-// /run/news-render-scratch (160 Mi) for its job folders, and a 768 Mi memory limit.
+// /run/news-render-scratch (160 Mi) for its job folders, and a 960 Mi memory
+// limit (README: 1.5 times the measured peak).
 // It is served by the PDF sidecars' code (pdf/sidecar.ts): the same
 // allow-listed environment, directory rule, framing, caps, socket watch,
 // PID-1 rule and namespace clearing before every reply.
@@ -14,7 +15,9 @@
 // time and the images go to render.ts renderIssue, which runs Typst under
 // its limits (typst.ts); the reply is the PDF and its warnings, or a named
 // refusal. A render that hits a limit is refused and the sidecar serves the
-// next one: Typst is a child, and only the child is killed.
+// next one: Typst is a child, and only the child is killed. It holds at
+// most MAX_HELD requests, the one rendering included; a connection past
+// that is answered busy, unread (S1).
 // ============================================================================
 import { readdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -27,6 +30,8 @@ export const RENDER_SOCKET_DIR = '/run/news-render';
 export const DEFAULT_RENDER_SOCKET = `${RENDER_SOCKET_DIR}/render.sock`;
 export const RENDER_SCRATCH = '/run/news-render-scratch';
 const MAX_MEMORY_MB = 4096;
+/** Requests held at once, the one rendering included (S1): a third is answered busy, unread. */
+export const MAX_HELD = 2;
 
 export interface RenderSidecarOptions extends ServeOptions {
   render: RenderConfig;
@@ -39,6 +44,7 @@ export function startRenderSidecar(options: RenderSidecarOptions): Promise<Sidec
     maxHeader: MAX_RENDER_HEADER_BYTES,
     maxBody: MAX_RENDER_BODY_BYTES,
     decode: decodeRenderRequest,
+    held: { max: MAX_HELD, busy: (held) => encodeRenderReply({ kind: 'refused', code: 'busy', warnings: [], detail: `${held} requests held` }) },
     run: async (message, signal) => {
       let outcome: RenderOutcome;
       try {

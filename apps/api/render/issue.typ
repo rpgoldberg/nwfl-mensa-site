@@ -12,6 +12,9 @@
 #let pts(n) = n * 1pt
 #let months = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 #let placeholder = text(style: "italic")[Members-only passage, in the members' copy.]
+// S5: where a part is withheld from the members copy too (a redacted node), what the web reader says there.
+#let not-shown-inline = text(style: "italic")[(not shown)]
+#let not-shown-block = text(style: "italic")[Part of this text is not shown.]
 
 #let FILE-ID = regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 #let drawable(id) = type(id) == str and id.match(FILE-ID) != none and id in d.images
@@ -40,7 +43,7 @@
     safe-link(n.href, n.children.map(inl).join())
   } else if n.type == "members" {
     if aud == "members" { n.children.map(inl).join() } else { placeholder }
-  } else { placeholder }
+  } else if aud == "members" { not-shown-inline } else { placeholder }
 }
 #let inls(xs) = xs.map(inl).join()
 
@@ -56,7 +59,7 @@
   else if b.type == "members" {
     if aud == "members" { b.children.map(x => blk(x, depth: depth)).join() } else { par(placeholder) }
   }
-  else { par(placeholder) }
+  else if aud == "members" { par(not-shown-block) } else { par(placeholder) }
 }
 #let tree(t) = t.blocks.map(b => blk(b)).join()
 
@@ -128,7 +131,7 @@
   boxed(title: "Event Summary List", d.events.map(e => {
     let parts = (short-date(e.date), e.time, e.title, e.venue, e.location, e.phone).filter(x => x != "").map(lines)
     let line = parts.join(", ")
-    if e.url != "" { line = [#line, #safe-link(e.url, brk(e.url))] }
+    if e.url != "" { line = [#line, #safe-link(e.url, brk(e.urlText))] }
     par(hanging-indent: 0.5in, line)
   }).join())
 }

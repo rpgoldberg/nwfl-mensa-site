@@ -36,10 +36,13 @@ export function socketRender(options: { path: string; timeoutMs?: number }): (me
       return { kind: 'refused', code: 'input', warnings: [], detail: (error as FrameError).message };
     }
     const reply = await askSidecar(options.path, frame, { what: 'render', magic: RENDER_REPLY_MAGIC, maxHeader: MAX_RENDER_REPLY_HEADER_BYTES, maxBody: MAX_RENDER_REPLY_BODY_BYTES, timeoutMs });
+    let outcome: RenderOutcome;
     try {
-      return decodeRenderReply(reply);
+      outcome = decodeRenderReply(reply);
     } catch (error) {
       throw new RetryableEngineError(`the render sidecar gave no usable reply: ${(error as Error).message}`);
     }
+    if (outcome.kind === 'refused' && outcome.code === 'busy') throw new RetryableEngineError(`the render sidecar is busy: ${outcome.detail ?? 'try again'}`);
+    return outcome;
   };
 }

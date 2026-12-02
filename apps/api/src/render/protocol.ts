@@ -20,8 +20,11 @@ import type { RefusalCode, RenderOutcome } from './render.js';
 
 export const RENDER_REQUEST_MAGIC = Buffer.from('NRQ1', 'latin1');
 export const RENDER_REPLY_MAGIC = Buffer.from('NRA1', 'latin1');
-/** The input: a 10,000-event edition is about 2 MB of JSON; 100k-character strings fit with room. */
-export const MAX_RENDER_HEADER_BYTES = 16 * 1024 * 1024;
+/**
+ * The input: a 10,000-event edition is about 2 MB of JSON and is refused as `limit` by Typst, so 4 MiB is
+ * room enough. 16 MiB let one in-cap request exhaust the sidecar's own heap before Typst started (S1).
+ */
+export const MAX_RENDER_HEADER_BYTES = 4 * 1024 * 1024;
 /** All of one render's images together. */
 export const MAX_RENDER_BODY_BYTES = 32 * 1024 * 1024;
 export const MAX_RENDER_REPLY_HEADER_BYTES = 16 * 1024;
@@ -29,8 +32,8 @@ export const MAX_RENDER_REPLY_HEADER_BYTES = 16 * 1024;
 export const MAX_RENDER_REPLY_BODY_BYTES = 20 * 1024 * 1024;
 const VERSION = 1;
 const MAX_DETAIL = 2000;
-const WARNING_CODES: readonly WarningCode[] = ['glyph-missing', 'image-refused', 'long-word'];
-export const REFUSAL_CODES: readonly RefusalCode[] = ['input', 'timeout', 'output', 'limit', 'typst', 'aborted', 'unavailable', 'root'];
+const WARNING_CODES: readonly WarningCode[] = ['glyph-missing', 'image-refused', 'long-word', 'quote-depth'];
+export const REFUSAL_CODES: readonly RefusalCode[] = ['input', 'timeout', 'output', 'limit', 'typst', 'aborted', 'unavailable', 'root', 'busy'];
 
 export interface RenderMessage {
   issue: unknown;
@@ -47,11 +50,14 @@ const whole = (value: unknown): value is number => typeof value === 'number' && 
 export function encodeRenderRequest(message: RenderMessage): Buffer {
   const total = message.images.reduce((sum, image) => sum + image.bytes.byteLength, 0);
   if (total > MAX_RENDER_BODY_BYTES) throw new FrameError('the images are over the body cap');
-  return encodeFrame(
+  const frame = encodeFrame(
     RENDER_REQUEST_MAGIC,
     { v: VERSION, issue: message.issue, creationSeconds: message.creationSeconds, images: message.images.map((image) => ({ id: image.id, bytes: image.bytes.byteLength })) },
     Buffer.concat(message.images.map((image) => image.bytes)),
   );
+  // The sidecar would drop it unread and the worker would retry for ever: refused here, as input.
+  if (frame.readUInt32BE(4) > MAX_RENDER_HEADER_BYTES) throw new FrameError('the input is over the header cap');
+  return frame;
 }
 
 export function decodeRenderRequest(frame: Frame): RenderMessage {

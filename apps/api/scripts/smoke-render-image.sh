@@ -19,7 +19,13 @@
 #   3. a worker, uid 10001 plus 10003, gets a PDF of a made-up edition from
 #      the image's own Typst (a PDF/UA-1 build) through NEWS_RENDER_SOCKET;
 #   4. a stranger, uid 10005 without the group, is refused at the socket;
-#   5. SIGTERM stops it with exit 0.
+#   5. SIGTERM stops it with exit 0;
+#   6. the image holds no CA store (A9 F2): no CA bundle or certificate path,
+#      no SSL_CERT_* setting, and its Typst, asked for an @preview package,
+#      stops at "OpenSSL error", before any name lookup or connection. Typst's
+#      downloader is compiled in whatever the features; with no CA store it
+#      cannot start. The same check, run with the host's CA store mounted,
+#      must fail (its negative control), or this step fails.
 # Everything it started is removed by recorded id or name, pass or fail.
 # ============================================================================
 set -eu
@@ -124,3 +130,26 @@ docker stop --time 10 "$render" >/dev/null
 code=$(docker inspect "$render" --format '{{.State.ExitCode}}')
 [ "$code" = 0 ] || { echo "smoke-render: exit ${code} after SIGTERM" >&2; exit 1; }
 echo 'smoke-render: stopped on SIGTERM (exit 0)'
+
+# 6.
+# no_ca_store [docker run arguments...]: exit 0 when the image, run so, has no CA store and its Typst's
+# package download stops at the TLS setup.
+no_ca_store() {
+  # shellcheck disable=SC2086
+  docker run --rm $LOCKED --tmpfs /tmp --user 10006:10006 "$@" --entrypoint sh "$IMAGE_UNDER_TEST" -c '
+    for p in /etc/ssl /usr/lib/ssl /etc/pki /usr/share/ca-certificates /usr/local/share/ca-certificates /etc/ca-certificates; do
+      [ -e "$p" ] && { echo "a CA store path exists: $p"; exit 1; }
+    done
+    found=$(find / -xdev \( -name "*.pem" -o -name "*.crt" -o -name "ca-bundle*" -o -name "cacert*" -o -name "ca-certificates*" \) 2>/dev/null | head -1)
+    [ -z "$found" ] || { echo "a certificate file exists: $found"; exit 1; }
+    env | grep -q "^SSL_CERT_" && { echo "an SSL_CERT_ setting exists"; exit 1; }
+    mkdir -p /tmp/r && printf "#import \"@preview/example:0.1.0\": *\n" > /tmp/r/probe.typ
+    said=$(/usr/local/bin/typst compile --root /tmp/r --package-path /tmp/p --package-cache-path /tmp/c /tmp/r/probe.typ - 2>&1 >/dev/null | head -1)
+    [ "$said" = "error: failed to download package (OpenSSL error)" ] || { echo "the package download got further: $said"; exit 1; }
+  '
+}
+no_ca_store || { echo 'smoke-render: the image has a CA store, or its Typst got past the TLS setup' >&2; exit 1; }
+if [ -d /etc/ssl/certs ] && no_ca_store -v /etc/ssl/certs:/etc/ssl/certs:ro >/dev/null 2>&1; then
+  echo 'smoke-render: the CA store check passed with a CA store mounted: it checks nothing' >&2; exit 1
+fi
+echo 'smoke-render: no CA store; Typst stops at "OpenSSL error" (with one mounted, the check fails)'

@@ -1,11 +1,11 @@
 // NEWS-RENDER R0, items 4 and 5: how Typst is run. Stand-in "typst" scripts here (shell builtins and
 // exec only: under RLIMIT_NPROC=1 a script cannot fork) show the limits, the environment and the
 // outcomes; the real binary is run by test/render/*.test.ts.
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { DEFAULT_LIMITS, TYPST_ENV, prlimitArgs, runTypst, typstArgs } from './typst.js';
+import { CHOOM, DEFAULT_LIMITS, TYPST_ENV, prlimitArgs, runTypst, typstArgs } from './typst.js';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'nwfl-typst-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -60,6 +60,13 @@ describe('prlimitArgs (item 5)', () => {
 });
 
 describe('runTypst', () => {
+  it('runs it at oom_score_adj 1000, through choom by absolute path: a memory shortage kills Typst, not the sidecar\u2019s node (A9 F1)', async () => {
+    expect(CHOOM).toBe('/usr/bin/choom');
+    const run1 = await run(script('oom', 'exec cat /proc/self/oom_score_adj'));
+    expect((run1.stdout as Buffer).toString('utf8').trim()).toBe('1000');
+    expect(readFileSync('/proc/self/oom_score_adj', 'utf8').trim()).not.toBe('1000');
+  });
+
   it('runs under the limits, with only the no-network environment (a stand-in reports both on stdout: it may write no file)', async () => {
     const limitsRun = await run(script('limits', 'exec cat /proc/self/limits'));
     expect(limitsRun).toMatchObject({ code: 0, timedOut: false, aborted: false });

@@ -10,7 +10,7 @@ import { images, syntheticEdition } from '../../test/render/fixture.js';
 import { RetryableEngineError } from '../pdf/regenerate.js';
 import { encodeFrame } from '../pdf/engine-protocol.js';
 import type { Sidecar } from '../pdf/sidecar.js';
-import { RENDER_REQUEST_MAGIC } from './protocol.js';
+import { RENDER_REQUEST_MAGIC, encodeRenderReply } from './protocol.js';
 import { DEFAULT_RENDER_SOCKET, RENDER_SCRATCH, RENDER_SOCKET_DIR, renderSidecarMain, startRenderSidecar } from './service.js';
 import { renderSocketPath, socketRender } from './socket-render.js';
 import { DEFAULT_LIMITS } from './typst.js';
@@ -66,6 +66,19 @@ describe('startRenderSidecar', () => {
     expect(await socketRender({ path: socket })(message())).toEqual({ kind: 'refused', code: 'unavailable', warnings: [] });
   });
 
+  it('holds at most 2 requests: a third is answered busy unread, and the worker gets a retryable error (S1)', async () => {
+    const { socket, logged } = await started(`printf '%%PDF-1.7 slow'; exec sleep 1`);
+    const ask = socketRender({ path: socket });
+    const first = ask(message());
+    const second = ask(message());
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await expect(ask(message())).rejects.toThrow(new RetryableEngineError('the render sidecar is busy: 2 requests held'));
+    expect(await first).toMatchObject({ kind: 'pdf' });
+    expect(await second).toMatchObject({ kind: 'pdf' });
+    expect(await ask(message())).toMatchObject({ kind: 'pdf' });
+    expect(logged).toContain('answered busy: 2 requests held');
+  });
+
   it('drops a malformed request without a reply, and keeps serving', async () => {
     const { socket, logged } = await started(`printf '%%PDF-1.7 x'`);
     const conn = net.createConnection({ path: socket });
@@ -88,6 +101,11 @@ describe('socketRender (the worker side)', () => {
     await expect(socketRender({ path: at.socket })(message())).rejects.toBeInstanceOf(RetryableEngineError);
   });
 
+  it('refuses as input, without asking, an input over the header cap', async () => {
+    const at = place();
+    expect(await socketRender({ path: at.socket })({ ...message(), issue: 'x'.repeat(5 * 1024 * 1024) })).toEqual({ kind: 'refused', code: 'input', warnings: [], detail: 'the input is over the header cap' });
+  });
+
   it('refuses as input, without asking, a request over the frame caps', async () => {
     const at = place();
     const big = { id: images()[0]?.id as string, bytes: Buffer.alloc(33 * 1024 * 1024) };
@@ -100,6 +118,14 @@ describe('socketRender (the worker side)', () => {
     await new Promise<void>((resolve) => server.listen(at.socket, resolve));
     cleanup.push(() => void server.close());
     await expect(socketRender({ path: at.socket, timeoutMs: 5_000 })(message())).rejects.toThrow(/no usable reply: not a render reply/);
+  });
+
+  it('fails retryably on a busy reply that gives no count', async () => {
+    const at = place();
+    const server = net.createServer((conn) => conn.end(encodeRenderReply({ kind: 'refused', code: 'busy', warnings: [] })));
+    await new Promise<void>((resolve) => server.listen(at.socket, resolve));
+    cleanup.push(() => void server.close());
+    await expect(socketRender({ path: at.socket, timeoutMs: 5_000 })(message())).rejects.toThrow(new RetryableEngineError('the render sidecar is busy: try again'));
   });
 
   it('reads NEWS_RENDER_SOCKET only directly in /run/news-render', () => {

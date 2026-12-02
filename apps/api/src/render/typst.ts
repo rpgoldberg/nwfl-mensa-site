@@ -6,6 +6,9 @@
 //     on any PDF/UA-1 violation (item 8); the shipped fonts only, no system
 //     or embedded font; the creation time fixed (item 13); the package path
 //     and its cache both an empty, read-only folder (item 4).
+//   - oom_score_adj 1000 (A9 F1), set by util-linux choom before it execs
+//     Typst: if the container's memory runs out, the kernel picks Typst, not
+//     the sidecar's node.
 //   - Limits (prlimitArgs), set by util-linux prlimit on itself before it
 //     execs Typst: address space, RLIMIT_NPROC 1 (no thread, no process: the
 //     kernel counts the uid's tasks, and the caller already has some), output
@@ -40,6 +43,10 @@ export interface TypstLimits {
  */
 export const DEFAULT_LIMITS: TypstLimits = { timeoutMs: 20_000, maxOutputBytes: 20 * 1024 * 1024, maxMemoryBytes: 256 * 1024 * 1024 };
 export const PRLIMIT = '/usr/bin/prlimit';
+/** util-linux choom, by absolute path (A9 F1, the PDF children's pattern, pdf/no-fork.ts). */
+export const CHOOM = '/usr/bin/choom';
+/** Typst's oom_score_adj: the kernel's first pick if the container's memory runs out, so the sidecar's node lives. */
+export const TYPST_OOM_SCORE_ADJ = 1000;
 const CLOSED = 'http://127.0.0.1:9';
 export const TYPST_ENV: Readonly<Record<string, string>> = {
   HTTPS_PROXY: CLOSED,
@@ -126,7 +133,8 @@ export function runTypst(options: RunOptions): Promise<TypstRun> {
       resolve({ started: false, code: null, signal: null, ...outcome, aborted: true, stdout: null, errors: 0, warnings: 0, diagnostics: [] });
       return;
     }
-    const child = spawn(options.prlimit ?? PRLIMIT, [...prlimitArgs(options.limits), options.typst, ...options.args], { cwd: options.cwd, env: { ...(options.env ?? TYPST_ENV) }, stdio: ['ignore', 'pipe', 'pipe'] });
+    // prlimit sets the limits on itself and execs choom, which sets oom_score_adj and execs Typst: one pid, no fork.
+    const child = spawn(options.prlimit ?? PRLIMIT, [...prlimitArgs(options.limits), CHOOM, '-n', String(TYPST_OOM_SCORE_ADJ), '--', options.typst, ...options.args], { cwd: options.cwd, env: { ...(options.env ?? TYPST_ENV) }, stdio: ['ignore', 'pipe', 'pipe'] });
     let stderr = '';
     let started = true;
     const out: Buffer[] = [];

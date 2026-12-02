@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { MASTHEAD_ID, PHOTO_ID, images, para, solidPng, syntheticEdition, text, tree } from '../../test/render/fixture.js';
 import { loadCoverage } from './fonts.js';
-import { LONG_WORD, RenderInputError, forPrint, prepareIssue } from './prepare.js';
+import { LONG_WORD, MAX_QUOTE_DEPTH, RenderInputError, RenderLimitError, forPrint, prepareIssue } from './prepare.js';
 import { THEME } from './theme.js';
 
 const coverage = loadCoverage();
@@ -14,6 +14,33 @@ const edition = (patch: (e: Json) => void): Json => {
   return e;
 };
 const firstPiece = (e: Json): Json => (e['pieces'] as Json[])[0] as Json;
+
+describe('prepareIssue: its time counts inside the render\u2019s 20 s (S1)', () => {
+  const withHolder = (holder: string): Json => edition((e) => ((e['offices'] as Json[])[0] = { title: 'President', holders: [holder] }));
+
+  it('stops with RenderLimitError once the clock passes the deadline, and not before', () => {
+    let t = 0;
+    const clock = () => (t += 1);
+    expect(() => prepareIssue(withHolder('x'.repeat(20_000)), { coverage, images: images(), deadline: 1_000_000, now: clock })).not.toThrow();
+    expect(t).toBeGreaterThan(0);
+    t = 0;
+    expect(() => prepareIssue(withHolder('x'.repeat(20_000)), { coverage, images: images(), deadline: 1, now: clock })).toThrow(RenderLimitError);
+  });
+
+  it('looks at the clock inside one long string too, every few thousand characters', () => {
+    let reads = 0;
+    expect(() => prepareIssue(withHolder('\u0780'.repeat(100_000)), { coverage, images: images(), deadline: 1_000_000, now: () => (reads++, 0) })).not.toThrow();
+    expect(reads).toBeGreaterThanOrEqual(20);
+  });
+
+  it('prints text composed (NFC): Typst can double a cluster of a letter and two marks it draws glyph by glyph', () => {
+    expect(forPrint(coverage, 'Vi\u0065\u0302\u0323t a\u0302\u0323')).toBe('Vi\u1ec7t \u1ead');
+  });
+
+  it('builds a long marked string whole: 50,000 characters no font draws become 50,000 markers', () => {
+    expect(forPrint(coverage, '\u0780'.repeat(50_000))).toBe('[U+0780]'.repeat(50_000));
+  });
+});
 
 describe('prepareIssue: the input', () => {
   it('accepts the synthetic edition, with no warning, and hands the template the theme and the images it may draw', () => {
@@ -38,6 +65,12 @@ describe('prepareIssue: the input', () => {
     ['an impossible date', () => edition((e) => ((e['events'] as Json[])[0] = { ...(e['events'] as Json[])[0], date: '2099-02-30' })), '$.events[0].date'],
     ['a fractional amount', () => edition((e) => ((e['treasurer'] as Json)['depositsCents'] = 0.5)), '$.treasurer.depositsCents'],
     ['an extra field', () => edition((e) => (e['script'] = 'x')), '$.script'],
+    ['an extra field with a 2,100-character name: only its first 64 are named (N4)', () => edition((e) => (e['K'.repeat(2100)] = 1)), `$.${'K'.repeat(64)}`],
+    ['a tree nested 200,000 deep, before the tree normaliser sees it (N5)', () => edition((e) => {
+      let deep: unknown = [];
+      for (let i = 0; i < 200_000; i++) deep = [deep];
+      firstPiece(e)['tree'] = { blocks: deep };
+    }), '$.pieces[0].tree'],
     ['an extra field in an event', () => edition((e) => ((e['events'] as Json[])[0] = { ...(e['events'] as Json[])[0], html: 'x' })), '$.events[0].html'],
     ['a ballot row with no name field', () => edition((e) => ((e['ballot'] as Json)['rows'] = [{ position: 'President' }])), '$.ballot.rows[0].name'],
     ['a string over the cap', () => edition((e) => ((e['edition'] as Json)['title'] = 'x'.repeat(100_001))), '$.edition.title'],
@@ -108,7 +141,7 @@ describe('prepareIssue: glyphs no shipped font has (item 10)', () => {
 
   it('forPrint: marks a cluster from its first missing character on, dropping its joiners and variation selectors', () => {
     const typed = '\u{1f469}\u200d\u{1f467} \u2764\ufe0f \u4e2d\u0301 e\u0301 a\u200db \u{1f989}\u0301 \u4e2d\u200d\u6f22';
-    expect(forPrint(coverage, typed)).toBe('\u{1f469}\u200d\u{1f467} \u2764\ufe0f [U+4E2D][U+0301] e\u0301 a\u200db [U+1F989][U+0301] [U+4E2D][U+6F22]');
+    expect(forPrint(coverage, typed)).toBe('\u{1f469}\u200d\u{1f467} \u2764\ufe0f [U+4E2D][U+0301] \u00e9 a\u200db [U+1F989][U+0301] [U+4E2D][U+6F22]');
   });
 });
 
@@ -150,9 +183,74 @@ describe('prepareIssue: long words (item 11)', () => {
   });
 });
 
+describe('prepareIssue: the titles set as headings keep their stored caps (S4)', () => {
+  const cases: Array<[string, number, (e: Json, v: string) => void, string]> = [
+    ['the masthead', 120, (e, v) => ((e['edition'] as Json)['masthead'] = v), '$.edition.masthead'],
+    ['the edition title', 120, (e, v) => ((e['edition'] as Json)['title'] = v), '$.edition.title'],
+    ['a piece title', 200, (e, v) => (firstPiece(e)['title'] = v), '$.pieces[0].title'],
+    ['the ballot title', 200, (e, v) => ((e['ballot'] as Json)['title'] = v), '$.ballot.title'],
+  ];
+  it.each(cases)('%s: %i characters print, one more is refused as input', (_name, cap, set, at) => {
+    expect(() => prepare(edition((e) => set(e, 'x'.repeat(cap))))).not.toThrow();
+    expect(() => prepare(edition((e) => set(e, 'x'.repeat(cap + 1))))).toThrow(new RenderInputError(at));
+  });
+});
+
+describe('prepareIssue: nested quotes (S3)', () => {
+  const nest = (n: number): Json => {
+    let b: Json = para(text('DEEPQ'));
+    for (let i = 0; i < n; i++) b = { type: 'quote', children: [b] };
+    return b;
+  };
+  const depthOf = (b: Json): number => (b['type'] === 'quote' ? 1 + depthOf((b['children'] as Json[])[0] as Json) : 0);
+  const first = (out: ReturnType<typeof prepare>) => ((((out.data['pieces'] as Json[])[0] as Json)['tree'] as Json)['blocks'] as Json[])[0] as Json;
+
+  it('keeps quotes nested up to MAX_QUOTE_DEPTH (12) as they are', () => {
+    expect(MAX_QUOTE_DEPTH).toBe(12);
+    const out = prepare(edition((e) => (firstPiece(e)['tree'] = tree(nest(12)))));
+    expect(depthOf(first(out))).toBe(12);
+    expect(out.warnings).toEqual([]);
+  });
+
+  it('flattens the quotes past it into their parent, keeping the text, with a quote-depth warning', () => {
+    // 23 quotes and the paragraph inside: the tree normaliser's MAX_DEPTH, 24.
+    const out = prepare(edition((e) => (firstPiece(e)['tree'] = tree(nest(23)))));
+    expect(depthOf(first(out))).toBe(12);
+    expect(JSON.stringify(first(out))).toContain('DEEPQ');
+    expect(out.warnings).toEqual([{ code: 'quote-depth', count: 11 }]);
+  });
+});
+
 describe('prepareIssue: links and urls', () => {
-  it('keeps an event url only when it is https, so the template links nothing else', () => {
-    const out = prepare(edition((e) => ((e['events'] as Json[])[0] = { ...(e['events'] as Json[])[0], url: 'file:///etc/passwd' })));
-    expect((out.data['events'] as Json[])[0]).toMatchObject({ url: '' });
+  const withUrl = (url: string) => prepare(edition((e) => ((e['events'] as Json[])[0] = { ...(e['events'] as Json[])[0], url })));
+  const eventOf = (out: ReturnType<typeof prepare>) => (out.data['events'] as Json[])[0] as Json;
+
+  it('keeps an event url only when it is https, so the template links and prints nothing else', () => {
+    for (const url of ['file:///etc/passwd', 'javascript:alert(1)', 'mailto:a@example.org', ' https://a.example/', 'https://', '']) {
+      expect(eventOf(withUrl(url)), url).toMatchObject({ url: '', urlText: '' });
+    }
+  });
+
+  it('prints an event url through forPrint, and links its percent-encoded form (S2): the ja.wikipedia case renders', () => {
+    const out = withUrl('https://ja.wikipedia.org/wiki/\u6f22\u5b57');
+    expect(eventOf(out)).toMatchObject({ url: 'https://ja.wikipedia.org/wiki/%E6%BC%A2%E5%AD%97', urlText: 'https://ja.wikipedia.org/wiki/[U+6F22][U+5B57]' });
+    expect(out.warnings).toEqual([{ code: 'glyph-missing', count: 2, detail: 'U+5B57 U+6F22' }]);
+  });
+
+  it('never puts a control, a bidi character or non-ASCII in a link target, nor a control or bidi override in its text', () => {
+    const out = withUrl('https://a.example/\u0001x\u202ey\u00e9');
+    expect(eventOf(out)).toMatchObject({ url: 'https://a.example/%01x%E2%80%AEy%C3%A9', urlText: 'https://a.example/xy\u00e9' });
+    const idn = withUrl('https://\u4f8b\u3048.jp/');
+    expect(eventOf(idn)['url']).toBe('https://xn--r8jz45g.jp/');
+  });
+
+  it('links a tree link to its percent-encoded form, or to nothing', () => {
+    const linked = (href: string) => {
+      const out = prepare(edition((e) => (firstPiece(e)['tree'] = tree(para({ type: 'link', href, children: [text('here')] })))));
+      return ((((out.data['pieces'] as Json[])[0] as Json)['tree'] as Json)['blocks'] as Json[])[0] as Json;
+    };
+    expect((linked('https://a.example/\u00e9\u202e')['children'] as Json[])[0]).toMatchObject({ type: 'link', href: 'https://a.example/%C3%A9%E2%80%AE' });
+    expect((linked('mailto:a@example.org?body=%0A')['children'] as Json[])[0]).toMatchObject({ type: 'link', href: 'mailto:a@example.org?body=%0A' });
+    expect((linked('https://[x/')['children'] as Json[])[0]).toMatchObject({ type: 'link', href: '' });
   });
 });
