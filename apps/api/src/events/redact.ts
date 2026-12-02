@@ -37,7 +37,7 @@ export function venueFor(row: VenueRow, lens: Lens): VenueRow | undefined {
   if (action === 'hide') return undefined;
   if (action === 'show') return row;
   // The host office stays: it is the group's contact for the venue.
-  return { ...row, name: WITHHELD, business_address: null, city: null, url: null, accessibility_note: null };
+  return { ...row, name: WITHHELD, business_address: null, city: null, url: null, accessibility_note: null, phone: null };
 }
 
 export function seriesFor(row: SeriesRow, lens: Lens): SeriesRow | undefined {

@@ -108,6 +108,8 @@ describe.skipIf(!live)('the redaction leak contract', () => {
         { editionId: ids['edition'], audience: Audience.MEMBERS },
         { editionId: ids['edition'], audience: Audience.PUBLIC },
       ],
+      // NEWS-RENDER R2: the Editor's layout, its pieces through the caller's lens (officerItem).
+      GetEditionLayout: () => [{ editionId: ids['edition'] }],
     },
     'nwfl.mensa.v1.MembershipService': {
       GetMyAccount: () => [{}],
@@ -191,6 +193,9 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     'ContentService.SaveOfficeTerm',
     'ContentService.SaveEdition',
     'ContentService.FreezeEdition',
+    // NEWS-RENDER R2: the layout and the standing pieces; their answer is GetEditionLayout's pieces, through the same lens.
+    'ContentService.SaveEditionLayout',
+    'ContentService.SaveStandingPieces',
     'MembershipService.SubmitSignup',
     'MembershipService.ApproveSignup',
     'MembershipService.RejectSignup',

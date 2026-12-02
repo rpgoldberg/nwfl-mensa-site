@@ -76,6 +76,8 @@ describe.skipIf(!live)('the members-only canary', () => {
       // PR2a: the edition picker's list, and the Editor's issue in both audiences (refused to the public and a member).
       ListOpenEditions: () => [{}],
       GetEditionIssue: () => [{ editionId: ids['publicItem'], audience: Audience.MEMBERS }, { editionId: ids['publicItem'], audience: Audience.PUBLIC }],
+      // NEWS-RENDER R2: the Editor's layout (refused to the public and a member).
+      GetEditionLayout: () => [{ editionId: ids['publicItem'] }],
       ListWorkingItems: () => [{}],
       GetWorkingItem: () => [{ itemId: ids['publicItem'] }],
       ListItemHistory: () => [{ itemId: ids['publicItem'] }],

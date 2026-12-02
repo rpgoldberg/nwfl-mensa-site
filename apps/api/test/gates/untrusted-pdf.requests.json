@@ -235,6 +235,17 @@
       }
     ]
   },
+  "ContentService.GetEditionLayout": {
+    "input": "nwfl.mensa.v1.GetEditionLayoutRequest",
+    "fields": [
+      {
+        "name": "edition_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
+  },
   "ContentService.GetItemLinks": {
     "input": "nwfl.mensa.v1.GetItemLinksRequest",
     "fields": [
@@ -774,6 +785,58 @@
       }
     ]
   },
+  "ContentService.SaveEditionLayout": {
+    "input": "nwfl.mensa.v1.SaveEditionLayoutRequest",
+    "fields": [
+      {
+        "name": "edition_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "layout_token",
+        "number": 2,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "places",
+        "number": 3,
+        "type": "message",
+        "label": "repeated",
+        "message": "nwfl.mensa.v1.LayoutPlace",
+        "fields": [
+          {
+            "name": "item_id",
+            "number": 1,
+            "type": "string",
+            "label": "optional"
+          },
+          {
+            "name": "section",
+            "number": 2,
+            "type": "enum",
+            "label": "optional",
+            "message": "nwfl.mensa.v1.LayoutSection"
+          },
+          {
+            "name": "position",
+            "number": 3,
+            "type": "int32",
+            "label": "optional"
+          },
+          {
+            "name": "size",
+            "number": 4,
+            "type": "enum",
+            "label": "optional",
+            "message": "nwfl.mensa.v1.PieceSize"
+          }
+        ]
+      }
+    ]
+  },
   "ContentService.SaveOfficeTerm": {
     "input": "nwfl.mensa.v1.SaveOfficeTermRequest",
     "fields": [
@@ -862,6 +925,52 @@
             "type": "enum",
             "label": "optional",
             "message": "nwfl.mensa.v1.TermStatus"
+          }
+        ]
+      }
+    ]
+  },
+  "ContentService.SaveStandingPieces": {
+    "input": "nwfl.mensa.v1.SaveStandingPiecesRequest",
+    "fields": [
+      {
+        "name": "standing_token",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "places",
+        "number": 2,
+        "type": "message",
+        "label": "repeated",
+        "message": "nwfl.mensa.v1.LayoutPlace",
+        "fields": [
+          {
+            "name": "item_id",
+            "number": 1,
+            "type": "string",
+            "label": "optional"
+          },
+          {
+            "name": "section",
+            "number": 2,
+            "type": "enum",
+            "label": "optional",
+            "message": "nwfl.mensa.v1.LayoutSection"
+          },
+          {
+            "name": "position",
+            "number": 3,
+            "type": "int32",
+            "label": "optional"
+          },
+          {
+            "name": "size",
+            "number": 4,
+            "type": "enum",
+            "label": "optional",
+            "message": "nwfl.mensa.v1.PieceSize"
           }
         ]
       }
@@ -1149,6 +1258,12 @@
                 "name": "active",
                 "number": 10,
                 "type": "bool",
+                "label": "optional"
+              },
+              {
+                "name": "phone",
+                "number": 11,
+                "type": "string",
                 "label": "optional"
               }
             ]
@@ -1460,6 +1575,12 @@
             "name": "active",
             "number": 10,
             "type": "bool",
+            "label": "optional"
+          },
+          {
+            "name": "phone",
+            "number": 11,
+            "type": "string",
             "label": "optional"
           }
         ]

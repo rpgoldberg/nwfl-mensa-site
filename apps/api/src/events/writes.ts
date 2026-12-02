@@ -22,6 +22,7 @@
 // name, address and city, a series' title and description, and an
 // occurrence's title, details and calendar note: line breaks saved as LF, and
 // a hidden control or direction character refused with the officer's message.
+// NEWS-RENDER R2: a business venue's phone, the same rule, then events/phone.ts.
 // ============================================================================
 import { timestampDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, type HandlerContext, type ServiceImpl } from '@connectrpc/connect';
@@ -42,6 +43,7 @@ import {
   OccurrenceStatus,
   VenueKind,
 } from '../gen/nwfl/mensa/v1/event_pb.js';
+import { PHONE_BUSINESS_ONLY, venuePhone } from './phone.js';
 import { RecurrenceError, expand, parseRule } from './recurrence.js';
 import {
   OCCURRENCE_COLUMNS,
@@ -160,7 +162,7 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
   const venuesById = async (client: TxClient, id: string | null): Promise<Map<string, VenueRow>> => {
     if (id === null) return new Map();
     const { rows } = await client.query<VenueRow>(
-      'SELECT id, kind, name, business_address, city, area, host_office_id, url, accessibility_note, active FROM venue WHERE id = $1',
+      'SELECT id, kind, name, business_address, city, area, host_office_id, url, accessibility_note, active, phone FROM venue WHERE id = $1',
       [id],
     );
     return new Map(rows.map((row) => [row.id, row]));
@@ -179,9 +181,14 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
         ['venueName', name],
         ['venueAddress', address],
         ['venueCity', city],
+        // NEWS-RENDER R2: the phone printed beside its events; then its format, on a business only.
+        ['venuePhone', venue.phone],
       ]);
+      const kind = required(KIND_NAMES, venue.kind, 'kind');
+      const phone = venuePhone(venue.phone);
+      if (phone !== null && kind !== 'business') throw invalid(PHONE_BUSINESS_ONLY);
       const values = [
-        required(KIND_NAMES, venue.kind, 'kind'),
+        kind,
         name.trim(),
         orNull(address),
         orNull(city),
@@ -189,6 +196,7 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
         idOrNull(venue.hostOfficeId, 'host_office_id'),
         orNull(venue.url),
         orNull(venue.accessibilityNote),
+        phone,
       ];
       checkUrls(values[6] as string | null);
       return tx(async (client) => {
@@ -196,13 +204,13 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
         const { rows } =
           id === null
             ? await client.query<VenueRow>(
-                `INSERT INTO venue (kind, name, business_address, city, area, host_office_id, url, accessibility_note, active) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+                `INSERT INTO venue (kind, name, business_address, city, area, host_office_id, url, accessibility_note, phone, active) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
                 [...values, request.active ?? true],
               )
             : await client.query<VenueRow>(
                 // Without the request's own active field, the venue keeps what it has.
                 `UPDATE venue SET kind = $1, name = $2, business_address = $3, city = $4, area = $5, host_office_id = $6, url = $7, accessibility_note = $8,
-                   active = coalesce($9, active), updated_at = now() WHERE id = $10 RETURNING *`,
+                   phone = $9, active = coalesce($10, active), updated_at = now() WHERE id = $11 RETURNING *`,
                 [...values, request.active ?? null, id],
               );
         const row = rows[0];

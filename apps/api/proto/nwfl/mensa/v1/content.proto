@@ -326,6 +326,21 @@ service ContentService {
   rpc GetEditionIssue(GetEditionIssueRequest) returns (GetEditionIssueResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // NEWS-RENDER R2: an edition's layout as the Editor sets it (the Editor or
+  // the Admin): each piece picked for it with its section, position and
+  // size, the pieces printed in every issue, and the tokens a save sends
+  // back. Once frozen, the layout as the freeze copied it, read only.
+  rpc GetEditionLayout(GetEditionLayoutRequest) returns (GetEditionLayoutResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Replaces an OPEN edition's layout (the Editor or the Admin). Refused
+  // when the edition is frozen, when the token is not the layout's current
+  // one (someone changed it since), or for a piece not picked for it.
+  rpc SaveEditionLayout(SaveEditionLayoutRequest) returns (SaveEditionLayoutResponse);
+  // Replaces the pieces printed in every issue (the Editor or the Admin):
+  // published or not, of kind PAGE, on the cover or the back. Refused when
+  // the token is not the current one.
+  rpc SaveStandingPieces(SaveStandingPiecesRequest) returns (SaveStandingPiecesResponse);
   // A PDF file's bytes as the caller's audience may have them (REDACT R3c):
   // its current redacted copy, or the original only when the audience's
   // policy shows everything. The first message is the head or "not ready";
@@ -727,6 +742,84 @@ message GetEditionIssueResponse {
   int32 pin_count = 5;
   string content_json = 6;
   string contract_version = 7;
+}
+
+// NEWS-RENDER R2: where a piece goes in the printed issue. COVER to FILLER
+// are an edition's sections; COVER and BACK hold the pieces printed in every
+// issue.
+enum LayoutSection {
+  LAYOUT_SECTION_UNSPECIFIED = 0;
+  LAYOUT_SECTION_COVER = 1;
+  LAYOUT_SECTION_FRONT = 2;
+  LAYOUT_SECTION_COLUMN = 3;
+  LAYOUT_SECTION_ARTICLE = 4;
+  LAYOUT_SECTION_FLYER = 5;
+  LAYOUT_SECTION_NOTES = 6;
+  LAYOUT_SECTION_END = 7;
+  LAYOUT_SECTION_FILLER = 8;
+  LAYOUT_SECTION_BACK = 9;
+}
+
+enum PieceSize {
+  PIECE_SIZE_UNSPECIFIED = 0;
+  PIECE_SIZE_SMALL = 1;
+  PIECE_SIZE_NORMAL = 2;
+  PIECE_SIZE_LARGE = 3;
+}
+
+// One piece's place: its section, its position in the section (1-999), and
+// its size (NORMAL when unspecified).
+message LayoutPlace {
+  string item_id = 1;
+  LayoutSection section = 2;
+  int32 position = 3;
+  PieceSize size = 4;
+}
+
+// A piece with its place; no place while the Editor has not placed it.
+message LayoutPiece {
+  ContentItem item = 1;
+  LayoutPlace place = 2;
+}
+
+message GetEditionLayoutRequest {
+  string edition_id = 1;
+}
+
+message GetEditionLayoutResponse {
+  Edition edition = 1;
+  // Open: the pieces picked for it (published, or ready or approved), placed
+  // ones in print order, then the unplaced. Frozen: its pins, as copied.
+  repeated LayoutPiece pieces = 2;
+  // The pieces printed in every issue, cover then back, in order.
+  repeated LayoutPiece standing = 3;
+  // Published pieces of kind PAGE that are not printed in every issue yet.
+  repeated ContentItem page_items = 4;
+  // Sent back with a save; empty once the edition is frozen.
+  string layout_token = 5;
+  string standing_token = 6;
+}
+
+message SaveEditionLayoutRequest {
+  string edition_id = 1;
+  string layout_token = 2;
+  // The whole layout: a piece left out has no place.
+  repeated LayoutPlace places = 3;
+}
+
+message SaveEditionLayoutResponse {
+  GetEditionLayoutResponse layout = 1;
+}
+
+message SaveStandingPiecesRequest {
+  string standing_token = 1;
+  // The whole list: a piece left out is no longer printed in every issue.
+  repeated LayoutPlace places = 2;
+}
+
+message SaveStandingPiecesResponse {
+  repeated LayoutPiece standing = 1;
+  string standing_token = 2;
 }
 
 message ReadFileRequest {

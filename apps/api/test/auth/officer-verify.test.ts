@@ -171,6 +171,10 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     // PR2a: requireEditor (the Admin or the editor seat); requireEditorReader for the picker's list.
     ['ContentService.GetEditionIssue', (who) => content().getEditionIssue({ editionId: OTHER, audience: Audience.PUBLIC }, as(who))],
     ['ContentService.ListOpenEditions', (who) => content().listOpenEditions({}, as(who))],
+    // NEWS-RENDER R2: the layout, requireEditor (the Admin or the editor seat).
+    ['ContentService.GetEditionLayout', (who) => content().getEditionLayout({ editionId: OTHER }, as(who))],
+    ['ContentService.SaveEditionLayout', (who) => content().saveEditionLayout({ editionId: OTHER, layoutToken: '', places: [] }, as(who))],
+    ['ContentService.SaveStandingPieces', (who) => content().saveStandingPieces({ standingToken: '', places: [] }, as(who))],
     // redaction/service.ts and marks.ts: requireOfficer, roles of requireUser; ledger/handlers.ts: requireOfficer.
     ['RedactionPolicyService.GetRedactionPolicy', (who) => redaction().getRedactionPolicy({}, as(who))],
     [

@@ -43,6 +43,10 @@ message Venue {
   string url = 8;
   string accessibility_note = 9;
   bool active = 10;
+  // A business venue's phone, printed with its events (NEWS-RENDER R2). Saved
+  // as 850-555-0123 from any common way of writing a US number; always empty
+  // for a member's home or a virtual venue.
+  string phone = 11;
 }
 
 enum EventCategory {
