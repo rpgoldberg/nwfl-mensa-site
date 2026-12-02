@@ -217,6 +217,24 @@
       }
     ]
   },
+  "ContentService.GetEditionIssue": {
+    "input": "nwfl.mensa.v1.GetEditionIssueRequest",
+    "fields": [
+      {
+        "name": "edition_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "audience",
+        "number": 2,
+        "type": "enum",
+        "label": "optional",
+        "message": "nwfl.mensa.v1.Audience"
+      }
+    ]
+  },
   "ContentService.GetItemLinks": {
     "input": "nwfl.mensa.v1.GetItemLinksRequest",
     "fields": [
@@ -275,6 +293,10 @@
         "label": "optional"
       }
     ]
+  },
+  "ContentService.ListOpenEditions": {
+    "input": "nwfl.mensa.v1.ListOpenEditionsRequest",
+    "fields": []
   },
   "ContentService.ListPublishedEditions": {
     "input": "nwfl.mensa.v1.ListPublishedEditionsRequest",
