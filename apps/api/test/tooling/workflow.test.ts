@@ -78,6 +78,27 @@ describe('api workflow', () => {
     expect(publish).toContain('IMAGE: ghcr.io/rpgoldberg/nwfl-mensa-site/api:${{ steps.sha.outputs.short }}');
   });
 
+  it('reads the pushed digest back from the registry, prints its mediaType and fails on an index of more than one platform (fc repin)', () => {
+    const publish = ci.slice(ci.indexOf('\n  publish:\n'));
+    const start = publish.indexOf('      - name: The pushed digest is one platform\'s image\n');
+    expect(start).toBeGreaterThan(publish.indexOf('docker push --quiet "$IMAGE"'));
+    const step = publish.slice(start, publish.indexOf('\n\n', start) + 1);
+    expect(step).toBe(
+      [
+        '      - name: The pushed digest is one platform\'s image',
+        '        env:',
+        '          DIGEST: ${{ steps.push.outputs.digest }}',
+        '        run: |',
+        '          raw=$(docker buildx imagetools inspect --raw "ghcr.io/rpgoldberg/nwfl-mensa-site/api@$DIGEST")',
+        '          kind=$(printf \'%s\' "$raw" | node scripts/manifest-kind.ts)',
+        '          echo "$kind" | tee -a "$GITHUB_STEP_SUMMARY"',
+        '',
+      ].join('\n'),
+    );
+    // Before the revision read-back, which stays as it was.
+    expect(start).toBeLessThan(publish.indexOf('node scripts/image-labels.ts registry "ghcr.io/rpgoldberg/nwfl-mensa-site/api@$DIGEST" "$GITHUB_SHA"'));
+  });
+
   it('keeps its jobs, with the repository-wide checks moved out', () => {
     expect([...ci.matchAll(/^ {2}([\w-]+):$/gm)].map((m) => m[1]).filter((name) => !['push', 'pull_request', 'run'].includes(name!))).toEqual(['test', 'proto', 'image', 'migrate-image', 'publish']);
     expect(ci).not.toMatch(/gitleaks|no-fc-credentials/);

@@ -333,6 +333,16 @@ jobs:
       - name: The pushed digest
         run: echo "ghcr.io/rpgoldberg/nwfl-mensa-site/api@${{ steps.push.outputs.digest }}" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # What the registry holds at that digest: its mediaType, in the summary. fc's repin reads one
+      # platform's image, so an index of more than one platform fails the job (scripts/manifest-kind.ts).
+      - name: The pushed digest is one platform's image
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          raw=$(docker buildx imagetools inspect --raw "ghcr.io/rpgoldberg/nwfl-mensa-site/api@$DIGEST")
+          kind=$(printf '%s' "$raw" | node scripts/manifest-kind.ts)
+          echo "$kind" | tee -a "$GITHUB_STEP_SUMMARY"
+
       # Read back from the registry by that digest: the line fc-infra's pins cite.
       - name: The pushed image names its commit and this repository
         env:
