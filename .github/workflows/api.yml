@@ -74,6 +74,26 @@ jobs:
         # Dockerfile's own pinned node image; pulled here, since those containers cannot.
         run: docker pull --quiet "$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)"
 
+      - name: Install Typst for the render tests, by checksum
+        # NEWS-RENDER R0: the render tests run the 0.15.1 release binary (test/render/inspect.ts,
+        # NWFL_TYPST; without it they fail in CI); the image builds the same tag from source
+        # (Dockerfile, typst stage). The sha256 is the one GitHub lists for the release asset.
+        env:
+          TYPST_SHA256: a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c
+        run: |
+          dir="$RUNNER_TEMP/typst"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/typst.tar.xz" https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz
+          echo "$TYPST_SHA256  $dir/typst.tar.xz" | sha256sum -c -
+          tar -xJf "$dir/typst.tar.xz" -C "$dir" --strip-components=1 typst-x86_64-unknown-linux-musl/typst
+          "$dir/typst" --version
+          echo "NWFL_TYPST=$dir/typst" >> "$GITHUB_ENV"
+
+      - name: Pull veraPDF, pinned by digest
+        # test/render/verapdf.test.ts (NEWS-RENDER item 8) runs it on the members and the public copy
+        # (PDF/UA-1, 0 failed rules) and on an untagged PDF, which must fail.
+        run: docker pull --quiet verapdf/cli:v1.30.4@sha256:3252b49319482369382ab44bcc661d5f7ac6f14d0d5d84a62df2d89b936c28c0
+
       - name: Start a throwaway Postgres
         # Writes NWFL_TEST_PG_CONTAINER and NWFL_TEST_DATABASE_URL for the
         # live suites; with CI=true a missing database fails them.
@@ -129,7 +149,8 @@ jobs:
   image:
     name: Build and run the image
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The typst stage compiles Typst from source (NEWS-RENDER R0).
+    timeout-minutes: 45
     needs: test
     steps:
       - name: Checkout code
@@ -180,6 +201,31 @@ jobs:
         # refused at both; each exits 0 on SIGTERM.
         run: sh scripts/smoke-sidecar-image.sh nwfl-mensa-api:ci
 
+      - name: The render sidecar runs from it, read-only and with no network
+        # scripts/smoke-render-image.sh (NEWS-RENDER R0): it refuses a name off its env allow-list,
+        # refuses not to be PID 1 or to start without --disable-sigusr1; listens on a 0660 socket in
+        # its own volume; the worker's uid gets a PDF/UA-1 issue from the image's Typst; a uid outside
+        # the socket's group is refused; it exits 0 on SIGTERM.
+        run: sh scripts/smoke-render-image.sh nwfl-mensa-api:ci
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version-file: apps/api/.nvmrc
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: The corpus, the items and the crate scan pass on the Typst this runner built
+        # scripts/check-render-binary.sh (NEWS-RENDER items 1 and 25): the binary the image ships, built
+        # here with Typst's own release profile, not only the release binary the test job uses. Typst
+        # and its fonts add at most 70 MB; syft finds its crates; grype finds no High or Critical in them.
+        run: |
+          docker pull --quiet "$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)"
+          sh scripts/check-render-binary.sh nwfl-mensa-api:ci
+
   migrate-image:
     name: Build and run the migration image
     runs-on: ubuntu-latest
@@ -216,7 +262,8 @@ jobs:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
     needs: [test, proto, image, migrate-image]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Its build compiles Typst again (NEWS-RENDER R0), as long as the image job's.
+    timeout-minutes: 45
     # The only job that may write packages; it never runs on a pull request.
     permissions:
       contents: read
@@ -241,7 +288,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build the image (pushed only once it is checked)
         id: image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
@@ -249,17 +296,57 @@ jobs:
           build-args: |
             SERVICE_VERSION=${{ steps.sha.outputs.version }}
             REVISION=${{ github.sha }}
-          push: true
+          load: true
+          push: false
           tags: ghcr.io/rpgoldberg/nwfl-mensa-site/api:${{ steps.sha.outputs.short }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version-file: apps/api/.nvmrc
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: This image's render sidecar and its Typst pass, before it is pushed
+        # NEWS-RENDER S6 (A9 F4): one image, built once, checked, then pushed. Its Typst is checked as the
+        # image job's was (scripts/check-render-binary.sh: the corpus, the items, the size, the crates) and
+        # its render sidecar smoke-run (scripts/smoke-render-image.sh); a failure pushes nothing.
+        env:
+          IMAGE: ghcr.io/rpgoldberg/nwfl-mensa-site/api:${{ steps.sha.outputs.short }}
+        run: |
+          docker pull --quiet "$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)"
+          sh scripts/smoke-render-image.sh "$IMAGE"
+          sh scripts/check-render-binary.sh "$IMAGE"
+
+      - name: Push the checked image
+        id: push
+        env:
+          IMAGE: ghcr.io/rpgoldberg/nwfl-mensa-site/api:${{ steps.sha.outputs.short }}
+        run: |
+          docker push --quiet "$IMAGE"
+          echo "digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE" | sed 's/.*@//')" >> "$GITHUB_OUTPUT"
 
       # Deploy by this digest, never by the tag.
       - name: The pushed digest
-        run: echo "ghcr.io/rpgoldberg/nwfl-mensa-site/api@${{ steps.image.outputs.digest }}" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: echo "ghcr.io/rpgoldberg/nwfl-mensa-site/api@${{ steps.push.outputs.digest }}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # What the registry holds at that digest: its mediaType, in the summary. fc's repin reads one
+      # platform's image, so an index of more than one platform fails the job (scripts/manifest-kind.ts).
+      - name: The pushed digest is one platform's image
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          raw=$(docker buildx imagetools inspect --raw "ghcr.io/rpgoldberg/nwfl-mensa-site/api@$DIGEST")
+          kind=$(printf '%s' "$raw" | node scripts/manifest-kind.ts)
+          echo "$kind" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Read back from the registry by that digest: the line fc-infra's pins cite.
       - name: The pushed image names its commit and this repository
         env:
-          DIGEST: ${{ steps.image.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: node scripts/image-labels.ts registry "ghcr.io/rpgoldberg/nwfl-mensa-site/api@$DIGEST" "$GITHUB_SHA"
 
       - name: Build and push the migration image

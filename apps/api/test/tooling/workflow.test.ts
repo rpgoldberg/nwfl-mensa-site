@@ -44,11 +44,59 @@ describe('api workflow', () => {
   it('runs every step inside apps/api, with Node from its .nvmrc and npm cached by its lockfile', () => {
     expect(ci).toMatch(/^defaults:\n {2}run:\n {4}working-directory: apps\/api$/m);
     const setups = ci.match(/uses: actions\/setup-node@\S+.*\n(?: {8}.*\n)+/g) ?? [];
-    expect(setups.length).toBe(2);
+    // test, proto, image and publish (NEWS-RENDER R0: each runs the render tests on the Typst its own build made).
+    expect(setups.length).toBe(4);
     for (const setup of setups) {
       expect(setup).toMatch(/node-version-file: apps\/api\/\.nvmrc$/m);
       expect(setup).toMatch(/cache-dependency-path: apps\/api\/package-lock\.json$/m);
     }
+  });
+
+  it('checks the Typst the image job built: the corpus, the items, its size and its crates (NEWS-RENDER items 1 and 25)', () => {
+    const image = ci.slice(ci.indexOf('\n  image:\n'), ci.indexOf('\n  migrate-image:\n'));
+    expect(image).toContain('sh scripts/check-render-binary.sh nwfl-mensa-api:ci');
+    expect(image.indexOf('npm ci --ignore-scripts')).toBeGreaterThan(image.indexOf('docker build'));
+    expect(image.indexOf('npm ci --ignore-scripts')).toBeLessThan(image.indexOf('check-render-binary.sh'));
+  });
+
+  it('publishes one image: built once, checked, then that image pushed, with the image job\u2019s time (NEWS-RENDER S6, A9 F4)', () => {
+    const publish = ci.slice(ci.indexOf('\n  publish:\n'));
+    expect(publish).toMatch(/^ {4}timeout-minutes: 45$/m);
+    const build = publish.slice(publish.indexOf('id: image'), publish.indexOf('id: image') + 600);
+    expect(build).toMatch(/^ {10}load: true$/m);
+    expect(build).toMatch(/^ {10}push: false$/m);
+    const at = (text: string): number => {
+      const i = publish.indexOf(text);
+      expect(i, text).toBeGreaterThan(0);
+      return i;
+    };
+    const checked = at('sh scripts/check-render-binary.sh "$IMAGE"');
+    expect(at('sh scripts/smoke-render-image.sh "$IMAGE"')).toBeLessThan(checked);
+    expect(at('npm ci --ignore-scripts')).toBeLessThan(checked);
+    expect(at('docker push --quiet "$IMAGE"')).toBeGreaterThan(checked);
+    expect(publish.match(/build-push-action@/g)?.length).toBe(2);
+    expect(publish).toContain('IMAGE: ghcr.io/rpgoldberg/nwfl-mensa-site/api:${{ steps.sha.outputs.short }}');
+  });
+
+  it('reads the pushed digest back from the registry, prints its mediaType and fails on an index of more than one platform (fc repin)', () => {
+    const publish = ci.slice(ci.indexOf('\n  publish:\n'));
+    const start = publish.indexOf('      - name: The pushed digest is one platform\'s image\n');
+    expect(start).toBeGreaterThan(publish.indexOf('docker push --quiet "$IMAGE"'));
+    const step = publish.slice(start, publish.indexOf('\n\n', start) + 1);
+    expect(step).toBe(
+      [
+        '      - name: The pushed digest is one platform\'s image',
+        '        env:',
+        '          DIGEST: ${{ steps.push.outputs.digest }}',
+        '        run: |',
+        '          raw=$(docker buildx imagetools inspect --raw "ghcr.io/rpgoldberg/nwfl-mensa-site/api@$DIGEST")',
+        '          kind=$(printf \'%s\' "$raw" | node scripts/manifest-kind.ts)',
+        '          echo "$kind" | tee -a "$GITHUB_STEP_SUMMARY"',
+        '',
+      ].join('\n'),
+    );
+    // Before the revision read-back, which stays as it was.
+    expect(start).toBeLessThan(publish.indexOf('node scripts/image-labels.ts registry "ghcr.io/rpgoldberg/nwfl-mensa-site/api@$DIGEST" "$GITHUB_SHA"'));
   });
 
   it('keeps its jobs, with the repository-wide checks moved out', () => {
@@ -127,7 +175,7 @@ describe('api workflow', () => {
     expect(publish).toMatch(/password: \$\{\{ secrets\.GITHUB_TOKEN \}\}$/m);
     expect(publish).toMatch(/context: apps\/api$/m);
     expect(publish).toMatch(/tags: ghcr\.io\/rpgoldberg\/nwfl-mensa-site\/api:\$\{\{ steps\.sha\.outputs\.short \}\}$/m);
-    expect(publish).toMatch(/echo .*ghcr\.io\/rpgoldberg\/nwfl-mensa-site\/api@\$\{\{ steps\.image\.outputs\.digest \}\}/);
+    expect(publish).toMatch(/echo .*ghcr\.io\/rpgoldberg\/nwfl-mensa-site\/api@\$\{\{ steps\.push\.outputs\.digest \}\}/);
   });
 
   it('also publishes the migration image as api-migrate and prints its digest', () => {

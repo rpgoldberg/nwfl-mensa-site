@@ -11,9 +11,10 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-// Generated or third-party text, not ours: lockfiles, the font licences, the
-// vendored package and the generated protobuf code.
-const SKIP = [/(^|\/)package-lock\.json$/, /^apps\/web\/public\/fonts\/OFL-/, /^apps\/api\/vendor\//, /^apps\/api\/src\/gen\//];
+// Generated or third-party text, not ours: lockfiles, the font licences (the
+// web's and the renderer's; they name their authors), the vendored package and
+// the generated protobuf code.
+const SKIP = [/(^|\/)package-lock\.json$/, /^apps\/(web\/public|api\/render)\/fonts\/(OFL-|LICENSE-)/, /^apps\/api\/vendor\//, /^apps\/api\/src\/gen\//];
 
 const EMAIL = /[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})/g;
 const ALLOWED_DOMAIN = /^(example\.(com|org|net)|nwflorida\.us)$/i;

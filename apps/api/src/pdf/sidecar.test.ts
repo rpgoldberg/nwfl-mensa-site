@@ -115,6 +115,8 @@ describe('refusedEnv: an allow-list (S2)', () => {
         'KUBERNETES_SERVICE_PORT_HTTPS',
         'LANG',
         'LC_ALL',
+        // NEWS-RENDER R0: the render sidecar's socket path, as the two PDF sidecars' are.
+        'NEWS_RENDER_SOCKET',
         'NODE_ENV',
         'NODE_VERSION',
         'PATH',

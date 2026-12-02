@@ -94,6 +94,49 @@ describe('Dockerfile', () => {
     expect(finalStage().join('\n')).not.toMatch(/chmod\s+\S*\s*\/usr\/local\/bin\/node/);
   });
 
+  // NEWS-RENDER R0 (item 25): Typst built from a pinned tag, its commit checked, with cargo auditable, so
+  // the binary names its crates (syft, Grype); the runtime gets the binary, the template and the fonts.
+  describe('the Typst stage', () => {
+    const stage = (name: string): string[] => {
+      const start = lines.findIndex((line) => new RegExp(`^FROM\\s+\\S+\\s+AS\\s+${name}$`).test(line));
+      const next = lines.findIndex((line, i) => i > start && /^FROM\s/.test(line));
+      return lines.slice(start, next < 0 ? undefined : next);
+    };
+
+    it('builds Typst from a tag and the commit it must be, with cargo auditable, on a digest-pinned Rust image', () => {
+      expect(args.get('TYPST_TAG')).toBe('v0.15.1');
+      expect(args.get('TYPST_COMMIT')).toBe('9dfd3a08500b7896045f907433cf7b4b02434fad');
+      expect(args.get('CARGO_AUDITABLE_VERSION')).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(args.get('RUST_IMAGE')).toMatch(/^rust:\d+\.\d+\.\d+-slim-trixie@sha256:[0-9a-f]{64}$/);
+      const typst = stage('typst').join('\n');
+      expect(stage('typst')[0]).toBe('FROM ${RUST_IMAGE} AS typst');
+      expect(typst).toContain('cargo install cargo-auditable --locked --version "${CARGO_AUDITABLE_VERSION}"');
+      expect(typst).toContain('git clone --depth 1 --branch "${TYPST_TAG}" https://github.com/typst/typst.git /typst');
+      expect(typst).toContain('test "$(git -C /typst rev-parse HEAD)" = "${TYPST_COMMIT}"');
+      expect(typst).toMatch(/cargo auditable build --release --locked -p typst-cli --no-default-features/);
+    });
+
+    it('builds by default with Typst\u2019s own release profile, the binary CI ships; a 2 GB builder overrides it by build argument (S13)', () => {
+      const typst = stage('typst');
+      expect(typst).toEqual(expect.arrayContaining(['ARG CARGO_BUILD_JOBS=2', 'ARG CODEGEN_UNITS=1', 'ARG LTO=thin']));
+      expect(typst.join(' ').replace(/\s*\\\s+/g, ' ')).toContain('CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS}" CARGO_PROFILE_RELEASE_STRIP=symbols CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CODEGEN_UNITS}" CARGO_PROFILE_RELEASE_LTO="${LTO}" cargo auditable build');
+    });
+
+    it('copies the binary into the runtime execute-and-read only, with the libssl it links and no CA store', () => {
+      expect(finalStage()).toContain('COPY --from=typst --chown=root:root --chmod=0755 /typst/target/release/typst /usr/local/bin/typst');
+      const apt = finalStage().find((line) => line.includes('apt-get install')) ?? '';
+      expect(apt).toMatch(/\blibssl3t64\b/);
+      // Without a CA store Typst's TLS setup fails before any connection (item 4).
+      expect(dockerfile).not.toMatch(/ca-certificates/);
+    });
+
+    it('copies the template and the fonts, their modes set where they are built', () => {
+      expect(lines).toContain('COPY render ./render');
+      expect(lines).toContain('RUN chmod -R u=rwX,go=rX render');
+      expect(finalStage()).toContain('COPY --from=builder --chown=root:root /app/render ./render');
+    });
+  });
+
   it('declares no VOLUME, so a read-only root filesystem needs no writable mount', () => {
     expect(lines.some((line) => /^VOLUME\s/.test(line))).toBe(false);
   });
