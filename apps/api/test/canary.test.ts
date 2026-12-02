@@ -78,6 +78,10 @@ describe.skipIf(!live)('the members-only canary', () => {
       GetEditionIssue: () => [{ editionId: ids['publicItem'], audience: Audience.MEMBERS }, { editionId: ids['publicItem'], audience: Audience.PUBLIC }],
       // NEWS-RENDER R2: the Editor's layout (refused to the public and a member).
       GetEditionLayout: () => [{ editionId: ids['publicItem'] }],
+      // NEWS-RENDER R3a: the figure forms and the freeze check (refused to the public and a member).
+      GetTreasurerReport: () => [{ editionId: ids['publicItem'] }],
+      GetMembershipStats: () => [{ editionId: ids['publicItem'] }],
+      GetFreezeCheck: () => [{ editionId: ids['publicItem'] }],
       ListWorkingItems: () => [{}],
       GetWorkingItem: () => [{ itemId: ids['publicItem'] }],
       ListItemHistory: () => [{ itemId: ids['publicItem'] }],

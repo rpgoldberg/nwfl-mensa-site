@@ -4,7 +4,8 @@
 // issue's JSON downloaded by a post. The pages are the Editor's and the Admin's alone, as the API's
 // GetEditionIssue and FreezeEdition are; the API decides again.
 import { ApiNotFound, type Reader } from '../api/client';
-import { type EditionIssue, type EditionSummary, type EditorApi, type EditorItem, EditorRefused, type IssueAudience, NotAllowed, SignInAgain, type Targets } from '../api/editor';
+import { type EditionIssue, type EditionSummary, type EditorApi, type EditorItem, EditorRefused, type IssueAudience, NotAllowed, SignInAgain, type Targets, VersionChanged } from '../api/editor';
+import { freezeHashes } from './figures';
 import { parseSubmit } from './form';
 
 type Field = (name: string) => string | undefined;
@@ -144,10 +145,14 @@ export async function runFreeze(api: EditorApi, reader: Reader | undefined, edit
   if (!parseFreeze(field)) return { status: 400, notice: 'Nothing was frozen: use the Freeze for print button.' };
   if (reader === undefined) return { status: 401, signIn: true };
   try {
-    const { pinnedItems } = await api.freezeEdition(reader, editionId);
+    // NEWS-RENDER R3a (S11): the freeze carries the input hashes of the check this page showed.
+    const { pinnedItems } = await api.freezeEdition(reader, editionId, freezeHashes(field));
     return { redirect: `${ISSUE_LINKS.issue(editionId)}?frozen=${pinnedItems}` };
   } catch (error) {
     if (error instanceof SignInAgain) return { status: 401, signIn: true };
+    if (error instanceof VersionChanged) {
+      return { status: 409, notice: 'Nothing was frozen: the issue changed since this page was opened (a figure or a piece). Look at it again below, then freeze it.' };
+    }
     if (error instanceof ApiNotFound) return { status: 404, gone: true };
     if (error instanceof NotAllowed) return { status: 403, notice: 'Nothing was frozen: only the Newsletter Editor or the Admin can freeze an issue.' };
     if (error instanceof EditorRefused) return { status: 409, notice: `Nothing was frozen: ${sentence(error.reason)}` };

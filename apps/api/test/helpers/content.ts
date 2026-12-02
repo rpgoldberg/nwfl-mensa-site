@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto';
 import pg from 'pg';
 import { deriveForApproval } from '../../src/content/tree.js';
 import { url } from './pg.js';
+import type { CallOptions, Client } from '@connectrpc/connect';
+import type { ContentService, FreezeEditionResponse } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 
 export interface PublishOptions {
   slug: string;
@@ -94,3 +96,16 @@ async function asPublishedBefore0029(pool: pg.Pool, versionId: string): Promise<
 export const paragraph = (...children: unknown[]): unknown => ({ type: 'paragraph', children });
 export const text = (value: string): unknown => ({ type: 'text', text: value });
 export const membersSpan = (value: string): unknown => ({ type: 'members', children: [text(value)] });
+
+/**
+ * NEWS-RENDER R3a (S11): the freeze as the Editor makes it: the freeze check first, then the freeze with the input
+ * hashes the check gave.
+ */
+export async function freezeChecked(
+  content: Client<typeof ContentService>,
+  editionId: string,
+  options?: CallOptions,
+): Promise<FreezeEditionResponse> {
+  const check = await content.getFreezeCheck({ editionId }, options);
+  return content.freezeEdition({ editionId, membersInputSha256: check.membersInputSha256, publicInputSha256: check.publicInputSha256 }, options);
+}

@@ -46,7 +46,7 @@ export const text = (s: string, extra: Json = {}): Json => ({ type: 'text', text
 export const para = (...children: Json[]): Json => ({ type: 'paragraph', children });
 export const tree = (...blocks: Json[]): Json => ({ blocks });
 
-/** The synthetic edition: one of every R0 field, members passages inline and in a block, a photo with alt text. */
+/** The synthetic edition: one of every R0 field (R3a: each with its place, and the membership figures), members passages inline and in a block, a photo with alt text. */
 export function syntheticEdition(): Json {
   return {
     schema: 'issue-render/1',
@@ -59,7 +59,7 @@ export function syntheticEdition(): Json {
       calendarMonths: [{ year: 2099, month: 2 }, { year: 2099, month: 3 }],
       mastheadImage: MASTHEAD_ID,
     },
-    standing: [{ tree: tree(para(text('Mensa is a made-up round-table society for this fixture.'))) }],
+    standing: [{ section: 'cover', position: 1, size: 'normal', tree: tree(para(text('Mensa is a made-up round-table society for this fixture.'))) }],
     offices: [
       { title: 'President', holders: ['Quill Ambersmith'] },
       { title: 'Treasurer', holders: [] },
@@ -67,7 +67,9 @@ export function syntheticEdition(): Json {
     ],
     pieces: [
       {
-        slot: 'front',
+        section: 'front',
+        position: 1,
+        size: 'normal',
         title: 'President’s Report',
         tree: tree(
           { type: 'heading', level: 2, children: [text('A centred first line')] },
@@ -78,11 +80,12 @@ export function syntheticEdition(): Json {
           { type: 'members', children: [para(text('A members-only block paragraph.'))] },
         ),
       },
-      { slot: 'column', title: 'Regional Column', tree: tree(para(text('Greetings from the made-up region.', { italic: true }))) },
-      { slot: 'general', title: 'An Article', tree: tree({ type: 'quote', children: [para(text('A quoted line.'))] }) },
-      { slot: 'end', title: 'Bylaws Excerpt', tree: tree(para(text('Article I. The name is made up.'))) },
+      { section: 'column', position: 1, size: 'normal', title: 'Regional Column', tree: tree(para(text('Greetings from the made-up region.', { italic: true }))) },
+      { section: 'article', position: 1, size: 'normal', title: 'An Article', tree: tree({ type: 'quote', children: [para(text('A quoted line.'))] }) },
+      { section: 'end', position: 1, size: 'normal', title: 'Bylaws Excerpt', tree: tree(para(text('Article I. The name is made up.'))) },
     ],
-    treasurer: { period: 'January 2099', beginningCents: 123456, depositsCents: 5000, checksCents: 7550, endingCents: 120906 },
+    treasurer: { section: 'front', position: 2000, period: 'January 2099', beginningCents: 123456, depositsCents: 5000, checksCents: 7550, endingCents: 120906 },
+    membership: { section: 'front', position: 2001, period: 'January 2099', entered: 4, exited: 2, total: 131 },
     events: [
       { date: '2099-02-03', time: '6:00 PM', title: 'Games Night', venue: 'The Copper Kettle', location: '100 Example Street, Fort Walton Beach', phone: '850-555-0142', url: 'https://example.com/games' },
       { date: '2099-02-03', time: '7:30 PM', title: 'Book Talk', venue: 'Library Room', location: 'Niceville', phone: '', url: '' },

@@ -1,0 +1,159 @@
+---
+// NEWS-RENDER R3a: the Treasurer's report for one issue (ContentService GetTreasurerReport, SaveTreasurerReport),
+// printed in the members' copy only. One form, posted whole, no script: the period, then the beginning balance,
+// deposits, checks and deductions, and the ending balance, each typed in dollars and cents. The beginning
+// balance plus deposits minus checks must be the ending balance: a sum that does not add up is said on the
+// ending balance's field, with what it adds up to; every other error is said on its own field. A saved form
+// comes back here (303) saying so. Once the issue is frozen for print, the report as it prints, read only.
+// Not signed in: sign in first (303). Not the Treasurer or the Admin: told it is not theirs (403). An id that is
+// not one, or no such issue: the plain not-found page. Astro's origin check refuses a cross-site post.
+import PasswordNote from '../../../../components/PasswordNote.astro';
+import Unavailable from '../../../../components/Unavailable.astro';
+import Base from '../../../../layouts/Base.astro';
+import { ApiNotFound } from '../../../../lib/api/client';
+import { type IssueFigures, NotAllowed, SignInAgain, type TreasurerFigures, editorApi, editorReader } from '../../../../lib/api/editor';
+import { markUnavailable, signInFirst } from '../../../../lib/api/page';
+import { runtimeDeps } from '../../../../lib/auth/flow';
+import { FIGURE_LINKS, type FigureOutcome, type TreasurerField, centsField, dollars, figuresGate, planTreasurer, runFigureSave, savedFigures } from '../../../../lib/editor/figures';
+import { editionLabel } from '../../../../lib/editor/issue';
+import { readForm } from '../../../../lib/form';
+
+export const prerender = false;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** Five short fields. */
+const FORM_LIMIT = 4096;
+
+const id = Astro.params.id ?? '';
+const HERE = FIGURE_LINKS.treasurer(id);
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+const session = Astro.locals.session;
+if (!session) return signInFirst(SIGN_IN);
+const gate = figuresGate(session, 'treasurer');
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+if (gate === 'ok' && !UUID.test(id)) return Astro.rewrite('/404');
+
+let problem: 'sign-in' | 'unavailable' | undefined;
+let outcome: Exclude<FigureOutcome, { redirect: string }> | undefined;
+let current: IssueFigures<TreasurerFigures> | undefined;
+let errors: Partial<Record<TreasurerField, string>> = {};
+let typed: Record<TreasurerField, string> | undefined;
+if (gate === 'forbidden') Astro.response.status = 403;
+else {
+  const api = editorApi();
+  const { reader } = editorReader(session, runtimeDeps());
+  if (api === undefined) problem = 'unavailable';
+  else if (reader === undefined) problem = 'sign-in';
+  else {
+    const read = async () => {
+      try {
+        current = await api.getTreasurerReport(reader, id);
+      } catch (error) {
+        if (error instanceof ApiNotFound) return 'gone';
+        if (error instanceof NotAllowed) Astro.response.status = 403;
+        else problem = error instanceof SignInAgain ? 'sign-in' : 'unavailable';
+      }
+      return undefined;
+    };
+    if ((await read()) === 'gone' && Astro.request.method !== 'POST') return Astro.rewrite('/404');
+    if (Astro.request.method === 'POST' && current !== undefined) {
+      const posted = await readForm(Astro.request, FORM_LIMIT);
+      if (!posted.ok) return new Response(posted.status === 413 ? 'Too large.' : 'Send the form.', { status: posted.status, headers: posted.status === 413 ? { Connection: 'close' } : {} });
+      const field = (name: TreasurerField) => posted.field(name) ?? '';
+      typed = { period: field('period'), beginning: field('beginning'), deposits: field('deposits'), checks: field('checks'), ending: field('ending') };
+      const plan = planTreasurer(posted.field);
+      if (!plan.ok) {
+        errors = plan.errors;
+        outcome = { status: 400, notice: 'Nothing was saved: please correct the boxes marked below.' };
+      } else {
+        const done = await runFigureSave(api, reader, id, { form: 'treasurer', report: plan.report });
+        if ('redirect' in done) return Astro.redirect(done.redirect, 303);
+        outcome = done;
+        if (!done.signIn) await read();
+      }
+      Astro.response.status = outcome.status;
+    }
+  }
+}
+if (problem === 'unavailable' || outcome?.unavailable) markUnavailable(Astro.response);
+
+const edition = current?.edition;
+const open = edition !== undefined && edition.status !== 'proof' && edition.status !== 'published';
+const report = current?.figures;
+const values: Record<TreasurerField, string> = typed ?? {
+  period: report?.periodLabel ?? '',
+  beginning: report ? centsField(report.beginningCents) : '',
+  deposits: report ? centsField(report.depositsCents) : '',
+  checks: report ? centsField(report.checksCents) : '',
+  ending: report ? centsField(report.endingCents) : '',
+};
+const saved = savedFigures(Astro.url.searchParams);
+const title = edition ? editionLabel(edition) : 'Issue';
+const errorId = (name: TreasurerField) => (errors[name] ? `${name}-error` : undefined);
+const describedBy = (...ids: (string | undefined)[]) => ids.filter(Boolean).join(' ') || undefined;
+const invalid = (name: TreasurerField) => (errors[name] ? 'true' : undefined);
+const MONEY: { name: TreasurerField; label: string; hint: string }[] = [
+  { name: 'beginning', label: 'Beginning balance, in dollars and cents', hint: 'The balance at the start of the period, like 7,319.11. A balance below zero starts with a minus sign, like -30.00.' },
+  { name: 'deposits', label: 'Deposits, in dollars and cents', hint: 'Everything paid in during the period, like 44.17. Type 0 for none.' },
+  { name: 'checks', label: 'Checks and deductions, in dollars and cents', hint: 'Everything paid out during the period, like 9.19. Type 0 for none.' },
+  { name: 'ending', label: 'Ending balance, in dollars and cents', hint: 'The balance at the end of the period. It must equal the beginning balance plus deposits minus checks.' },
+];
+---
+<Base path={HERE} title={`Treasurer's report: ${title}`} description="The Treasurer's report printed in the members' copy of the newsletter.">
+  <h1>Treasurer's report: {title}</h1>
+  {(gate === 'forbidden' || Astro.response.status === 403) && !outcome?.notice && <p class="lead">This page is for the Treasurer and the Admin.</p>}
+  {outcome?.gone && <p class="lead">This issue is no longer there. Nothing was saved.</p>}
+  {(problem === 'sign-in' || outcome?.signIn) && (
+    <>
+      <p class="notice" role="alert">Your sign-in has run out. Nothing was saved. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>
+      <PasswordNote />
+    </>
+  )}
+  {problem === 'unavailable' && <Unavailable what="This report" />}
+  {outcome?.notice && <p class="notice" role="alert">{outcome.notice}</p>}
+  {saved && !outcome && <p class="notice" role="status">{saved}</p>}
+
+  {current && edition && !open && (
+    <>
+      <p class="lead">This issue is frozen for print. This is its Treasurer's report as it prints; it cannot be changed now.</p>
+      {report ? (
+        <table class="figures">
+          <caption>{report.periodLabel}</caption>
+          <thead><tr><th scope="col">Item</th><th scope="col">Amount</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Beginning balance</th><td>{dollars(report.beginningCents)}</td></tr>
+            <tr><th scope="row">Deposits</th><td>{dollars(report.depositsCents)}</td></tr>
+            <tr><th scope="row">Checks and deductions</th><td>{dollars(report.checksCents)}</td></tr>
+            <tr><th scope="row">Ending balance</th><td>{dollars(report.endingCents)}</td></tr>
+          </tbody>
+        </table>
+      ) : <p>No Treasurer's report was entered for it.</p>}
+    </>
+  )}
+
+  {current && edition && open && (
+    <>
+      <p class="lead">Type the report for this issue. It prints in the members' copy only. You can change it until the Newsletter Editor freezes the issue for print.</p>
+      <form method="post" action={HERE} class="rule-form figures-form" novalidate>
+        <div class="field">
+          <label for="period">Period</label>
+          <p class="hint" id="period-hint">The months the report covers, as it should print, such as October and November 2026.</p>
+          {errors.period && <p class="error" id="period-error">Problem: {errors.period}</p>}
+          <input type="text" id="period" name="period" maxlength="120" autocomplete="off" required value={values.period} aria-invalid={invalid('period')} aria-describedby={describedBy('period-hint', errorId('period'))} />
+        </div>
+        {MONEY.map((m) => (
+          <div class="field">
+            <label for={m.name}>{m.label}</label>
+            <p class="hint" id={`${m.name}-hint`}>{m.hint}</p>
+            {errors[m.name] && <p class="error" id={`${m.name}-error`}>Problem: {errors[m.name]}</p>}
+            <input type="text" inputmode="decimal" id={m.name} name={m.name} maxlength="24" autocomplete="off" required value={values[m.name]} aria-invalid={invalid(m.name)} aria-describedby={describedBy(`${m.name}-hint`, errorId(m.name))} />
+          </div>
+        ))}
+        <div class="btns">
+          <button class="button button--wide" type="submit">Save the report</button>
+        </div>
+      </form>
+    </>
+  )}
+  {gate === 'ok' && <p><a class="button button--secondary" href={FIGURE_LINKS.list}>Back to the issues' figures</a></p>}
+</Base>

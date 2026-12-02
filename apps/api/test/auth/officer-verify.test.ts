@@ -175,6 +175,12 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     ['ContentService.GetEditionLayout', (who) => content().getEditionLayout({ editionId: OTHER }, as(who))],
     ['ContentService.SaveEditionLayout', (who) => content().saveEditionLayout({ editionId: OTHER, layoutToken: '', places: [] }, as(who))],
     ['ContentService.SaveStandingPieces', (who) => content().saveStandingPieces({ standingToken: '', places: [] }, as(who))],
+    // NEWS-RENDER R3a: the figures, requireOffice (the seat, or the Admin); the freeze check, requireEditor.
+    ['ContentService.GetTreasurerReport', (who) => content().getTreasurerReport({ editionId: OTHER }, as(who))],
+    ['ContentService.SaveTreasurerReport', (who) => content().saveTreasurerReport({ editionId: OTHER }, as(who))],
+    ['ContentService.GetMembershipStats', (who) => content().getMembershipStats({ editionId: OTHER }, as(who))],
+    ['ContentService.SaveMembershipStats', (who) => content().saveMembershipStats({ editionId: OTHER }, as(who))],
+    ['ContentService.GetFreezeCheck', (who) => content().getFreezeCheck({ editionId: OTHER }, as(who))],
     // redaction/service.ts and marks.ts: requireOfficer, roles of requireUser; ledger/handlers.ts: requireOfficer.
     ['RedactionPolicyService.GetRedactionPolicy', (who) => redaction().getRedactionPolicy({}, as(who))],
     [

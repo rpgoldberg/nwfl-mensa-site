@@ -8,7 +8,7 @@
 // FIX-PR2A-1: the same rule holds for the other text the issue prints: an
 // edition's title; an event's or a series' title, details, description and
 // calendar note; a venue's name, address and city. NEWS-RENDER R2: a
-// venue's phone.
+// venue's phone. R3a: the period of the issue's figures.
 // ============================================================================
 import { Code, ConnectError } from '@connectrpc/connect';
 import { refusedCharacter } from './controls.js';
@@ -27,7 +27,9 @@ export type TextField =
   | 'venueAddress'
   | 'venueCity'
   // NEWS-RENDER R2: a business venue's phone.
-  | 'venuePhone';
+  | 'venuePhone'
+  // NEWS-RENDER R3a: the period of the Treasurer's report or the membership figures.
+  | 'period';
 
 const NAMES: Record<TextField, string> = {
   title: 'The title',
@@ -42,6 +44,7 @@ const NAMES: Record<TextField, string> = {
   venueAddress: 'The venue address',
   venueCity: 'The venue city',
   venuePhone: 'The venue phone',
+  period: 'The period',
 };
 
 /** The fields of several lines: their message names the line. */

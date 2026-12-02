@@ -19,7 +19,7 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, type HandlerContext, type ServiceImpl } from '@connectrpc/connect';
 import { recordAudit } from '../audit/audit.js';
 import { type Caller, callerOf } from '../auth/caller.js';
-import { requireEditorReader, requireUser } from '../auth/roles.js';
+import { EDITOR_OFFICE, requireEditor, requireEditorReader, requireMembersReader } from '../auth/roles.js';
 import { dbError } from '../db/errors.js';
 import type { Db } from '../db/pool.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
@@ -32,14 +32,16 @@ import { CONTRACT_VERSION } from '../newsletter/content-json.js';
 import { contentJsonText, exportAudienceOf, exportContent } from '../newsletter/export.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import { subjectKey } from '../redaction/render.js';
+import { issueInputHashes } from '../render/issue-input.js';
 import { EDITION_KINDS, EDITION_STATUSES, KINDS, namesOf } from './enums.js';
 import { asLf, refuseHidden } from './save-text.js';
 import { officerItem } from './workflow.js';
 
-export const EDITOR_OFFICE = 'editor';
 const KIND_NAMES = namesOf(EDITION_KINDS);
 const STATUS_NAMES = namesOf(EDITION_STATUSES);
 const OPEN = new Set(['planning', 'collecting', 'drafting']);
+/** S11: the freeze's hashes are not the issue's now. */
+export const STALE_FREEZE = 'The issue changed since you checked it (a figure or a piece). Nothing was frozen: check it again, then freeze it.';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /**
  * What the freeze pins: the live version of each published item with the newsletter target in the edition, and of
@@ -124,11 +126,9 @@ export async function editionMessages(db: Queryable, rows: EditionRow[]): Promis
 
 const invalid = (message: string): ConnectError => new ConnectError(message, Code.InvalidArgument);
 
-/** The Editor or the Admin (PR2a's GetEditionIssue; NEWS-RENDER item 20). */
-export function requireEditor(caller: Caller): void {
-  const roles = requireUser(caller);
-  if (!roles.admin && !roles.offices.includes(EDITOR_OFFICE)) throw new ConnectError('not permitted', Code.PermissionDenied);
-}
+// The Editor or the Admin: requireEditor lives in auth/roles.ts (NEWS-RENDER R3a), so render/issue-input.ts reads it
+// without importing this file, which imports the render input for the freeze (S11).
+export { EDITOR_OFFICE, requireEditor };
 
 function date(value: ProtoDate | undefined, field: string, need: boolean): string | null {
   if (value === undefined) {
@@ -219,6 +219,8 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
     freezeEdition: async (request, ctx) => {
       const caller = callerIn(ctx);
       requireEditor(caller);
+      // R3a (S11, D2): the Editor checks the members' figures before the freeze; so does whoever freezes.
+      requireMembersReader(caller);
       return tx(async (client) => {
         const edition = await load(client, request.editionId);
         if (!OPEN.has(edition.status)) throw new ConnectError('the edition is already frozen', Code.FailedPrecondition);
@@ -226,12 +228,20 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         if (edition.volume === null || edition.issue_number === null) {
           throw new ConnectError('set the volume and issue number before the edition is frozen', Code.FailedPrecondition);
         }
+        // S11: under the edition's row lock (the figure forms wait on it), the issue must still hash, per audience, to
+        // what GetFreezeCheck gave the Editor; otherwise something changed since they checked it, and nothing is frozen.
+        const hashes = (await issueInputHashes(client, calendarSource(client, deps.logger), edition)) as { members: Buffer; public: Buffer };
+        const same = (sent: string, now: Buffer): boolean => sent === now.toString('hex');
+        if (!same(request.membersInputSha256, hashes.members) || !same(request.publicInputSha256, hashes.public)) throw new ConnectError(STALE_FREEZE, Code.Aborted);
         // Pin while the edition is still open, then freeze it: a frozen edition's pins are frozen (0011). Each pin
         // keeps its place (R2): the layout is copied into it, so what prints no longer follows the layout.
         const pinned = await client.query(`INSERT INTO edition_item (edition_id, item_id, version_id, section, position, size) SELECT $1, i.id, i.live_version_id, ${PLACE} ${PINNABLE}`, [
           edition.id,
         ]);
-        await client.query(`UPDATE edition SET status = 'proof', frozen_at = now(), updated_at = now() WHERE id = $1`, [edition.id]);
+        await client.query(
+          `UPDATE edition SET status = 'proof', frozen_at = now(), updated_at = now(), frozen_members_input_sha256 = $2, frozen_public_input_sha256 = $3 WHERE id = $1`,
+          [edition.id, hashes.members, hashes.public],
+        );
         const pinnedItems = pinned.rowCount ?? 0;
         await recordAudit(client, caller, { action: 'freeze', subjectKind: 'edition', subjectId: edition.id, fromState: edition.status, toState: 'proof', payload: { pinned_items: pinnedItems } });
         const [message] = await editionMessages(client, [await load(client, edition.id)]);

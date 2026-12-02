@@ -7,6 +7,7 @@ import { ContentKind, ContentService } from '../../src/gen/nwfl/mensa/v1/content
 import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
+import { freezeChecked } from '../helpers/content.js';
 
 const PUB = as('pub-token');
 const ADMIN = as('admin-token');
@@ -97,7 +98,7 @@ describe.skipIf(!live)('editions and the freeze', () => {
     await content.markReady({ itemId: pending, editionId: target }, PUB);
 
     await expect(content.freezeEdition({ editionId: target }, TREASURER)).rejects.toMatchObject({ code: Code.PermissionDenied });
-    const frozen = await content.freezeEdition({ editionId: target }, ADMIN);
+    const frozen = await freezeChecked(content, target, ADMIN);
     expect(frozen.pinnedItems).toBe(2);
     expect(frozen.edition).toMatchObject({ status: EditionStatus.PROOF });
     expect(frozen.edition?.frozenAt).toBeDefined();

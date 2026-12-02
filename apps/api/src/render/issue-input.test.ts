@@ -1,5 +1,5 @@
 // NEWS-RENDER R1: the issue-render/1 input from the audience's view (newsletter/export.ts issueView), without a
-// database: slots, the minutes outline, a members piece in the public copy, the image policy, the events as each
+// database: sections and places (R3a LAYOUT-RENDER), the figures (R3a), the minutes outline, a members piece in the public copy, the image policy, the events as each
 // audience reads them, and who may build one (item 20). The live build is test/render/issue-build.test.ts.
 // Every name, place and number here is made up.
 import { Code, ConnectError } from '@connectrpc/connect';
@@ -12,7 +12,8 @@ import type { Office } from '../gen/nwfl/mensa/v1/roster_pb.js';
 import { MEMBERS_EVENT_TITLE } from '../newsletter/content-json.js';
 import type { IssueView } from '../newsletter/export.js';
 import type { Lens } from '../redaction/render.js';
-import { MASTHEAD, SLOT_OF, buildIssueRender, imageIds, issueRenderInput, overlappingCalendar, renderEvent } from './issue-input.js';
+import type { PinnedRow } from '../newsletter/export.js';
+import { MASTHEAD, SECTION_OF_KIND, TABLE_PLACE, UNPLACED_FROM, buildIssueRender, imageIds, issueRenderInput, overlappingCalendar, renderEvent } from './issue-input.js';
 
 const IMG_A = '0b9c6f1e-2a44-4c1d-9e0f-5a1b2c3d4e5f';
 const IMG_B = '7d3e2f10-8b6a-4f5c-a1e2-0c9d8b7a6f54';
@@ -104,24 +105,61 @@ describe('issueRenderInput: the edition and its pieces', () => {
       edition: { masthead: MASTHEAD, title: 'February-March 2099', volume: 99, issueNumber: 1, calendarMonths: [{ year: 2099, month: 2 }, { year: 2099, month: 3 }], mastheadImage: null },
       standing: [],
       treasurer: null,
+      membership: null,
       puzzle: null,
       ballot: null,
     });
   });
 
-  it('places each kind in its slot, unknown kinds with the articles; only minutes are an outline', () => {
-    const kinds = [...Object.keys(SLOT_OF), 'something_new'];
+  it('places an unplaced piece by its kind, after every placed one in its section; only minutes are an outline', () => {
+    const kinds = [...Object.keys(SECTION_OF_KIND), 'something_new'];
     const input = issueRenderInput(view('members', { items: kinds.map((kind) => item(kind, { blocks: [para('x')] })) }));
-    expect(input.pieces.map((p) => [p.title, p.slot, p.outline])).toEqual([
-      ['A president_report', 'front', false],
-      ['A announcement', 'front', false],
-      ['A treasurer_summary', 'front', false],
-      ['A minutes', 'front', true],
-      ['A article', 'general', false],
-      ['A document', 'end', false],
-      ['A page', 'end', false],
-      ['A something_new', 'general', false],
+    expect(input.pieces.map((p) => [p.title, p.section, p.position, p.size, p.outline])).toEqual([
+      ['A president_report', 'front', UNPLACED_FROM, 'normal', false],
+      ['A announcement', 'front', UNPLACED_FROM + 1, 'normal', false],
+      ['A treasurer_summary', 'front', UNPLACED_FROM + 2, 'normal', false],
+      ['A minutes', 'front', UNPLACED_FROM + 3, 'normal', true],
+      ['A article', 'article', UNPLACED_FROM + 4, 'normal', false],
+      ['A document', 'end', UNPLACED_FROM + 5, 'normal', false],
+      ['A page', 'end', UNPLACED_FROM + 6, 'normal', false],
+      ['A something_new', 'article', UNPLACED_FROM + 7, 'normal', false],
     ]);
+    expect(UNPLACED_FROM).toBeGreaterThan(999);
+  });
+
+  it('places each piece by its layout place (LAYOUT-RENDER), and a page on the cover or the back as a standing box', () => {
+    const ids = ['a', 'b', 'c', 'd', 'e'].map((x) => `${x.repeat(8)}-0000-4000-8000-000000000000`);
+    const kinds = ['article', 'president_report', 'page', 'page', 'article'];
+    const rows = ids.map((id) => ({ item_id: id }) as PinnedRow);
+    const items = kinds.map((kind, i) => ({ ...item(kind, { blocks: [para(`x${i}`)] }), title: `Piece ${i}` }));
+    const places = new Map([
+      [ids[0] as string, { section: 'column' as const, position: 7, size: 'small' as const }],
+      [ids[1] as string, { section: 'notes' as const, position: 2, size: 'large' as const }],
+      [ids[2] as string, { section: 'cover' as const, position: 3, size: 'normal' as const }],
+      [ids[3] as string, { section: 'back' as const, position: 1, size: 'small' as const }],
+    ]);
+    const input = issueRenderInput(view('members', { rows, items }), 'show', { places });
+    expect(input.pieces.map((p) => [p.title, p.section, p.position, p.size])).toEqual([
+      ['Piece 0', 'column', 7, 'small'],
+      ['Piece 1', 'notes', 2, 'large'],
+      ['Piece 4', 'article', UNPLACED_FROM + 4, 'normal'],
+    ]);
+    expect(input.standing).toEqual([
+      { section: 'cover', position: 3, size: 'normal', tree: { blocks: [para('x2')] } },
+      { section: 'back', position: 1, size: 'small', tree: { blocks: [para('x3')] } },
+    ]);
+  });
+
+  it('prints the figures in the members copy only, each in its place (R3a, D5)', () => {
+    const treasurer = { periodLabel: 'Made-up period', beginningCents: 10000, depositsCents: 2500, checksCents: 500, endingCents: 12000 };
+    const membership = { periodLabel: 'Made-up period', entered: 3, exited: 1, total: 120 };
+    const members = issueRenderInput(view('members'), 'show', { figures: { treasurer, membership } });
+    expect(members.treasurer).toEqual({ ...TABLE_PLACE.treasurer, period: 'Made-up period', beginningCents: 10000, depositsCents: 2500, checksCents: 500, endingCents: 12000 });
+    expect(members.membership).toEqual({ ...TABLE_PLACE.membership, period: 'Made-up period', entered: 3, exited: 1, total: 120 });
+    const pub = issueRenderInput(view('public'), 'show', { figures: { treasurer, membership } });
+    expect([pub.treasurer, pub.membership]).toEqual([null, null]);
+    expect(JSON.stringify(pub)).not.toContain('Made-up period');
+    expect(issueRenderInput(view('members'), 'show', { figures: { treasurer: null, membership: null } })).toMatchObject({ treasurer: null, membership: null });
   });
 
   it("gives the public a members piece's summary and the placeholder, never its body", () => {
@@ -201,6 +239,15 @@ describe('renderEvent: an event as each copy prints it', () => {
       url: 'https://example.org/games',
       location: '',
     });
+  });
+
+  it("prints a business venue's phone (VENUE-PHONE-PRINT), never on a member's home, and never in a members event's public line", () => {
+    const diner = venue({ phone: '850-555-0142' });
+    expect(renderEvent(entry({ venue: diner }), alias, 'members').phone).toBe('850-555-0142');
+    expect(renderEvent(entry({ venue: diner }), alias, 'public').phone).toBe('850-555-0142');
+    expect(renderEvent(entry({ venue: diner, visibility: 'members' }), alias, 'public').phone).toBe('');
+    // A member's home never prints one, even were one stored (0038 refuses it there).
+    expect(renderEvent(entry({ venue: venue({ kind: 'member_home', host_office_id: HOST, phone: '850-555-0143' }) }), alias, 'members').phone).toBe('');
   });
 
   it("prints a member's home as its area and the host office's role alias, never an address", () => {

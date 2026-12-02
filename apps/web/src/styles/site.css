@@ -1938,3 +1938,10 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
 .review-table td:last-child { width: auto; white-space: normal; }
 .review-table tbody th a { overflow-wrap: anywhere; }
 .review-table .review-mine { margin-top: var(--space-2); }
+
+/* NEWS-RENDER R3a: an issue's figures (the Treasurer's report, the membership figures) as they print: a
+   narrow two-column table, amounts right-aligned, on the figure pages and the freeze's confirm page. */
+.figures { width: 100%; max-width: 32rem; border-collapse: collapse; margin: var(--space-3) 0; background: var(--surface); }
+.figures caption { text-align: left; font-family: var(--font-head); font-weight: 600; padding-bottom: var(--space-2); }
+.figures th, .figures td { padding: var(--space-2) var(--space-3); border-bottom: var(--border) solid var(--line); text-align: left; }
+.figures td { text-align: right; font-variant-numeric: tabular-nums; }

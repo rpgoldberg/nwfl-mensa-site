@@ -1,0 +1,77 @@
+---
+// NEWS-RENDER R3a: "Enter an issue's figures", the Treasurer's, the Membership Officer's and the Admin's list of
+// the issues still open (ContentService.ListOpenEditions), soonest first, each with a link to the form(s) the
+// reader may use: the Treasurer's report, the membership figures. Not signed in: sign in first (303). Signed in
+// but holding neither seat and not the Admin: told it is not theirs (403), as the API refuses them.
+import PasswordNote from '../../../components/PasswordNote.astro';
+import Unavailable from '../../../components/Unavailable.astro';
+import Base from '../../../layouts/Base.astro';
+import { type EditionSummary, SignInAgain, editorApi, editorReader } from '../../../lib/api/editor';
+import { markUnavailable, signInFirst } from '../../../lib/api/page';
+import { runtimeDeps } from '../../../lib/auth/flow';
+import { FIGURES_LINK_TEXT, FIGURE_LINKS, figuresGate, mayEnter } from '../../../lib/editor/figures';
+import { EDITION_STATUS_WORDS, editionLabel } from '../../../lib/editor/issue';
+
+export const prerender = false;
+
+const HERE = FIGURE_LINKS.list;
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+const session = Astro.locals.session;
+if (!session) return signInFirst(SIGN_IN);
+const gate = figuresGate(session);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+let problem: 'sign-in' | 'unavailable' | undefined;
+let open: EditionSummary[] = [];
+if (gate === 'forbidden') Astro.response.status = 403;
+else {
+  const api = editorApi();
+  const { reader } = editorReader(session, runtimeDeps());
+  if (api === undefined) problem = 'unavailable';
+  else if (reader === undefined) problem = 'sign-in';
+  else {
+    try {
+      open = await api.listOpenEditions(reader);
+    } catch (error) {
+      problem = error instanceof SignInAgain ? 'sign-in' : 'unavailable';
+    }
+  }
+}
+if (problem === 'unavailable') markUnavailable(Astro.response);
+const treasurer = mayEnter(session.groups, 'treasurer');
+const membership = mayEnter(session.groups, 'membership');
+---
+<Base path={HERE} title={FIGURES_LINK_TEXT} description="The Treasurer's report and the membership figures of the newsletter issues still being put together.">
+  <h1>{FIGURES_LINK_TEXT}</h1>
+  {gate === 'forbidden'
+    ? <p class="lead">This page is for the Treasurer, the Membership Officer and the Admin.</p>
+    : (
+      <>
+        {problem === 'sign-in' && (
+          <>
+            <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>
+            <PasswordNote />
+          </>
+        )}
+        {problem === 'unavailable' && <Unavailable what="The list of issues" />}
+        {problem === undefined && open.length === 0 && <p class="lead">No issue is being put together just now.</p>}
+        {open.length > 0 && (
+          <>
+            <p class="lead">The issues still being put together, the soonest first. The figures print in the members' copy only.</p>
+            <ul class="link-list">
+              {open.map((e) => (
+                <li>
+                  {editionLabel(e)} <span>({EDITION_STATUS_WORDS[e.status]})</span>
+                  <ul>
+                    {treasurer && <li><a href={FIGURE_LINKS.treasurer(e.id)}>Treasurer's report<span class="visually-hidden"> for {editionLabel(e)}</span></a></li>}
+                    {membership && <li><a href={FIGURE_LINKS.membership(e.id)}>Membership figures<span class="visually-hidden"> for {editionLabel(e)}</span></a></li>}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </>
+    )}
+  <div class="btns writer-links"><a class="button button--secondary" href="/officer-area">Back to the Officer area</a></div>
+</Base>
