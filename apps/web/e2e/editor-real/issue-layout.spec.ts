@@ -260,6 +260,8 @@ test('a label in "Printed in every issue" changes only that form, for a page als
     return ids.filter((id, i) => ids.indexOf(id) !== i);
   })).toEqual([]);
   await editor.context.close();
+  // Frozen, so no issue of this spec is left open: issue-setup.spec.ts starts from one open issue.
+  await content.freezeEdition({ editionId: e }, as(await tokenFor('editor')));
 });
 
 test.afterAll(async () => {
