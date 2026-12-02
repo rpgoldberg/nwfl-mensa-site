@@ -31,7 +31,7 @@ describe.skipIf(!live || !HAVE_TYPST)('the worker process runs the render job th
   };
   const queue = async (): Promise<string> => {
     const id = randomUUID();
-    await api.pool.query(`INSERT INTO render_job (id, edition_id, kind, audience) VALUES ($1, $2, 'proof', 'members')`, [id, edition]);
+    await api.pool.query(`INSERT INTO render_job (id, edition_id, kind, audience, input_sha256) VALUES ($1, $2, 'proof', 'members', sha256('x'))`, [id, edition]);
     const pics = images();
     await api.pool.query(`INSERT INTO render_payload (job_id, input, creation_seconds, image_ids, images) VALUES ($1, $2, $3, $4, $5)`, [id, JSON.stringify(syntheticEdition()), CREATED, pics.map((p) => p.id), pics.map((p) => p.bytes)]);
     return id;

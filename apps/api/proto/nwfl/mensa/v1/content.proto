@@ -381,7 +381,7 @@ service ContentService {
   // given a copy wider than their own). An open edition's proof shows its
   // published pieces, the pieces still waiting for approval and the pieces
   // printed in every issue at their live versions; a frozen one's renders the
-  // freeze's snapshot. A proof already being built for that copy is given
+  // freeze's snapshot, as the redaction is now. A proof already being built for that copy is given
   // back instead of a second. Audited as proof_request.
   rpc BuildProof(BuildProofRequest) returns (BuildProofResponse);
   // One proof job: whether it is done, its pages and its warnings.
@@ -391,7 +391,8 @@ service ContentService {
   // A done proof's PDF, to the Editor or the Admin only: the head, then the
   // chunks. Audited as proof_read before a byte is given. A proof that is not
   // done, or whose bytes were let go (only the newest 3 per copy are kept),
-  // is NOT_FOUND. The proof is never a stored file and never public.
+  // is NOT_FOUND; one that is out_of_date is FAILED_PRECONDITION. The proof is
+  // never a stored file and never public.
   rpc ReadProof(ReadProofRequest) returns (stream ReadProofResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -828,10 +829,13 @@ message ProofJob {
   // unavailable, root, gave_up or unreadable.
   string refusal = 7;
   repeated ProofWarning warnings = 8;
-  // Whether its PDF is still kept (only the newest 3 per copy are).
+  // Whether its PDF is still kept to read (only the newest 3 per copy are).
   bool kept = 9;
   google.protobuf.Timestamp created_at = 10;
   google.protobuf.Timestamp finished_at = 11;
+  // A finished proof of a frozen edition that the redaction as it is now would
+  // change: it is not given (kept is false); build it again.
+  bool out_of_date = 12;
 }
 
 message BuildProofRequest {

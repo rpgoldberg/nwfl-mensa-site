@@ -18,6 +18,7 @@ const job = (patch: Partial<ProofView> = {}): ProofView => ({
   refusal: '',
   warnings: [],
   kept: true,
+  outOfDate: false,
   createdAt: undefined,
   finishedAt: undefined,
   ...patch,
@@ -49,8 +50,10 @@ describe('warningWords (item 23)', () => {
     [{ code: 'long-word', count: 4, detail: '' }, '4 very long words were split across lines.'],
     [{ code: 'quote-depth', count: 1, detail: '' }, '1 quote was nested too deeply and is set as plain text.'],
     [{ code: 'no-snapshot', count: 1, detail: '' }, 'This issue was frozen before its contents were kept at the freeze, so this proof shows its pinned pieces as they read now.'],
-    [{ code: 'dropped', count: 1, detail: '' }, '1 piece frozen in this issue is left out: it was taken down, or is now for fewer readers than this copy.'],
-    [{ code: 'dropped', count: 3, detail: '' }, '3 pieces frozen in this issue are left out: each was taken down, or is now for fewer readers than this copy.'],
+    [{ code: 'dropped', count: 1, detail: '' }, '1 piece or event frozen in this issue is left out: it was taken down, is now for fewer readers than this copy, or holds something now withheld.'],
+    [{ code: 'dropped', count: 3, detail: '' }, '3 pieces or events frozen in this issue are left out: each was taken down, is now for fewer readers than this copy, or holds something now withheld.'],
+    [{ code: 'redacted-since', count: 1, detail: '' }, '1 piece reads differently from when the issue was frozen, because what is withheld from this copy has changed since.'],
+    [{ code: 'redacted-since', count: 2, detail: '' }, '2 pieces read differently from when the issue was frozen, because what is withheld from this copy has changed since.'],
     [{ code: 'something-new', count: 2, detail: 'x' }, 'Something to check in this proof (something-new, 2).'],
   ])('says %o as %j', (warning, words) => {
     expect(warningWords(warning)).toBe(words);
@@ -82,6 +85,9 @@ describe('refusalWords and proofStatusLine', () => {
     expect(proofStatusLine(job({ status: 'queued' }))).toBe('This proof of the members copy is being built. It takes up to a minute.');
     expect(proofStatusLine(job({ audience: 'public' }))).toBe('This proof of the public copy is ready: 12 pages.');
     expect(proofStatusLine(job({ pages: 1 }))).toBe('This proof of the members copy is ready: 1 page.');
+    expect(proofStatusLine(job({ kept: false, outOfDate: true }))).toBe(
+      'This proof of the members copy is out of date: the frozen issue no longer prints all that it shows. Build it again.',
+    );
     expect(proofStatusLine(job({ kept: false }))).toBe('This proof of the members copy is no longer kept: only the newest three of each copy are. Build a new one.');
     // FIX-R5a-1 N-8: a proof waiting longer than any render takes says the render service may not be running.
     const at = new Date('2035-02-01T12:00:00Z');
@@ -146,6 +152,7 @@ describe('serveProof', () => {
     [undefined, { kind: 'not_found' } as const, 401],
     [READER, { kind: 'not_found' } as const, 404],
     [READER, new NotAllowed('ReadProof', 'no'), 403],
+    [READER, new EditorRefused('ReadProof', 'this proof is out of date: build it again'), 409],
     [READER, new SignInAgain('ReadProof'), 401],
     [READER, new ApiUnavailable('ReadProof'), 503],
   ])('answers reader %o and %o as %i, never stored', async (reader, answer, status) => {

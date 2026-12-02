@@ -179,6 +179,32 @@ describe('the lens: anchoring (fail closed)', () => {
 // is added (anchoredIn: the versions that own a file its quote was found in). Its quote is withheld
 // from the item's own text like any redact mark's; hiding still fails closed when it is not anchored
 // in the version shown. The slug and hash rule (affected) and the withheld count stay with text marks.
+describe('withholding: which marks change what the audience sees (FIX-R5a-2, A21)', () => {
+  const marks: MarkRow[] = [
+    { id: 'redacted', ...span('850-555-0142', 'member_phone') },
+    { id: 'whole', ...whole('member_phone') },
+    { id: 'unknown', ...span('Pat Example', 'no-such-category') },
+    { id: 'other', ...span('Pat Example', 'member_phone', OTHER) },
+    { id: 'in-a-file', ...span('Pat Example', 'member_phone'), file: true, anchoredIn: new Set(['version-1']) },
+    span('Pat Example', 'member_phone'),
+  ];
+
+  it('gives each by its id, and whether it drops the item whole: as many as withheld counts', () => {
+    const lens = lensFor('public', POLICY, marks);
+    expect(lens.withholding([ITEM])).toEqual([
+      { id: 'redacted', hides: false },
+      { id: 'whole', hides: true },
+      { id: 'unknown', hides: true },
+      // One with no id is in no list of marks: it counts as new.
+      { id: '', hides: false },
+    ]);
+    expect(lens.withheld([ITEM])).toBe(4);
+    expect(lens.withholding([OTHER])).toEqual([{ id: 'other', hides: false }]);
+    // The members copy shows a phone: only the category no policy knows is withheld from it.
+    expect(lensFor('members', POLICY, marks).withholding([ITEM])).toEqual([{ id: 'unknown', hides: true }]);
+  });
+});
+
 describe('the lens: file marks (0020)', () => {
   const fileMark = (scopes: string[] | undefined, category = 'member_name'): MarkRow => ({
     subject: ITEM,

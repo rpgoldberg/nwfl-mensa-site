@@ -356,6 +356,8 @@ export interface ProofView {
   warnings: { code: string; count: number; detail: string }[];
   /** Whether its PDF is still kept (the newest 3 per copy are). */
   kept: boolean;
+  /** A21.5: a finished proof of a frozen issue that what may be shown now would change; it is not given, only built again. */
+  outOfDate: boolean;
   createdAt: Date | undefined;
   finishedAt: Date | undefined;
 }
@@ -526,6 +528,7 @@ function proofOf(job: ProofJob | undefined): ProofView {
     refusal: j.refusal,
     warnings: j.warnings.map((w) => ({ code: w.code, count: w.count, detail: w.detail })),
     kept: j.kept,
+    outOfDate: j.outOfDate,
     createdAt: j.createdAt === undefined ? undefined : timestampDate(j.createdAt),
     finishedAt: j.finishedAt === undefined ? undefined : timestampDate(j.finishedAt),
   };

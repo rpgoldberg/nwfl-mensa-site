@@ -894,6 +894,7 @@ describe('grpcEditor: the proof (NEWS-RENDER R5a)', () => {
       { code: 'glyph-missing', count: 1, detail: 'U+1F989' },
     ],
     kept: true,
+    outOfDate: false,
     createdAt: timestampFromDate(new Date('2026-12-10T15:00:00Z')),
     finishedAt: timestampFromDate(new Date('2026-12-10T15:00:20Z')),
   };
@@ -909,6 +910,7 @@ describe('grpcEditor: the proof (NEWS-RENDER R5a)', () => {
       { code: 'glyph-missing', count: 1, detail: 'U+1F989' },
     ],
     kept: true,
+    outOfDate: false,
     createdAt: new Date('2026-12-10T15:00:00Z'),
     finishedAt: new Date('2026-12-10T15:00:20Z'),
   };
@@ -935,6 +937,12 @@ describe('grpcEditor: the proof (NEWS-RENDER R5a)', () => {
       ['get', EDITION_ID, JOB_ID],
     ]);
     expect(server.headers.every((h) => h['authorization'] === 'Bearer officer.tok-en')).toBe(true);
+  });
+
+  it('reads a proof that is out of date as such (A21.5)', async () => {
+    const server = await grpcServer((router) => router.service(ContentService, { getProof: () => ({ job: { ...JOB, kept: false, outOfDate: true } }) }));
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect(await api.getProof(OFFICER, EDITION_ID, JOB_ID)).toEqual({ ...VIEW, kept: false, outOfDate: true });
   });
 
   // FIX-R5a-1 S-1: the other answers a page acts on.

@@ -41,7 +41,7 @@ describe.skipIf(!live)('the render job, as the worker role', () => {
   /** Queues a proof job as the API does: the job, then its payload. */
   const queue = async (input: unknown = { schema: 'issue-render/1', made: 'up' }, pictures: Array<{ id: string; bytes: Buffer }> = []): Promise<string> => {
     const id = randomUUID();
-    await app.query(`INSERT INTO render_job (id, edition_id, kind, audience) VALUES ($1, $2, 'proof', 'members')`, [id, edition]);
+    await app.query(`INSERT INTO render_job (id, edition_id, kind, audience, input_sha256) VALUES ($1, $2, 'proof', 'members', sha256('x'))`, [id, edition]);
     await app.query(`INSERT INTO render_payload (job_id, input, creation_seconds, image_ids, images, warnings) VALUES ($1, $2, $3, $4, $5, '[{"code":"pending","count":1}]')`, [
       id,
       JSON.stringify(input),

@@ -82,6 +82,7 @@ function view(audience: 'members' | 'public', extra: Partial<IssueView> = {}): I
     items: [],
     offices: [],
     entries: [],
+    eventLens: {} as Lens,
     aliasOf: new Map([[HOST, 'hospitality@nwflorida.us']]),
     ...extra,
   };

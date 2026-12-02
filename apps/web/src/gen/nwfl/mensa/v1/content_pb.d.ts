@@ -2130,7 +2130,7 @@ export declare type ProofJob = Message<"nwfl.mensa.v1.ProofJob"> & {
   warnings: ProofWarning[];
 
   /**
-   * Whether its PDF is still kept (only the newest 3 per copy are).
+   * Whether its PDF is still kept to read (only the newest 3 per copy are).
    *
    * @generated from field: bool kept = 9;
    */
@@ -2145,6 +2145,14 @@ export declare type ProofJob = Message<"nwfl.mensa.v1.ProofJob"> & {
    * @generated from field: google.protobuf.Timestamp finished_at = 11;
    */
   finishedAt?: Timestamp | undefined;
+
+  /**
+   * A finished proof of a frozen edition that the redaction as it is now would
+   * change: it is not given (kept is false); build it again.
+   *
+   * @generated from field: bool out_of_date = 12;
+   */
+  outOfDate: boolean;
 };
 
 /**
@@ -3809,7 +3817,7 @@ export declare const ContentService: GenService<{
    * given a copy wider than their own). An open edition's proof shows its
    * published pieces, the pieces still waiting for approval and the pieces
    * printed in every issue at their live versions; a frozen one's renders the
-   * freeze's snapshot. A proof already being built for that copy is given
+   * freeze's snapshot, as the redaction is now. A proof already being built for that copy is given
    * back instead of a second. Audited as proof_request.
    *
    * @generated from rpc nwfl.mensa.v1.ContentService.BuildProof
@@ -3833,7 +3841,8 @@ export declare const ContentService: GenService<{
    * A done proof's PDF, to the Editor or the Admin only: the head, then the
    * chunks. Audited as proof_read before a byte is given. A proof that is not
    * done, or whose bytes were let go (only the newest 3 per copy are kept),
-   * is NOT_FOUND. The proof is never a stored file and never public.
+   * is NOT_FOUND; one that is out_of_date is FAILED_PRECONDITION. The proof is
+   * never a stored file and never public.
    *
    * @generated from rpc nwfl.mensa.v1.ContentService.ReadProof
    */

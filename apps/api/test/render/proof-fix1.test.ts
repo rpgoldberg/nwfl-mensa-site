@@ -14,7 +14,6 @@
 // Every name, place and value here is made up.
 // ============================================================================
 import { createHash, randomUUID } from 'node:crypto';
-import { crc32, deflateSync } from 'node:zlib';
 import { ConnectError } from '@connectrpc/connect';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -29,6 +28,7 @@ import { type Api, as, insertId, startApi } from '../helpers/api.js';
 import { freezeChecked, paragraph, publishItem, text } from '../helpers/content.js';
 import { live, url } from '../helpers/pg.js';
 import { HAVE_TYPST, TYPST, inspect, scratchDir } from './inspect.js';
+import { png } from './png.js';
 import { tinyPdf } from './tiny-pdf.js';
 
 const EDITOR = as('editor-token');
@@ -49,25 +49,6 @@ const C = {
 } as const;
 
 const words = (value: string) => ({ blocks: [paragraph(text(value))] });
-
-/** A made-up 4 x 4 RGB PNG of one colour. */
-function png(rgb: [number, number, number]): Buffer {
-  const chunk = (type: string, data: Buffer): Buffer => {
-    const len = Buffer.alloc(4);
-    len.writeUInt32BE(data.length);
-    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
-    const crc = Buffer.alloc(4);
-    crc.writeUInt32BE(crc32(body));
-    return Buffer.concat([len, body, crc]);
-  };
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(4, 0);
-  ihdr.writeUInt32BE(4, 4);
-  ihdr[8] = 8;
-  ihdr[9] = 2;
-  const rows = Buffer.concat(Array.from({ length: 4 }, () => Buffer.from([0, ...Array.from({ length: 4 }, () => rgb).flat()])));
-  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
-}
 
 describe.skipIf(!live)('the Editor’s proof, fix round 1 (FIX-R5a-1)', () => {
   let api: Api;

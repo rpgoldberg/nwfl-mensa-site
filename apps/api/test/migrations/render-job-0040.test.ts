@@ -107,7 +107,7 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5a (0040)', () => {
   /** A queued proof job with its payload, as the API queues it. */
   const queue = async (editionId: string, audience = 'members', warnings: unknown[] = []): Promise<string> => {
     const id = randomUUID();
-    await app.query(`INSERT INTO render_job (id, edition_id, kind, audience) VALUES ($1, $2, 'proof', $3)`, [id, editionId, audience]);
+    await app.query(`INSERT INTO render_job (id, edition_id, kind, audience, input_sha256) VALUES ($1, $2, 'proof', $3, sha256('x'))`, [id, editionId, audience]);
     await app.query(`INSERT INTO render_payload (job_id, input, creation_seconds, warnings) VALUES ($1, $2, 4070908800, $3)`, [id, JSON.stringify({ schema: 'issue-render/1', title: 'Made-up' }), JSON.stringify(warnings)]);
     return id;
   };
@@ -250,7 +250,7 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5a (0040)', () => {
     it('a CHECK on a listed table errs with its constraint and no DETAIL, for the app role and the owner (FORCE)', async () => {
       const ed = await edition();
       const job = randomUUID();
-      await app.query(`INSERT INTO render_job (id, edition_id, kind, audience) VALUES ($1, $2, 'proof', 'members')`, [job, ed]);
+      await app.query(`INSERT INTO render_job (id, edition_id, kind, audience, input_sha256) VALUES ($1, $2, 'proof', 'members', sha256('x'))`, [job, ed]);
       for (const client of [app, owner]) {
         try {
           await client.query(`INSERT INTO render_payload (job_id, input, creation_seconds) VALUES ($1, '["Made-up canary 0040"]', 1)`, [job]);
@@ -273,7 +273,34 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5a (0040)', () => {
           const e = error as { code?: string; constraint?: string; detail?: string };
           expect([e.code, e.constraint, e.detail]).toEqual([CHECK_VIOLATION, 'edition_snapshot_pins', undefined]);
         }
+        // A21: a row whose event pins are whole, refused by another CHECK: nothing of the pins is in the error.
+        try {
+          await client.query(`INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, 'members', '{}', '\\x00', '{"events":["Made-up canary 0040"]}')`, [ed]);
+          expect.unreachable();
+        } catch (error) {
+          const e = error as { code?: string; constraint?: string };
+          expect([e.code, e.constraint]).toEqual([CHECK_VIOLATION, 'edition_snapshot_sha256']);
+          expect(JSON.stringify(Object.entries(error as object))).not.toContain('canary');
+        }
       }
+    });
+
+    it('keeps a proof job’s fingerprint (A21.5): 32 bytes, always there, its CHECK’s error holding ids, words and that hash only', async () => {
+      const ed = await edition();
+      const id = randomUUID();
+      expect(await sqlstate(app, `INSERT INTO render_job (id, edition_id, kind, audience) VALUES ($1, $2, 'proof', 'members')`, [id, ed])).toBe('23502');
+      for (const client of [app, owner]) {
+        try {
+          await client.query(`INSERT INTO render_job (id, edition_id, kind, audience, input_sha256) VALUES ($1, $2, 'proof', 'members', '\\xabcd')`, [id, ed]);
+          expect.unreachable();
+        } catch (error) {
+          const e = error as { code?: string; constraint?: string; detail?: string };
+          expect([e.code, e.constraint]).toEqual([CHECK_VIOLATION, 'render_job_input_sha256']);
+          // render_job is NOT_LISTED: its DETAIL shows the row, which has no text to show.
+          expect((e.detail ?? '').replace(/^Failing row contains \(|\)\.$/g, '').split(', ').filter((v) => !/^(null|[0-9a-f-]{36}|\\xabcd|proof|members|queued|\d+|\d{4}-\d\d-\d\d .*)$/.test(v))).toEqual([]);
+        }
+      }
+      expect(await sqlstate(app, `UPDATE render_job SET input_sha256 = sha256('y') WHERE edition_id = $1`, [ed])).toBe(NOT_PERMITTED);
     });
   });
 

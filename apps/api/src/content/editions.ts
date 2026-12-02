@@ -292,7 +292,7 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         contentJson: contentJsonText(content),
         contractVersion: CONTRACT_VERSION,
         // NEWS-RENDER R5a: the newest proofs of the copies this caller may read.
-        proofs: await latestProofs(db, edition.id, caller.audience === 'public' ? ['public'] : ['members', 'public']),
+        proofs: await latestProofs(db, calendar, edition, caller.audience === 'public' ? ['public'] : ['members', 'public']),
       };
     },
   };

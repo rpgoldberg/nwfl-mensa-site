@@ -16,6 +16,10 @@
 // before a byte is given; the web answers it private, no-store. It is never a
 // stored_file, so never an edition's public_pdf_file_id, and ReadFile and the
 // documents path cannot reach it.
+//
+// A21.5: a finished proof of a FROZEN edition is given only while the redaction as
+// it is now would build the same one; else GetProof says it is out of date
+// and ReadProof refuses it: it is built again.
 // ============================================================================
 import { randomUUID } from 'node:crypto';
 import { Code, ConnectError, type HandlerContext, type ServiceImpl } from '@connectrpc/connect';
@@ -33,7 +37,7 @@ import { FrameError } from '../pdf/engine-protocol.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import { type ImageReader, NO_PICTURE_STORE } from '../render/issue-input.js';
 import { proofOf } from '../render/proof.js';
-import { type ProofRow, proofMessage, proofPdf, proofRow, queuedProof } from '../render/proof-jobs.js';
+import { type ProofRow, outOfDate, proofMessage, proofPdf, proofRow, queuedProof } from '../render/proof-jobs.js';
 import { encodeRenderRequest } from '../render/protocol.js';
 import { CHUNK_BYTES } from './files.js';
 import { EDITION_SELECT, type EditionRow, requireEditor } from './editions.js';
@@ -65,6 +69,10 @@ export function proofHandlers(deps: { db: Db; logger: StructuredLogger; readImag
     return row;
   };
 
+  const editionOf = async (id: string): Promise<EditionRow | undefined> => (await db.query<EditionRow>(`${EDITION_SELECT} WHERE e.id = $1`, [id])).rows[0];
+  /** A21.5: whether this proof is of a frozen edition that today's redaction would print otherwise. */
+  const isOld = async (edition: EditionRow, row: ProofRow): Promise<boolean> => (await outOfDate(db, calendar, edition, [row])).has(row.id);
+
   return {
     buildProof: async (request, ctx) => {
       const caller = callerIn(ctx);
@@ -73,7 +81,7 @@ export function proofHandlers(deps: { db: Db; logger: StructuredLogger; readImag
       if (audience === undefined) throw invalid('audience must be MEMBERS or PUBLIC');
       mayHave(caller, audience);
       if (!UUID.test(request.editionId)) throw invalid('edition_id is not an id');
-      const edition = (await db.query<EditionRow>(`${EDITION_SELECT} WHERE e.id = $1`, [request.editionId])).rows[0];
+      const edition = await editionOf(request.editionId);
       if (edition === undefined) throw new ConnectError('edition not found', Code.NotFound);
       const waiting = await queuedProof(db, edition.id, audience);
       if (waiting !== undefined) return { job: proofMessage(waiting) };
@@ -91,7 +99,7 @@ export function proofHandlers(deps: { db: Db; logger: StructuredLogger; readImag
           await client.query(`SELECT 1 FROM edition WHERE id = $1 FOR UPDATE`, [edition.id]);
           const already = await queuedProof(client, edition.id, audience);
           if (already !== undefined) return already;
-          await client.query(`INSERT INTO render_job (id, edition_id, kind, audience) VALUES ($1, $2, 'proof', $3)`, [id, edition.id, audience]);
+          await client.query(`INSERT INTO render_job (id, edition_id, kind, audience, input_sha256) VALUES ($1, $2, 'proof', $3, $4)`, [id, edition.id, audience, proof.sha256]);
           await client.query(`INSERT INTO render_payload (job_id, input, creation_seconds, image_ids, images, warnings) VALUES ($1, $2, $3, $4, $5, $6)`, [
             id,
             JSON.stringify(proof.input),
@@ -109,17 +117,23 @@ export function proofHandlers(deps: { db: Db; logger: StructuredLogger; readImag
       }
     },
 
-    getProof: async (request, ctx) => ({ job: proofMessage(await job(callerIn(ctx), request.editionId, request.jobId)) }),
+    getProof: async (request, ctx) => {
+      const row = await job(callerIn(ctx), request.editionId, request.jobId);
+      // A job's edition always exists (a foreign key).
+      return { job: proofMessage(row, await isOld((await editionOf(row.edition_id)) as EditionRow, row)) };
+    },
 
     async *readProof(request, ctx): AsyncGenerator<Part> {
       const caller = callerIn(ctx);
       const row = await job(caller, request.editionId, request.jobId);
       const pdf = await proofPdf(db, row.id);
       if (pdf === undefined) throw notFound();
-      const slug = (await db.query<{ slug: string }>(`SELECT slug FROM edition WHERE id = $1`, [row.edition_id])).rows[0]?.slug ?? row.edition_id;
+      const edition = (await editionOf(row.edition_id)) as EditionRow;
+      // Checked with the bytes in hand, last before they are given.
+      if (await isOld(edition, row)) throw new ConnectError('this proof is out of date: build it again', Code.FailedPrecondition);
       // Recorded before a byte is given: a read that cannot be audited is not given.
       await inTransaction(db, (client) => recordAudit(client, caller, { action: 'proof_read', subjectKind: 'edition', subjectId: row.edition_id, payload: { job: row.id, audience: row.audience } }));
-      yield { part: { case: 'head', value: { filename: `proof-${slug}-${row.audience}.pdf`, sizeBytes: BigInt(pdf.length) } } };
+      yield { part: { case: 'head', value: { filename: `proof-${edition.slug}-${row.audience}.pdf`, sizeBytes: BigInt(pdf.length) } } };
       for (let at = 0; at < pdf.length; at += CHUNK_BYTES) {
         ctx.signal.throwIfAborted();
         yield { part: { case: 'chunk', value: pdf.subarray(at, at + CHUNK_BYTES) } };

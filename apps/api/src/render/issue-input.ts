@@ -43,6 +43,7 @@ import { addDays, localDateOf } from '../events/zone.js';
 import { MEMBERS_EVENT_TITLE, type ExportAudience, areaLabel, eventTitle, monthsBetween, startTime } from '../newsletter/content-json.js';
 import { type CalendarReader, type IssueView, PINNABLE, PLACE_NAMED, type PinnedRow, type ReadAs, issueView } from '../newsletter/export.js';
 import type { ImageAction } from '../pdf/images.js';
+import { type EventPin, eventPin } from './frozen-events.js';
 import { printImage } from './issue-images.js';
 import type { RenderImage } from './prepare.js';
 
@@ -267,10 +268,11 @@ export interface Pin {
   item: string;
   version: string;
 }
-/** Each printed box's pin, in the input's own order (R5a, A18): what a snapshot needs to leave a box out later. */
+/** Each printed box's pin and each event's, in the input's own order (R5a, A18, A21): what a later read of a snapshot needs to obey the redaction as it is then. */
 export interface Pins {
   standing: Pin[];
   pieces: Pin[];
+  events: EventPin[];
 }
 
 /**
@@ -463,7 +465,7 @@ export async function issueInputFor(
     ...input.standing.map((box, i) => ({ box, row: rows.standing[i] as PinnedRow })),
     ...input.pieces.map((box, i) => ({ box, row: rows.pieces[i] as PinnedRow })),
   ]);
-  return { view, input, pins: { standing: rows.standing.map(pinOf), pieces: rows.pieces.map(pinOf) }, files, imageAction };
+  return { view, input, pins: { standing: rows.standing.map(pinOf), pieces: rows.pieces.map(pinOf), events: view.entries.map((entry) => eventPin(entry, audience, view.eventLens)) }, files, imageAction };
 }
 
 /** A view row's pin. */
@@ -492,16 +494,8 @@ export async function buildIssueRender(deps: BuildDeps, caller: Caller, edition:
   requireEditor(caller);
   // Never an audience wider than the caller's own (as GetEditionIssue): the Admin without the members group builds the public copy only.
   if (audience === 'members' && caller.audience === 'public') throw new ConnectError('not permitted', Code.PermissionDenied);
-  return (await issueBuild(deps, edition, audience)).built;
-}
-
-/**
- * The build itself, for a caller already checked (buildIssueRender, the proof): issueInputFor's input and its pictures,
- * read and printed. `as` 'proof' (R5a) is an open edition's proof view, and needs no volume or issue number.
- */
-export async function issueBuild(deps: BuildDeps, edition: EditionRow, audience: ExportAudience, as: 'now' | 'proof' = 'now'): Promise<{ built: BuiltIssue; view: IssueView }> {
-  const { view, input, imageAction, files } = await issueInputFor(deps.db, deps.calendar, edition, audience, as);
+  const { input, imageAction, files } = await issueInputFor(deps.db, deps.calendar, edition, audience);
   const images = await printPictures(files, imageAction, deps.readImage);
   const at = edition.frozen_at ?? (deps.now ?? (() => new Date()))();
-  return { built: { input, images, imageAction, creationSeconds: Math.floor(at.getTime() / 1000) }, view };
+  return { input, images, imageAction, creationSeconds: Math.floor(at.getTime() / 1000) };
 }

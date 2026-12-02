@@ -64,7 +64,7 @@ test.beforeAll(async ({ playwright }) => {
 // The edition is frozen at the end: an open one would be the picker's default for every later piece in the run
 // (editionChoice: the only open edition), and its far period would widen each piece's event window.
 test.afterAll(async () => {
-  if (ids['e']) await freezeChecked(ids['e'], await tokenFor('admin'));
+  if (ids['e'] && !ids['frozen']) await freezeChecked(ids['e'], await tokenFor('admin'));
 });
 
 /** A piece by the Treasurer in the edition: published, or (pending) sent for approval and not approved. */
@@ -208,5 +208,44 @@ test('the proof page is accessible: axe 0, 18 px text, 44 px targets, no sideway
     controls.push(found.filter((c) => !c.reader).map((c) => c.name));
   }
   expect(controls[0]).toEqual(controls[1]);
+  await editor.context.close();
+});
+
+// A21.5: the members proof above shows the waiting piece; the frozen issue does not print it.
+test('a proof the frozen issue no longer prints is not given: the page says to build it again, and does', async ({ browser }) => {
+  const e = ids['e'] as string;
+  await freezeChecked(e, await tokenFor('admin'));
+  ids['frozen'] = e;
+  const editor = await person(browser, 'editor');
+  const p = editor.page;
+  const old = `${ISSUES}/${e}/proof/${ids['members']}`;
+  for (const width of [360, 1280]) {
+    await p.setViewportSize({ width, height: 900 });
+    await p.goto(old);
+    const says = p.getByRole('status').filter({ hasText: 'This proof of the members copy is out of date' });
+    await expect(says).toBeVisible();
+    expect(await says.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)), 'the line').toBeGreaterThanOrEqual(18);
+    await expect(p.getByRole('region', { name: 'Pages of the issue' })).toHaveCount(0);
+    expect(await axe(p), `${old} at ${width}`).toEqual([]);
+    expect(await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `sideways at ${width}`).toBeLessThanOrEqual(0);
+  }
+  const refused = await p.request.get(`${old}.pdf`);
+  expect(refused.status()).toBe(409);
+  expect(refused.headers()['cache-control']).toBe('private, no-store');
+  expect(await refused.text()).toBe('This proof is out of date. Go back to it and build it again.');
+  await p.getByRole('button', { name: 'Build a new proof of the members copy' }).click();
+  await expect(p).toHaveURL(PROOF_PAGE);
+  expect(p.url()).not.toContain(ids['members'] as string);
+  for (let tries = 0; tries < 60 && !(await p.getByRole('status').filter({ hasText: 'is ready' }).isVisible()); tries++) {
+    await p.waitForTimeout(1000);
+    await p.getByRole('link', { name: 'Check again' }).click();
+  }
+  const pdf = await p.request.get(`${new URL(p.url()).pathname}.pdf`);
+  expect(pdf.status()).toBe(200);
+  if (renderer === 'typst') {
+    const text = await pdfText(await pdf.body());
+    expect(text).toContain(canary.published);
+    expect(text).not.toContain(canary.pending);
+  }
   await editor.context.close();
 });

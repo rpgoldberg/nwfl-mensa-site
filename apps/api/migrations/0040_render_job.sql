@@ -3,19 +3,24 @@
 --
 --   render_job       One render, queued by the API (the Editor's or the Admin's "Build proof") and done by
 --                    the worker: its edition, its kind (proof; R5b adds the finals), its audience copy
---                    (members or public), its claim and lease (as pdf_regen's), its attempts, and how it
+--                    (members or public), the sha256 of what it renders, its claim and lease (as pdf_regen's), its attempts, and how it
 --                    ended: done (pages, size, sha256) or refused (a fixed code). Ids, words, counters,
---                    a hash and times only.
+--                    hashes and times only.
 --   render_payload   What a job renders and what it made: the issue-render/1 input the API built through
 --                    the audience's lens, the creation time, its pictures, the warnings, and the PDF. The
 --                    proof is never a stored_file, so it can never be an edition's public_pdf_file_id; the
 --                    API reads it to the Editor and the Admin only (ReadProof), never stored by a browser.
 --   edition_snapshot The freeze's issue-render/1 input per audience copy (B2(1)), as the very text whose
---                    sha256 the edition keeps (0039, S11; json, not jsonb, which would reorder it), and the pin
---                    of each printed piece and standing page (its item and version ids, in the input's order:
---                    FIX-R5a-1 B-1, A18). Every read of it
---                    (the frozen proof now, R5b's finals) drops the pieces taken down since and re-checks each
---                    piece's visibility now for that copy, as GetEditionIssue does: a raw read is never rendered.
+--                    sha256 the edition keeps (0039, S11; json, not jsonb, which would reorder it), and its
+--                    pins, in the input's order: each printed piece's and standing page's (its item and version
+--                    ids; A18), and each event's (its series, occurrence and venue ids, its date, the ids of the
+--                    marks already applied to it, and how much of it the copy prints, a fixed word; A21).
+--                    Every read of it (the frozen proof now, R5b's finals) obeys the redaction as it is THEN:
+--                    each box is built again from its pin or left out, and an event the copy may no longer have
+--                    is left out (render/proof.ts, frozen-events.ts): a raw read is never rendered.
+--
+-- render_job.input_sha256 tells a finished proof of a frozen edition that today's redaction would change
+-- (A21.5): the API gives it only while the same build still has that hash.
 --
 -- The worker reaches these only through three definer functions (claim, input, finish), which
 -- nwfl_worker_grants() moves to the worker's role where it exists (0017), as the regeneration
@@ -32,10 +37,10 @@
 --   * Foreign keys: all NO ACTION (ON DELETE and ON UPDATE). Their checks run with row security off, but
 --     their DETAIL holds only uuids, and no key does anything on delete, so no code runs inside a key action.
 --   * No trigger, no rule and no domain is added. The CHECKs are table CHECKs (kind, audience, status,
---     counters, sizes, the refusal code, the JSON types). The three definer functions run only when called.
+--     counters, sizes, hash lengths, the refusal code, the JSON types). The three definer functions run only when called.
 --   * The only non-constant default is created_at DEFAULT now(): it runs in the inserting statement, never
 --     inside a key action, and cannot raise. Every other default is a constant; ids come from the API.
---   * render_job holds ids, fixed words, counters, a hash and times only, so it is NOT_LISTED (no RLS),
+--   * render_job holds ids, fixed words, counters, two hashes and times only, so it is NOT_LISTED (no RLS),
 --     with that reason (test/migrations/render-job-0040.test.ts). render_payload and edition_snapshot hold
 --     the issue's text, so they are LISTED: RLS enabled and forced, with 0037's one policy, so a CHECK's
 --     error on them carries no DETAIL for the app role, the worker or the owner.
@@ -51,6 +56,7 @@ CREATE TABLE render_job (
   edition_id    uuid        NOT NULL REFERENCES edition (id),
   kind          text        NOT NULL CONSTRAINT render_job_kind CHECK (kind IN ('proof')),
   audience      text        NOT NULL CONSTRAINT render_job_audience CHECK (audience IN ('members', 'public')),
+  input_sha256  bytea       NOT NULL CONSTRAINT render_job_input_sha256 CHECK (octet_length(input_sha256) = 32),
   status        text        NOT NULL DEFAULT 'queued' CONSTRAINT render_job_status CHECK (status IN ('queued', 'done', 'refused')),
   claim         uuid,
   claimed_until timestamptz,
@@ -97,7 +103,7 @@ CREATE TABLE edition_snapshot (
 -- The app role queues a job and its payload, reads them back, and writes a snapshot once; it changes
 -- none of them afterwards (only the definer functions finish a job).
 REVOKE ALL ON render_job, render_payload, edition_snapshot FROM nwfl;
-GRANT SELECT, INSERT (id, edition_id, kind, audience) ON render_job TO nwfl;
+GRANT SELECT, INSERT (id, edition_id, kind, audience, input_sha256) ON render_job TO nwfl;
 GRANT INSERT (job_id, input, creation_seconds, image_ids, images, warnings) ON render_payload TO nwfl;
 GRANT SELECT (job_id, warnings, pdf) ON render_payload TO nwfl;
 GRANT SELECT, INSERT ON edition_snapshot TO nwfl;

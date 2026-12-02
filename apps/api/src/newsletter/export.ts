@@ -213,6 +213,8 @@ export interface IssueView {
   offices: Office[];
   /** The calendar's entries in the grids as the audience sees them (calendar lens), in calendar order. */
   entries: Entry[];
+  /** The calendar lens they were read through. */
+  eventLens: Lens;
   /** Office id to its verified role alias. */
   aliasOf: ReadonlyMap<string, string>;
 }
@@ -258,6 +260,7 @@ export async function issueView(db: Queryable, calendar: CalendarReader, edition
     }),
     offices,
     entries: inCalendarOrder(visible(entries, (entry) => entryFor(entry, events)), audience),
+    eventLens: events,
     aliasOf: new Map(offices.map((office) => [office.id, office.roleAlias])),
   };
 }

@@ -48,8 +48,10 @@ export function warningWords(warning: { code: string; count: number; detail: str
       return `${plural(n, 'quote was', 'quotes were')} nested too deeply and ${n === 1 ? 'is' : 'are'} set as plain text.`;
     case 'dropped':
       return n === 1
-        ? '1 piece frozen in this issue is left out: it was taken down, or is now for fewer readers than this copy.'
-        : `${n} pieces frozen in this issue are left out: each was taken down, or is now for fewer readers than this copy.`;
+        ? '1 piece or event frozen in this issue is left out: it was taken down, is now for fewer readers than this copy, or holds something now withheld.'
+        : `${n} pieces or events frozen in this issue are left out: each was taken down, is now for fewer readers than this copy, or holds something now withheld.`;
+    case 'redacted-since':
+      return `${plural(n, 'piece reads', 'pieces read')} differently from when the issue was frozen, because what is withheld from this copy has changed since.`;
     case 'no-snapshot':
       return 'This issue was frozen before its contents were kept at the freeze, so this proof shows its pinned pieces as they read now.';
     default:
@@ -95,6 +97,7 @@ export function proofStatusLine(job: ProofView, now: Date = new Date()): string 
     return `This proof of ${copy} is being built. It takes up to a minute.`;
   }
   if (job.status === 'refused') return `This proof of ${copy} could not be made. ${refusalWords(job.refusal)} Try again; if it happens again, tell the Webmaster.`;
+  if (job.outOfDate) return `This proof of ${copy} is out of date: the frozen issue no longer prints all that it shows. Build it again.`;
   if (!job.kept) return `This proof of ${copy} is no longer kept: only the newest three of each copy are. Build a new one.`;
   return `This proof of ${copy} is ready: ${plural(job.pages, 'page', 'pages')}.`;
 }
@@ -142,6 +145,7 @@ export async function serveProof(api: EditorApi, reader: Reader | undefined, edi
   } catch (error) {
     if (error instanceof NotAllowed) return plain(403, 'Only the Newsletter Editor or the Admin can read a proof, of a copy they may read.');
     if (error instanceof SignInAgain) return plain(401, 'Your sign-in has run out. Sign in again, then open the proof.');
+    if (error instanceof EditorRefused) return plain(409, 'This proof is out of date. Go back to it and build it again.');
     return plain(503, 'The site could not reach its records just now. Try again in a few minutes.');
   }
 }
