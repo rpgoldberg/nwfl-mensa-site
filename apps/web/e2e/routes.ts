@@ -73,6 +73,12 @@ export const OFFICER: Readonly<Record<string, readonly string[]>> = {
   '/officer-area/approvals/[id]': ['/officer-area/approvals/c0e20000-0000-4000-8000-000000000002'],
   '/officer-area/approvals/[id]/publish': ['/officer-area/approvals/c0e20000-0000-4000-8000-000000000004/publish'],
   '/officer-area/approvals/[id]/take-down': ['/officer-area/approvals/c0e20000-0000-4000-8000-000000000003/take-down'],
+  // PR2a: the Newsletter Editor's and the Admin's issue pages, read with their own token (src/lib/api/editor.ts).
+  '/officer-area/issues': ['/officer-area/issues'],
+  '/officer-area/issues/[id]': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001'],
+  '/officer-area/issues/[id]/freeze': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/freeze'],
+  // The issue file's download, a POST endpoint; a GET finds nothing.
+  '/officer-area/issues/[id]/download': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/download'],
 };
 
 /**

@@ -49,6 +49,8 @@ import {
   ReviewerAnswer,
   VersionStatus,
 } from '../../gen/nwfl/mensa/v1/content_pb.js';
+import { Audience } from '../../gen/nwfl/mensa/v1/common_pb.js';
+import { type Edition, EditionStatus } from '../../gen/nwfl/mensa/v1/edition_pb.js';
 import {
   type EventOccurrence,
   type EventOccurrenceSchema,
@@ -302,6 +304,33 @@ export interface OfficeEvent {
   statusNote: string;
 }
 
+/** PR2a: an edition as the picker and the issue pages show it. 0 is an unset volume or issue number. */
+export interface EditionSummary {
+  id: string;
+  slug: string;
+  title: string;
+  volume: number;
+  issueNumber: number;
+  status: 'planning' | 'collecting' | 'drafting' | 'proof' | 'published';
+}
+
+export type IssueAudience = 'members' | 'public';
+
+/** PR2a: one edition as the Editor puts it together (ContentService.GetEditionIssue). */
+export interface EditionIssue {
+  edition: EditionSummary;
+  /** In print order, as the audience asked gets them. */
+  items: { itemId: string; kind: KindName; title: string }[];
+  /** Picked for it, ready or approved, not yet published. */
+  pending: EditorItem[];
+  /** Ticked for the newsletter with no edition. */
+  unplaced: EditorItem[];
+  /** The pieces the freeze pins now, or pinned. */
+  pinCount: number;
+  contentJson: string;
+  contractVersion: string;
+}
+
 export interface EditorApi {
   createItem(as: Reader, item: { kind: KindName; officeId: string; slug: string; title: string; onBehalfOf?: string }): Promise<EditorItem>;
   /** `base`: the version's base as the form opened it (a changed one is refused: DraftChanged); `auto`: an automatic save, of a draft only. */
@@ -349,6 +378,12 @@ export interface EditorApi {
   offices(): Promise<RosterOffice[]>;
   /** E3: the office's events from `from` to `to` (YYYY-MM-DD, Central), read as the public: its one-offs, and its series' dates. */
   officeEvents(officeId: string, from: string, to: string): Promise<OfficeEvent[]>;
+  /** PR2a: the editions still open, soonest first: the picker's list. */
+  listOpenEditions(as: Reader): Promise<EditionSummary[]>;
+  /** PR2a: the Editor's or the Admin's view of one edition, with its JSON for the audience asked (audited by the API). */
+  getEditionIssue(as: Reader, editionId: string, audience: IssueAudience): Promise<EditionIssue>;
+  /** PR2a: freezes the edition for print; how many pieces it pinned. */
+  freezeEdition(as: Reader, editionId: string): Promise<{ pinnedItems: number }>;
 }
 
 const KINDS: Record<KindName, ContentKind> = {
@@ -368,6 +403,13 @@ const STATUSES: Record<VersionStatusName, VersionStatus> = {
   approved: VersionStatus.APPROVED,
   superseded: VersionStatus.SUPERSEDED,
   discarded: VersionStatus.DISCARDED,
+};
+const EDITION_STATUSES: Record<EditionSummary['status'], EditionStatus> = {
+  planning: EditionStatus.PLANNING,
+  collecting: EditionStatus.COLLECTING,
+  drafting: EditionStatus.DRAFTING,
+  proof: EditionStatus.PROOF,
+  published: EditionStatus.PUBLISHED,
 };
 const VISIBILITIES: Record<VisibilityName, ItemVisibility> = { public: ItemVisibility.PUBLIC, members: ItemVisibility.MEMBERS, officers: ItemVisibility.OFFICERS };
 
@@ -441,6 +483,11 @@ function itemOf(item: ContentItem | undefined): EditorItem {
     ...(item.withdrawnAt === undefined ? {} : { withdrawnAt: timestampDate(item.withdrawnAt) }),
     ...(item.lastChangedAt === undefined ? {} : { lastChangedAt: timestampDate(item.lastChangedAt) }),
   };
+}
+
+function editionOf(edition: Edition | undefined): EditionSummary {
+  const e = present(edition, 'edition');
+  return { id: e.id, slug: e.slug, title: e.title, volume: e.volume, issueNumber: e.issueNumber, status: nameOf(EDITION_STATUSES, e.status) };
 }
 
 function stepOf(entry: HistoryEntry): HistoryStep {
@@ -687,6 +734,26 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
       const hosted = new Set(series.filter((s) => s.hostOfficeId === officeId).map((s) => s.id));
       return occurrences.filter((o) => (o.seriesId === '' ? o.ownerOfficeId === officeId : hosted.has(o.seriesId))).flatMap(officeEventOf);
     },
+    listOpenEditions: (as) => call('ListOpenEditions', as, async (o) => (await content.listOpenEditions({}, o)).editions.map((e) => editionOf(e))),
+    getEditionIssue: (as, editionId, audience) =>
+      call(
+        'GetEditionIssue',
+        as,
+        async (o) => {
+          const answer = await content.getEditionIssue({ editionId, audience: audience === 'members' ? Audience.MEMBERS : Audience.PUBLIC }, o);
+          return {
+            edition: editionOf(answer.edition),
+            items: answer.items.map((i) => ({ itemId: i.itemId, kind: nameOf(KINDS, i.kind), title: i.title })),
+            pending: answer.pending.map(itemOf),
+            unplaced: answer.unplaced.map(itemOf),
+            pinCount: answer.pinCount,
+            contentJson: answer.contentJson,
+            contractVersion: answer.contractVersion,
+          };
+        },
+        editionId,
+      ),
+    freezeEdition: (as, editionId) => call('FreezeEdition', as, async (o) => ({ pinnedItems: (await content.freezeEdition({ editionId }, o)).pinnedItems }), editionId),
   };
 }
 
@@ -712,6 +779,9 @@ export function unavailableEditor(): EditorApi {
     saveVenue: fail('SaveVenue'),
     offices: fail('GetRoster'),
     officeEvents: fail('ListOccurrences'),
+    listOpenEditions: fail('ListOpenEditions'),
+    getEditionIssue: fail('GetEditionIssue'),
+    freezeEdition: fail('FreezeEdition'),
   };
 }
 

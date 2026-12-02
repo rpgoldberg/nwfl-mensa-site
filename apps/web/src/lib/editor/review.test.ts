@@ -678,6 +678,26 @@ describe('runReview: the review page\'s posts', () => {
     });
   });
 
+  it('sends the issue picked on the Approve page (PR2a), keeps the chosen one when none is picked, and refuses one not in the list', async () => {
+    const E1 = 'e0000000-0000-4000-8000-0000000000e1';
+    const E2 = 'e0000000-0000-4000-8000-0000000000e2';
+    const open = [E1, E2].map((id) => ({ id, slug: '2027-02', title: 'Issue', volume: 31, issueNumber: 1, status: 'collecting' as const }));
+    const approve = vi.fn().mockResolvedValue(item());
+    expect(await runReview(fakeApi({ approve }), reader, ID, form({ step: 'approve', hash: hashHex(HASH), edition: E2 }), one, open)).toEqual({ redirect: `${REVIEW_LINKS.review(ID)}?done=approved` });
+    expect(approve).toHaveBeenLastCalledWith(reader, { itemId: ID, contentHash: HASH, actingAsOfficeId: ROSTER[1]!.id, editionId: E2 });
+    // "Not in an issue" or no picker at all: the edition chosen when it was sent is kept (no editionId).
+    for (const fields of [{ edition: 'none' }, {}]) {
+      await runReview(fakeApi({ approve }), reader, ID, form({ step: 'approve', hash: hashHex(HASH), ...fields }), one, open);
+      expect(approve).toHaveBeenLastCalledWith(reader, { itemId: ID, contentHash: HASH, actingAsOfficeId: ROSTER[1]!.id });
+    }
+    approve.mockClear();
+    expect(await runReview(fakeApi({ approve }), reader, ID, form({ step: 'approve', hash: hashHex(HASH), edition: 'e0000000-0000-4000-8000-0000000000ff' }), one, open)).toMatchObject({
+      status: 400,
+      errors: { edition: 'Choose an issue from the list.' },
+    });
+    expect(approve).not.toHaveBeenCalled();
+  });
+
   it('says why answers or a note were not saved, and refuses a stale page or a problem in the form before asking the API', async () => {
     const editor = new NotAllowed('ConfirmLinks', 'you edited this version; a second officer must check its links');
     expect(await runReview(fakeApi({ getItemLinks: lists(), confirmLinks: vi.fn().mockRejectedValue(editor) }), reader, ID, form(answers), one)).toMatchObject({

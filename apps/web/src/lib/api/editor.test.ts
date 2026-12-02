@@ -24,6 +24,8 @@ import {
   VersionStatus,
 } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { EventOccurrenceSchema, EventSeriesSchema, EventService, OccurrenceStatus, VenueKind, VenueSchema } from '../../gen/nwfl/mensa/v1/event_pb.js';
+import { Audience } from '../../gen/nwfl/mensa/v1/common_pb.js';
+import { EditionKind, EditionSchema, EditionStatus } from '../../gen/nwfl/mensa/v1/edition_pb.js';
 import type { Tokens } from '../auth/oidc';
 import { ApiNotFound, ApiUnavailable } from './client';
 import {
@@ -78,6 +80,7 @@ const OFFICER = { bearer: 'officer.tok-en' };
 const ITEM_ID = 'c0000000-0000-4000-8000-000000000001';
 const OFFICE_ID = '11111111-1111-4111-8111-111111111111';
 const HASH = new Uint8Array(32).fill(7);
+const EDITION_ID = 'e0000000-0000-4000-8000-000000000001';
 const READY_AT = new Date('2026-11-10T16:00:00Z');
 const WITHDRAWN_AT = new Date('2026-11-11T17:30:00Z');
 const para = (text: string) => ({ kind: { case: 'paragraph' as const, value: { inlines: [{ kind: { case: 'text' as const, value: { text } } }] } } });
@@ -573,6 +576,9 @@ const CALLS: Record<string, (api: EditorApi) => Promise<unknown>> = {
   SaveOccurrence: (api) => api.saveOccurrence(OFFICER, { id: 'x' }),
   SaveSeries: (api) => api.saveSeries(OFFICER, { id: 'x' }),
   SaveVenue: (api) => api.saveVenue(OFFICER, { id: 'x' }),
+  ListOpenEditions: (api) => api.listOpenEditions(OFFICER),
+  GetEditionIssue: (api) => api.getEditionIssue(OFFICER, EDITION_ID, 'members'),
+  FreezeEdition: (api) => api.freezeEdition(OFFICER, EDITION_ID),
 };
 
 /** An API that refuses every call with `code`, its message carrying words that must never reach a log. */
@@ -580,7 +586,7 @@ async function refusingServer(code: Code) {
   const refuse = () => {
     throw new ConnectError('SECRET-MESSAGE for officer.tok-en', code);
   };
-  const content = Object.fromEntries(['createItem', 'saveDraft', 'markReady', 'sendBack', 'approve', 'publish', 'getItemLinks', 'confirmLinks', 'withdraw', 'listWorkingItems', 'getWorkingItem', 'listItemHistory', 'previewWorkingItem'].map((m) => [m, refuse]));
+  const content = Object.fromEntries(['createItem', 'saveDraft', 'markReady', 'sendBack', 'approve', 'publish', 'getItemLinks', 'confirmLinks', 'withdraw', 'listWorkingItems', 'getWorkingItem', 'listItemHistory', 'previewWorkingItem', 'listOpenEditions', 'getEditionIssue', 'freezeEdition'].map((m) => [m, refuse]));
   const events = Object.fromEntries(['saveOccurrence', 'saveSeries', 'saveVenue'].map((m) => [m, refuse]));
   return grpcServer((router) => {
     router.service(ContentService, content);
@@ -758,6 +764,101 @@ describe('grpcEditor: every refusal, on every call, as one thing a page can act 
 function rebind(api: EditorApi, as: { bearer: string }): EditorApi {
   return Object.fromEntries(Object.entries(api).map(([name, fn]) => [name, (_reader: unknown, ...rest: unknown[]) => (fn as (...a: unknown[]) => unknown)(as, ...rest)])) as unknown as EditorApi;
 }
+
+describe('grpcEditor: the issue (PR2a)', () => {
+  const EDITION = create(EditionSchema, {
+    id: EDITION_ID,
+    slug: '2027-02',
+    title: 'February–March 2027',
+    volume: 31,
+    issueNumber: 1,
+    status: EditionStatus.COLLECTING,
+    kind: EditionKind.REGULAR,
+  });
+
+  it('lists the open editions with the officer\'s bearer, in the API\'s order', async () => {
+    let auth: string | undefined;
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        listOpenEditions: (_req, ctx) => {
+          auth = ctx.requestHeader.get('authorization') ?? undefined;
+          return { editions: [EDITION, { ...EDITION, id: 'e0000000-0000-4000-8000-000000000002', slug: '2027-04', status: EditionStatus.PLANNING, volume: 0, issueNumber: 0 }] };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect(await api.listOpenEditions(OFFICER)).toEqual([
+      { id: EDITION_ID, slug: '2027-02', title: 'February–March 2027', volume: 31, issueNumber: 1, status: 'collecting' },
+      { id: 'e0000000-0000-4000-8000-000000000002', slug: '2027-04', title: 'February–March 2027', volume: 0, issueNumber: 0, status: 'planning' },
+    ]);
+    expect(auth).toBe('Bearer officer.tok-en');
+  });
+
+  it('reads an edition\'s issue for the audience asked, and freezes it', async () => {
+    const seen: unknown[] = [];
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        getEditionIssue: (req) => {
+          seen.push([req.editionId, req.audience]);
+          return {
+            edition: { ...EDITION, status: EditionStatus.PROOF },
+            items: [{ editionId: EDITION_ID, itemId: ITEM_ID, kind: ContentKind.PRESIDENT_REPORT, title: "President's report", versionNumber: 2 }],
+            pending: [ITEM],
+            unplaced: [ITEM, ITEM],
+            pinCount: 1,
+            contentJson: '{"audience":"members"}',
+            contractVersion: '1',
+          };
+        },
+        freezeEdition: (req) => {
+          seen.push(['freeze', req.editionId]);
+          return { edition: { ...EDITION, status: EditionStatus.PROOF }, pinnedItems: 3 };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    const issue = await api.getEditionIssue(OFFICER, EDITION_ID, 'public');
+    expect(issue).toMatchObject({
+      edition: { id: EDITION_ID, status: 'proof', volume: 31, issueNumber: 1 },
+      items: [{ itemId: ITEM_ID, kind: 'president_report', title: "President's report" }],
+      pinCount: 1,
+      contentJson: '{"audience":"members"}',
+      contractVersion: '1',
+    });
+    expect(issue.pending.map((i) => i.id)).toEqual([ITEM_ID]);
+    expect(issue.unplaced).toHaveLength(2);
+    await api.getEditionIssue(OFFICER, EDITION_ID, 'members');
+    expect(await api.freezeEdition(OFFICER, EDITION_ID)).toEqual({ pinnedItems: 3 });
+    expect(seen).toEqual([
+      [EDITION_ID, Audience.PUBLIC],
+      [EDITION_ID, Audience.MEMBERS],
+      ['freeze', EDITION_ID],
+    ]);
+  });
+
+  it('never sends an edition id that is not one, and refuses an answer with no edition or a status it cannot read', async () => {
+    let asked = 0;
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        getEditionIssue: () => {
+          asked += 1;
+          return {};
+        },
+        freezeEdition: () => {
+          asked += 1;
+          return { edition: { ...EDITION, status: EditionStatus.UNSPECIFIED } };
+        },
+        listOpenEditions: () => ({ editions: [{ ...EDITION, status: EditionStatus.UNSPECIFIED }] }),
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    await expect(api.getEditionIssue(OFFICER, 'next', 'members')).rejects.toBeInstanceOf(ApiNotFound);
+    await expect(api.freezeEdition(OFFICER, 'next')).rejects.toBeInstanceOf(ApiNotFound);
+    expect(asked).toBe(0);
+    await expect(api.getEditionIssue(OFFICER, EDITION_ID, 'members')).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(api.listOpenEditions(OFFICER)).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+});
 
 describe('editorFromEnv', () => {
   it('is off without API_URL and in the public-only build, unavailable when set wrongly, on otherwise', () => {
