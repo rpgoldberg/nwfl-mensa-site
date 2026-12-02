@@ -41,8 +41,20 @@ const KIND_NAMES = namesOf(EDITION_KINDS);
 const STATUS_NAMES = namesOf(EDITION_STATUSES);
 const OPEN = new Set(['planning', 'collecting', 'drafting']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-/** What the freeze pins: the live version of each published item with the newsletter target in the edition. */
-const PINNABLE = `FROM content_item i JOIN content_version v ON v.id = i.live_version_id WHERE i.state = 'published' AND v.target_newsletter AND v.edition_id = $1`;
+/**
+ * What the freeze pins: the live version of each published item with the newsletter target in the edition, and of
+ * each published piece printed in every issue (NEWS-RENDER R2, standing_piece) whose live version is not officers-only
+ * (FIX-R2-1 B-1: 0003 keeps an officers version out of the newsletter). `l` is the piece's place in the
+ * edition's layout and `s` its standing place, when it has them.
+ */
+const PINNABLE = `FROM content_item i JOIN content_version v ON v.id = i.live_version_id
+     LEFT JOIN edition_layout l ON l.edition_id = $1 AND l.item_id = i.id
+     LEFT JOIN standing_piece s ON s.item_id = i.id
+   WHERE i.state = 'published' AND ((v.target_newsletter AND v.edition_id = $1) OR (s.item_id IS NOT NULL AND v.visibility <> 'officers'))`;
+/** The place a pin keeps (R2): its place in the edition's layout, else its standing place, else none. */
+const PLACE = `CASE WHEN l.item_id IS NOT NULL THEN l.section ELSE s.section END,
+     CASE WHEN l.item_id IS NOT NULL THEN l.position ELSE s.position END,
+     CASE WHEN l.item_id IS NOT NULL THEN l.size ELSE s.size END`;
 /**
  * Ticked for the newsletter with no edition: by the version being sent (ready or approved) when there is
  * one, else by the live one. The newest first, at most 200.
@@ -214,8 +226,11 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         if (edition.volume === null || edition.issue_number === null) {
           throw new ConnectError('set the volume and issue number before the edition is frozen', Code.FailedPrecondition);
         }
-        // Pin while the edition is still open, then freeze it: a frozen edition's pins are frozen (0011).
-        const pinned = await client.query(`INSERT INTO edition_item (edition_id, item_id, version_id) SELECT $1, i.id, i.live_version_id ${PINNABLE}`, [edition.id]);
+        // Pin while the edition is still open, then freeze it: a frozen edition's pins are frozen (0011). Each pin
+        // keeps its place (R2): the layout is copied into it, so what prints no longer follows the layout.
+        const pinned = await client.query(`INSERT INTO edition_item (edition_id, item_id, version_id, section, position, size) SELECT $1, i.id, i.live_version_id, ${PLACE} ${PINNABLE}`, [
+          edition.id,
+        ]);
         await client.query(`UPDATE edition SET status = 'proof', frozen_at = now(), updated_at = now() WHERE id = $1`, [edition.id]);
         const pinnedItems = pinned.rowCount ?? 0;
         await recordAudit(client, caller, { action: 'freeze', subjectKind: 'edition', subjectId: edition.id, fromState: edition.status, toState: 'proof', payload: { pinned_items: pinnedItems } });

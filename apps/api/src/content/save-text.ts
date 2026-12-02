@@ -7,7 +7,8 @@
 // isolates), with a message the officer can act on. Nothing is written.
 // FIX-PR2A-1: the same rule holds for the other text the issue prints: an
 // edition's title; an event's or a series' title, details, description and
-// calendar note; a venue's name, address and city.
+// calendar note; a venue's name, address and city. NEWS-RENDER R2: a
+// venue's phone.
 // ============================================================================
 import { Code, ConnectError } from '@connectrpc/connect';
 import { refusedCharacter } from './controls.js';
@@ -24,7 +25,9 @@ export type TextField =
   | 'statusNote'
   | 'venueName'
   | 'venueAddress'
-  | 'venueCity';
+  | 'venueCity'
+  // NEWS-RENDER R2: a business venue's phone.
+  | 'venuePhone';
 
 const NAMES: Record<TextField, string> = {
   title: 'The title',
@@ -38,6 +41,7 @@ const NAMES: Record<TextField, string> = {
   venueName: 'The venue name',
   venueAddress: 'The venue address',
   venueCity: 'The venue city',
+  venuePhone: 'The venue phone',
 };
 
 /** The fields of several lines: their message names the line. */

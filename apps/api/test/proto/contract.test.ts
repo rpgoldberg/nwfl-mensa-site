@@ -349,10 +349,14 @@ describe(`${PKG}: the audience comes from the token`, () => {
 });
 
 describe(`${PKG}: nothing National-sourced has a field`, () => {
-  it('has no phone, birthday, Mensaversary or home-address field anywhere', () => {
+  it('has no phone, birthday, Mensaversary or home-address field anywhere, but a business venue\'s phone', () => {
     const banned = /phone|birth|dob|mensaversary|home_address|street/;
+    // NEWS-RENDER R2 (D3): Venue.phone is a BUSINESS venue's phone, printed with its events, typed by an officer,
+    // never National-sourced: 0038's venue_phone_only_for_a_business and SaveVenue refuse it on a member's home.
+    const allowed = new Set(['Venue.phone']);
     const offenders = allMessages().flatMap((m) => m.fields.filter((f) => banned.test(f.name)).map((f) => `${m.name}.${f.name}`));
-    expect(offenders).toEqual([]);
+    expect(offenders.filter((name) => !allowed.has(name))).toEqual([]);
+    expect(offenders).toEqual(['Venue.phone']);
   });
 
   it('stores a venue by area and host office, with an address only for a business', () => {

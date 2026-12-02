@@ -101,6 +101,8 @@ export interface VenueRow {
   url: string | null;
   accessibility_note: string | null;
   active: boolean;
+  /** NEWS-RENDER R2: a business venue's phone, 850-555-0123. */
+  phone: string | null;
 }
 
 export interface SeriesRow {
@@ -197,6 +199,7 @@ export function venueMessage(row: VenueRow): Venue {
     url: row.url ?? '',
     accessibilityNote: row.accessibility_note ?? '',
     active: row.active,
+    phone: row.phone ?? '',
   });
 }
 
@@ -304,7 +307,7 @@ export function generatedEntry(series: SeriesRow, date: string, venues: Map<stri
 export function calendarSource(db: Pick<Db, 'query'>, logger: StructuredLogger) {
   const loadVenues = async (): Promise<Map<string, VenueRow>> => {
     const { rows } = await db.query<VenueRow>(
-      'SELECT id, kind, name, business_address, city, area, host_office_id, url, accessibility_note, active FROM venue',
+      'SELECT id, kind, name, business_address, city, area, host_office_id, url, accessibility_note, active, phone FROM venue',
     );
     return new Map(rows.map((row) => [row.id, row]));
   };

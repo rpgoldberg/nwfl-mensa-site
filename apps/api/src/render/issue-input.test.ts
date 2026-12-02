@@ -48,6 +48,7 @@ const venue = (extra: Partial<VenueRow>): VenueRow => ({
   url: null,
   accessibility_note: null,
   active: true,
+  phone: null,
   ...extra,
 });
 

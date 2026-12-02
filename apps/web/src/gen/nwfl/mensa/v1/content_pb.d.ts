@@ -2030,6 +2030,217 @@ export declare type GetEditionIssueResponse = Message<"nwfl.mensa.v1.GetEditionI
 export declare const GetEditionIssueResponseSchema: GenMessage<GetEditionIssueResponse>;
 
 /**
+ * One piece's place: its section, its position in the section (1-999), and
+ * its size (NORMAL when unspecified).
+ *
+ * @generated from message nwfl.mensa.v1.LayoutPlace
+ */
+export declare type LayoutPlace = Message<"nwfl.mensa.v1.LayoutPlace"> & {
+  /**
+   * @generated from field: string item_id = 1;
+   */
+  itemId: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.LayoutSection section = 2;
+   */
+  section: LayoutSection;
+
+  /**
+   * @generated from field: int32 position = 3;
+   */
+  position: number;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.PieceSize size = 4;
+   */
+  size: PieceSize;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.LayoutPlace.
+ * Use `create(LayoutPlaceSchema)` to create a new message.
+ */
+export declare const LayoutPlaceSchema: GenMessage<LayoutPlace>;
+
+/**
+ * A piece with its place; no place while the Editor has not placed it.
+ *
+ * @generated from message nwfl.mensa.v1.LayoutPiece
+ */
+export declare type LayoutPiece = Message<"nwfl.mensa.v1.LayoutPiece"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.ContentItem item = 1;
+   */
+  item?: ContentItem | undefined;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.LayoutPlace place = 2;
+   */
+  place?: LayoutPlace | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.LayoutPiece.
+ * Use `create(LayoutPieceSchema)` to create a new message.
+ */
+export declare const LayoutPieceSchema: GenMessage<LayoutPiece>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetEditionLayoutRequest
+ */
+export declare type GetEditionLayoutRequest = Message<"nwfl.mensa.v1.GetEditionLayoutRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetEditionLayoutRequest.
+ * Use `create(GetEditionLayoutRequestSchema)` to create a new message.
+ */
+export declare const GetEditionLayoutRequestSchema: GenMessage<GetEditionLayoutRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetEditionLayoutResponse
+ */
+export declare type GetEditionLayoutResponse = Message<"nwfl.mensa.v1.GetEditionLayoutResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * Open: the pieces picked for it (published, or ready or approved), placed
+   * ones in print order, then the unplaced. Frozen: its pins, as copied.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.LayoutPiece pieces = 2;
+   */
+  pieces: LayoutPiece[];
+
+  /**
+   * The pieces printed in every issue, cover then back, in order.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.LayoutPiece standing = 3;
+   */
+  standing: LayoutPiece[];
+
+  /**
+   * Published pieces of kind PAGE that are not printed in every issue yet.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.ContentItem page_items = 4;
+   */
+  pageItems: ContentItem[];
+
+  /**
+   * Sent back with a save; empty once the edition is frozen.
+   *
+   * @generated from field: string layout_token = 5;
+   */
+  layoutToken: string;
+
+  /**
+   * @generated from field: string standing_token = 6;
+   */
+  standingToken: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetEditionLayoutResponse.
+ * Use `create(GetEditionLayoutResponseSchema)` to create a new message.
+ */
+export declare const GetEditionLayoutResponseSchema: GenMessage<GetEditionLayoutResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveEditionLayoutRequest
+ */
+export declare type SaveEditionLayoutRequest = Message<"nwfl.mensa.v1.SaveEditionLayoutRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * @generated from field: string layout_token = 2;
+   */
+  layoutToken: string;
+
+  /**
+   * The whole layout: a piece left out has no place.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.LayoutPlace places = 3;
+   */
+  places: LayoutPlace[];
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveEditionLayoutRequest.
+ * Use `create(SaveEditionLayoutRequestSchema)` to create a new message.
+ */
+export declare const SaveEditionLayoutRequestSchema: GenMessage<SaveEditionLayoutRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveEditionLayoutResponse
+ */
+export declare type SaveEditionLayoutResponse = Message<"nwfl.mensa.v1.SaveEditionLayoutResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.GetEditionLayoutResponse layout = 1;
+   */
+  layout?: GetEditionLayoutResponse | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveEditionLayoutResponse.
+ * Use `create(SaveEditionLayoutResponseSchema)` to create a new message.
+ */
+export declare const SaveEditionLayoutResponseSchema: GenMessage<SaveEditionLayoutResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveStandingPiecesRequest
+ */
+export declare type SaveStandingPiecesRequest = Message<"nwfl.mensa.v1.SaveStandingPiecesRequest"> & {
+  /**
+   * @generated from field: string standing_token = 1;
+   */
+  standingToken: string;
+
+  /**
+   * The whole list: a piece left out is no longer printed in every issue.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.LayoutPlace places = 2;
+   */
+  places: LayoutPlace[];
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveStandingPiecesRequest.
+ * Use `create(SaveStandingPiecesRequestSchema)` to create a new message.
+ */
+export declare const SaveStandingPiecesRequestSchema: GenMessage<SaveStandingPiecesRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveStandingPiecesResponse
+ */
+export declare type SaveStandingPiecesResponse = Message<"nwfl.mensa.v1.SaveStandingPiecesResponse"> & {
+  /**
+   * @generated from field: repeated nwfl.mensa.v1.LayoutPiece standing = 1;
+   */
+  standing: LayoutPiece[];
+
+  /**
+   * @generated from field: string standing_token = 2;
+   */
+  standingToken: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveStandingPiecesResponse.
+ * Use `create(SaveStandingPiecesResponseSchema)` to create a new message.
+ */
+export declare const SaveStandingPiecesResponseSchema: GenMessage<SaveStandingPiecesResponse>;
+
+/**
  * @generated from message nwfl.mensa.v1.ReadFileRequest
  */
 export declare type ReadFileRequest = Message<"nwfl.mensa.v1.ReadFileRequest"> & {
@@ -2496,6 +2707,100 @@ export enum ReviewerAnswer {
 export declare const ReviewerAnswerSchema: GenEnum<ReviewerAnswer>;
 
 /**
+ * NEWS-RENDER R2: where a piece goes in the printed issue. COVER to FILLER
+ * are an edition's sections; COVER and BACK hold the pieces printed in every
+ * issue.
+ *
+ * @generated from enum nwfl.mensa.v1.LayoutSection
+ */
+export enum LayoutSection {
+  /**
+   * @generated from enum value: LAYOUT_SECTION_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_COVER = 1;
+   */
+  COVER = 1,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_FRONT = 2;
+   */
+  FRONT = 2,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_COLUMN = 3;
+   */
+  COLUMN = 3,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_ARTICLE = 4;
+   */
+  ARTICLE = 4,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_FLYER = 5;
+   */
+  FLYER = 5,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_NOTES = 6;
+   */
+  NOTES = 6,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_END = 7;
+   */
+  END = 7,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_FILLER = 8;
+   */
+  FILLER = 8,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_BACK = 9;
+   */
+  BACK = 9,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.LayoutSection.
+ */
+export declare const LayoutSectionSchema: GenEnum<LayoutSection>;
+
+/**
+ * @generated from enum nwfl.mensa.v1.PieceSize
+ */
+export enum PieceSize {
+  /**
+   * @generated from enum value: PIECE_SIZE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: PIECE_SIZE_SMALL = 1;
+   */
+  SMALL = 1,
+
+  /**
+   * @generated from enum value: PIECE_SIZE_NORMAL = 2;
+   */
+  NORMAL = 2,
+
+  /**
+   * @generated from enum value: PIECE_SIZE_LARGE = 3;
+   */
+  LARGE = 3,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.PieceSize.
+ */
+export declare const PieceSizeSchema: GenEnum<PieceSize>;
+
+/**
  * @generated from enum nwfl.mensa.v1.LinkTargetStatus
  */
 export enum LinkTargetStatus {
@@ -2777,6 +3082,43 @@ export declare const ContentService: GenService<{
     methodKind: "unary";
     input: typeof GetEditionIssueRequestSchema;
     output: typeof GetEditionIssueResponseSchema;
+  },
+  /**
+   * NEWS-RENDER R2: an edition's layout as the Editor sets it (the Editor or
+   * the Admin): each piece picked for it with its section, position and
+   * size, the pieces printed in every issue, and the tokens a save sends
+   * back. Once frozen, the layout as the freeze copied it, read only.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetEditionLayout
+   */
+  getEditionLayout: {
+    methodKind: "unary";
+    input: typeof GetEditionLayoutRequestSchema;
+    output: typeof GetEditionLayoutResponseSchema;
+  },
+  /**
+   * Replaces an OPEN edition's layout (the Editor or the Admin). Refused
+   * when the edition is frozen, when the token is not the layout's current
+   * one (someone changed it since), or for a piece not picked for it.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.SaveEditionLayout
+   */
+  saveEditionLayout: {
+    methodKind: "unary";
+    input: typeof SaveEditionLayoutRequestSchema;
+    output: typeof SaveEditionLayoutResponseSchema;
+  },
+  /**
+   * Replaces the pieces printed in every issue (the Editor or the Admin):
+   * published or not, of kind PAGE, on the cover or the back. Refused when
+   * the token is not the current one.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.SaveStandingPieces
+   */
+  saveStandingPieces: {
+    methodKind: "unary";
+    input: typeof SaveStandingPiecesRequestSchema;
+    output: typeof SaveStandingPiecesResponseSchema;
   },
   /**
    * A PDF file's bytes as the caller's audience may have them (REDACT R3c):

@@ -45,7 +45,12 @@ import {
   type ItemLink,
   ItemState,
   ItemVisibility,
+  type GetEditionLayoutResponse,
+  type LayoutPiece,
+  type LayoutPlace,
+  LayoutSection,
   MachineVerdict,
+  PieceSize,
   ReviewerAnswer,
   VersionStatus,
 } from '../../gen/nwfl/mensa/v1/content_pb.js';
@@ -331,6 +336,35 @@ export interface EditionIssue {
   contractVersion: string;
 }
 
+/** NEWS-RENDER R2: where a piece goes in the printed issue. cover to filler: an edition's; cover and back: the standing pieces'. */
+export type SectionName = 'cover' | 'front' | 'column' | 'article' | 'flyer' | 'notes' | 'end' | 'filler' | 'back';
+export type SizeName = 'small' | 'normal' | 'large';
+
+/** R2: a piece's place: its section, its position there (1-999), and its size. */
+export interface Place {
+  itemId: string;
+  section: SectionName;
+  position: number;
+  size: SizeName;
+}
+
+/** R2: a piece with its place, none while the Editor has not placed it. */
+export interface PlacedPiece {
+  item: EditorItem;
+  place?: Place;
+}
+
+/** R2: an edition's layout as GetEditionLayout gives it. Frozen: the pins as copied, and no layout token. */
+export interface EditionLayout {
+  edition: EditionSummary;
+  pieces: PlacedPiece[];
+  standing: PlacedPiece[];
+  /** Published pages not printed in every issue yet. */
+  pageItems: EditorItem[];
+  layoutToken: string;
+  standingToken: string;
+}
+
 export interface EditorApi {
   createItem(as: Reader, item: { kind: KindName; officeId: string; slug: string; title: string; onBehalfOf?: string }): Promise<EditorItem>;
   /** `base`: the version's base as the form opened it (a changed one is refused: DraftChanged); `auto`: an automatic save, of a draft only. */
@@ -384,7 +418,26 @@ export interface EditorApi {
   getEditionIssue(as: Reader, editionId: string, audience: IssueAudience): Promise<EditionIssue>;
   /** PR2a: freezes the edition for print; how many pieces it pinned. */
   freezeEdition(as: Reader, editionId: string): Promise<{ pinnedItems: number }>;
+  /** NEWS-RENDER R2: the edition's layout and the standing pieces (the Editor or the Admin). */
+  getEditionLayout(as: Reader, editionId: string): Promise<EditionLayout>;
+  /** R2: replaces an open edition's layout whole; a stale token is VersionChanged. */
+  saveEditionLayout(as: Reader, editionId: string, layoutToken: string, places: readonly Place[]): Promise<EditionLayout>;
+  /** R2: replaces the standing pieces whole; a stale token is VersionChanged. */
+  saveStandingPieces(as: Reader, standingToken: string, places: readonly Place[]): Promise<{ standing: PlacedPiece[]; standingToken: string }>;
 }
+
+const SECTIONS: Record<SectionName, LayoutSection> = {
+  cover: LayoutSection.COVER,
+  front: LayoutSection.FRONT,
+  column: LayoutSection.COLUMN,
+  article: LayoutSection.ARTICLE,
+  flyer: LayoutSection.FLYER,
+  notes: LayoutSection.NOTES,
+  end: LayoutSection.END,
+  filler: LayoutSection.FILLER,
+  back: LayoutSection.BACK,
+};
+const SIZES: Record<SizeName, PieceSize> = { small: PieceSize.SMALL, normal: PieceSize.NORMAL, large: PieceSize.LARGE };
 
 const KINDS: Record<KindName, ContentKind> = {
   article: ContentKind.ARTICLE,
@@ -489,6 +542,19 @@ function editionOf(edition: Edition | undefined): EditionSummary {
   const e = present(edition, 'edition');
   return { id: e.id, slug: e.slug, title: e.title, volume: e.volume, issueNumber: e.issueNumber, status: nameOf(EDITION_STATUSES, e.status) };
 }
+
+/** R2: a place from the API; none when it has no section; a section or size the site cannot read fails the call. */
+function placeOf(place: LayoutPlace | undefined): Place | undefined {
+  if (place === undefined || place.section === LayoutSection.UNSPECIFIED) return undefined;
+  return { itemId: place.itemId, section: nameOf(SECTIONS, place.section), position: place.position, size: place.size === PieceSize.UNSPECIFIED ? 'normal' : nameOf(SIZES, place.size) };
+}
+
+function pieceOf(piece: LayoutPiece): PlacedPiece {
+  const place = placeOf(piece.place);
+  return { item: itemOf(piece.item), ...(place === undefined ? {} : { place }) };
+}
+
+const placeOut = (p: Place) => ({ itemId: p.itemId, section: SECTIONS[p.section], position: p.position, size: SIZES[p.size] });
 
 function stepOf(entry: HistoryEntry): HistoryStep {
   return {
@@ -754,6 +820,26 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
         editionId,
       ),
     freezeEdition: (as, editionId) => call('FreezeEdition', as, async (o) => ({ pinnedItems: (await content.freezeEdition({ editionId }, o)).pinnedItems }), editionId),
+    getEditionLayout: (as, editionId) => call('GetEditionLayout', as, async (o) => layoutOf(await content.getEditionLayout({ editionId }, o)), editionId),
+    saveEditionLayout: (as, editionId, layoutToken, places) =>
+      call('SaveEditionLayout', as, async (o) => layoutOf(present((await content.saveEditionLayout({ editionId, layoutToken, places: places.map(placeOut) }, o)).layout, 'layout')), editionId),
+    saveStandingPieces: (as, standingToken, places) =>
+      call('SaveStandingPieces', as, async (o) => {
+        const answer = await content.saveStandingPieces({ standingToken, places: places.map(placeOut) }, o);
+        return { standing: answer.standing.map(pieceOf), standingToken: answer.standingToken };
+      }),
+  };
+}
+
+/** R2: GetEditionLayout's answer as the pages read it. */
+function layoutOf(answer: GetEditionLayoutResponse): EditionLayout {
+  return {
+    edition: editionOf(answer.edition),
+    pieces: answer.pieces.map(pieceOf),
+    standing: answer.standing.map(pieceOf),
+    pageItems: answer.pageItems.map(itemOf),
+    layoutToken: answer.layoutToken,
+    standingToken: answer.standingToken,
   };
 }
 
@@ -782,6 +868,9 @@ export function unavailableEditor(): EditorApi {
     listOpenEditions: fail('ListOpenEditions'),
     getEditionIssue: fail('GetEditionIssue'),
     freezeEdition: fail('FreezeEdition'),
+    getEditionLayout: fail('GetEditionLayout'),
+    saveEditionLayout: fail('SaveEditionLayout'),
+    saveStandingPieces: fail('SaveStandingPieces'),
   };
 }
 
