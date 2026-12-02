@@ -51,6 +51,9 @@ import {
   LayoutSection,
   MachineVerdict,
   PieceSize,
+  type ProofJob,
+  ProofStatus,
+  type ReadProofResponse,
   ReviewerAnswer,
   VersionStatus,
 } from '../../gen/nwfl/mensa/v1/content_pb.js';
@@ -334,7 +337,33 @@ export interface EditionIssue {
   pinCount: number;
   contentJson: string;
   contractVersion: string;
+  /** NEWS-RENDER R5a: the newest proofs of the copies this reader may have, newest first. */
+  proofs: ProofView[];
 }
+
+/** NEWS-RENDER R5a: a proof job as the issue pages read it. */
+export interface ProofView {
+  id: string;
+  audience: IssueAudience;
+  status: 'queued' | 'done' | 'refused';
+  pages: number;
+  sizeBytes: number;
+  /** A refused proof's code (input, timeout, ...); '' otherwise. */
+  refusal: string;
+  /** Codes and counts, and for a missing glyph its code points: never the issue's text. */
+  warnings: { code: string; count: number; detail: string }[];
+  /** Whether its PDF is still kept (the newest 3 per copy are). */
+  kept: boolean;
+  createdAt: Date | undefined;
+  finishedAt: Date | undefined;
+}
+
+/** R5a: the most ReadProof may stream (the renderer's output cap), and how long it may take. */
+export const PROOF_MAX_BYTES = 20 * 1024 * 1024;
+export const PROOF_TIMEOUT_MS = 60_000;
+
+/** R5a: a proof's PDF, still arriving; or not found (none, not done, or let go). */
+export type ProofRead = { kind: 'pdf'; filename: string; size: number; body: ReadableStream<Uint8Array> } | { kind: 'not_found' };
 
 /** NEWS-RENDER R2: where a piece goes in the printed issue. cover to filler: an edition's; cover and back: the standing pieces'. */
 export type SectionName = 'cover' | 'front' | 'column' | 'article' | 'flyer' | 'notes' | 'end' | 'filler' | 'back';
@@ -424,6 +453,33 @@ export interface EditorApi {
   saveEditionLayout(as: Reader, editionId: string, layoutToken: string, places: readonly Place[]): Promise<EditionLayout>;
   /** R2: replaces the standing pieces whole; a stale token is VersionChanged. */
   saveStandingPieces(as: Reader, standingToken: string, places: readonly Place[]): Promise<{ standing: PlacedPiece[]; standingToken: string }>;
+  /** NEWS-RENDER R5a: queues a proof of one copy (or gives back the one being built). */
+  buildProof(as: Reader, editionId: string, audience: IssueAudience): Promise<ProofView>;
+  /** R5a: one proof job of the edition. */
+  getProof(as: Reader, editionId: string, jobId: string): Promise<ProofView>;
+  /** R5a: a done proof's PDF, streamed (audited by the API); not found when it is not done or not kept. */
+  readProof(as: Reader, editionId: string, jobId: string): Promise<ProofRead>;
+}
+
+const PROOF_STATUSES = { queued: ProofStatus.QUEUED, done: ProofStatus.DONE, refused: ProofStatus.REFUSED } as const;
+
+/** R5a: a proof job from the API; a status or copy the site cannot read fails the call. */
+function proofOf(job: ProofJob | undefined): ProofView {
+  const j = present(job, 'proof');
+  const audience = j.audience === Audience.MEMBERS ? 'members' : j.audience === Audience.PUBLIC ? 'public' : undefined;
+  if (audience === undefined) throw new ConnectError('an answer the site cannot read', Code.DataLoss);
+  return {
+    id: j.id,
+    audience,
+    status: nameOf(PROOF_STATUSES, j.status),
+    pages: j.pages,
+    sizeBytes: Number(j.sizeBytes),
+    refusal: j.refusal,
+    warnings: j.warnings.map((w) => ({ code: w.code, count: w.count, detail: w.detail })),
+    kept: j.kept,
+    createdAt: j.createdAt === undefined ? undefined : timestampDate(j.createdAt),
+    finishedAt: j.finishedAt === undefined ? undefined : timestampDate(j.finishedAt),
+  };
 }
 
 const SECTIONS: Record<SectionName, LayoutSection> = {
@@ -815,6 +871,7 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
             pinCount: answer.pinCount,
             contentJson: answer.contentJson,
             contractVersion: answer.contractVersion,
+            proofs: answer.proofs.map(proofOf),
           };
         },
         editionId,
@@ -828,7 +885,66 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
         const answer = await content.saveStandingPieces({ standingToken, places: places.map(placeOut) }, o);
         return { standing: answer.standing.map(pieceOf), standingToken: answer.standingToken };
       }),
+    buildProof: (as, editionId, audience) =>
+      call('BuildProof', as, async (o) => proofOf((await content.buildProof({ editionId, audience: audience === 'members' ? Audience.MEMBERS : Audience.PUBLIC }, o)).job), editionId),
+    getProof: (as, editionId, jobId) => call('GetProof', as, async (o) => proofOf((await content.getProof({ editionId, jobId }, o)).job), UUID.test(jobId) ? editionId : 'not-an-id'),
+    readProof: async (as, editionId, jobId) => {
+      // An id that is not one is no proof: never sent.
+      if (!UUID.test(editionId) || !UUID.test(jobId)) return { kind: 'not_found' };
+      const abort = new AbortController();
+      try {
+        return await call('ReadProof', as, async (o) => {
+          const messages = content.readProof({ editionId, jobId }, { ...o, signal: abort.signal, timeoutMs: PROOF_TIMEOUT_MS })[Symbol.asyncIterator]();
+          const first = await messages.next();
+          const part = first.done ? undefined : first.value.part;
+          if (part?.case !== 'head') throw new ConnectError('the answer did not start with its head', Code.DataLoss);
+          if (part.value.sizeBytes > BigInt(PROOF_MAX_BYTES)) throw new ConnectError('the proof is over 20 MiB', Code.ResourceExhausted);
+          return { kind: 'pdf' as const, filename: part.value.filename, size: Number(part.value.sizeBytes), body: proofBody(messages, Number(part.value.sizeBytes), abort, log) };
+        });
+      } catch (error) {
+        abort.abort();
+        if (error instanceof ApiNotFound) return { kind: 'not_found' };
+        throw error;
+      }
+    },
   };
+}
+
+/** R5a: a proof's bytes after the head, as a stream that fails on a break, or on more or fewer bytes than the head said. */
+function proofBody(messages: AsyncIterator<ReadProofResponse>, size: number, abort: AbortController, log: (line: string) => void): ReadableStream<Uint8Array> {
+  let seen = 0;
+  let letGo = false;
+  const fail = (controller: ReadableStreamDefaultController<Uint8Array>, code: string) => {
+    if (letGo) return;
+    log(JSON.stringify({ level: 'error', msg: 'api stream failed', rpc: 'ReadProof', code }));
+    abort.abort();
+    controller.error(new ApiUnavailable('ReadProof'));
+  };
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let next: IteratorResult<ReadProofResponse>;
+      try {
+        next = await messages.next();
+      } catch (error) {
+        fail(controller, codeName(ConnectError.from(error).code));
+        return;
+      }
+      if (next.done) {
+        if (seen === size) controller.close();
+        else fail(controller, 'short');
+        return;
+      }
+      const { part } = next.value;
+      if (part.case !== 'chunk') return fail(controller, 'unexpected_message');
+      seen += part.value.length;
+      if (seen > size) return fail(controller, 'too_long');
+      controller.enqueue(part.value);
+    },
+    cancel() {
+      letGo = true;
+      abort.abort();
+    },
+  });
 }
 
 /** R2: GetEditionLayout's answer as the pages read it. */
@@ -871,6 +987,9 @@ export function unavailableEditor(): EditorApi {
     getEditionLayout: fail('GetEditionLayout'),
     saveEditionLayout: fail('SaveEditionLayout'),
     saveStandingPieces: fail('SaveStandingPieces'),
+    buildProof: fail('BuildProof'),
+    getProof: fail('GetProof'),
+    readProof: fail('ReadProof'),
   };
 }
 

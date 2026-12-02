@@ -1,0 +1,135 @@
+// NEWS-RENDER R5a: the Editor's proof on the site. "Build proof" on the issue page posts the copy asked
+// (members or public) to /officer-area/issues/<id>/proof, which queues it (ContentService BuildProof) and goes to
+// the proof's own page, /officer-area/issues/<id>/proof/<job>. That page says where the proof stands, lists its
+// warnings as notes (role="note", item 23), and, once it is done, shows it in the site's reader
+// (public/scripts/viewer.js), which fetches /officer-area/issues/<id>/proof/<job>.pdf: the PDF read with the
+// Editor's own token (ReadProof, audited by the API) and answered private, no-store (S5: a proof holds pieces
+// still waiting for approval, so no cache may keep it). Every address is built from the ids alone.
+import { ApiNotFound, type Reader } from '../api/client';
+import { type EditorApi, EditorRefused, type IssueAudience, NotAllowed, type ProofView, SignInAgain } from '../api/editor';
+
+export const PROOF_LINKS = {
+  build: (id: string) => `/officer-area/issues/${id}/proof`,
+  page: (id: string, job: string) => `/officer-area/issues/${id}/proof/${job}`,
+  pdf: (id: string, job: string) => `/officer-area/issues/${id}/proof/${job}.pdf`,
+  download: (id: string, job: string) => `/officer-area/issues/${id}/proof/${job}.pdf?download=1`,
+};
+
+const NEVER_STORED = { 'Cache-Control': 'private, no-store' };
+const COPY_WORDS: Record<IssueAudience, string> = { members: 'the members copy', public: 'the public copy' };
+const PART_WORDS: Record<string, string> = { front: 'the front pages', general: 'the articles', end: 'the end pages', calendar: 'the calendar' };
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** A warning in plain words: what the Editor sees as a note beside the proof. */
+export function warningWords(warning: { code: string; count: number; detail: string }): string {
+  const { count: n, detail } = warning;
+  switch (warning.code) {
+    case 'pending':
+      return n === 1
+        ? '1 piece in this proof still waits for approval. It is shown here only, and is in no members or public copy until it is approved.'
+        : `${n} pieces in this proof still wait for approval. They are shown here only, and are in no members or public copy until they are approved.`;
+    case 'standing-live':
+      return `The ${plural(n, 'page', 'pages')} printed in every issue ${n === 1 ? 'is' : 'are'} shown as ${n === 1 ? 'it reads' : 'they read'} now. Freezing the issue keeps ${n === 1 ? 'it as it reads' : 'them as they read'} then.`;
+    case 'no-volume':
+      return 'The volume and issue number are not set yet. Set them on the issue before it is frozen.';
+    case 'empty-section':
+      return `Nothing is in these parts yet: ${detail
+        .split(', ')
+        .map((part) => PART_WORDS[part] ?? part)
+        .join(', ')}.`;
+    case 'glyph-missing':
+      return `${plural(n, 'character has', 'characters have')} no font to print ${n === 1 ? 'it' : 'them'}. Each shows as its code, such as [U+1F989], and the issue cannot be frozen until ${n === 1 ? 'it is' : 'they are'} changed: ${detail}.`;
+    case 'image-refused':
+      return `${plural(n, 'picture was', 'pictures were')} not drawn. A picture is drawn only from a file of the piece that shows it.`;
+    case 'long-word':
+      return `${plural(n, 'very long word was', 'very long words were')} split across lines.`;
+    case 'quote-depth':
+      return `${plural(n, 'quote was', 'quotes were')} nested too deeply and ${n === 1 ? 'is' : 'are'} set as plain text.`;
+    case 'no-snapshot':
+      return 'This issue was frozen before its contents were kept at the freeze, so this proof shows its pinned pieces as they read now.';
+    default:
+      return `Something to check in this proof (${warning.code}, ${n}).`;
+  }
+}
+
+/** Why a proof could not be made, in plain words. */
+export function refusalWords(code: string): string {
+  switch (code) {
+    case 'input':
+      return 'The issue could not be read for printing.';
+    case 'timeout':
+      return 'Printing took longer than it may.';
+    case 'limit':
+      return 'Printing ran past its memory or time limit.';
+    case 'output':
+      return 'The printed file came out larger than it may be.';
+    case 'typst':
+    case 'unreadable':
+    case 'root':
+      return 'The printer could not make the file.';
+    case 'unavailable':
+    case 'gave_up':
+      return 'The printer could not be reached.';
+    case 'aborted':
+      return 'Printing was stopped.';
+    default:
+      return 'The proof could not be made.';
+  }
+}
+
+/** Where a proof stands, in one sentence or two. */
+export function proofStatusLine(job: ProofView): string {
+  const copy = COPY_WORDS[job.audience];
+  if (job.status === 'queued') return `This proof of ${copy} is being built. It takes up to a minute.`;
+  if (job.status === 'refused') return `This proof of ${copy} could not be made. ${refusalWords(job.refusal)} Try again; if it happens again, tell the Webmaster.`;
+  if (!job.kept) return `This proof of ${copy} is no longer kept: only the newest three of each copy are. Build a new one.`;
+  return `This proof of ${copy} is ready: ${plural(job.pages, 'page', 'pages')}.`;
+}
+
+export type BuildOutcome = { redirect: string } | { status: number; notice?: string; signIn?: true; gone?: true; unavailable?: true };
+
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
+/** The Build proof post: queue the copy asked, then its page; or what the issue page says instead. */
+export async function runBuildProof(api: EditorApi, reader: Reader | undefined, editionId: string, copy: IssueAudience | undefined): Promise<BuildOutcome> {
+  if (copy === undefined) return { status: 400, notice: 'No proof was built: choose the members copy or the public copy.' };
+  if (reader === undefined) return { status: 401, signIn: true };
+  try {
+    const job = await api.buildProof(reader, editionId, copy);
+    return { redirect: PROOF_LINKS.page(editionId, job.id) };
+  } catch (error) {
+    if (error instanceof SignInAgain) return { status: 401, signIn: true };
+    if (error instanceof NotAllowed) return { status: 403, notice: 'No proof was built: only the Newsletter Editor or the Admin can build one, of a copy they may read.' };
+    if (error instanceof ApiNotFound) return { status: 404, gone: true };
+    if (error instanceof EditorRefused) return { status: 409, notice: `No proof was built: ${sentence(error.reason)}` };
+    return { status: 503, unavailable: true, notice: 'No proof was built: the site could not reach its records just now. Try again in a few minutes.' };
+  }
+}
+
+const SAFE_NAME = /^[a-z0-9][a-z0-9-]{0,99}\.pdf$/;
+
+/** The proof's PDF for the reader (or as an attachment): read with the Editor's own token, never stored. */
+export async function serveProof(api: EditorApi, reader: Reader | undefined, editionId: string, jobId: string, download: boolean): Promise<Response> {
+  const plain = (status: number, text: string) => new Response(text, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', ...NEVER_STORED } });
+  if (reader === undefined) return plain(401, 'Your sign-in has run out. Sign in again, then open the proof.');
+  try {
+    const read = await api.readProof(reader, editionId, jobId);
+    if (read.kind === 'not_found') return plain(404, 'There is no such proof, or it is not ready or no longer kept.');
+    const filename = SAFE_NAME.test(read.filename) ? read.filename : `proof-${jobId}.pdf`;
+    return new Response(read.body, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${filename}"`,
+        'Content-Length': String(read.size),
+        'X-Content-Type-Options': 'nosniff',
+        ...NEVER_STORED,
+      },
+    });
+  } catch (error) {
+    if (error instanceof NotAllowed) return plain(403, 'Only the Newsletter Editor or the Admin can read a proof, of a copy they may read.');
+    if (error instanceof SignInAgain) return plain(401, 'Your sign-in has run out. Sign in again, then open the proof.');
+    return plain(503, 'The site could not reach its records just now. Try again in a few minutes.');
+  }
+}

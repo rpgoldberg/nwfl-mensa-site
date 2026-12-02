@@ -41,6 +41,11 @@
 // first, is the 404 for the second, and says the third was turned off (the ledger the worker writes
 // names the copies each audience was served, so the read can tell the audience's copy carried it).
 //
+// NEWS-RENDER R5a: the render job runs here too, as the worker's role, in this process (the deployment's
+// worker asks the render sidecar; this local stack uses R0's local path): with the real Typst when
+// NWFL_TYPST names it, else a stand-in that answers every proof with a made-up two-page PDF (the CI web
+// job has no Typst). /fixture says which (renderer: typst or stand-in).
+//
 // Ready when GET /fixture on STACK_PORT answers: the canaries, the ids the
 // test needs and how many times each canary is stored (the positive control:
 // a canary that never reached the database would pass vacuously). On SIGTERM
@@ -48,9 +53,12 @@
 // superuser password is read from the environment and never printed.
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { deflateSync } from 'node:zlib';
 import http from 'node:http';
 import path from 'node:path';
+import { syntheticPdf } from '../synthetic-pdf.mjs';
 
 const url = process.env['NWFL_TEST_DATABASE_URL'];
 const container = process.env['NWFL_TEST_PG_CONTAINER'];
@@ -72,6 +80,10 @@ const rejectedSubs = subs(process.env['REJECTED_SUBS']);
 const API_MAIN = path.resolve(import.meta.dirname, '../../../api/dist/main.js');
 // The PDF worker (W-WORKER): its own process and database role make the redacted copies.
 const API_WORKER = path.resolve(import.meta.dirname, '../../../api/dist/worker.js');
+// NEWS-RENDER R5a: the worker's pool and the render job, from the API's build.
+const API_WORKER_POOL = path.resolve(import.meta.dirname, '../../../api/dist/pdf/worker.js');
+const API_RENDER_JOB = path.resolve(import.meta.dirname, '../../../api/dist/render/render-job.js');
+const TYPST = process.env['NWFL_TYPST'];
 
 // The roles the API's own test helpers use (apps/api/test/helpers/pg.ts); 0000_grants.sql names nwfl.
 const MIGRATOR = { user: 'nwfl_migrator', password: 'migrator-pw' };
@@ -363,6 +375,12 @@ async function stored() {
 let api;
 /** @type {import('node:child_process').ChildProcess | undefined} */
 let worker;
+/** R5a: the render job's loop, its pool and its scratch folder. @type {{ stop(): Promise<void> } | undefined} */
+let rendering;
+/** @type {{ end(): Promise<void> } | undefined} */
+let renderPool;
+/** @type {string | undefined} */
+let renderScratch;
 let stopping = false;
 
 /** SIGTERM to a child this script spawned (by its handle, never by name), then wait up to 5 s. @param {import('node:child_process').ChildProcess | undefined} child */
@@ -376,6 +394,9 @@ async function end(child) {
 async function stop(code = 0) {
   if (stopping) return;
   stopping = true;
+  await rendering?.stop();
+  await renderPool?.end().catch(() => {});
+  if (renderScratch) rmSync(renderScratch, { recursive: true, force: true });
   await Promise.all([end(worker), end(api)]);
   await psql('postgres', `DROP DATABASE IF EXISTS ${db} WITH (FORCE);`).catch((error) => console.error(String(error)));
   process.exit(code);
@@ -463,6 +484,19 @@ try {
       void stop(1);
     }
   });
+  // NEWS-RENDER R5a: the render job, as the worker's role: the real Typst through R0's local path, or a stand-in.
+  const { createWorkerPool } = await import(API_WORKER_POOL);
+  const { startRenderJobs, localRender } = await import(API_RENDER_JOB);
+  renderPool = createWorkerPool({ DATABASE_URL: workerDsn.toString() });
+  const standIn = async () => ({ kind: 'pdf', pdf: syntheticPdf({ pages: [{ lines: ['A stand-in proof', 'Page one'], fill: [0.9, 0.95, 0.9] }, { lines: ['Page two'], fill: [0.95, 0.9, 0.9] }] }), warnings: [] });
+  if (TYPST) renderScratch = mkdtempSync(path.join(tmpdir(), 'nwfl-proof-'));
+  const render = TYPST && renderScratch ? localRender({ typst: TYPST, scratch: renderScratch }) : standIn;
+  rendering = startRenderJobs({
+    db: renderPool,
+    render,
+    intervalMs: 500,
+    onError: (/** @type {unknown} */ error) => console.error(`redaction stack: a render run failed (${error instanceof Error ? error.name : 'unknown'})`),
+  });
   // The worker makes the PDFs' copies; the crawl starts once none is queued and the public's of each public file is made.
   /** Waits until the worker has nothing queued and each public file has a ready copy. @param {string} what */
   const made = async (what) => {
@@ -515,6 +549,7 @@ try {
     articlePlain: ARTICLE_PLAIN,
     membersTeaser: MEMBERS_TEASER,
     links: LINK_IDS,
+    renderer: TYPST ? 'typst' : 'stand-in',
   });
   http
     .createServer((req, res) => {

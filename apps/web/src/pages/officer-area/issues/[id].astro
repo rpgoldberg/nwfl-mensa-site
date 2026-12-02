@@ -6,6 +6,8 @@
 //   - the pieces picked for it that still wait for approval or publishing;
 //   - the pieces ticked for the newsletter that are in no issue yet;
 //   - NEWS-RENDER R2: "Set the layout" ("See the layout" once frozen), its own page;
+//   - NEWS-RENDER R5a: "Build proof" for each copy the person may read (a post, proof.astro, then the proof's
+//     own page with the site's reader), and the newest proofs with where each stands;
 // then, while it is open, "Freeze for print" (its own confirm page; opening a page never freezes), and
 // "Download the issue file" for each copy, by a post (download.ts).
 // Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). An id that
@@ -18,6 +20,7 @@ import { type EditionIssue, NotAllowed, SignInAgain, editorApi, editorReader } f
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
 import { EDITION_STATUS_WORDS, ISSUE_LINKS, editionLabel, frozenLine, issueGate, readerAudience } from '../../../lib/editor/issue';
+import { PROOF_LINKS, proofStatusLine } from '../../../lib/editor/proof';
 import { REVIEW_LINKS } from '../../../lib/editor/review';
 import { KIND_WORDS } from '../../../lib/editor/status';
 
@@ -106,6 +109,23 @@ const title = edition ? editionLabel(edition) : 'Issue';
         <h2 id="layout-title">Layout</h2>
         <p>{open ? 'Where each piece goes in the printed issue, and how big it is.' : 'Where each piece goes in the printed issue, as frozen.'}</p>
         <p class="btns"><a class="button button--secondary button--wide" href={ISSUE_LINKS.layout(id)}>{open ? 'Set the layout' : 'See the layout'}</a></p>
+      </section>
+
+      <section aria-labelledby="proof-title">
+        <h2 id="proof-title">Proof</h2>
+        <p>{open
+          ? 'Build a proof to read the issue as it would print now, before it is frozen. Pieces still waiting for approval are shown in the proof only.'
+          : 'Build a proof to read the issue as it was frozen.'}</p>
+        <form method="post" action={PROOF_LINKS.build(id)} class="btns">
+          {copies.map((copy) => (
+            <button class="button button--wide" type="submit" name="copy" value={copy}>{copy === 'members' ? 'Build proof: members copy' : 'Build proof: public copy'}</button>
+          ))}
+        </form>
+        {issue.proofs.length > 0 && (
+          <ul class="link-list">
+            {issue.proofs.map((p) => <li><a href={PROOF_LINKS.page(id, p.id)}>{proofStatusLine(p)}</a></li>)}
+          </ul>
+        )}
       </section>
 
       {open && (
