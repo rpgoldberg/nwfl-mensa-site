@@ -149,10 +149,9 @@ const title = working?.title ?? item?.live?.title ?? 'Preview';
               ? (
                 <>
                   <div class="choice">
-                    <input type="checkbox" id="newsletter" name="newsletter" value="yes" checked aria-describedby="newsletter-hint" />
+                    <input type="checkbox" id="newsletter" name="newsletter" value="yes" checked aria-describedby={open !== undefined && open.length > 0 ? "edition-hint" : "edition"} />
                     <label for="newsletter">Also in the newsletter</label>
                   </div>
-                  <p class="hint" id="newsletter-hint">Choose the issue it goes in below.</p>
                 </>
               )
               : <p class="hint">Officers-only items are not printed in the newsletter.</p>}
@@ -165,7 +164,7 @@ const title = working?.title ?? item?.live?.title ?? 'Preview';
                 : (
                   <fieldset id="edition" aria-describedby={errors['edition'] ? 'edition-hint edition-error' : 'edition-hint'}>
                     <legend>Which issue of the newsletter</legend>
-                    <p class="hint" id="edition-hint">Used only when "Also in the newsletter" is ticked.</p>
+                    <p class="hint" id="edition-hint">The issue it goes in, used only when "Also in the newsletter" is ticked.</p>
                     {errors['edition'] && <p class="error" id="edition-error">Problem: {errors['edition']}</p>}
                     {pickerOptions(open, working.editionId, true).map((o, i) => (
                       <div class="choice">

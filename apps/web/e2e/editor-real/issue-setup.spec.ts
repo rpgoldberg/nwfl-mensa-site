@@ -171,7 +171,7 @@ test('the Approve page moves a piece into an issue, and the API audits the chang
   await accessible(p, `/officer-area/approvals/${ids['two']}`);
   expect(await editionChanges(ids['two'] as string, ids['y'] as string)).toBe(0);
   // A forged issue id is refused by the page, with the problem named; nothing is approved.
-  const seen = (await content.getWorkingItem({ itemId: ids['two'] }, as(await tokenFor('officer')))).item?.working?.contentHash as Uint8Array;
+  const seen = (await content.getWorkingItem({ itemId: ids['two'] as string }, as(await tokenFor('officer')))).item?.working?.contentHash as Uint8Array;
   const forged = await p.request.post(`/officer-area/approvals/${ids['two']}`, {
     form: { step: 'approve', hash: Buffer.from(seen).toString('hex'), edition: 'e0000000-0000-4000-8000-0000000000ff' },
     headers: { Origin: EDITOR_REAL.siteUrl },
@@ -179,7 +179,7 @@ test('the Approve page moves a piece into an issue, and the API audits the chang
   });
   expect(forged.status()).toBe(400);
   expect(await forged.text()).toContain('Choose an issue from the list.');
-  expect((await content.getWorkingItem({ itemId: ids['two'] }, as(await tokenFor('officer')))).item?.working?.editionId).toBe('');
+  expect((await content.getWorkingItem({ itemId: ids['two'] as string }, as(await tokenFor('officer')))).item?.working?.editionId).toBe('');
   await picker(p).getByRole('radio', { name: 'Issue 2031-04 (Volume 41, Issue 2)' }).check();
   await p.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(p).toHaveURL(new RegExp(`/officer-area/approvals/${ids['two']}\\?done=approved$`));
@@ -195,7 +195,7 @@ test('the Approve page moves a piece into an issue, and the API audits the chang
   await expect(p).toHaveURL(new RegExp(`\\?done=approved$`));
   expect(await count(`SELECT count(*) FROM audit_event WHERE action = 'edition_changed' AND item_id = '${uuid(ids['one'] as string)}'`)).toBe(0);
   await president.context.close();
-  const hash = (await content.getWorkingItem({ itemId: ids['one'] }, as(await tokenFor('webmaster')))).item?.working?.contentHash as Uint8Array;
+  const hash = (await content.getWorkingItem({ itemId: ids['one'] as string }, as(await tokenFor('webmaster')))).item?.working?.contentHash as Uint8Array;
   await content.publish({ itemId: ids['one'] as string, contentHash: hash }, as(await tokenFor('webmaster')));
   expect((await issue(ids['x'] as string)).items.map((i) => i.itemId)).toEqual([ids['one']]);
 });
