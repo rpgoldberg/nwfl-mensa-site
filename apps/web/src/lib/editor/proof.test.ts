@@ -49,6 +49,8 @@ describe('warningWords (item 23)', () => {
     [{ code: 'long-word', count: 4, detail: '' }, '4 very long words were split across lines.'],
     [{ code: 'quote-depth', count: 1, detail: '' }, '1 quote was nested too deeply and is set as plain text.'],
     [{ code: 'no-snapshot', count: 1, detail: '' }, 'This issue was frozen before its contents were kept at the freeze, so this proof shows its pinned pieces as they read now.'],
+    [{ code: 'dropped', count: 1, detail: '' }, '1 piece frozen in this issue is left out: it was taken down, or is now for fewer readers than this copy.'],
+    [{ code: 'dropped', count: 3, detail: '' }, '3 pieces frozen in this issue are left out: each was taken down, or is now for fewer readers than this copy.'],
     [{ code: 'something-new', count: 2, detail: 'x' }, 'Something to check in this proof (something-new, 2).'],
   ])('says %o as %j', (warning, words) => {
     expect(warningWords(warning)).toBe(words);
@@ -81,6 +83,12 @@ describe('refusalWords and proofStatusLine', () => {
     expect(proofStatusLine(job({ audience: 'public' }))).toBe('This proof of the public copy is ready: 12 pages.');
     expect(proofStatusLine(job({ pages: 1 }))).toBe('This proof of the members copy is ready: 1 page.');
     expect(proofStatusLine(job({ kept: false }))).toBe('This proof of the members copy is no longer kept: only the newest three of each copy are. Build a new one.');
+    // FIX-R5a-1 N-8: a proof waiting longer than any render takes says the render service may not be running.
+    const at = new Date('2035-02-01T12:00:00Z');
+    expect(proofStatusLine(job({ status: 'queued', createdAt: new Date('2035-02-01T11:55:01Z') }), at)).toBe('This proof of the members copy is being built. It takes up to a minute.');
+    expect(proofStatusLine(job({ status: 'queued', createdAt: new Date('2035-02-01T11:55:00Z') }), at)).toBe(
+      'This proof of the members copy has waited 5 minutes or more. The service that prints proofs may not be running yet: tell the Webmaster. It is built once it runs.',
+    );
     expect(proofStatusLine(job({ status: 'refused', refusal: 'timeout' }))).toBe('This proof of the members copy could not be made. Printing took longer than it may. Try again; if it happens again, tell the Webmaster.');
   });
 });

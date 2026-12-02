@@ -25,31 +25,52 @@ function objectAt(pdf: Buffer, offset: number, num: number): string | null {
   return end < 0 ? null : text.slice(head[0].length, end);
 }
 
-/** The offsets the classic cross-reference table at `at` gives, by object number, and the trailer after it. */
-function xrefTable(pdf: Buffer, at: number): { offsets: Map<number, number>; trailer: string } | null {
-  const text = pdf.toString('latin1', at, pdf.length);
-  if (!text.startsWith('xref')) return null;
-  const offsets = new Map<number, number>();
-  const lines = text.slice(4).split(/\r\n|\r|\n/);
-  let i = 0;
-  while (i < lines.length) {
-    const line = (lines[i] as string).trim();
-    if (line === '') {
-      i++;
-      continue;
+/** At most this many subsections in a table (Typst writes one), and this many bytes of whitespace or a header line. */
+const MAX_SECTIONS = 1024;
+const MAX_GAP = 64;
+/** An entry: 10 digits, a space, 5 digits, a space, n or f, then a two-byte line end (PDF 1.7, 7.5.4). */
+const ENTRY = /^(\d{10}) (\d{5}) ([nf])(?: \r| \n|\r\n)$/;
+
+const isSpace = (byte: number | undefined): boolean => byte === 0x20 || byte === 0x0a || byte === 0x0d || byte === 0x09;
+
+/**
+ * The classic cross-reference table at `at`: where each subsection's entries start, and the trailer after it. Read with a
+ * cursor and fixed-size entries (FIX-R5a-1 S-9): whitespace and a header line are at most MAX_GAP bytes, a subsection's
+ * entries are stepped over by their size and read only when an object is looked up, and no more than MAX_SECTIONS
+ * subsections are taken, so the memory used is a few small strings whatever the file holds.
+ */
+function xrefTable(pdf: Buffer, at: number): { offset: (num: number) => number | undefined; trailer: string } | null {
+  if (!Number.isSafeInteger(at) || at < 0 || pdf.toString('latin1', at, at + 4) !== 'xref') return null;
+  let cursor = at + 4;
+  const skipSpace = (): boolean => {
+    const start = cursor;
+    while (cursor < pdf.length && isSpace(pdf[cursor])) if (++cursor - start > MAX_GAP) return false;
+    return cursor < pdf.length;
+  };
+  const sections: Array<{ first: number; count: number; start: number }> = [];
+  for (;;) {
+    if (!skipSpace()) return null;
+    if (pdf.toString('latin1', cursor, cursor + 7) === 'trailer') {
+      const trailer = pdf.toString('latin1', cursor, Math.min(pdf.length, cursor + MAX_OBJECT));
+      const offset = (num: number): number | undefined => {
+        const section = sections.find((s) => num >= s.first && num < s.first + s.count);
+        if (section === undefined) return undefined;
+        const from = section.start + (num - section.first) * 20;
+        const entry = ENTRY.exec(pdf.toString('latin1', from, from + 20));
+        return entry === null || entry[3] !== 'n' ? undefined : Number(entry[1]);
+      };
+      return { offset, trailer };
     }
-    if (line.startsWith('trailer')) return { offsets, trailer: lines.slice(i).join('\n') };
-    const section = /^(\d+)\s+(\d+)$/.exec(line);
-    if (section === null) return null;
-    const [first, count] = [Number(section[1]), Number(section[2])];
-    for (let k = 0; k < count; k++) {
-      const entry = /^(\d{10})\s+(\d{5})\s+([nf])/.exec((lines[i + 1 + k] ?? '').trim());
-      if (entry === null) return null;
-      if (entry[3] === 'n') offsets.set(first + k, Number(entry[1]));
-    }
-    i += 1 + count;
+    if (sections.length === MAX_SECTIONS) return null;
+    const line = pdf.toString('latin1', cursor, Math.min(pdf.length, cursor + MAX_GAP));
+    const header = /^(\d{1,10}) (\d{1,7})(?:\r\n|\r|\n| \r\n| \n| \r)/.exec(line);
+    if (header === null) return null;
+    const [first, count] = [Number(header[1]), Number(header[2])];
+    const start = cursor + header[0].length;
+    if (start + count * 20 > pdf.length) return null;
+    sections.push({ first, count, start });
+    cursor = start + count * 20;
   }
-  return null;
 }
 
 /** The PDF's page count, or null when its page tree cannot be found by its offsets. */
@@ -62,11 +83,11 @@ export function pdfPageCount(pdf: Buffer): number | null {
   const root = /\/Root\s+(\d+)\s+\d+\s+R/.exec(table.trailer);
   if (root === null) return null;
   const rootNum = Number(root[1]);
-  const catalog = objectAt(pdf, table.offsets.get(rootNum) ?? -1, rootNum);
+  const catalog = objectAt(pdf, table.offset(rootNum) ?? -1, rootNum);
   const pagesRef = catalog === null || !/\/Type\s*\/Catalog\b/.test(catalog) ? null : /\/Pages\s+(\d+)\s+\d+\s+R/.exec(catalog);
   if (pagesRef === null) return null;
   const pagesNum = Number(pagesRef[1]);
-  const tree = objectAt(pdf, table.offsets.get(pagesNum) ?? -1, pagesNum);
+  const tree = objectAt(pdf, table.offset(pagesNum) ?? -1, pagesNum);
   if (tree === null || !/\/Type\s*\/Pages\b/.test(tree)) return null;
   const count = /\/Count\s+(\d+)/.exec(tree);
   const pages = count === null ? 0 : Number(count[1]);

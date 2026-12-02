@@ -111,7 +111,8 @@ export async function editionItems(db: Queryable, edition: EditionRow): Promise<
 /**
  * NEWS-RENDER R5a: an OPEN edition's pieces as its proof shows them (S5, A15), only ever for the Editor's proof, never a
  * members or public read: what editionItems gives, plus each piece picked for the edition whose working version waits
- * for approval or publishing (ready or cleared; its public tree derived as approval derives it, when approval has not
+ * for approval or publishing and is ticked for the newsletter (FIX-R5a-1 S-6, A18: one that would print once approved;
+ * ready or cleared; its public tree derived as approval derives it, when approval has not
  * stored one yet), in place of its live version, plus each page printed in every issue (standing_piece) at its live
  * version unless that is officers-only, as the freeze would pin it. A piece is shown once: waiting, else live, else
  * standing. readable() and the lens still apply (issueView).
@@ -123,7 +124,7 @@ export async function proofItems(db: Queryable, edition: EditionRow): Promise<Pi
     editionItems(db, edition),
     db.query<PinnedRow>(
       `SELECT ${columns} FROM content_item i JOIN content_version v ON v.id = i.working_version_id
-       WHERE v.status IN ('ready', 'cleared') AND v.edition_id = $1 AND i.state <> 'withdrawn'`,
+       WHERE v.status IN ('ready', 'cleared') AND v.edition_id = $1 AND v.target_newsletter AND i.state <> 'withdrawn'`,
       [edition.id],
     ),
     db.query<PinnedRow>(

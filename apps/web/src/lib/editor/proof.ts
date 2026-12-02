@@ -46,6 +46,10 @@ export function warningWords(warning: { code: string; count: number; detail: str
       return `${plural(n, 'very long word was', 'very long words were')} split across lines.`;
     case 'quote-depth':
       return `${plural(n, 'quote was', 'quotes were')} nested too deeply and ${n === 1 ? 'is' : 'are'} set as plain text.`;
+    case 'dropped':
+      return n === 1
+        ? '1 piece frozen in this issue is left out: it was taken down, or is now for fewer readers than this copy.'
+        : `${n} pieces frozen in this issue are left out: each was taken down, or is now for fewer readers than this copy.`;
     case 'no-snapshot':
       return 'This issue was frozen before its contents were kept at the freeze, so this proof shows its pinned pieces as they read now.';
     default:
@@ -78,10 +82,18 @@ export function refusalWords(code: string): string {
   }
 }
 
+/** FIX-R5a-1 N-8: a proof queued this long waits for the service that prints proofs, not for its turn. */
+const LONG_WAIT_MS = 5 * 60 * 1000;
+
 /** Where a proof stands, in one sentence or two. */
-export function proofStatusLine(job: ProofView): string {
+export function proofStatusLine(job: ProofView, now: Date = new Date()): string {
   const copy = COPY_WORDS[job.audience];
-  if (job.status === 'queued') return `This proof of ${copy} is being built. It takes up to a minute.`;
+  if (job.status === 'queued') {
+    if (job.createdAt !== undefined && now.getTime() - job.createdAt.getTime() >= LONG_WAIT_MS) {
+      return `This proof of ${copy} has waited 5 minutes or more. The service that prints proofs may not be running yet: tell the Webmaster. It is built once it runs.`;
+    }
+    return `This proof of ${copy} is being built. It takes up to a minute.`;
+  }
   if (job.status === 'refused') return `This proof of ${copy} could not be made. ${refusalWords(job.refusal)} Try again; if it happens again, tell the Webmaster.`;
   if (!job.kept) return `This proof of ${copy} is no longer kept: only the newest three of each copy are. Build a new one.`;
   return `This proof of ${copy} is ready: ${plural(job.pages, 'page', 'pages')}.`;

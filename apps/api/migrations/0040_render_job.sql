@@ -10,14 +10,21 @@
 --                    the audience's lens, the creation time, its pictures, the warnings, and the PDF. The
 --                    proof is never a stored_file, so it can never be an edition's public_pdf_file_id; the
 --                    API reads it to the Editor and the Admin only (ReadProof), never stored by a browser.
---   edition_snapshot The freeze's issue-render/1 input per audience copy (B2(1)): a frozen edition's proof,
---                    and R5b's finals, render from it, not from the live tables.
+--   edition_snapshot The freeze's issue-render/1 input per audience copy (B2(1)), and each printed piece's pin
+--                    (its item and version ids, in the input's order: FIX-R5a-1 B-1, A18). Every read of it
+--                    (the frozen proof now, R5b's finals) drops the pieces taken down since and re-checks each
+--                    piece's visibility now for that copy, as GetEditionIssue does: a raw read is never rendered.
 --
 -- The worker reaches these only through three definer functions (claim, input, finish), which
 -- nwfl_worker_grants() moves to the worker's role where it exists (0017), as the regeneration
 -- functions. render_job_finish writes the result and the one audit row of the render (item 21) in one
 -- statement: an audit row that cannot be written refuses the render (nothing is stored, the job stays
--- queued). A job claimed MAX_CLAIMS times without finishing is refused as gave_up when next claimed.
+-- queued). A job claimed 6 times without finishing (so rendered at most 5 times: the worker's
+-- MAX_RENDER_ATTEMPTS) is refused as gave_up by the next claim, with no audit row (no render ended).
+-- A job's issue text (its input and pictures) is let go as soon as it ends, done, refused or given up
+-- (FIX-R5a-1 S-8, A18); a done job keeps its PDF, and only the newest 3 per copy keep that.
+-- render_job_finish takes a claim whose lease ran out as long as no other run took the job over (the
+-- claim is still the job's): the render is whole, and refusing it would only render it again (N-3).
 --
 -- F3 (PLAN H; required until LGN4-GUARD merges):
 --   * Foreign keys: all NO ACTION (ON DELETE and ON UPDATE). Their checks run with row security off, but
@@ -80,6 +87,7 @@ CREATE TABLE edition_snapshot (
   audience     text        NOT NULL CONSTRAINT edition_snapshot_audience CHECK (audience IN ('members', 'public')),
   input        jsonb       NOT NULL CONSTRAINT edition_snapshot_input CHECK (jsonb_typeof(input) = 'object'),
   input_sha256 bytea       NOT NULL CONSTRAINT edition_snapshot_sha256 CHECK (octet_length(input_sha256) = 32),
+  pins         jsonb       NOT NULL CONSTRAINT edition_snapshot_pins CHECK (jsonb_typeof(pins) = 'array'),
   created_at   timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (edition_id, audience)
 );
@@ -109,8 +117,11 @@ BEGIN
   IF p_lease_seconds IS NULL OR p_lease_seconds NOT BETWEEN 1 AND 3600 THEN
     RAISE EXCEPTION 'a lease is 1 to 3600 seconds' USING ERRCODE = '22023';
   END IF;
-  UPDATE render_job j SET status = 'refused', refusal = 'gave_up', claim = NULL, claimed_until = NULL, finished_at = clock_timestamp()
-    WHERE j.status = 'queued' AND j.attempts >= 6 AND (j.claimed_until IS NULL OR j.claimed_until < clock_timestamp());
+  WITH gone AS (
+    UPDATE render_job j SET status = 'refused', refusal = 'gave_up', claim = NULL, claimed_until = NULL, finished_at = clock_timestamp()
+      WHERE j.status = 'queued' AND j.attempts >= 6 AND (j.claimed_until IS NULL OR j.claimed_until < clock_timestamp())
+      RETURNING j.id)
+  UPDATE render_payload p SET input = '{}'::jsonb, image_ids = '{}', images = '{}' FROM gone WHERE p.job_id = gone.id;
   RETURN QUERY
     WITH next AS (
       SELECT r.id FROM render_job r
@@ -139,7 +150,7 @@ $fn$;
 -- are added to the payload's. In the same statement, the render's one audit row (item 21): the edition,
 -- the audience, the pages, the size and the sha256, never any text. Returns false when the claim is not
 -- the job's (another run holds it, or it is over). Keeps the newest 3 proofs' bytes per edition and
--- audience; older ones keep their job row and audit row, and lose their input and PDF.
+-- audience; older ones keep their job row, warnings and audit row, and lose their PDF.
 CREATE FUNCTION render_job_finish(p_job uuid, p_claim uuid, p_pdf bytea, p_pages integer, p_warnings jsonb, p_refusal text) RETURNS boolean
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $fn$
 DECLARE
@@ -160,7 +171,8 @@ BEGIN
   ELSE
     UPDATE render_job SET status = 'refused', refusal = p_refusal, claim = NULL, claimed_until = NULL, finished_at = clock_timestamp() WHERE id = p_job;
   END IF;
-  UPDATE render_payload SET pdf = p_pdf, warnings = warnings || coalesce(p_warnings, '[]'::jsonb) WHERE job_id = p_job;
+  UPDATE render_payload SET pdf = p_pdf, warnings = warnings || coalesce(p_warnings, '[]'::jsonb),
+                            input = '{}'::jsonb, image_ids = '{}', images = '{}' WHERE job_id = p_job;
   INSERT INTO audit_event (actor_kind, action, subject_kind, subject_id, payload)
     VALUES ('system', 'render', 'edition', v_job.edition_id::text,
             jsonb_build_object('job', p_job, 'kind', v_job.kind, 'audience', v_job.audience, 'pages', p_pages,

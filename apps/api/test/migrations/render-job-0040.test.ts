@@ -260,11 +260,18 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5a (0040)', () => {
           expect([e.code, e.constraint, e.detail]).toEqual([CHECK_VIOLATION, 'render_payload_input', undefined]);
         }
         try {
-          await client.query(`INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256) VALUES ($1, 'members', '"Made-up canary 0040"', $2)`, [ed, Buffer.alloc(32)]);
+          await client.query(`INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, 'members', '"Made-up canary 0040"', $2, '[]')`, [ed, Buffer.alloc(32)]);
           expect.unreachable();
         } catch (error) {
           const e = error as { code?: string; constraint?: string; detail?: string };
           expect([e.code, e.constraint, e.detail]).toEqual([CHECK_VIOLATION, 'edition_snapshot_input', undefined]);
+        }
+        try {
+          await client.query(`INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, 'members', '{}', $2, '"Made-up canary 0040"')`, [ed, Buffer.alloc(32)]);
+          expect.unreachable();
+        } catch (error) {
+          const e = error as { code?: string; constraint?: string; detail?: string };
+          expect([e.code, e.constraint, e.detail]).toEqual([CHECK_VIOLATION, 'edition_snapshot_pins', undefined]);
         }
       }
     });
@@ -314,24 +321,44 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5a (0040)', () => {
       const ed = await edition();
       const input = JSON.stringify({ schema: 'issue-render/1' });
       const sha = createHash('sha256').update(input).digest();
-      expect(await sqlstate(app, `INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256) VALUES ($1, 'members', $2, $3)`, [ed, input, sha])).toBe('ok');
-      expect(await sqlstate(app, `INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256) VALUES ($1, 'members', $2, $3)`, [ed, input, sha])).toBe('23505');
-      expect(await sqlstate(app, `INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256) VALUES ($1, 'officers', $2, $3)`, [ed, input, sha])).toBe(CHECK_VIOLATION);
+      expect(await sqlstate(app, `INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, 'members', $2, $3, '[]')`, [ed, input, sha])).toBe('ok');
+      expect(await sqlstate(app, `INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, 'members', $2, $3, '[]')`, [ed, input, sha])).toBe('23505');
+      expect(await sqlstate(app, `INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, 'officers', $2, $3, '[]')`, [ed, input, sha])).toBe(CHECK_VIOLATION);
       expect(await sqlstate(app, `UPDATE edition_snapshot SET input = '{}' WHERE edition_id = $1`, [ed])).toBe(NOT_PERMITTED);
       expect(await sqlstate(app, `DELETE FROM edition_snapshot WHERE edition_id = $1`, [ed])).toBe(NOT_PERMITTED);
     });
   });
 
   describe('CLAIM', () => {
-    it('claims one job once under a race of 8 claims', async () => {
-      // Drain what other tests left, then queue one.
+    // FIX-R5a-1 S-3 (the challenger's P5): a race that a missing row lock loses every run, not one in four. Each round
+    // queues 5 jobs and sends 16 claims at once, then lets every lease run out and races 16 again: each job is held
+    // by one claim at a time, and taken over once.
+    it('claims each job once under 60 rounds of 16 racing claims on 5 jobs, and once more after each lease runs out', async () => {
       for (let got = await claim(); got !== undefined; got = await claim()) await finish(got.job_id, got.claim, null, null, [], 'input');
-      const job = await queue(await edition());
-      const results = await Promise.all(Array.from({ length: 8 }, () => claim()));
-      const held = results.filter((r) => r !== undefined);
-      expect(held.map((r) => r?.job_id)).toEqual([job]);
-      expect(await one(owner, `SELECT attempts FROM render_job WHERE id = $1`, [job])).toEqual({ attempts: 1 });
-    });
+      const ed = await edition();
+      let doubles = 0;
+      let claims = 0;
+      const race = async (): Promise<Array<{ job_id: string; claim: string; attempts: number }>> =>
+        (await Promise.all(Array.from({ length: 16 }, () => claim()))).filter((r): r is { job_id: string; claim: string; attempts: number } => r !== undefined);
+      const twice = (held: Array<{ job_id: string }>): number => {
+        const per = new Map<string, number>();
+        for (const h of held) per.set(h.job_id, (per.get(h.job_id) ?? 0) + 1);
+        return [...per.values()].filter((n) => n > 1).length;
+      };
+      for (let round = 0; round < 60; round++) {
+        const jobs = await Promise.all(Array.from({ length: 5 }, () => queue(ed)));
+        const first = await race();
+        claims += first.length;
+        doubles += twice(first);
+        expect(first.map((h) => h.job_id).sort(), `round ${round}`).toEqual([...jobs].sort());
+        await owner.query(`UPDATE render_job SET claimed_until = clock_timestamp() - interval '1 second' WHERE id = ANY($1)`, [jobs]);
+        const again = await race();
+        doubles += twice(again);
+        expect(again.map((h) => [h.job_id, h.attempts]).sort(), `round ${round} take-over`).toEqual(jobs.map((j) => [j, 2]).sort());
+        for (const h of again) await finish(h.job_id, h.claim, null, null, [], 'input');
+      }
+      expect({ claims, doubles }).toEqual({ claims: 300, doubles: 0 });
+    }, 300_000);
 
     it('gives the input only under the live claim; a lease that ran out is taken over, and the old claim can no longer finish', async () => {
       const job = await queue(await edition());
@@ -372,6 +399,42 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5a (0040)', () => {
         claim: null,
         over: true,
       });
+    });
+  });
+
+  // FIX-R5a-1 S-8 (A18): a job's issue text is let go once it ends, done, refused or given up; a done one keeps its PDF.
+  describe('RETENTION', () => {
+    const kept = (job: string) =>
+      one<{ input: unknown; image_ids: string[]; images: Buffer[]; pdf: boolean }>(owner, `SELECT input, image_ids, images, pdf IS NOT NULL AS pdf FROM render_payload WHERE job_id = $1`, [job]);
+    const withPicture = async (ed: string): Promise<string> => {
+      const job = await queue(ed);
+      await owner.query(`UPDATE render_payload SET image_ids = ARRAY[$2::uuid], images = ARRAY['\\x89504e47'::bytea] WHERE job_id = $1`, [job, randomUUID()]);
+      return job;
+    };
+
+    it('clears the input and pictures of a refused job', async () => {
+      const job = await withPicture(await edition());
+      const held = await claimJob(job);
+      expect(await finish(job, held.claim, null, null, [], 'typst')).toBe(true);
+      expect(await kept(job)).toEqual({ input: {}, image_ids: [], images: [], pdf: false });
+    });
+
+    it('clears the input and pictures of a done job, and keeps its PDF', async () => {
+      const job = await withPicture(await edition());
+      const held = await claimJob(job);
+      expect(await finish(job, held.claim, PDF, 1)).toBe(true);
+      expect(await kept(job)).toEqual({ input: {}, image_ids: [], images: [], pdf: true });
+    });
+
+    it('clears the input and pictures of a job given up by the claim sweep', async () => {
+      const job = await withPicture(await edition());
+      for (let i = 1; i <= 6; i++) {
+        await claimJob(job);
+        await owner.query(`UPDATE render_job SET claimed_until = clock_timestamp() - interval '1 second' WHERE id = $1`, [job]);
+      }
+      for (let got = await claim(); got !== undefined; got = await claim()) await finish(got.job_id, got.claim, null, null, [], 'input');
+      expect(await one(owner, `SELECT status, refusal FROM render_job WHERE id = $1`, [job])).toEqual({ status: 'refused', refusal: 'gave_up' });
+      expect(await kept(job)).toEqual({ input: {}, image_ids: [], images: [], pdf: false });
     });
   });
 

@@ -11,10 +11,14 @@
 // The freeze stores each copy's issue-render/1 input (edition_snapshot, B2(1)),
 // whoever freezes: the members copy is kept too, in an officers-only table. A
 // FROZEN edition's proof renders that snapshot, so it does not follow what
-// changed since (an office's title, an event, a republished piece); its
-// pictures are the ones its pieces own in the snapshot, read and printed under
-// the image policy now. A frozen edition with no snapshot (frozen before 0040)
-// is built from its pins, with a note.
+// changed since (an office's title, an event, a republished piece), with one
+// exception that always wins (FIX-R5a-1 B-1, A18): the snapshot keeps each
+// piece's pin (item and version ids, in order), and every read of it drops the
+// pieces the frozen edition no longer prints for that copy, as GetEditionIssue
+// reads it now (taken down, or tightened past the copy), with a note. Its
+// pictures are the ones the pieces it keeps own, read and printed under the
+// image policy now. A frozen edition with no snapshot (frozen before 0040), or
+// one whose pins do not match its pieces, is built from its pins, with a note.
 //
 // The notes (item 23) are a code, a count and, at most, fixed words: never the
 // issue's text. They join the render's own warnings (prepare.ts) on the job.
@@ -22,12 +26,23 @@
 import { createHash } from 'node:crypto';
 import type { EditionRow } from '../content/editions.js';
 import type { ExportAudience } from '../newsletter/content-json.js';
+import { type IssueView, issueView } from '../newsletter/export.js';
 import type { ImageAction } from '../pdf/images.js';
 import { loadLens } from '../redaction/lens.js';
 import { type BuildDeps, type IssueRenderInput, type RenderPiece, issueBuild, printPictures } from './issue-input.js';
 import type { RenderImage } from './prepare.js';
 
-export type ProofNoteCode = 'pending' | 'standing-live' | 'no-volume' | 'empty-section' | 'no-snapshot';
+export type ProofNoteCode = 'pending' | 'standing-live' | 'no-volume' | 'empty-section' | 'no-snapshot' | 'dropped';
+
+/** A printed piece's pin, as the snapshot keeps it beside its input (B-1, A18). */
+export interface Pin {
+  item: string;
+  version: string;
+}
+const pinsOf = (view: IssueView): Pin[] => view.rows.map((row) => ({ item: row.item_id, version: row.version_id }));
+const pinKey = (pin: Pin): string => `${pin.item}/${pin.version}`;
+/** The frozen view's pieces need no calendar: a reader of none. */
+const NO_CALENDAR = { calendar: () => Promise.resolve([]) };
 export interface ProofNote {
   code: ProofNoteCode;
   count: number;
@@ -65,12 +80,13 @@ export const inputSha256 = (input: unknown): Buffer => createHash('sha256').upda
  */
 export async function snapshotEdition(deps: BuildDeps, edition: EditionRow): Promise<void> {
   for (const audience of ['members', 'public'] as const) {
-    const { built } = await issueBuild(deps, edition, audience);
-    await deps.db.query(`INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256) VALUES ($1, $2, $3, $4)`, [
+    const { built, view } = await issueBuild(deps, edition, audience);
+    await deps.db.query(`INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, $2, $3, $4, $5)`, [
       edition.id,
       audience,
       JSON.stringify(built.input),
       inputSha256(built.input),
+      JSON.stringify(pinsOf(view)),
     ]);
   }
 }
@@ -95,11 +111,20 @@ async function snapshotPictures(deps: BuildDeps, input: IssueRenderInput, audien
  */
 export async function proofOf(deps: BuildDeps, edition: EditionRow, audience: ExportAudience): Promise<Proof> {
   if (FROZEN.has(edition.status)) {
-    const { rows } = await deps.db.query<{ input: IssueRenderInput }>(`SELECT input FROM edition_snapshot WHERE edition_id = $1 AND audience = $2`, [edition.id, audience]);
+    const { rows } = await deps.db.query<{ input: IssueRenderInput; pins: Pin[] }>(`SELECT input, pins FROM edition_snapshot WHERE edition_id = $1 AND audience = $2`, [
+      edition.id,
+      audience,
+    ]);
     const snapshot = rows[0];
     const at = Math.floor((edition.frozen_at as Date).getTime() / 1000);
-    if (snapshot !== undefined) {
-      return { input: snapshot.input, images: await snapshotPictures(deps, snapshot.input, audience), creationSeconds: at, notes: inputNotes(snapshot.input) };
+    if (snapshot !== undefined && snapshot.pins.length === snapshot.input.pieces.length) {
+      // Never the snapshot raw (A18): only the pieces the frozen edition prints for this copy now.
+      const printable = new Set(pinsOf(await issueView(deps.db, NO_CALENDAR, edition, audience)).map(pinKey));
+      const pins = snapshot.pins;
+      const input = { ...snapshot.input, pieces: snapshot.input.pieces.filter((_, i) => printable.has(pinKey(pins[i] as Pin))) };
+      const dropped = snapshot.input.pieces.length - input.pieces.length;
+      const notes: ProofNote[] = dropped > 0 ? [{ code: 'dropped', count: dropped }] : [];
+      return { input, images: await snapshotPictures(deps, input, audience), creationSeconds: at, notes: [...notes, ...inputNotes(input)] };
     }
     const { built } = await issueBuild(deps, edition, audience);
     return { input: built.input, images: built.images, creationSeconds: built.creationSeconds, notes: [{ code: 'no-snapshot', count: 1 }, ...inputNotes(built.input)] };
