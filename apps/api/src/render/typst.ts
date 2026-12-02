@@ -39,7 +39,8 @@ export interface TypstLimits {
  * 256 MiB of address space. Measured with 0.15.1: the synthetic edition peaks at 13 MB resident, a
  * 100,000-character piece at 53 MB, a 100,000-character event title (one calendar cell) at 169 MB; a
  * 10,000-event edition needs about 580 MB and is refused (it aborts on the failed allocation, before any
- * cgroup OOM). With the sidecar's node and its memory-backed scratch, a 768 Mi container limit (README, fc's manifest).
+ * cgroup OOM). With the sidecar's node and its memory-backed scratch: a 960 Mi container limit, 1.5 times the
+ * 625 MiB peak measured in R0's fix round 1 (README, "The sidecar"; fc's manifest).
  */
 export const DEFAULT_LIMITS: TypstLimits = { timeoutMs: 20_000, maxOutputBytes: 20 * 1024 * 1024, maxMemoryBytes: 256 * 1024 * 1024 };
 export const PRLIMIT = '/usr/bin/prlimit';

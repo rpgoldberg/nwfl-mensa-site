@@ -1063,6 +1063,30 @@ Arguments: `--typst <binary>` (default `/usr/local/bin/typst`), `--scratch
 (`scripts/smoke-render-image.sh`); the render tests run the 0.15.1 release
 binary, installed by checksum, as `NWFL_TYPST`.
 
+#### The issue's input, per audience (NEWS-RENDER R1)
+
+`src/render/issue-input.ts` builds the `issue-render/1` input for one
+edition and one audience from the export's view
+(`src/newsletter/export.ts` `issueView`, the build `ExportEdition` and
+`GetEditionIssue` use): every piece, title and event through that audience's
+lens, never the stored text. The public copy reads each piece's public tree;
+a members piece there is its summary and the members placeholder; a members
+event is its date and area only. The members copy is lensed too: a mark the
+members cell redacts (a member's address, 0012) is withheld from it. Until
+R2's layout, a piece's place follows its kind, and a minutes piece is an
+outline (I., A., 1., a.). Every event in the grids is listed and drawn, with
+no per-day cap; one that runs over several days prints on its first day with
+"(through Sun Feb 22)", and one still running when the grids begin prints on
+their first day with both its dates (the reader is asked from 92 days
+earlier; the web's calendar is unchanged). Each picture is decoded and written again as a plain PNG
+(`src/render/issue-images.ts`: no EXIF, GPS, XMP or text chunk survives),
+under the audience's `image` cell: shown, blurred (the PDF copies' blur) or
+left out; only from a stored JPEG or PNG of the piece's own version that
+the audience may read (as the site serves files), at most
+4000 pixels a side and 20 MP. Only the Editor and the Admin build an issue,
+and the members copy only for a caller in the members audience; the render
+that uses it (R5a) records the audit row.
+
 ### The issue text in the search index (ARCHIVE-SEARCH S2)
 
 The worker also keeps the search index's issue text: the tables

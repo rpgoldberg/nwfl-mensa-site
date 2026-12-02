@@ -124,7 +124,8 @@ export async function editionMessages(db: Queryable, rows: EditionRow[]): Promis
 
 const invalid = (message: string): ConnectError => new ConnectError(message, Code.InvalidArgument);
 
-function requireEditor(caller: Caller): void {
+/** The Editor or the Admin (PR2a's GetEditionIssue; NEWS-RENDER item 20). */
+export function requireEditor(caller: Caller): void {
   const roles = requireUser(caller);
   if (!roles.admin && !roles.offices.includes(EDITOR_OFFICE)) throw new ConnectError('not permitted', Code.PermissionDenied);
 }

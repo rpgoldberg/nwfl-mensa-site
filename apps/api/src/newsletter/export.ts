@@ -7,9 +7,10 @@
 // read before they return it.
 // ============================================================================
 import { rosterAsOf } from '../content/service.js';
+import type { Office } from '../gen/nwfl/mensa/v1/roster_pb.js';
 import type { EditionRow } from '../content/editions.js';
 import { itemHidden, slugFor } from '../content/redact.js';
-import { filterForPublic, normalizeTree } from '../content/tree.js';
+import { type Tree, filterForPublic, normalizeTree } from '../content/tree.js';
 import type { Db } from '../db/pool.js';
 import { Audience } from '../gen/nwfl/mensa/v1/common_pb.js';
 import { calendarLens, entryFor, inCalendarOrder, visible } from '../events/redact.js';
@@ -134,11 +135,36 @@ export interface ExportedIssue {
   lens: Lens;
 }
 
-/** The edition's content JSON for one audience. Not audited here: each caller records its read first. */
-export async function exportContent(db: Queryable, calendar: CalendarReader, edition: EditionRow, audience: ExportAudience): Promise<ExportedIssue> {
+/**
+ * One edition as one audience sees it (NEWS-RENDER R1): every item and event read through that
+ * audience's lens, never the stored text. The content JSON (exportContent) and the issue-render
+ * input (render/issue-input.ts) are both built from this, and from nothing else.
+ */
+export interface IssueView {
+  audience: ExportAudience;
+  edition: EditionRow;
+  /** The dates the calendar grids cover. */
+  grid: { from: string; to: string };
+  /** The items in print order, with the lens they were read through. */
+  rows: PinnedRow[];
+  lens: Lens;
+  /** `rows` as the audience reads them: title, summary and body tree through the lens. */
+  items: ExportInput['items'];
+  offices: Office[];
+  /** The calendar's entries in the grids as the audience sees them (calendar lens), in calendar order. */
+  entries: Entry[];
+  /** Office id to its verified role alias. */
+  aliasOf: ReadonlyMap<string, string>;
+}
+
+/** The body tree an audience reads: the public the public tree only, filtered again; members the full tree; both through the lens. */
+export const itemTree = (row: PinnedRow, audience: ExportAudience, lens: Lens): Tree =>
+  lens.tree(audience === 'public' ? filterForPublic(normalizeTree(row.public_ast)) : normalizeTree(row.body_ast), [subjectKey('content_item', row.item_id)]);
+
+/** The edition as `audience` sees it. Not audited here: each caller records its read first. */
+export async function issueView(db: Queryable, calendar: CalendarReader, edition: EditionRow, audience: ExportAudience): Promise<IssueView> {
   const grid = await gridRange(db, edition);
   const [items, offices, entries] = await Promise.all([editionItems(db, edition), rosterAsOf(db, `${grid.from.slice(0, 7)}-01`), calendar.calendar(grid.from, grid.to)]);
-  const aliasOf = new Map(offices.map((office) => [office.id, office.roleAlias]));
   // The export audience's lens: every item and event is built from its view, never the stored text.
   const lens = await lensOf(db, audience, items);
   const events = await calendarLens(db, audience, entries);
@@ -146,9 +172,12 @@ export async function exportContent(db: Queryable, calendar: CalendarReader, edi
     items.filter((row) => readable(row, audience)).filter((row) => !hiddenFrom(lens, row)),
     lens,
   );
-  const input: ExportInput = {
+  return {
     audience,
-    edition: { slug: edition.slug, title: edition.title, volume: edition.volume, issueNumber: edition.issue_number, calendarMonths: monthsBetween(grid.from, grid.to) },
+    edition,
+    grid,
+    rows,
+    lens,
     items: rows.map((row) => {
       const subjects = [subjectKey('content_item', row.item_id)];
       return {
@@ -156,20 +185,32 @@ export async function exportContent(db: Queryable, calendar: CalendarReader, edi
         title: lens.text(row.title, subjects),
         summary: row.summary === null ? null : lens.text(row.summary, subjects),
         visibility: row.visibility,
-        // The public export reads the public tree only, filtered again; the members export the full tree.
-        tree: lens.tree(audience === 'public' ? filterForPublic(normalizeTree(row.public_ast)) : normalizeTree(row.body_ast), subjects),
+        tree: itemTree(row, audience, lens),
       };
     }),
-    offices: offices.map((office) => ({
+    offices,
+    entries: inCalendarOrder(visible(entries, (entry) => entryFor(entry, events)), audience),
+    aliasOf: new Map(offices.map((office) => [office.id, office.roleAlias])),
+  };
+}
+
+/** The edition's content JSON for one audience. Not audited here: each caller records its read first. */
+export async function exportContent(db: Queryable, calendar: CalendarReader, edition: EditionRow, audience: ExportAudience): Promise<ExportedIssue> {
+  const view = await issueView(db, calendar, edition, audience);
+  const input: ExportInput = {
+    audience,
+    edition: { slug: edition.slug, title: edition.title, volume: edition.volume, issueNumber: edition.issue_number, calendarMonths: monthsBetween(view.grid.from, view.grid.to) },
+    items: view.items,
+    offices: view.offices.map((office) => ({
       slug: office.slug,
       title: office.title,
       // A vacant term has no holder (office_term_holder_unless_vacant).
       holders: office.terms.filter((term) => term.holderDisplayName !== '').map((term) => term.holderDisplayName),
       roleAlias: office.roleAlias,
     })),
-    events: inCalendarOrder(visible(entries, (entry) => entryFor(entry, events)), audience).map((entry) => exportEvent(entry, aliasOf)),
+    events: view.entries.map((entry) => exportEvent(entry, view.aliasOf)),
   };
-  return { content: buildContentJson(input), rows, lens };
+  return { content: buildContentJson(input), rows: view.rows, lens: view.lens };
 }
 
 /** The audience an export request names: MEMBERS or PUBLIC, else none. */

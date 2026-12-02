@@ -54,7 +54,7 @@ describe('prlimitArgs (item 5)', () => {
     ]);
   });
 
-  it('defaults to a 20 s wall time, a 20 MB output and 256 MiB of address space (inside a 768 Mi container with the sidecar and its scratch)', () => {
+  it('defaults to a 20 s wall time, a 20 MB output and 256 MiB of address space (inside a 960 Mi container with the sidecar and its scratch)', () => {
     expect(DEFAULT_LIMITS).toEqual({ timeoutMs: 20_000, maxOutputBytes: 20 * 1024 * 1024, maxMemoryBytes: 256 * 1024 * 1024 });
   });
 });

@@ -61,6 +61,7 @@ describe('prepareIssue: the input', () => {
     ['four calendar months', () => edition((e) => ((e['edition'] as Json)['calendarMonths'] = Array.from({ length: 4 }, () => ({ year: 2099, month: 1 })))), '$.edition.calendarMonths'],
     ['a masthead image that is not a string', () => edition((e) => ((e['edition'] as Json)['mastheadImage'] = 7)), '$.edition.mastheadImage'],
     ['an unknown slot', () => edition((e) => (firstPiece(e)['slot'] = 'sidebar')), '$.pieces[0].slot'],
+    ['an outline flag that is not a boolean (R1)', () => edition((e) => (firstPiece(e)['outline'] = 'yes')), '$.pieces[0].outline'],
     ['a holder that is not a string', () => edition((e) => ((e['offices'] as Json[])[0] = { title: 'President', holders: [3] })), '$.offices[0].holders[0]'],
     ['an impossible date', () => edition((e) => ((e['events'] as Json[])[0] = { ...(e['events'] as Json[])[0], date: '2099-02-30' })), '$.events[0].date'],
     ['a fractional amount', () => edition((e) => ((e['treasurer'] as Json)['depositsCents'] = 0.5)), '$.treasurer.depositsCents'],
@@ -84,6 +85,11 @@ describe('prepareIssue: the input', () => {
     }
     expect(error).toBeInstanceOf(RenderInputError);
     expect((error as Error).message).toBe(`issue-render input refused at ${where}`);
+  });
+
+  it('takes a piece as an outline (R1: minutes) only when it says so', () => {
+    const out = prepare(edition((e) => (firstPiece(e)['outline'] = true)));
+    expect((out.data['pieces'] as Json[]).map((p) => p['outline'])).toEqual([true, false, false, false]);
   });
 
   it('takes a missing treasurer, puzzle, ballot and masthead image as none', () => {
