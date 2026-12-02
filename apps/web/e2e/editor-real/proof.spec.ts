@@ -8,6 +8,7 @@
 //     next proof); a piece still waiting for approval is named in a note, and is in the proof only (S5): never
 //     in the members or public issue file;
 //   - the PDF and the page are private, no-store;
+//   - the edition is frozen at the end, so no later spec picks it as the only open issue;
 //   - accessibility of the proof's page: axe 0, 18 px body text, 44 px targets, no sideways scroll at 360 px,
 //     the same controls outside the reader at 360 and 1280 px (the reader's own are the reader specs').
 import { mkdirSync } from 'node:fs';
@@ -58,6 +59,12 @@ test.beforeAll(async ({ playwright }) => {
   treasurerOffice = fixture.ids['treasurer'] as string;
   renderer = fixture.renderer;
   await ctx.dispose();
+});
+
+// The edition is frozen at the end: an open one would be the picker's default for every later piece in the run
+// (editionChoice: the only open edition), and its far period would widen each piece's event window.
+test.afterAll(async () => {
+  if (ids['e']) await content.freezeEdition({ editionId: ids['e'] }, as(await tokenFor('admin')));
 });
 
 /** A piece by the Treasurer in the edition: published, or (pending) sent for approval and not approved. */
