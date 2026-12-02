@@ -188,6 +188,13 @@ describe.skipIf(!live)('the freeze’s hash is its snapshot’s (NEWS-RENDER R5a
     expect(await printed(open, Audience.PUBLIC)).not.toContain(C.treasurerPeriod);
   }, 120_000);
 
+  it('names the front pages as empty in the public proof only, when the figures are all they hold', async () => {
+    const bare = await edition('2035-08');
+    await figures(bare);
+    expect((await proofInput(bare, Audience.MEMBERS)).warnings).toContainEqual(['empty-section', 3]);
+    expect((await proofInput(bare, Audience.PUBLIC)).warnings).toContainEqual(['empty-section', 4]);
+  });
+
   it('gives the worker’s role no grant on the figures, table or column (A17)', async () => {
     const { rows } = await owner.query<{ name: string; any: boolean }>(
       `SELECT t AS name, has_table_privilege('nwfl_worker', t, 'SELECT, INSERT, UPDATE, DELETE') OR has_any_column_privilege('nwfl_worker', t, 'SELECT, INSERT, UPDATE') AS any
