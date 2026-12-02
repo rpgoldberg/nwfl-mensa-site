@@ -40,6 +40,7 @@ import {
 import { type Tree, filterForPublic, normalizeTree, toProtoDocument } from './tree.js';
 import { EDITION_SELECT, type EditionRow, editionHandlers, editionMessages } from './editions.js';
 import { layoutHandlers } from './layout.js';
+import { proofHandlers } from './proofs.js';
 import { workflowHandlers } from './workflow.js';
 import { linkGateHandlers } from './link-gate.js';
 import { fileHandlers } from './files.js';
@@ -271,6 +272,7 @@ export function contentRoutes(deps: ContentDeps): (router: ConnectRouter) => voi
       ...linkGateHandlers({ db, logger: deps.logger, now: deps.now }),
       ...editionHandlers({ db, logger: deps.logger }),
       ...layoutHandlers({ db }),
+      ...proofHandlers({ db, logger: deps.logger }),
       ...fileHandlers({ db }),
       ...linkHandlers({ db }),
       getRoster: async () => ({ offices: await rosterAsOf(db, todayIn(deps.now())) }),

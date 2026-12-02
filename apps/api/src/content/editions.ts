@@ -35,6 +35,9 @@ import { subjectKey } from '../redaction/render.js';
 import { EDITION_KINDS, EDITION_STATUSES, KINDS, namesOf } from './enums.js';
 import { asLf, refuseHidden } from './save-text.js';
 import { officerItem } from './workflow.js';
+import { NO_PICTURE_STORE } from '../render/issue-input.js';
+import { snapshotEdition } from '../render/proof.js';
+import { latestProofs } from '../render/proof-jobs.js';
 
 export const EDITOR_OFFICE = 'editor';
 const KIND_NAMES = namesOf(EDITION_KINDS);
@@ -234,7 +237,11 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         await client.query(`UPDATE edition SET status = 'proof', frozen_at = now(), updated_at = now() WHERE id = $1`, [edition.id]);
         const pinnedItems = pinned.rowCount ?? 0;
         await recordAudit(client, caller, { action: 'freeze', subjectKind: 'edition', subjectId: edition.id, fromState: edition.status, toState: 'proof', payload: { pinned_items: pinnedItems } });
-        const [message] = await editionMessages(client, [await load(client, edition.id)]);
+        const frozen = await load(client, edition.id);
+        // NEWS-RENDER R5a, B2(1): each copy's render input as frozen, in the same transaction: a frozen edition's proof
+        // (and R5b's finals) render this, not the live tables.
+        await snapshotEdition({ db: client, calendar, readImage: NO_PICTURE_STORE }, frozen);
+        const [message] = await editionMessages(client, [frozen]);
         return { edition: message, pinnedItems };
       });
     },
@@ -292,6 +299,8 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         pinCount: count.rows[0]?.n ?? 0,
         contentJson: contentJsonText(content),
         contractVersion: CONTRACT_VERSION,
+        // NEWS-RENDER R5a: the newest proofs of the copies this caller may read.
+        proofs: await latestProofs(db, edition.id, caller.audience === 'public' ? ['public'] : ['members', 'public']),
       };
     },
   };

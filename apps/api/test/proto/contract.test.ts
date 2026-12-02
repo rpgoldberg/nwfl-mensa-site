@@ -100,10 +100,11 @@ describe(`${PKG}: services`, () => {
     );
   });
 
-  // One exception: ReadFile streams a file of at most 10 MiB in 64 KiB chunks and stops at the drain deadline (content/files.ts).
-  it('keeps every RPC unary but ReadFile: no stream holds a drain open', () => {
+  // Two exceptions: ReadFile streams a file of at most 10 MiB in 64 KiB chunks and stops at the drain deadline
+  // (content/files.ts); NEWS-RENDER R5a's ReadProof streams a proof of at most 20 MiB the same way (content/proofs.ts).
+  it('keeps every RPC unary but ReadFile and ReadProof: no stream holds a drain open', () => {
     expect(methods().length).toBeGreaterThan(0);
-    for (const m of methods()) expect(m.methodKind, rpc(m)).toBe(rpc(m) === 'ContentService.ReadFile' ? 'server_streaming' : 'unary');
+    for (const m of methods()) expect(m.methodKind, rpc(m)).toBe(['ContentService.ReadFile', 'ContentService.ReadProof'].includes(rpc(m)) ? 'server_streaming' : 'unary');
   });
 
   // EDITOR E1: Preview names a read too (ContentService.PreviewWorkingItem). ARCHIVE-SEARCH S3: so does Search.
@@ -328,11 +329,15 @@ describe(`${PKG}: the audience comes from the token`, () => {
   const enumsIn = (message: DescMessage): string[] =>
     reachableFields(message).flatMap((f) => fieldEnum(f)?.typeName ?? []);
 
-  it('lets only the two issue exports take an Audience: NewsletterService.ExportEdition and ContentService.GetEditionIssue', () => {
+  // NEWS-RENDER R5a: BuildProof names the copy its proof shows, checked against the token as GetEditionIssue's is
+  // (content/proofs.ts: never a copy wider than the caller's own); it is a write, so not a read below.
+  it('lets only the two issue exports and BuildProof take an Audience: NewsletterService.ExportEdition, ContentService.GetEditionIssue, ContentService.BuildProof', () => {
     const takers = methods()
       .filter((m) => enumsIn(m.input).includes(AUDIENCE))
       .map(rpc);
-    expect(takers.sort()).toEqual(['ContentService.GetEditionIssue', 'NewsletterService.ExportEdition']);
+    expect(takers.sort()).toEqual(['ContentService.BuildProof', 'ContentService.GetEditionIssue', 'NewsletterService.ExportEdition']);
+    const build = service('ContentService')?.methods.find((m) => m.name === 'BuildProof');
+    expect(fieldNames(build?.input)).toEqual(['edition_id', 'audience']);
     const exportEdition = service('NewsletterService')?.methods.find((m) => m.name === 'ExportEdition');
     expect(fieldNames(exportEdition?.input)).toEqual(['edition_id', 'audience']);
     const issue = service('ContentService')?.methods.find((m) => m.name === 'GetEditionIssue');

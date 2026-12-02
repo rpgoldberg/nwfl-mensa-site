@@ -341,6 +341,25 @@ service ContentService {
   // published or not, of kind PAGE, on the cover or the back. Refused when
   // the token is not the current one.
   rpc SaveStandingPieces(SaveStandingPiecesRequest) returns (SaveStandingPiecesResponse);
+  // NEWS-RENDER R5a: queues a proof of one copy (MEMBERS or PUBLIC) of the
+  // edition, for the worker to render (the Editor or the Admin; no caller is
+  // given a copy wider than their own). An open edition's proof shows its
+  // published pieces, the pieces still waiting for approval and the pieces
+  // printed in every issue at their live versions; a frozen one's renders the
+  // freeze's snapshot. A proof already being built for that copy is given
+  // back instead of a second. Audited as proof_request.
+  rpc BuildProof(BuildProofRequest) returns (BuildProofResponse);
+  // One proof job: whether it is done, its pages and its warnings.
+  rpc GetProof(GetProofRequest) returns (GetProofResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // A done proof's PDF, to the Editor or the Admin only: the head, then the
+  // chunks. Audited as proof_read before a byte is given. A proof that is not
+  // done, or whose bytes were let go (only the newest 3 per copy are kept),
+  // is NOT_FOUND. The proof is never a stored file and never public.
+  rpc ReadProof(ReadProofRequest) returns (stream ReadProofResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // A PDF file's bytes as the caller's audience may have them (REDACT R3c):
   // its current redacted copy, or the original only when the audience's
   // policy shows everything. The first message is the head or "not ready";
@@ -742,6 +761,82 @@ message GetEditionIssueResponse {
   int32 pin_count = 5;
   string content_json = 6;
   string contract_version = 7;
+  // NEWS-RENDER R5a: the newest proofs of the copies the caller may read,
+  // newest first, at most 6.
+  repeated ProofJob proofs = 8;
+}
+
+// NEWS-RENDER R5a: a proof job's state.
+enum ProofStatus {
+  PROOF_STATUS_UNSPECIFIED = 0;
+  // Waiting for the worker, or being rendered.
+  PROOF_STATUS_QUEUED = 1;
+  PROOF_STATUS_DONE = 2;
+  // Not rendered; `refusal` says why, by its code.
+  PROOF_STATUS_REFUSED = 3;
+}
+
+// Something the Editor should know about a proof: a code, how many, and for
+// a missing glyph the code points. Never the issue's text.
+message ProofWarning {
+  string code = 1;
+  int32 count = 2;
+  string detail = 3;
+}
+
+message ProofJob {
+  string id = 1;
+  string edition_id = 2;
+  // MEMBERS or PUBLIC: the copy the proof shows.
+  Audience audience = 3;
+  ProofStatus status = 4;
+  int32 pages = 5;
+  int64 size_bytes = 6;
+  // A refused proof's code: input, timeout, output, limit, typst, aborted,
+  // unavailable, root, gave_up or unreadable.
+  string refusal = 7;
+  repeated ProofWarning warnings = 8;
+  // Whether its PDF is still kept (only the newest 3 per copy are).
+  bool kept = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp finished_at = 11;
+}
+
+message BuildProofRequest {
+  string edition_id = 1;
+  // MEMBERS or PUBLIC.
+  Audience audience = 2;
+}
+
+message BuildProofResponse {
+  ProofJob job = 1;
+}
+
+message GetProofRequest {
+  string edition_id = 1;
+  string job_id = 2;
+}
+
+message GetProofResponse {
+  ProofJob job = 1;
+}
+
+message ReadProofRequest {
+  string edition_id = 1;
+  string job_id = 2;
+}
+
+message ProofHead {
+  // proof-<edition slug>-<copy>.pdf
+  string filename = 1;
+  int64 size_bytes = 2;
+}
+
+message ReadProofResponse {
+  oneof part {
+    ProofHead head = 1;
+    bytes chunk = 2;
+  }
 }
 
 // NEWS-RENDER R2: where a piece goes in the printed issue. COVER to FILLER

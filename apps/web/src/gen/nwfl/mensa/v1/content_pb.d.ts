@@ -2021,6 +2021,14 @@ export declare type GetEditionIssueResponse = Message<"nwfl.mensa.v1.GetEditionI
    * @generated from field: string contract_version = 7;
    */
   contractVersion: string;
+
+  /**
+   * NEWS-RENDER R5a: the newest proofs of the copies the caller may read,
+   * newest first, at most 6.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.ProofJob proofs = 8;
+   */
+  proofs: ProofJob[];
 };
 
 /**
@@ -2028,6 +2036,256 @@ export declare type GetEditionIssueResponse = Message<"nwfl.mensa.v1.GetEditionI
  * Use `create(GetEditionIssueResponseSchema)` to create a new message.
  */
 export declare const GetEditionIssueResponseSchema: GenMessage<GetEditionIssueResponse>;
+
+/**
+ * Something the Editor should know about a proof: a code, how many, and for
+ * a missing glyph the code points. Never the issue's text.
+ *
+ * @generated from message nwfl.mensa.v1.ProofWarning
+ */
+export declare type ProofWarning = Message<"nwfl.mensa.v1.ProofWarning"> & {
+  /**
+   * @generated from field: string code = 1;
+   */
+  code: string;
+
+  /**
+   * @generated from field: int32 count = 2;
+   */
+  count: number;
+
+  /**
+   * @generated from field: string detail = 3;
+   */
+  detail: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ProofWarning.
+ * Use `create(ProofWarningSchema)` to create a new message.
+ */
+export declare const ProofWarningSchema: GenMessage<ProofWarning>;
+
+/**
+ * @generated from message nwfl.mensa.v1.ProofJob
+ */
+export declare type ProofJob = Message<"nwfl.mensa.v1.ProofJob"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string edition_id = 2;
+   */
+  editionId: string;
+
+  /**
+   * MEMBERS or PUBLIC: the copy the proof shows.
+   *
+   * @generated from field: nwfl.mensa.v1.Audience audience = 3;
+   */
+  audience: Audience;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.ProofStatus status = 4;
+   */
+  status: ProofStatus;
+
+  /**
+   * @generated from field: int32 pages = 5;
+   */
+  pages: number;
+
+  /**
+   * @generated from field: int64 size_bytes = 6;
+   */
+  sizeBytes: bigint;
+
+  /**
+   * A refused proof's code: input, timeout, output, limit, typst, aborted,
+   * unavailable, root, gave_up or unreadable.
+   *
+   * @generated from field: string refusal = 7;
+   */
+  refusal: string;
+
+  /**
+   * @generated from field: repeated nwfl.mensa.v1.ProofWarning warnings = 8;
+   */
+  warnings: ProofWarning[];
+
+  /**
+   * Whether its PDF is still kept (only the newest 3 per copy are).
+   *
+   * @generated from field: bool kept = 9;
+   */
+  kept: boolean;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 10;
+   */
+  createdAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp finished_at = 11;
+   */
+  finishedAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ProofJob.
+ * Use `create(ProofJobSchema)` to create a new message.
+ */
+export declare const ProofJobSchema: GenMessage<ProofJob>;
+
+/**
+ * @generated from message nwfl.mensa.v1.BuildProofRequest
+ */
+export declare type BuildProofRequest = Message<"nwfl.mensa.v1.BuildProofRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * MEMBERS or PUBLIC.
+   *
+   * @generated from field: nwfl.mensa.v1.Audience audience = 2;
+   */
+  audience: Audience;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.BuildProofRequest.
+ * Use `create(BuildProofRequestSchema)` to create a new message.
+ */
+export declare const BuildProofRequestSchema: GenMessage<BuildProofRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.BuildProofResponse
+ */
+export declare type BuildProofResponse = Message<"nwfl.mensa.v1.BuildProofResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.ProofJob job = 1;
+   */
+  job?: ProofJob | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.BuildProofResponse.
+ * Use `create(BuildProofResponseSchema)` to create a new message.
+ */
+export declare const BuildProofResponseSchema: GenMessage<BuildProofResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetProofRequest
+ */
+export declare type GetProofRequest = Message<"nwfl.mensa.v1.GetProofRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * @generated from field: string job_id = 2;
+   */
+  jobId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetProofRequest.
+ * Use `create(GetProofRequestSchema)` to create a new message.
+ */
+export declare const GetProofRequestSchema: GenMessage<GetProofRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetProofResponse
+ */
+export declare type GetProofResponse = Message<"nwfl.mensa.v1.GetProofResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.ProofJob job = 1;
+   */
+  job?: ProofJob | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetProofResponse.
+ * Use `create(GetProofResponseSchema)` to create a new message.
+ */
+export declare const GetProofResponseSchema: GenMessage<GetProofResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.ReadProofRequest
+ */
+export declare type ReadProofRequest = Message<"nwfl.mensa.v1.ReadProofRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * @generated from field: string job_id = 2;
+   */
+  jobId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ReadProofRequest.
+ * Use `create(ReadProofRequestSchema)` to create a new message.
+ */
+export declare const ReadProofRequestSchema: GenMessage<ReadProofRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.ProofHead
+ */
+export declare type ProofHead = Message<"nwfl.mensa.v1.ProofHead"> & {
+  /**
+   * proof-<edition slug>-<copy>.pdf
+   *
+   * @generated from field: string filename = 1;
+   */
+  filename: string;
+
+  /**
+   * @generated from field: int64 size_bytes = 2;
+   */
+  sizeBytes: bigint;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ProofHead.
+ * Use `create(ProofHeadSchema)` to create a new message.
+ */
+export declare const ProofHeadSchema: GenMessage<ProofHead>;
+
+/**
+ * @generated from message nwfl.mensa.v1.ReadProofResponse
+ */
+export declare type ReadProofResponse = Message<"nwfl.mensa.v1.ReadProofResponse"> & {
+  /**
+   * @generated from oneof nwfl.mensa.v1.ReadProofResponse.part
+   */
+  part: {
+    /**
+     * @generated from field: nwfl.mensa.v1.ProofHead head = 1;
+     */
+    value: ProofHead;
+    case: "head";
+  } | {
+    /**
+     * @generated from field: bytes chunk = 2;
+     */
+    value: Uint8Array;
+    case: "chunk";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ReadProofResponse.
+ * Use `create(ReadProofResponseSchema)` to create a new message.
+ */
+export declare const ReadProofResponseSchema: GenMessage<ReadProofResponse>;
 
 /**
  * One piece's place: its section, its position in the section (1-999), and
@@ -2707,6 +2965,42 @@ export enum ReviewerAnswer {
 export declare const ReviewerAnswerSchema: GenEnum<ReviewerAnswer>;
 
 /**
+ * NEWS-RENDER R5a: a proof job's state.
+ *
+ * @generated from enum nwfl.mensa.v1.ProofStatus
+ */
+export enum ProofStatus {
+  /**
+   * @generated from enum value: PROOF_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Waiting for the worker, or being rendered.
+   *
+   * @generated from enum value: PROOF_STATUS_QUEUED = 1;
+   */
+  QUEUED = 1,
+
+  /**
+   * @generated from enum value: PROOF_STATUS_DONE = 2;
+   */
+  DONE = 2,
+
+  /**
+   * Not rendered; `refusal` says why, by its code.
+   *
+   * @generated from enum value: PROOF_STATUS_REFUSED = 3;
+   */
+  REFUSED = 3,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.ProofStatus.
+ */
+export declare const ProofStatusSchema: GenEnum<ProofStatus>;
+
+/**
  * NEWS-RENDER R2: where a piece goes in the printed issue. COVER to FILLER
  * are an edition's sections; COVER and BACK hold the pieces printed in every
  * issue.
@@ -3119,6 +3413,45 @@ export declare const ContentService: GenService<{
     methodKind: "unary";
     input: typeof SaveStandingPiecesRequestSchema;
     output: typeof SaveStandingPiecesResponseSchema;
+  },
+  /**
+   * NEWS-RENDER R5a: queues a proof of one copy (MEMBERS or PUBLIC) of the
+   * edition, for the worker to render (the Editor or the Admin; no caller is
+   * given a copy wider than their own). An open edition's proof shows its
+   * published pieces, the pieces still waiting for approval and the pieces
+   * printed in every issue at their live versions; a frozen one's renders the
+   * freeze's snapshot. A proof already being built for that copy is given
+   * back instead of a second. Audited as proof_request.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.BuildProof
+   */
+  buildProof: {
+    methodKind: "unary";
+    input: typeof BuildProofRequestSchema;
+    output: typeof BuildProofResponseSchema;
+  },
+  /**
+   * One proof job: whether it is done, its pages and its warnings.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetProof
+   */
+  getProof: {
+    methodKind: "unary";
+    input: typeof GetProofRequestSchema;
+    output: typeof GetProofResponseSchema;
+  },
+  /**
+   * A done proof's PDF, to the Editor or the Admin only: the head, then the
+   * chunks. Audited as proof_read before a byte is given. A proof that is not
+   * done, or whose bytes were let go (only the newest 3 per copy are kept),
+   * is NOT_FOUND. The proof is never a stored file and never public.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.ReadProof
+   */
+  readProof: {
+    methodKind: "server_streaming";
+    input: typeof ReadProofRequestSchema;
+    output: typeof ReadProofResponseSchema;
   },
   /**
    * A PDF file's bytes as the caller's audience may have them (REDACT R3c):

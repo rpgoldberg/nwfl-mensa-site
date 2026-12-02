@@ -62,6 +62,8 @@ export interface RenderPiece {
   title: string;
   outline: boolean;
   tree: Tree;
+  /** R5a (A14 PIC-PER-PIECE): the pictures this piece owns, the only ones the renderer draws in it. */
+  pictures: string[];
 }
 export interface RenderEvent {
   date: string;
@@ -75,7 +77,8 @@ export interface RenderEvent {
 export interface IssueRenderInput {
   schema: 'issue-render/1';
   audience: ExportAudience;
-  edition: { masthead: string; title: string; volume: number; issueNumber: number; calendarMonths: Array<{ year: number; month: number }>; mastheadImage: null };
+  /** volume and issueNumber are null only in a proof before they are set (A12); the freeze needs both. */
+  edition: { masthead: string; title: string; volume: number | null; issueNumber: number | null; calendarMonths: Array<{ year: number; month: number }>; mastheadImage: null };
   standing: Array<{ tree: Tree }>;
   offices: Array<{ title: string; holders: string[] }>;
   pieces: RenderPiece[];
@@ -176,12 +179,15 @@ export function imageIds(tree: Tree): string[] {
 
 /**
  * The issue-render input from the audience's view. Under an image policy of "hide" every picture leaves
- * the tree; otherwise each stays, and the renderer draws those it is given and names the rest in an
- * image-refused warning.
+ * the tree; otherwise each stays, and the renderer draws those it is given and its piece owns (`pictures`,
+ * filled by buildIssueRender) and names the rest in an image-refused warning. A `proof` (R5a, A12) is built
+ * without the volume and issue number when they are not set yet (its notes say so); anything else needs them.
  */
-export function issueRenderInput(view: IssueView, imageAction: ImageAction = 'show'): IssueRenderInput {
+export function issueRenderInput(view: IssueView, imageAction: ImageAction = 'show', options: { proof?: boolean } = {}): IssueRenderInput {
   const { audience, edition } = view;
-  if (edition.volume === null || edition.issue_number === null) throw new ConnectError('set the volume and issue number before the issue is built', Code.FailedPrecondition);
+  if (options.proof !== true && (edition.volume === null || edition.issue_number === null)) {
+    throw new ConnectError('set the volume and issue number before the issue is built', Code.FailedPrecondition);
+  }
   const calendarMonths = monthsBetween(view.grid.from, view.grid.to);
   if (calendarMonths.length > MAX_CALENDAR_MONTHS) throw new ConnectError(`the calendar covers more than ${MAX_CALENDAR_MONTHS} months`, Code.FailedPrecondition);
   return {
@@ -202,7 +208,7 @@ export function issueRenderInput(view: IssueView, imageAction: ImageAction = 'sh
         : imageAction === 'hide'
           ? filterImages(item.tree.blocks, () => false)
           : item.tree.blocks;
-      return { slot: SLOT_OF[item.kind] ?? 'general', title: item.title, outline: item.kind === 'minutes', tree: { blocks } };
+      return { slot: SLOT_OF[item.kind] ?? 'general', title: item.title, outline: item.kind === 'minutes', tree: { blocks }, pictures: [] };
     }),
     treasurer: null,
     events: view.entries.map((entry) => renderEvent(entry, view.aliasOf, audience, view.grid.from)),
@@ -213,6 +219,12 @@ export function issueRenderInput(view: IssueView, imageAction: ImageAction = 'sh
 
 /** A stored picture's bytes, by file id (the object store; R5's worker gives the real one). */
 export type ImageReader = (fileId: string, objectKey: string) => Promise<Uint8Array | undefined>;
+
+/**
+ * R5a: the site keeps no picture bytes yet (the upload unit, item 24, adds the store and its reader), so a proof or a
+ * snapshot reads none: each picture a piece names is refused by the renderer with an image-refused warning.
+ */
+export const NO_PICTURE_STORE: ImageReader = () => Promise.resolve(undefined);
 
 /** The audiences whose stored files each copy may draw. */
 const READABLE_FILES: Readonly<Record<ExportAudience, readonly string[]>> = { public: ['public'], members: ['public', 'members'] };
@@ -234,27 +246,39 @@ export interface BuildDeps {
 }
 
 /**
- * The pictures the input draws, each read and printed under `action`. A piece draws only a file of its own
- * version (B-1, as content/service.ts filesFor serves them), of a type it can print, that the audience may
- * read, and only from a tree the copy prints; any other picture is left for the renderer to refuse with
- * an image-refused warning.
+ * The pictures each piece of the input owns, set in its `pictures` (A14 PIC-PER-PIECE): a file of the piece's own
+ * version (B-1, as content/service.ts filesFor serves them), of a type it can print, that the audience may read,
+ * named by the piece's own tree. A picture a piece names but does not own is left for the renderer to refuse with an
+ * image-refused warning, even when another piece in the copy owns it. Returns the files, by id.
  */
-async function printedImages(db: Queryable, view: IssueView, input: IssueRenderInput, action: ImageAction, read: ImageReader): Promise<Map<string, Buffer>> {
-  const printed = new Map<string, Buffer>();
-  if (action === 'hide') return printed;
+async function ownPictures(db: Queryable, view: IssueView, input: IssueRenderInput, action: ImageAction): Promise<Map<string, { object_key: string; mime_type: string }>> {
+  const files = new Map<string, { object_key: string; mime_type: string }>();
+  if (action === 'hide') return files;
   // input.pieces and view.rows are the same pieces, in the same order (issueRenderInput maps view.items, built from view.rows).
   const pairs = input.pieces.flatMap((piece, index) => imageIds(piece.tree).map((id) => [id, (view.rows[index] as PinnedRow).version_id] as const));
-  if (pairs.length === 0) return printed;
-  const { rows } = await db.query<{ id: string; object_key: string; mime_type: string }>(
-    `SELECT DISTINCT f.id, f.object_key, f.mime_type FROM stored_file f JOIN unnest($1::uuid[], $2::uuid[]) AS named (file_id, version_id)
+  if (pairs.length === 0) return files;
+  const { rows } = await db.query<{ id: string; version_id: string; object_key: string; mime_type: string }>(
+    `SELECT DISTINCT f.id, f.version_id, f.object_key, f.mime_type FROM stored_file f JOIN unnest($1::uuid[], $2::uuid[]) AS named (file_id, version_id)
        ON f.id = named.file_id AND f.version_id = named.version_id
      WHERE f.audience = ANY($3::text[]) AND f.mime_type IN ('image/png', 'image/jpeg')`,
     [pairs.map(([id]) => id), pairs.map(([, version]) => version), READABLE_FILES[view.audience]],
   );
-  for (const row of rows) {
-    const bytes = await read(row.id, row.object_key);
-    const png = bytes === undefined ? null : printImage(bytes, row.mime_type, action);
-    if (png !== null) printed.set(row.id, png);
+  const owned = new Set(rows.map((row) => `${row.id}/${row.version_id}`));
+  input.pieces.forEach((piece, index) => {
+    const version = (view.rows[index] as PinnedRow).version_id;
+    piece.pictures = imageIds(piece.tree).filter((id) => owned.has(`${id}/${version}`));
+  });
+  for (const row of rows) files.set(row.id, { object_key: row.object_key, mime_type: row.mime_type });
+  return files;
+}
+
+/** Each picture read and printed under `action` (a fresh PNG); one that cannot be read or printed is not given. */
+export async function printPictures(files: ReadonlyMap<string, { object_key: string; mime_type: string }>, action: ImageAction, read: ImageReader): Promise<RenderImage[]> {
+  const printed: RenderImage[] = [];
+  for (const [id, file] of files) {
+    const bytes = await read(id, file.object_key);
+    const png = bytes === undefined ? null : printImage(bytes, file.mime_type, action);
+    if (png !== null) printed.push({ id, bytes: png });
   }
   return printed;
 }
@@ -267,10 +291,20 @@ export async function buildIssueRender(deps: BuildDeps, caller: Caller, edition:
   requireEditor(caller);
   // Never an audience wider than the caller's own (as GetEditionIssue): the Admin without the members group builds the public copy only.
   if (audience === 'members' && caller.audience === 'public') throw new ConnectError('not permitted', Code.PermissionDenied);
-  const view = await issueView(deps.db, overlappingCalendar(deps.calendar), edition, audience);
+  return (await issueBuild(deps, edition, audience)).built;
+}
+
+/**
+ * The build itself, for a caller already checked (buildIssueRender, the proof) or for the freeze's snapshot, which
+ * keeps both copies whoever freezes. `proof` (R5a): an open edition's proof view (export.ts proofItems), and no
+ * volume or issue number needed. Also gives the view it was built from.
+ */
+export async function issueBuild(deps: BuildDeps, edition: EditionRow, audience: ExportAudience, options: { proof?: boolean } = {}): Promise<{ built: BuiltIssue; view: IssueView }> {
+  const view = await issueView(deps.db, overlappingCalendar(deps.calendar), edition, audience, options);
   const imageAction = view.lens.action('image') as ImageAction;
-  const input = issueRenderInput(view, imageAction);
-  const printed = await printedImages(deps.db, view, input, imageAction, deps.readImage);
+  const input = issueRenderInput(view, imageAction, options);
+  const files = await ownPictures(deps.db, view, input, imageAction);
+  const images = await printPictures(files, imageAction, deps.readImage);
   const at = edition.frozen_at ?? (deps.now ?? (() => new Date()))();
-  return { input, images: [...printed].map(([id, bytes]) => ({ id, bytes })), imageAction, creationSeconds: Math.floor(at.getTime() / 1000) };
+  return { built: { input, images, imageAction, creationSeconds: Math.floor(at.getTime() / 1000) }, view };
 }

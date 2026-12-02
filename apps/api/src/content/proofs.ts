@@ -1,0 +1,130 @@
+// ============================================================================
+// NEWS-RENDER R5a: the Editor's proof (ContentService BuildProof, GetProof,
+// ReadProof). The Editor or the Admin only (item 20), never a copy wider than
+// the caller's own: the Admin outside the members group builds and reads the
+// public copy only.
+//
+// BuildProof builds the copy's issue-render/1 input here, through the lens
+// (render/proof.ts), and queues it for the worker (0040 render_job and its
+// payload); the worker renders it through the render sidecar. One proof per
+// copy is built at a time: while one is queued, it is given back instead.
+// Each new job is audited as proof_request; the worker's finish audits the
+// render itself (item 21).
+//
+// S5: a proof holds what waits for approval, so it is only ever read here, by
+// the Editor or the Admin, streamed (ReadProof) and audited as proof_read
+// before a byte is given; the web answers it private, no-store. It is never a
+// stored_file, so never an edition's public_pdf_file_id, and ReadFile and the
+// documents path cannot reach it.
+// ============================================================================
+import { randomUUID } from 'node:crypto';
+import { Code, ConnectError, type HandlerContext, type ServiceImpl } from '@connectrpc/connect';
+import { recordAudit } from '../audit/audit.js';
+import { type Caller, callerOf } from '../auth/caller.js';
+import { dbError } from '../db/errors.js';
+import type { Db } from '../db/pool.js';
+import { inTransaction } from '../db/tx.js';
+import { calendarSource } from '../events/service.js';
+import type { MessageInitShape } from '@bufbuild/protobuf';
+import type { ContentService, ReadProofResponseSchema } from '../gen/nwfl/mensa/v1/content_pb.js';
+import type { ExportAudience } from '../newsletter/content-json.js';
+import { exportAudienceOf } from '../newsletter/export.js';
+import { FrameError } from '../pdf/engine-protocol.js';
+import type { StructuredLogger } from '../platform/logger.js';
+import { type ImageReader, NO_PICTURE_STORE } from '../render/issue-input.js';
+import { proofOf } from '../render/proof.js';
+import { type ProofRow, proofMessage, proofPdf, proofRow, queuedProof } from '../render/proof-jobs.js';
+import { encodeRenderRequest } from '../render/protocol.js';
+import { CHUNK_BYTES } from './files.js';
+import { EDITION_SELECT, type EditionRow, requireEditor } from './editions.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+type Part = MessageInitShape<typeof ReadProofResponseSchema>;
+
+const invalid = (message: string): ConnectError => new ConnectError(message, Code.InvalidArgument);
+const notFound = (): ConnectError => new ConnectError('proof not found', Code.NotFound);
+
+/** The Editor or the Admin, for a copy no wider than their own. */
+function mayHave(caller: Caller, audience: ExportAudience): void {
+  requireEditor(caller);
+  if (audience === 'members' && caller.audience === 'public') throw new ConnectError('not permitted', Code.PermissionDenied);
+}
+
+export function proofHandlers(deps: { db: Db; logger: StructuredLogger; readImage?: ImageReader }): Partial<ServiceImpl<typeof ContentService>> {
+  const { db } = deps;
+  const calendar = calendarSource(db, deps.logger);
+  const callerIn = (ctx: HandlerContext): Caller => callerOf(ctx.values);
+
+  /** The caller's job of this edition: Editor first, then the ids, then the job and its copy. */
+  const job = async (caller: Caller, editionId: string, jobId: string): Promise<ProofRow> => {
+    requireEditor(caller);
+    if (!UUID.test(editionId) || !UUID.test(jobId)) throw invalid('edition_id and job_id are ids');
+    const row = await proofRow(db, editionId, jobId);
+    if (row === undefined) throw notFound();
+    mayHave(caller, row.audience);
+    return row;
+  };
+
+  return {
+    buildProof: async (request, ctx) => {
+      const caller = callerIn(ctx);
+      requireEditor(caller);
+      const audience = exportAudienceOf(request.audience);
+      if (audience === undefined) throw invalid('audience must be MEMBERS or PUBLIC');
+      mayHave(caller, audience);
+      if (!UUID.test(request.editionId)) throw invalid('edition_id is not an id');
+      const edition = (await db.query<EditionRow>(`${EDITION_SELECT} WHERE e.id = $1`, [request.editionId])).rows[0];
+      if (edition === undefined) throw new ConnectError('edition not found', Code.NotFound);
+      const waiting = await queuedProof(db, edition.id, audience);
+      if (waiting !== undefined) return { job: proofMessage(waiting) };
+      const proof = await proofOf({ db, calendar, readImage: deps.readImage ?? NO_PICTURE_STORE }, edition, audience);
+      try {
+        encodeRenderRequest({ issue: proof.input, creationSeconds: proof.creationSeconds, images: proof.images });
+      } catch (error) {
+        if (error instanceof FrameError) throw new ConnectError('the issue is too large to build a proof of', Code.FailedPrecondition);
+        throw error;
+      }
+      const id = randomUUID();
+      try {
+        const row = await inTransaction(db, async (client) => {
+          // One proof per copy at a time: the edition's row is the lock (the freeze takes it too).
+          await client.query(`SELECT 1 FROM edition WHERE id = $1 FOR UPDATE`, [edition.id]);
+          const already = await queuedProof(client, edition.id, audience);
+          if (already !== undefined) return already;
+          await client.query(`INSERT INTO render_job (id, edition_id, kind, audience) VALUES ($1, $2, 'proof', $3)`, [id, edition.id, audience]);
+          await client.query(`INSERT INTO render_payload (job_id, input, creation_seconds, image_ids, images, warnings) VALUES ($1, $2, $3, $4, $5, $6)`, [
+            id,
+            JSON.stringify(proof.input),
+            proof.creationSeconds,
+            proof.images.map((image) => image.id),
+            proof.images.map((image) => Buffer.from(image.bytes)),
+            JSON.stringify(proof.notes),
+          ]);
+          await recordAudit(client, caller, { action: 'proof_request', subjectKind: 'edition', subjectId: edition.id, payload: { job: id, audience } });
+          return (await proofRow(client, edition.id, id)) as ProofRow;
+        });
+        return { job: proofMessage(row) };
+      } catch (error) {
+        throw dbError(error);
+      }
+    },
+
+    getProof: async (request, ctx) => ({ job: proofMessage(await job(callerIn(ctx), request.editionId, request.jobId)) }),
+
+    async *readProof(request, ctx): AsyncGenerator<Part> {
+      const caller = callerIn(ctx);
+      const row = await job(caller, request.editionId, request.jobId);
+      const pdf = await proofPdf(db, row.id);
+      if (pdf === undefined) throw notFound();
+      const slug = (await db.query<{ slug: string }>(`SELECT slug FROM edition WHERE id = $1`, [row.edition_id])).rows[0]?.slug ?? row.edition_id;
+      // Recorded before a byte is given: a read that cannot be audited is not given.
+      await inTransaction(db, (client) => recordAudit(client, caller, { action: 'proof_read', subjectKind: 'edition', subjectId: row.edition_id, payload: { job: row.id, audience: row.audience } }));
+      yield { part: { case: 'head', value: { filename: `proof-${slug}-${row.audience}.pdf`, sizeBytes: BigInt(pdf.length) } } };
+      for (let at = 0; at < pdf.length; at += CHUNK_BYTES) {
+        ctx.signal.throwIfAborted();
+        yield { part: { case: 'chunk', value: pdf.subarray(at, at + CHUNK_BYTES) } };
+      }
+    },
+  };
+}
+
