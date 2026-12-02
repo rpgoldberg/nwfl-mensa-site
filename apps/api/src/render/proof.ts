@@ -21,14 +21,11 @@
 // ============================================================================
 import { createHash } from 'node:crypto';
 import type { EditionRow } from '../content/editions.js';
-import type { Db } from '../db/pool.js';
 import type { ExportAudience } from '../newsletter/content-json.js';
 import type { ImageAction } from '../pdf/images.js';
 import { loadLens } from '../redaction/lens.js';
 import { type BuildDeps, type IssueRenderInput, type RenderPiece, issueBuild, printPictures } from './issue-input.js';
 import type { RenderImage } from './prepare.js';
-
-type Queryable = Pick<Db, 'query'>;
 
 export type ProofNoteCode = 'pending' | 'standing-live' | 'no-volume' | 'empty-section' | 'no-snapshot';
 export interface ProofNote {

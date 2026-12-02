@@ -61,10 +61,9 @@ describe.skipIf(!live)('the Editor’s proof (NEWS-RENDER R5a)', () => {
   let bare: string;
   let empty: string;
   let pendingItem: string;
-  let publishedItem: string;
   const content = () => api.client(ContentService);
   /** Runs the worker's job with a stand-in renderer: a tiny PDF naming the job's input sha256. */
-  const work = () => drainRenderJobs(api.worker, { render: async (m) => ({ kind: 'pdf', pdf: tinyPdf(4, createHash('sha256').update(JSON.stringify(m.issue)).digest('hex')), warnings: [{ code: 'long-word', count: 1 }] }) });
+  const work = () => drainRenderJobs(api.worker, { render: (m) => Promise.resolve({ kind: 'pdf', pdf: tinyPdf(4, createHash('sha256').update(JSON.stringify(m.issue)).digest('hex')), warnings: [{ code: 'long-word', count: 1 }] }) });
   const payload = async (job: string): Promise<{ input: Record<string, unknown>; warnings: unknown }> =>
     (await owner.query(`SELECT input, warnings FROM render_payload WHERE job_id = $1`, [job])).rows[0] as { input: Record<string, unknown>; warnings: unknown };
   const proofText = (input: Record<string, unknown>): string => JSON.stringify(input);
@@ -84,7 +83,7 @@ describe.skipIf(!live)('the Editor’s proof (NEWS-RENDER R5a)', () => {
       [slug, volume, issue],
     );
   const audits = async (action: string, subject: string): Promise<Record<string, unknown>[]> =>
-    (await owner.query(`SELECT actor_sub, payload FROM audit_event WHERE action = $1 AND subject_id = $2 ORDER BY id`, [action, subject])).rows;
+    (await owner.query<Record<string, unknown>>(`SELECT actor_sub, payload FROM audit_event WHERE action = $1 AND subject_id = $2 ORDER BY id`, [action, subject])).rows;
 
   beforeAll(async () => {
     api = await startApi('nwfl_proof');
@@ -97,7 +96,7 @@ describe.skipIf(!live)('the Editor’s proof (NEWS-RENDER R5a)', () => {
     open = await edition('2034-02', 42, 1);
     bare = await edition('2034-04', null, null);
     empty = await edition('2034-06', 42, 3);
-    publishedItem = (await publishItem(api.pool, { slug: 'proof-published', officeId: office, title: 'A Published Piece', editionId: open, body: words(`${C.published} opens the issue.`) })).itemId;
+    await publishItem(api.pool, { slug: 'proof-published', officeId: office, title: 'A Published Piece', editionId: open, body: words(`${C.published} opens the issue.`) });
     // A piece picked for the edition and sent for approval, not approved: its working version is ready.
     pendingItem = await insertId(api.pool, `INSERT INTO content_item (slug, kind, office_id) VALUES ('proof-pending', 'article', $1) RETURNING id`, [office]);
     const body = words(`${C.pending} waits for approval.`);
@@ -172,7 +171,7 @@ describe.skipIf(!live)('the Editor’s proof (NEWS-RENDER R5a)', () => {
 
     it('is read only once done, to the Editor and the Admin, audited as proof_read; never a stored file or the public PDF', async () => {
       await expect(read(open, members)).rejects.toMatchObject({ code: Code.NotFound });
-      const files = (await owner.query(`SELECT count(*)::int AS n FROM stored_file`)).rows[0];
+      const files = (await owner.query<{ n: number }>(`SELECT count(*)::int AS n FROM stored_file`)).rows[0];
       expect(await work()).toBe(2);
       const job = (await content().getProof({ editionId: open, jobId: members }, EDITOR)).job;
       expect([job?.status, job?.pages, job?.kept]).toEqual([ProofStatus.DONE, 4, true]);
@@ -270,7 +269,7 @@ describe.skipIf(!live)('the Editor’s proof (NEWS-RENDER R5a)', () => {
       await publishItem(api.pool, { slug: 'proof-frozen', officeId: office, title: 'A Frozen Piece', editionId: frozen, body: words(`${C.published} in the frozen issue.`) });
       await content().freezeEdition({ editionId: frozen }, EDITOR);
       snapshots = Object.fromEntries(
-        (await owner.query(`SELECT audience, input, input_sha256 FROM edition_snapshot WHERE edition_id = $1`, [frozen])).rows.map((r) => [r.audience, { input: r.input, input_sha256: r.input_sha256 }]),
+        (await owner.query<{ audience: string; input: Record<string, unknown>; input_sha256: Buffer }>(`SELECT audience, input, input_sha256 FROM edition_snapshot WHERE edition_id = $1`, [frozen])).rows.map((r) => [r.audience, { input: r.input, input_sha256: r.input_sha256 }]),
       );
     });
 

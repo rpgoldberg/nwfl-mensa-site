@@ -3415,6 +3415,20 @@ export declare const ContentService: GenService<{
     output: typeof SaveStandingPiecesResponseSchema;
   },
   /**
+   * A PDF file's bytes as the caller's audience may have them (REDACT R3c):
+   * its current redacted copy, or the original only when the audience's
+   * policy shows everything. The first message is the head or "not ready";
+   * the chunks follow. A withheld file is answered exactly as a missing one:
+   * NOT_FOUND, "file not found".
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.ReadFile
+   */
+  readFile: {
+    methodKind: "server_streaming";
+    input: typeof ReadFileRequestSchema;
+    output: typeof ReadFileResponseSchema;
+  },
+  /**
    * NEWS-RENDER R5a: queues a proof of one copy (MEMBERS or PUBLIC) of the
    * edition, for the worker to render (the Editor or the Admin; no caller is
    * given a copy wider than their own). An open edition's proof shows its
@@ -3452,20 +3466,6 @@ export declare const ContentService: GenService<{
     methodKind: "server_streaming";
     input: typeof ReadProofRequestSchema;
     output: typeof ReadProofResponseSchema;
-  },
-  /**
-   * A PDF file's bytes as the caller's audience may have them (REDACT R3c):
-   * its current redacted copy, or the original only when the audience's
-   * policy shows everything. The first message is the head or "not ready";
-   * the chunks follow. A withheld file is answered exactly as a missing one:
-   * NOT_FOUND, "file not found".
-   *
-   * @generated from rpc nwfl.mensa.v1.ContentService.ReadFile
-   */
-  readFile: {
-    methodKind: "server_streaming";
-    input: typeof ReadFileRequestSchema;
-    output: typeof ReadFileResponseSchema;
   },
   /**
    * Where a link in a PDF copy leads (LINKS L4), for the site's leaving page

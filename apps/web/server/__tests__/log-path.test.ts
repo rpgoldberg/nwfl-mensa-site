@@ -85,6 +85,9 @@ describe('accessPath: the path an access line holds', () => {
     ['/members/jane.fakename@example.com', undefined, { path: '/*/*', path_len: 34 }],
     ['/_astro/Base.DvQfCHGV.css', undefined, { path: '/_astro/*', path_len: 25 }],
     ['/auth/callback', undefined, { path: '/auth/callback' }],
+    // NEWS-RENDER R5a: a proof's page and its PDF keep their words and both ids.
+    [`/officer-area/issues/${U}/proof/${U}.pdf`, 200, { path: `/officer-area/issues/${U}/proof/${U}.pdf` }],
+    [`/officer-area/issues/${U}/proof/jane.fakename`, 404, { path: `/officer-area/issues/${U}/proof/*`, path_len: 77 }],
   ];
   const OLD = '/2014-awards';
 

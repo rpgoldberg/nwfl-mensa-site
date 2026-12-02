@@ -53,10 +53,10 @@ describe.skipIf(!live)('the render job, as the worker role', () => {
   };
   const job = (id: string): Promise<Record<string, unknown>> =>
     owner.query(`SELECT status, refusal, pages, size_bytes, sha256, attempts, claim IS NOT NULL AS held FROM render_job WHERE id = $1`, [id]).then((r) => r.rows[0] as Record<string, unknown>);
-  const payload = (id: string): Promise<{ warnings: unknown; pdf: Buffer | null }> => app.query(`SELECT warnings, pdf FROM render_payload WHERE job_id = $1`, [id]).then((r) => r.rows[0]);
+  const payload = (id: string): Promise<{ warnings: unknown; pdf: Buffer | null }> => app.query<{ warnings: unknown; pdf: Buffer | null }>(`SELECT warnings, pdf FROM render_payload WHERE job_id = $1`, [id]).then((r) => r.rows[0] as { warnings: unknown; pdf: Buffer | null });
   const audits = (id: string): Promise<number> => owner.query(`SELECT 1 FROM audit_event WHERE action = 'render' AND payload ->> 'job' = $1`, [id]).then((r) => r.rowCount ?? 0);
   /** Drains every job queued before this test, refused by a renderer that refuses everything. */
-  const settle = (): Promise<number> => drainRenderJobs(worker, { render: async () => ({ kind: 'refused', code: 'input', warnings: [] }) });
+  const settle = (): Promise<number> => drainRenderJobs(worker, { render: () => Promise.resolve({ kind: 'refused', code: 'input', warnings: [] }) });
   const expire = (id: string): Promise<unknown> => owner.query(`UPDATE render_job SET claimed_until = clock_timestamp() - interval '1 second' WHERE id = $1`, [id]);
 
   beforeAll(async () => {
@@ -85,7 +85,7 @@ describe.skipIf(!live)('the render job, as the worker role', () => {
 
   it('finds nothing to do on an empty queue', async () => {
     await settle();
-    expect(await renderOne(worker, { render: async () => expect.unreachable() })).toBeNull();
+    expect(await renderOne(worker, { render: () => expect.unreachable() })).toBeNull();
   });
 
   it('renders a queued job once: the input, the creation time and the pictures go to the renderer; done with its pages, warnings and audit row', async () => {
@@ -95,9 +95,9 @@ describe.skipIf(!live)('the render job, as the worker role', () => {
     const seen: RenderMessage[] = [];
     const pdf = tinyPdf(7);
     const run = await renderOne(worker, {
-      render: async (message) => {
+      render: (message) => {
         seen.push(message);
-        return { kind: 'pdf', pdf, warnings: [{ code: 'long-word', count: 2 }] };
+        return Promise.resolve({ kind: 'pdf', pdf, warnings: [{ code: 'long-word', count: 2 }] });
       },
     });
     expect(run).toEqual({ jobId: id, result: 'done' });
@@ -114,13 +114,13 @@ describe.skipIf(!live)('the render job, as the worker role', () => {
       pdf,
     });
     expect(await audits(id)).toBe(1);
-    expect(await renderOne(worker, { render: async () => expect.unreachable() })).toBeNull();
+    expect(await renderOne(worker, { render: () => expect.unreachable() })).toBeNull();
   });
 
   it('stores a refusal by its code, and a PDF whose pages cannot be read as unreadable', async () => {
     await settle();
     const refused = await queue();
-    expect(await renderOne(worker, { render: async () => ({ kind: 'refused', code: 'timeout', warnings: [{ code: 'glyph-missing', count: 1, detail: 'U+1F989' }] }) })).toEqual({
+    expect(await renderOne(worker, { render: () => Promise.resolve({ kind: 'refused', code: 'timeout', warnings: [{ code: 'glyph-missing', count: 1, detail: 'U+1F989' }] }) })).toEqual({
       jobId: refused,
       result: 'refused',
     });
@@ -130,7 +130,7 @@ describe.skipIf(!live)('the render job, as the worker role', () => {
       { code: 'glyph-missing', count: 1, detail: 'U+1F989' },
     ]);
     const unreadable = await queue();
-    expect(await renderOne(worker, { render: async () => ({ kind: 'pdf', pdf: Buffer.from('%PDF-1.7 not a page tree'), warnings: [] }) })).toEqual({ jobId: unreadable, result: 'refused' });
+    expect(await renderOne(worker, { render: () => Promise.resolve({ kind: 'pdf', pdf: Buffer.from('%PDF-1.7 not a page tree'), warnings: [] }) })).toEqual({ jobId: unreadable, result: 'refused' });
     expect(await job(unreadable)).toMatchObject({ status: 'refused', refusal: 'unreadable' });
     expect((await payload(unreadable)).pdf).toBeNull();
     expect(await audits(unreadable)).toBe(1);
@@ -155,9 +155,9 @@ describe.skipIf(!live)('the render job, as the worker role', () => {
     await settle();
     const id = await queue();
     let asked = 0;
-    const unreachable: Renderer = async () => {
+    const unreachable: Renderer = () => {
       asked += 1;
-      throw new RetryableEngineError('the render sidecar is busy');
+      return Promise.reject(new RetryableEngineError('the render sidecar is busy'));
     };
     for (let attempt = 1; attempt < MAX_RENDER_ATTEMPTS; attempt++) {
       expect(await renderOne(worker, { render: unreachable })).toEqual({ jobId: id, result: 'retry' });
@@ -174,7 +174,7 @@ describe.skipIf(!live)('the render job, as the worker role', () => {
     await settle();
     const id = await queue();
     await owner.query(`UPDATE render_job SET attempts = $2 WHERE id = $1`, [id, MAX_RENDER_ATTEMPTS]);
-    expect(await renderOne(worker, { render: async () => expect.unreachable() })).toEqual({ jobId: id, result: 'refused' });
+    expect(await renderOne(worker, { render: () => expect.unreachable() })).toEqual({ jobId: id, result: 'refused' });
     expect(await job(id)).toMatchObject({ status: 'refused', refusal: 'gave_up' });
   });
 
@@ -197,7 +197,7 @@ describe.skipIf(!live)('the render job, as the worker role', () => {
     const id = await queue();
     await owner.query(`ALTER TABLE audit_event ADD CONSTRAINT r5a_refuse_render CHECK (action <> 'render') NOT VALID`);
     try {
-      await expect(renderOne(worker, { render: async () => ({ kind: 'pdf', pdf: tinyPdf(3), warnings: [] }) })).rejects.toMatchObject({ code: '23514' });
+      await expect(renderOne(worker, { render: () => Promise.resolve({ kind: 'pdf', pdf: tinyPdf(3), warnings: [] }) })).rejects.toMatchObject({ code: '23514' });
     } finally {
       await owner.query(`ALTER TABLE audit_event DROP CONSTRAINT r5a_refuse_render`);
     }
@@ -230,7 +230,7 @@ describe.skipIf(!live)('the render job, as the worker role', () => {
     expect((await Promise.all(ids.map(job))).map((row) => row['status'])).toEqual(['done', 'done', 'done']);
     expect(most).toBe(1);
     expect(errors).toEqual([]);
-    const broken = startRenderJobs({ db: { query: async () => Promise.reject(Object.assign(new Error('down'), { code: '57P01' })) }, intervalMs: 5, render: async () => expect.unreachable(), onError: (error) => errors.push(error) });
+    const broken = startRenderJobs({ db: { query: async () => Promise.reject(Object.assign(new Error('down'), { code: '57P01' })) }, intervalMs: 5, render: () => expect.unreachable(), onError: (error) => errors.push(error) });
     while (errors.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
     await broken.stop();
     expect(errors[0]).toMatchObject({ code: '57P01' });
@@ -239,7 +239,8 @@ describe.skipIf(!live)('the render job, as the worker role', () => {
   describe.skipIf(!HAVE_TYPST)('with the real Typst', () => {
     it('renders through the render sidecar (R0 socket client), and the same input gives the same bytes (item 13)', async () => {
       await settle();
-      const { socket, remove } = socketDir('render.sock');
+      const sock = socketDir('render.sock');
+      const socket = sock.socket;
       const scratch = scratchDir();
       const sidecar = spawnSidecar(['--socket', socket, '--typst', TYPST as string, '--scratch', scratch.dir], { entry: RENDER_SIDECAR_ENTRY });
       try {
@@ -255,7 +256,7 @@ describe.skipIf(!live)('the render job, as the worker role', () => {
         expect((await inspect(pdf)).pages).toBe(ja['pages']);
       } finally {
         await sidecar.stop();
-        remove();
+        sock.remove();
         scratch.remove();
       }
     }, 120_000);

@@ -364,7 +364,7 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5a (0040)', () => {
   describe('FINISH', () => {
     const audits = (job: string): Promise<Record<string, unknown>[]> =>
       owner
-        .query(`SELECT actor_kind, actor_sub, action, subject_kind, subject_id, note, payload FROM audit_event WHERE action = 'render' AND payload ->> 'job' = $1`, [job])
+        .query<Record<string, unknown>>(`SELECT actor_kind, actor_sub, action, subject_kind, subject_id, note, payload FROM audit_event WHERE action = 'render' AND payload ->> 'job' = $1`, [job])
         .then((r) => r.rows);
 
     it('stores a done proof with its pages, size and sha256, adds the warnings, and writes ONE audit row with no text', async () => {

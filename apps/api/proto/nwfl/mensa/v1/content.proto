@@ -341,6 +341,14 @@ service ContentService {
   // published or not, of kind PAGE, on the cover or the back. Refused when
   // the token is not the current one.
   rpc SaveStandingPieces(SaveStandingPiecesRequest) returns (SaveStandingPiecesResponse);
+  // A PDF file's bytes as the caller's audience may have them (REDACT R3c):
+  // its current redacted copy, or the original only when the audience's
+  // policy shows everything. The first message is the head or "not ready";
+  // the chunks follow. A withheld file is answered exactly as a missing one:
+  // NOT_FOUND, "file not found".
+  rpc ReadFile(ReadFileRequest) returns (stream ReadFileResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // NEWS-RENDER R5a: queues a proof of one copy (MEMBERS or PUBLIC) of the
   // edition, for the worker to render (the Editor or the Admin; no caller is
   // given a copy wider than their own). An open edition's proof shows its
@@ -358,14 +366,6 @@ service ContentService {
   // done, or whose bytes were let go (only the newest 3 per copy are kept),
   // is NOT_FOUND. The proof is never a stored file and never public.
   rpc ReadProof(ReadProofRequest) returns (stream ReadProofResponse) {
-    option idempotency_level = NO_SIDE_EFFECTS;
-  }
-  // A PDF file's bytes as the caller's audience may have them (REDACT R3c):
-  // its current redacted copy, or the original only when the audience's
-  // policy shows everything. The first message is the head or "not ready";
-  // the chunks follow. A withheld file is answered exactly as a missing one:
-  // NOT_FOUND, "file not found".
-  rpc ReadFile(ReadFileRequest) returns (stream ReadFileResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
   // Where a link in a PDF copy leads (LINKS L4), for the site's leaving page
