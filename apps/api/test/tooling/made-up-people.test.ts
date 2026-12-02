@@ -26,6 +26,9 @@ describe('made-up people only', () => {
     const { report } = await scan();
     expect(report.files).toEqual(expect.arrayContaining(['apps/api/test/migrations/schema.test.ts', 'apps/api/migrations/0005_membership.sql', 'apps/web/src/lib/site.ts']));
     expect(report.files.filter((file) => /^apps\/api\/(vendor|src\/gen)\/|package-lock\.json$/.test(file))).toEqual([]);
+    // The font licences are third-party text, with their authors' names: the web's and the renderer's alike.
+    expect(report.files.filter((file) => /^apps\/(web\/public|api\/render)\/fonts\/(OFL-|LICENSE-)/.test(file))).toEqual([]);
+    expect(report.files).toEqual(expect.arrayContaining(['apps/api/render/issue.typ']));
   });
 
   it('finds no real-looking email address or phone number, and is run by CI', async () => {

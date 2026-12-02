@@ -953,6 +953,116 @@ engine), limits of 1 CPU and 1Gi,
 memory of the container that writes them. No HEALTHCHECK or exec probe runs
 in either sidecar: any process exec'd into its namespace makes it exit 1.
 
+### The render sidecar (NEWS-RENDER)
+
+The printed issue is rendered by [Typst](https://typst.app) 0.15.1, built in
+the image from its release tag (the tag's commit checked) with `cargo
+auditable`, so the binary carries its crate list (`Dockerfile`, typst stage).
+The template is `render/issue.typ` and the fonts `render/fonts/`: Atkinson
+Hyperlegible and Lexend, then DejaVu Sans and monochrome Noto Emoji as
+fallbacks, each family beside its licence file.
+
+`src/render/render.ts` renders one `issue-render/1` input
+(`src/render/prepare.ts`: validated to the field, every tree rebuilt by
+`src/content/tree.ts`) into a PDF, or refuses it with a named code (input,
+timeout, output, limit, typst, aborted, unavailable, root, busy). The masthead
+and edition title keep their stored cap of 120 characters and a piece or
+ballot title 200 (they are set as headings); longer is refused as input. On
+the way:
+
+- control characters (C0 and C1 but tab and newline), the bidi embeddings,
+  overrides and isolates, U+FEFF and the Unicode tag characters are removed
+  from every printed string (`src/content/controls.ts`, the one rule the save
+  path also refuses by, U+FEFF and the tags excepted), and the text is
+  composed (NFC);
+- a character no shipped font draws prints as a visible `[U+XXXX]` and the
+  render warns `glyph-missing` with the code points (`src/render/fonts.ts`;
+  the table of what each font draws is read from the shipped font files on
+  the first render); a word over 24 characters is set as unbreakable
+  24-character boxes (8 in a calendar cell), adding no character, with a
+  `long-word` warning; an image that is not a uuid the caller gave as PNG
+  bytes is not drawn, with an `image-refused` warning; quotes nested past 12
+  join their parent, with a `quote-depth` warning (Typst stops at 15). A
+  warning names a code, a count and code points, never text;
+- every link goes through one `safe-link()`, https: and mailto: only, to the
+  link's percent-encoded form (non-ASCII, controls and bidi characters are
+  never raw in a link target); an event url prints as stored, through the
+  same normalising and marking as any text;
+- where a part is withheld from every copy (a redacted node), both copies
+  say what the web reader says: "(not shown)" in a line, "Part of this text
+  is not shown." for a block; the public copy's "Members-only passage, in
+  the members' copy." stands only for a members passage;
+- officers' text reaches the page only as Typst strings, never markup: the
+  template loads one file, `/issue.json`, and builds every image path itself
+  (`test/render/template.test.ts`).
+
+Each render has a job folder of its own (root: `issue.json`, `issue.typ`,
+`img/<uuid>.png`, checked before the compile; an empty read-only package
+folder), removed after. Typst runs with `--jobs 1 --pdf-standard ua-1`, only
+the shipped fonts, the creation time fixed (the edition's `frozen_at`, so a
+re-render is byte-identical), under prlimit (`src/render/typst.ts`): 256 MiB
+of address space, no thread or process, no file written, CPU seconds, 64 open
+files, no core; a 20 s wall timeout; and an environment of nothing but
+`TYPST_IGNORE_EMBEDDED_FONTS` and proxy variables pointing at a closed local
+port. The PDF streams back on stdout, and past 20 MB Typst is killed. A
+refusal's detail is error and warning counts and template locations only. The
+image has no CA store, so Typst's TLS setup fails before any connection.
+
+The sidecar: `command: ["node", "--disable-sigusr1",
+"dist/render/render-sidecar.js"]` (`src/render/service.ts`), the PDF
+sidecars' code (env allow-list, directory rule, framing and caps, PID 1, the
+namespace cleared and the socket checked before every reply). What fc's
+manifest gives it (infra request, D6), a third container in the worker's pod:
+
+- uid 10006 and gid 10006, group 10003 (the pod's fsGroup), no Secret, no
+  env beyond the allow-list, a read-only root, no ports;
+- an emptyDir at `/run/news-render` that only it and the worker mount (the
+  socket `render.sock`, mode 0660, group 10003); the worker gets
+  `NEWS_RENDER_SOCKET=/run/news-render/render.sock`;
+- a memory-backed emptyDir (`medium: Memory`, `sizeLimit: 160Mi`) at
+  `/run/news-render-scratch` for its job folders, emptied when it starts: at
+  least twice what it holds, two requests' inputs (4 MiB header and 32 MiB
+  body caps each); the PDF never touches it;
+- a memory limit of 960 Mi (1.5 times the measured peak below) and 2 CPUs at
+  most, 1 requested.
+
+It holds at most 2 requests at once, the one rendering included; a third
+connection is answered `busy` without being read, and the worker's call fails
+retryably (`socketRender`). It renders one issue at a time. The wall time, 20 s,
+covers preparing the input as well as Typst; past it the render is refused as
+`limit`. The worker refuses as input, without asking, an input over the 4 MiB
+header cap. A render that hits a limit is refused and the sidecar serves the
+next one; a request within every cap gets a PDF or a refusal, never a crash
+of the sidecar (`test/render/sidecar.test.ts`, at the caps, in a container
+held to that limit).
+
+Measured (fix round 1, the image's Typst, uid 10006, the scratch as above, in a
+2 GB container, sampled every 100 ms): 5 stress editions, the 74-case corpus
+in 10 fields, 6 editions at the 4 MiB cap and 32 MiB of images, back to back,
+peaked at 625 MiB (memory.peak; anon 502 MiB), CPU 1.54 cores at most and
+1.04 at p95, scratch 32 MiB at most. Each at the cap alone, in a fresh
+sidecar, peaked at 275-489 MiB (Thaana, no font draws it, the worst), refused
+as `limit`; two held at once at 495 MiB; three at once at 486 MiB, the third
+answered busy. The contained test holds the sidecar to 768 Mi.
+
+Tracked: Typst 0.15.1 locks the `time` crate at 0.3.37 (CVE-2026-25727, a
+stack exhaustion in its RFC 2822 parser; fixed in 0.3.47). Typst never parses
+RFC 2822 and the renderer hands it no date string (NEWS-RENDER R0 challenge),
+so it is not reachable; it goes with the next Typst release, with no lock
+change here.
+
+Tracked (TYPST-DOUBLED-CLUSTER): Typst 0.15.1 doubles, in the PDF text layer,
+a letter with two or more marks that has no composed form, when one font draws
+it glyph by glyph (Lexend, the headings). The page looks right; copy and
+screen readers get the letter twice. Text is printed composed (NFC), which
+covers every letter Unicode composes; the rest is pinned as KNOWN_DOUBLED in
+the corpus test, so a Typst that fixes it fails that test and drops the pin.
+
+Arguments: `--typst <binary>` (default `/usr/local/bin/typst`), `--scratch
+<dir>`, `--max-memory-mb <MiB>`, `--timeout-ms <ms>`. CI runs it from the image
+(`scripts/smoke-render-image.sh`); the render tests run the 0.15.1 release
+binary, installed by checksum, as `NWFL_TYPST`.
+
 ### The issue text in the search index (ARCHIVE-SEARCH S2)
 
 The worker also keeps the search index's issue text: the tables

@@ -33,6 +33,9 @@ export default defineConfig({
         // gate-rules.ts gateReply are tested here; test/pdf/gate-rerun.test.ts runs both as processes).
         'src/pdf/gate-sidecar.ts',
         'src/pdf/gate-child.ts',
+        // The render sidecar's entrypoint, the same (render/service.ts renderSidecarMain is tested here;
+        // test/render/sidecar.test.ts runs this very file as PID 1 of a container).
+        'src/render/render-sidecar.ts',
         // The no-fork guard both children preload: it runs only in them (no-fork.ts's parent side is
         // tested here; isolated.test.ts, gate-isolated.test.ts and the contained lift tests drive it).
         'src/pdf/child-guard.ts',

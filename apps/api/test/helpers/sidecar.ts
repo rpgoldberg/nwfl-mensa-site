@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 export const TS_HOOK = fileURLToPath(new URL('./ts-resolve.mjs', import.meta.url));
 export const SIDECAR_ENTRY = fileURLToPath(new URL('../../src/pdf/engine-sidecar.ts', import.meta.url));
 export const GATE_SIDECAR_ENTRY = fileURLToPath(new URL('../../src/pdf/gate-sidecar.ts', import.meta.url));
+export const RENDER_SIDECAR_ENTRY = fileURLToPath(new URL('../../src/render/render-sidecar.ts', import.meta.url));
 export const ENGINE_CHILD_SOURCE = fileURLToPath(new URL('../../src/pdf/engine-child.ts', import.meta.url));
 export const GATE_CHILD_SOURCE = fileURLToPath(new URL('../../src/pdf/gate-child.ts', import.meta.url));
 
