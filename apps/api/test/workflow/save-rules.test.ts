@@ -133,6 +133,23 @@ describe.skipIf(!live)('the save rules for text (P10)', () => {
     ).resolves.toBeDefined();
   });
 
+  // R0 refuses at render a piece title over 200 (content_version.title's cap): the save refuses it first,
+  // counted in characters (code points) as the column counts them, so a title the save keeps always renders.
+  it('refuses a title over 200 characters at create and at save, and keeps one of 200 (emoji counted as one)', async () => {
+    const before = await items();
+    await expect(content.createItem({ kind: ContentKind.ARTICLE, officeId: publications, slug: `long-${(n += 1)}`, title: 'x'.repeat(201) }, PUB)).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+    });
+    expect(await items()).toBe(before);
+    const itemId = await create();
+    await content.saveDraft({ itemId, title: 'Kept', bodyMarkup: 'Kept text.' }, PUB);
+    await expect(content.saveDraft({ itemId, title: 'x'.repeat(201), bodyMarkup: 'Kept text.' }, PUB)).rejects.toMatchObject({ code: Code.InvalidArgument });
+    expect(await stored(itemId)).toMatchObject({ title: 'Kept' });
+    const emoji = '\u{1F989}'.repeat(200);
+    await content.saveDraft({ itemId, title: emoji, bodyMarkup: 'Kept text.' }, PUB);
+    expect(await stored(itemId)).toMatchObject({ title: emoji });
+  });
+
   it('names the first hidden character when there are several, and the line it is on', async () => {
     const itemId = await create();
     await expect(content.saveDraft({ itemId, title: 'T', bodyMarkup: 'one\r\ntwo\r\nthree \u202e and \u0007' }, PUB)).rejects.toMatchObject({

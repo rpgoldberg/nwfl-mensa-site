@@ -450,6 +450,9 @@ describe.skipIf(!live)('event writes', () => {
       ['a space', 'https://example.org/a b'],
       ['a tab', 'https://example.org/a\tb'],
       ['a no-break space', 'https://example.org/a\u00a0b'],
+      ['a newline', 'https://example.org/a\nb'],
+      ['a line separator', 'https://example.org/a\u2028b'],
+      ['an ideographic space', 'https://example.org/a\u3000b'],
     ])("refuses %s in a venue's or an event's url, and writes nothing", async (_label, url) => {
       const venue = create(VenueSchema, { kind: VenueKind.BUSINESS, name: 'Example Cafe', businessAddress: '3 Example Way', area: Area.BAY, url });
       const event = create(EventOccurrenceSchema, {
@@ -464,6 +467,11 @@ describe.skipIf(!live)('event writes', () => {
       await expect(events.saveVenue({ venue }, OFFICER)).rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage: message });
       await expect(events.saveOccurrence({ occurrence: event }, TREASURER)).rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage: message });
       expect([await venueCount(), await auditCount()]).toEqual([venues, audited]);
+    });
+
+    it('trims white space around a url before it is checked and stored, so none is kept', async () => {
+      const venue = create(VenueSchema, { kind: VenueKind.BUSINESS, name: 'Example Cafe', businessAddress: '3 Example Way', area: Area.BAY, url: ' https://example.org/a \n' });
+      expect((await events.saveVenue({ venue }, OFFICER)).venue?.url).toBe('https://example.org/a');
     });
 
     it('says which characters, in plain words', async () => {
