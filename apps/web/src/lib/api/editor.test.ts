@@ -9,7 +9,7 @@ import { Code, ConnectError, type ConnectRouter } from '@connectrpc/connect';
 import { connectNodeAdapter } from '@connectrpc/connect-node';
 import http2 from 'node:http2';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { newSession } from '../../../server/session.mjs';
 import { TokenStore } from '../../../server/token-store.mjs';
 import {
@@ -1002,6 +1002,35 @@ describe('grpcEditor: the proof (NEWS-RENDER R5a)', () => {
     const read = await api.readProof(OFFICER, EDITION_ID, JOB_ID);
     if (read.kind !== 'pdf') throw new Error(read.kind);
     await expect(new Response(read.body).arrayBuffer()).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+
+  it('fails the body when the stream errors after its head, and lets the stream go when the body is cancelled', async () => {
+    const lines: string[] = [];
+    let ended = false;
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        async *readProof(req, ctx) {
+          yield { part: { case: 'head', value: { filename: 'x.pdf', sizeBytes: 1_000_000n } } };
+          yield { part: { case: 'chunk', value: new Uint8Array(8) } };
+          if (req.editionId === EDITION_ID) throw new ConnectError('broke', Code.Internal);
+          await new Promise((resolve) => ctx.signal.addEventListener('abort', resolve));
+          ended = true;
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, (line) => lines.push(line));
+    const broken = await api.readProof(OFFICER, EDITION_ID, JOB_ID);
+    if (broken.kind !== 'pdf') throw new Error(broken.kind);
+    await expect(new Response(broken.body).arrayBuffer()).rejects.toBeInstanceOf(ApiUnavailable);
+    expect(lines.map((l) => JSON.parse(l) as { rpc: string; code: string })).toContainEqual(expect.objectContaining({ rpc: 'ReadProof', code: 'internal' }));
+    const held = await api.readProof(OFFICER, 'e0000000-0000-4000-8000-000000000002', JOB_ID);
+    if (held.kind !== 'pdf') throw new Error(held.kind);
+    const reader = held.body.getReader();
+    expect((await reader.read()).value).toHaveLength(8);
+    const count = lines.length;
+    await reader.cancel();
+    await vi.waitFor(() => expect(ended).toBe(true));
+    expect(lines).toHaveLength(count);
   });
 });
 
