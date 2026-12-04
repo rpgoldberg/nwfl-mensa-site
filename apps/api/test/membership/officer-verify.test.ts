@@ -238,9 +238,27 @@ describe.skipIf(!live)('OFFICER-VERIFY: membership', () => {
     it('still approves a plain sign-up the check did not confirm, on the approver\'s word', async () => {
       const id = await signUp(on, `joiner.${next()}`);
       await report(on, id, VerificationOutcome.NOT_FOUND);
-      expect(await approve(on, id)).toBe('ok');
+      expect(await approve(on, id, true)).toBe('ok');
       expect(await signupRow(on, id)).toMatchObject({ decision: 'approved' });
       expect(await kindOf(await subOf(id))).toBe('unconfirmed');
+    });
+
+    // SITE-ERROR-CONFIRM: switched on or off alike; an invited one is refused even confirmed (above), switched on.
+    describe.each([['on', () => on, 'joiner'], ['off', () => off, 'joiner'], ['off, invited', () => off, 'invitee']] as const)('the box (officer check %s)', (_which, api, kind) => {
+      it.each([['ended in an error', VerificationOutcome.ERROR], ['did not confirm the person', VerificationOutcome.NOT_FOUND]])('is needed to approve a sign-up whose check %s', async (_why, outcome) => {
+        const id = await signUp(api(), `${kind}.${next()}`);
+        await report(api(), id, outcome);
+        expect(await approve(api(), id)).toBe('FailedPrecondition');
+        expect(await signupRow(api(), id)).toMatchObject({ decision: 'pending', status: 'pending' });
+        expect(await approve(api(), id, true)).toBe('ok');
+        expect(await signupRow(api(), id)).toMatchObject({ decision: 'approved', status: 'member' });
+      });
+
+      it('is not needed for one not checked yet', async () => {
+        const id = await signUp(api(), `${kind}.${next()}`);
+        expect(await approve(api(), id)).toBe('ok');
+        expect(await signupRow(api(), id)).toMatchObject({ decision: 'approved', status: 'member' });
+      });
     });
 
     it('approves an other-group sign-up as a guest member, who holds no officer power', async () => {

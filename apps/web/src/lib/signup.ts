@@ -340,15 +340,21 @@ export function checkText(verification: Check, verifiedOn: string | undefined): 
 }
 
 /**
- * VET: what the approver must do before approving, in words, for the two outcomes that never approve
- * by themselves; none for the others. An email the membership verification service did not confirm
+ * VET: what the approver must do before approving, in words, for the outcomes that need a confirmation;
+ * none for the others. An email the membership verification service did not confirm
  * is confirmed with the member, from the approver's own mailbox (the site never mails anyone about
  * it); a duplicate claim waits for an officer, naming the earlier claim by its display name and day
- * when the verifier named it.
+ * when the verifier named it. SITE-ERROR-CONFIRM: after a check that could not be completed, or did not
+ * confirm the person, the membership is confirmed another way, unless the sign-up cannot be approved by
+ * hand at all (an invited one, INVITE_UNCONFIRMED).
  */
-export function checkWarning(signup: Pick<PendingSignup, 'verification' | 'earlierClaim'>): string | undefined {
+export function checkWarning(signup: Pick<PendingSignup, 'verification' | 'earlierClaim' | 'handApproval'>): string | undefined {
   if (signup.verification === 'email_mismatch') {
     return 'The membership verification service did not confirm this email. Confirm with the member that this sign-up is theirs, from your own mailbox, before approving.';
+  }
+  if (signup.verification === 'error' && approvableByHand(signup)) return 'The membership check could not be completed. Confirm the membership another way before approving.';
+  if (signup.verification === 'not_found' && approvableByHand(signup)) {
+    return 'The membership verification service did not confirm this person. Confirm the membership another way before approving.';
   }
   if (signup.verification !== 'duplicate_claim') return undefined;
   const earlier = signup.earlierClaim;
@@ -359,28 +365,31 @@ export function checkWarning(signup: Pick<PendingSignup, 'verification' | 'earli
 }
 
 /**
- * VET fix 1: the label of the box an approver ticks to approve either warning outcome, in words for
+ * VET fix 1: the label of the box an approver ticks to approve a warning outcome, in words for
  * each; none for the others. The API refuses the approval without it (confirmed_warning).
  */
 export function confirmText(verification: Check): string | undefined {
   if (verification === 'email_mismatch') return 'I confirmed with the member that this sign-up is theirs.';
   if (verification === 'duplicate_claim') return 'I resolved the earlier claim on this number.';
+  if (verification === 'error') return 'The check could not be completed, so I confirmed the membership another way.';
+  if (verification === 'not_found') return 'The service did not confirm this person, so I confirmed the membership another way.';
   return undefined;
 }
 
 /**
  * VET fix 1: the API refuses an unconfirmed approval of a warning outcome as it refuses a closed one
- * (FAILED_PRECONDITION). Told apart by the queue as it is now: still waiting, with its warning, and
- * the box not ticked, it was the confirmation that was missing.
+ * (FAILED_PRECONDITION). Told apart by the queue as it is now: still waiting, with a box on its
+ * card (approvable by hand, and confirmText has words for it) that was not ticked, it was the
+ * confirmation that was missing.
  */
 export function decisionRefusal(
   reason: 'own' | 'closed',
   form: DecisionForm,
-  queue: ReadonlyArray<Pick<PendingSignup, 'requestId' | 'verification'>> | undefined,
+  queue: ReadonlyArray<Pick<PendingSignup, 'requestId' | 'verification' | 'handApproval'>> | undefined,
 ): 'own' | 'closed' | 'unconfirmed' {
   if (reason !== 'closed' || form.decision !== 'approve' || form.confirmed) return reason;
   const waiting = queue?.find((r) => r.requestId === form.requestId);
-  return waiting !== undefined && confirmText(waiting.verification) !== undefined ? 'unconfirmed' : reason;
+  return waiting !== undefined && approvableByHand(waiting) && confirmText(waiting.verification) !== undefined ? 'unconfirmed' : reason;
 }
 
 /** D4: the membership approvers and the Admin, by the internal groups the session carries (server/groups.mjs). */

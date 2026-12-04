@@ -325,13 +325,15 @@ describe('VET: the queue\'s warnings before approving', () => {
   it('fix 1: words the confirmation an approval of either warning needs, for each outcome, and none for the others', () => {
     expect(confirmText('email_mismatch')).toBe('I confirmed with the member that this sign-up is theirs.');
     expect(confirmText('duplicate_claim')).toBe('I resolved the earlier claim on this number.');
-    for (const verification of ['unchecked', 'verified_local', 'verified_other_group', 'not_found', 'error'] as const) expect(confirmText(verification)).toBeUndefined();
+    expect(confirmText('error')).toBe('The check could not be completed, so I confirmed the membership another way.');
+    expect(confirmText('not_found')).toBe('The service did not confirm this person, so I confirmed the membership another way.');
+    for (const verification of ['unchecked', 'verified_local', 'verified_other_group'] as const) expect(confirmText(verification)).toBeUndefined();
   });
 
   it('fix 1: says an approval refused for want of the confirmation as that, and every other refusal as before', () => {
     const queue = [
       { requestId: 'a1000000-0000-4000-8000-000000000001', verification: 'email_mismatch' as const },
-      { requestId: 'a1000000-0000-4000-8000-000000000002', verification: 'not_found' as const },
+      { requestId: 'a1000000-0000-4000-8000-000000000002', verification: 'unchecked' as const },
     ];
     const approve = (requestId: string, confirmed = false) => ({ decision: 'approve' as const, requestId, confirmed });
     expect(decisionRefusal('closed', approve('a1000000-0000-4000-8000-000000000001'), queue)).toBe('unconfirmed');
@@ -347,8 +349,29 @@ describe('VET: the queue\'s warnings before approving', () => {
     );
   });
 
+  it.each([
+    ['error', 'The membership check could not be completed. Confirm the membership another way before approving.'],
+    ['not_found', 'The membership verification service did not confirm this person. Confirm the membership another way before approving.'],
+  ] as const)('SITE-ERROR-CONFIRM: asks for another way when the check ended as %s, where the sign-up can be approved by hand', (verification, warning) => {
+    // The check switched off says nothing of approving by hand; switched on, a plain sign-up is open to it.
+    expect(checkWarning({ verification })).toBe(warning);
+    expect(checkWarning({ verification, handApproval: 'open' })).toBe(warning);
+    // An invited one cannot be approved at all (INVITE_UNCONFIRMED), so nothing asks to confirm it first.
+    expect(checkWarning({ verification, handApproval: 'needs_check' })).toBeUndefined();
+  });
+
+  it('SITE-ERROR-CONFIRM: the other warnings never depend on approving by hand', () => {
+    for (const verification of ['email_mismatch', 'duplicate_claim'] as const) expect(checkWarning({ verification, handApproval: 'needs_check' })).toBe(checkWarning({ verification }));
+  });
+
+  it.each(['email_mismatch', 'duplicate_claim', 'error', 'not_found'] as const)('SITE-ERROR-CONFIRM: points an unconfirmed approval at the box only where the card has one (%s)', (verification) => {
+    const form = { decision: 'approve' as const, requestId: ID, confirmed: false };
+    for (const extra of [{}, { handApproval: 'open' as const }]) expect(decisionRefusal('closed', form, [{ requestId: ID, verification, ...extra }])).toBe('unconfirmed');
+    expect(decisionRefusal('closed', form, [{ requestId: ID, verification, handApproval: 'needs_check' }])).toBe('closed');
+  });
+
   it('warns about nothing else', () => {
-    for (const verification of ['unchecked', 'verified_local', 'verified_other_group', 'not_found', 'error'] as const) expect(checkWarning({ verification })).toBeUndefined();
+    for (const verification of ['unchecked', 'verified_local', 'verified_other_group'] as const) expect(checkWarning({ verification })).toBeUndefined();
   });
 });
 
@@ -378,7 +401,7 @@ describe('the queue\'s words (D4)', () => {
   // SIGNOUT (B): the site names the verifier only as an external membership verification service,
   // never who runs it, where, or how it checks: no list, roster or directory in what anyone reads.
   it('never says how the check is made, in any outcome or warning', () => {
-    const words = [...Object.values(CHECK_TEXT), ...(['email_mismatch', 'duplicate_claim'] as const).map((verification) => checkWarning({ verification }) ?? '')];
+    const words = [...Object.values(CHECK_TEXT), ...(['email_mismatch', 'duplicate_claim', 'error', 'not_found'] as const).flatMap((verification) => [checkWarning({ verification }) ?? '', confirmText(verification) ?? ''])];
     for (const text of words) expect(text).not.toMatch(/\blist\b|roster|directory|home|offline/i);
   });
 

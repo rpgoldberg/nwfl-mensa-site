@@ -23,8 +23,10 @@ const PHONE = { width: 390, height: 844 };
  */
 const CEILING = { desktop: Math.floor(8364 * 0.6), phone: Math.floor(9576 * 0.7) };
 const PENDING_LABELS = ['First name', 'Last name', 'Membership number', 'How they came', 'Signed up', 'Membership check'];
-/** OFFICER-VERIFY: the stand-in's cards added after QUEUE-C measured its page heights. */
-const OFFICER_VERIFY_CARDS = ['Indy Unconfirmed', 'Lou Unlisted'];
+/** The stand-in's cards added after QUEUE-C measured its page heights (OFFICER-VERIFY, SITE-ERROR-CONFIRM). */
+const LATER_CARDS = ['Indy Unconfirmed', 'Lou Unlisted', 'Remy Incomplete'];
+/** SITE-ERROR-CONFIRM: the card measured then with no warning and no box, which has both now. */
+const LATER_WARNING = 'Kendall Sample';
 /** OFFICER-VERIFY: a card's labels, with the first-name check and the local group before the check where the API sent them. */
 const pendingLabels = (name: string): string[] => {
   const extra = name in CHECK_FACTS ? CHECK_FACTS[name as keyof typeof CHECK_FACTS].map(([label]) => label) : [];
@@ -143,13 +145,18 @@ test.describe('QUEUE-C: a compact approvers\' queue', () => {
         wellFormed(grid, REJECTED_LABELS);
         expect(firstRow(grid.pairs)).toBeGreaterThanOrEqual(perRow[0]);
       }
-      // The ceiling is for QUEUE-C's own fixtures: the cards and the check lines OFFICER-VERIFY added to the
-      // stand-in (two cards; the first-name check and local group pairs) are taken out before measuring.
-      const height = await page.evaluate((added) => {
-        for (const card of document.querySelectorAll('.signup-card')) if (added.some((name) => card.querySelector('h2')?.textContent === name)) card.remove();
+      // The ceiling is for QUEUE-C's own fixtures: the cards and the check lines added to the stand-in since
+      // (LATER_CARDS; LATER_WARNING's warning and box; the first-name check and local group pairs) are taken out
+      // before measuring.
+      const height = await page.evaluate(({ added, warned }) => {
+        for (const card of document.querySelectorAll('.signup-card')) {
+          const name = card.querySelector('h2')?.textContent ?? '';
+          if (added.includes(name)) card.remove();
+          if (name === warned) for (const el of card.querySelectorAll('.notice, .confirm-warning')) el.remove();
+        }
         for (const dt of document.querySelectorAll('.signup-card dl.facts--grid > div > dt')) if (dt.textContent === 'First name check' || dt.textContent === 'Local group') dt.parentElement?.remove();
         return document.documentElement.scrollHeight;
-      }, OFFICER_VERIFY_CARDS);
+      }, { added: LATER_CARDS, warned: LATER_WARNING });
       test.info().annotations.push({ type: 'height', description: `${width}: ${height}` });
       expect(height).toBeLessThanOrEqual(ceiling);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);

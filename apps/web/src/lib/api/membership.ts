@@ -211,7 +211,7 @@ export interface MembershipApi {
   /** PROFILE-ID: an approved member's two names; never the number. */
   updateMyProfile(as: Reader, names: { firstName: string; lastName: string }): Promise<void>;
   listSignupRequests(as: Reader): Promise<PendingSignup[]>;
-  /** VET fix 1: confirmedWarning, the approver confirmed an email mismatch or resolved a duplicate claim. */
+  /** VET fix 1: confirmedWarning, the approver confirmed an email mismatch, an error or a person not found, or resolved a duplicate claim. */
   approveSignup(as: Reader, requestId: string, options?: { confirmedWarning?: boolean }): Promise<void>;
   rejectSignup(as: Reader, requestId: string): Promise<void>;
   /** REOPEN: the Admin and the Membership Officer only. */
