@@ -383,6 +383,35 @@ describe.skipIf(!live)('VET: the vetting contract', () => {
       expect((await actions(id)).slice(-2)).toEqual(['approve', `approve_confirmed_${verification}`]);
     });
 
+    // SITE-ERROR-CONFIRM: a check that could not be completed says nothing of the person, so approving needs the box too.
+    it('refuses to approve a sign-up whose check ended in an error unless the approver confirmed it, whoever asks, and changes nothing; then approves it and records the confirmation', async () => {
+      const { id, sub } = await signup('Xan Checkerror');
+      await verifier.reportVerification({ requestId: id, outcome: VerificationOutcome.ERROR }, VERIFIER);
+      const before = await actions(id);
+      for (const [options, confirmedWarning] of [[APPROVER, undefined], [APPROVER, false], [ADMIN, false]] as const) {
+        await expect(membership.approveSignup({ requestId: id, ...(confirmedWarning === undefined ? {} : { confirmedWarning }) }, options)).rejects.toMatchObject({
+          code: Code.FailedPrecondition,
+          rawMessage: 'the membership check could not be completed: confirm the membership another way, then approve with confirmed_warning',
+        });
+      }
+      expect(await row(id)).toMatchObject({ decision: 'pending' });
+      expect(await account(sub)).toEqual({ status: 'pending', verified_on: null });
+      expect(await actions(id)).toEqual(before);
+      expect(await actions(sub)).toEqual([]);
+      await membership.approveSignup({ requestId: id, confirmedWarning: true }, APPROVER);
+      expect(await account(sub)).toEqual({ status: 'member', verified_on: '2026-10-22' });
+      expect(await actions(sub)).toEqual(['approve_attested']);
+      expect((await actions(id)).slice(-2)).toEqual(['approve', 'approve_confirmed_error']);
+    });
+
+    it('rejects a sign-up whose check ended in an error with no confirmation, as before', async () => {
+      const { id, sub } = await signup('Yael Checkerror');
+      await verifier.reportVerification({ requestId: id, outcome: VerificationOutcome.ERROR }, VERIFIER);
+      await membership.rejectSignup({ requestId: id }, APPROVER);
+      expect(await row(id)).toMatchObject({ decision: 'rejected' });
+      expect((await account(sub))?.status).toBe('removed');
+    });
+
     it('approves every other outcome as before, flag or none, and records no confirmation', async () => {
       const local = await signup('Uma Local');
       await verifier.reportVerification({ requestId: local.id, outcome: VerificationOutcome.VERIFIED_LOCAL }, VERIFIER);

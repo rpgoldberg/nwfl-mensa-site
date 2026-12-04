@@ -684,6 +684,8 @@ const SIGNUP_QUEUE = [
   // OFFICER-VERIFY (as the API switched on): an invited officer the check did not find (no Approve: reject it), and a local match in a group name the site does not know (approved as a guest).
   { requestId: 'b1000000-0000-4000-8000-000000000008', firstName: 'Indy', lastName: 'Unconfirmed', membershipNumber: '000011008', sub: '00000000-0000-4000-8000-0000000001e8', displayName: 'Indy Unconfirmed', email: 'indy@example.org', route: AccountRoute.INVITE, verification: Verification.NOT_FOUND, verifiedOn: { year: 2026, month: 11, day: 6 }, createdAt: new Date('2026-11-06T15:00:00Z'), handApproval: HandApproval.NEEDS_CHECK },
   { requestId: 'b1000000-0000-4000-8000-000000000009', firstName: 'Lou', lastName: 'Unlisted', membershipNumber: '000011009', sub: '00000000-0000-4000-8000-0000000001e9', displayName: 'Lou Unlisted', email: 'lou@example.org', route: AccountRoute.SIGNUP, verification: Verification.VERIFIED_LOCAL, verifiedOn: { year: 2026, month: 11, day: 6 }, createdAt: new Date('2026-11-06T16:00:00Z'), firstNameMatched: false, localGroup: 'Atlantis Mensa', localGroupStanding: LocalGroupStanding.GUEST_UNLISTED, handApproval: HandApproval.AS_GUEST },
+  // SITE-ERROR-CONFIRM: a plain sign-up whose check could not be completed (approved only with the box ticked).
+  { requestId: 'b1000000-0000-4000-8000-00000000000a', firstName: 'Remy', lastName: 'Incomplete', membershipNumber: '000011010', sub: '00000000-0000-4000-8000-0000000001ea', displayName: 'Remy Incomplete', email: 'remy@example.org', route: AccountRoute.SIGNUP, verification: Verification.ERROR, verifiedOn: { year: 2026, month: 11, day: 7 }, createdAt: new Date('2026-11-07T15:00:00Z') },
 ];
 /** REOPEN: rejected sign-ups, newest first; the first three are reopened by one browser project each (e2e/stand-in.ts REJECTED). */
 const REJECTED = [
@@ -820,8 +822,8 @@ function decide(person, id, approve, confirmedWarning = false) {
     throw new ConnectError('an invited sign-up is approved only once the membership check confirmed it', Code.FailedPrecondition);
   }
   if (approve && request.handApproval === undefined && request.verification === Verification.VERIFIED_OTHER_GROUP) throw new ConnectError('an other-group member is not approved', Code.FailedPrecondition);
-  // VET fix 1: as the API, an email mismatch or a duplicate claim only with the approver's confirmation.
-  if (approve && !confirmedWarning && (request.verification === Verification.EMAIL_MISMATCH || request.verification === Verification.DUPLICATE_CLAIM)) {
+  // VET fix 1: as the API, an email mismatch, a duplicate claim or (SITE-ERROR-CONFIRM) a check error only with the approver's confirmation.
+  if (approve && !confirmedWarning && [Verification.EMAIL_MISMATCH, Verification.DUPLICATE_CLAIM, Verification.ERROR].includes(request.verification)) {
     throw new ConnectError('confirm the warning, then approve with confirmed_warning', Code.FailedPrecondition);
   }
   decided.set(id, approve ? SignupDecision.APPROVED : SignupDecision.REJECTED);

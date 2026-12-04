@@ -302,6 +302,17 @@ test.describe('the approvers\' queue (D4)', () => {
     expect(done.headers()['location']).toBe(`${QUEUE}?done=approved&request=${drew}`);
     await page.goto(QUEUE);
     await expect(cardOf('Drew Secondclaim')).toHaveCount(0);
+    // SITE-ERROR-CONFIRM: the same for a check that could not be completed, in the browser and posted without it.
+    const remy = cardOf('Remy Incomplete');
+    await remy.getByRole('button', { name: 'Approve' }).click();
+    expect(await remy.getByRole('checkbox').evaluate((box: HTMLInputElement) => box.validity.valueMissing)).toBe(true);
+    const unticked = await post(page, QUEUE, { decision: 'approve', request: QUEUE_IDS['Remy Incomplete'] });
+    expect(unticked.status()).toBe(409);
+    expect(await unticked.text()).toContain('Nothing was changed: tick the box by the warning to say you confirmed it, then approve.');
+    await remy.getByText(VET_CONFIRMS['Remy Incomplete']).click();
+    await remy.getByRole('button', { name: 'Approve' }).click();
+    await expect(page).toHaveURL(`${SITE_URL}${QUEUE}?done=approved&request=${QUEUE_IDS['Remy Incomplete']}`);
+    await expect(cardOf('Remy Incomplete')).toHaveCount(0);
     // The other outcomes are approved as before, one press, no box.
     await cardOf('Kendall Sample').getByRole('button', { name: 'Approve' }).click();
     await expect(page).toHaveURL(`${SITE_URL}${QUEUE}?done=approved&request=${QUEUE_IDS['Kendall Sample']}`);

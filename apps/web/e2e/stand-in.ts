@@ -106,7 +106,8 @@ export const ACCOUNTS = {
  * disturb each other. "Blair Example" is the approver's own sign-up, which they may not decide;
  * "Harper Placeholder" was found in another local group, so it is approved as a guest member
  * (OFFICER-VERIFY); "Indy Unconfirmed" is an invited sign-up the check did not confirm, so it has no
- * Approve; "Lou Unlisted" reported a local group name the site does not know.
+ * Approve; "Lou Unlisted" reported a local group name the site does not know; "Remy Incomplete" is a
+ * plain sign-up whose check could not be completed.
  * The member accounts were last checked on October 20, 2026.
  */
 export const SIGNUP_QUEUE = [
@@ -119,6 +120,7 @@ export const SIGNUP_QUEUE = [
   { name: 'Eli Thirdclaim', first: 'Eli', last: 'Thirdclaim', number: '000011007', email: 'eli@example.org', route: 'Signed up on the site', check: 'This membership number was already claimed by another account, on November 5, 2026' },
   { name: 'Indy Unconfirmed', first: 'Indy', last: 'Unconfirmed', number: '000011008', email: 'indy@example.org', route: 'Invited by an officer', check: 'Not confirmed by the membership verification service, on November 6, 2026' },
   { name: 'Lou Unlisted', first: 'Lou', last: 'Unlisted', number: '000011009', email: 'lou@example.org', route: 'Signed up on the site', check: 'Confirmed by the membership verification service, on November 6, 2026' },
+  { name: 'Remy Incomplete', first: 'Remy', last: 'Incomplete', number: '000011010', email: 'remy@example.org', route: 'Signed up on the site', check: 'The membership verification service could not complete the check, on November 7, 2026' },
 ] as const;
 
 /** OFFICER-VERIFY: the request ids (api.mjs) of the queue's sign-ups the tests below decide or name. */
@@ -128,6 +130,7 @@ export const QUEUE_IDS = {
   'Harper Placeholder': 'b1000000-0000-4000-8000-000000000003',
   'Dana Mismatch': 'b1000000-0000-4000-8000-000000000005',
   'Indy Unconfirmed': 'b1000000-0000-4000-8000-000000000008',
+  'Remy Incomplete': 'b1000000-0000-4000-8000-00000000000a',
 } as const;
 
 /** OFFICER-VERIFY: what each card says of the first-name check and the local group (api.mjs), by name. */
@@ -137,15 +140,16 @@ export const CHECK_FACTS = {
 } as const;
 
 /**
- * VET: what the queue says before approving the two sign-ups that never approve by themselves: an
- * email the membership verification service did not confirm, and a number an earlier sign-up
- * (Jordan Firstclaim, October 28, approved and so no longer queued) claimed first.
+ * VET: what the queue says before approving a sign-up that needs a confirmation: an email the membership
+ * verification service did not confirm, a number an earlier sign-up (Jordan Firstclaim, October 28,
+ * approved and so no longer queued) claimed first, and (SITE-ERROR-CONFIRM) a check it could not complete.
  */
 export const VET_WARNINGS = {
   'Dana Mismatch': 'The membership verification service did not confirm this email. Confirm with the member that this sign-up is theirs, from your own mailbox, before approving.',
   'Drew Secondclaim': 'Another account already claimed this number (Jordan Firstclaim, October 28, 2026). Don\u2019t approve until an officer resolves it.',
   // Fix 1 (N2): an earlier claim since rejected is named only as closed, with its date.
   'Eli Thirdclaim': 'Another account already claimed this number: an earlier claim (since closed), October 20, 2026. Don\u2019t approve until an officer resolves it.',
+  'Remy Incomplete': 'The membership check could not be completed. Confirm the membership another way before approving.',
 } as const;
 
 /** VET fix 1: the box by each warning that approving needs ticked, worded for its outcome. */
@@ -153,6 +157,7 @@ export const VET_CONFIRMS = {
   'Dana Mismatch': 'I confirmed with the member that this sign-up is theirs.',
   'Drew Secondclaim': 'I resolved the earlier claim on this number.',
   'Eli Thirdclaim': 'I resolved the earlier claim on this number.',
+  'Remy Incomplete': 'The check could not be completed, so I confirmed the membership another way.',
 } as const;
 export const MEMBER_CHECKED_ON = 'October 20, 2026';
 

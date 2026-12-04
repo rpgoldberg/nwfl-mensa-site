@@ -661,9 +661,10 @@ export declare type ApproveSignupRequest = Message<"nwfl.mensa.v1.ApproveSignupR
   requestId: string;
 
   /**
-   * VET fix 1: the approver confirmed with the member (an email mismatch) or
-   * resolved the earlier claim (a duplicate claim). Needed to approve either;
-   * the audit records it. Ignored for every other outcome.
+   * VET fix 1: the approver confirmed with the member (an email mismatch),
+   * resolved the earlier claim (a duplicate claim) or confirmed the membership
+   * another way (a check that ended in an error). Needed to approve any of
+   * them; the audit records it. Ignored for every other outcome.
    *
    * @generated from field: bool confirmed_warning = 2;
    */
@@ -1489,9 +1490,9 @@ export declare const MembershipService: GenService<{
    * only once the verifier confirmed its number and last name (a local or
    * other-group match, or an email mismatch) and did not report a first-name
    * mismatch; anything else is FAILED_PRECONDITION: reject or reopen it. VET
-   * fix 1: an email mismatch or a duplicate claim is approved only with
-   * confirmed_warning set; without it, FAILED_PRECONDITION, and nothing
-   * changes.
+   * fix 1: an email mismatch, a duplicate claim or a check that ended in an
+   * error is approved only with confirmed_warning set; without it,
+   * FAILED_PRECONDITION, and nothing changes.
    *
    * @generated from rpc nwfl.mensa.v1.MembershipService.ApproveSignup
    */
