@@ -66,10 +66,10 @@
 //                       sign-up is taken (W-SIGNUP fix 1). An approval makes
 //                       the account a member from the verifier's date for a
 //                       local match, else from today on the approver's word
-//                       (VET: an email mismatch or a duplicate claim is never
-//                       a local match, so it is approved only that way, and
-//                       only with confirmed_warning, which the audit records:
-//                       fix 1);
+//                       (VET: an email mismatch, a duplicate claim, an error
+//                       or a person the check did not find is never a local
+//                       match, so it is approved only that way, and only with
+//                       confirmed_warning, which the audit records: fix 1);
 //                       an other-group match is never approved as a member
 //                       (R33): it is rejected or granted as an affiliate.
 //                       OFFICER-VERIFY, switched on only (local-group.ts
