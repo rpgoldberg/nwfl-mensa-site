@@ -43,17 +43,17 @@ describe('every workflow', () => {
     }
   });
 
-  it('runs on pushes and pull requests to develop and main (api-gate stays unfiltered, web adds release/web-*)', () => {
+  it('runs on pushes and pull requests to develop and main (api-gate stays unfiltered, web adds release/web-*, api release/api-*)', () => {
     for (const f of ['api.yml', 'linkcheck.yml', 'secrets.yml', 'codeql.yml', 'security-scan.yml']) {
       const t = read(f);
-      expect(t, f).toMatch(/^ {2}push:\n {4}branches: \[develop, main\]$/m);
+      expect(t, f).toMatch(f === 'api.yml' ? /^ {2}push:\n {4}branches: \[develop, main, 'release\/api-\*'\]$/m : /^ {2}push:\n {4}branches: \[develop, main\]$/m);
       expect(t, f).toMatch(/^ {2}pull_request:\n(?: {4}types: .*\n)? {4}branches: \[develop, main\]$/m);
     }
     expect(read('api-gate.yml')).toMatch(/^ {2}push:\n {4}branches: \['\*\*'\]\n {2}pull_request:$/m);
     expect(read('web.yml')).toMatch(/^ {2}pull_request:\n {4}branches: \[develop, main\]$/m);
   });
 
-  it('publishes only from a push to develop or main (web also release/web-*), never a pull request, once its checks passed', () => {
+  it('publishes only from a push to develop or main (web also release/web-*, api release/api-*), never a pull request, once its checks passed', () => {
     for (const [f, name] of [['api.yml', 'publish'], ['linkcheck.yml', 'publish'], ['web.yml', 'publish']] as const) {
       const text = read(f);
       const publish = job(text, name);
@@ -62,7 +62,7 @@ describe('every workflow', () => {
       expect(publish, f).not.toMatch(/pull_request/);
       expect(publish, f).toMatch(/^ {4}permissions:\n {6}contents: read\n {6}packages: write$/m);
     }
-    expect(job(read('api.yml'), 'publish')).toMatch(/name: Publish the image \(develop and main\)/);
+    expect(job(read('api.yml'), 'publish')).toMatch(/name: Publish the image \(develop, main and release branches\)/);
     expect(job(read('linkcheck.yml'), 'publish')).toMatch(/name: Publish the image \(develop and main\)/);
   });
 });

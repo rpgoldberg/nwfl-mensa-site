@@ -4,7 +4,7 @@ name: api
 # once for the whole repository, in secrets.yml.
 on:
   push:
-    branches: [develop, main]
+    branches: [develop, main, 'release/api-*']
     # The linkcheck files the API copies or checks against (test/links/shared.test.ts, and
     # test/links/linkcheck-items.test.ts for the items mode).
     paths:
@@ -212,8 +212,8 @@ jobs:
         run: sh scripts/smoke-migrate-image.sh nwfl-mensa-api-migrate:ci
 
   publish:
-    name: Publish the image (develop and main)
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
+    name: Publish the image (develop, main and release branches)
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/api-'))
     needs: [test, proto, image, migrate-image]
     runs-on: ubuntu-latest
     timeout-minutes: 20
