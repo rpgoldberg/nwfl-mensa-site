@@ -372,6 +372,23 @@ describe.skipIf(!live)('a frozen copy obeys today’s redaction (NEWS-RENDER R5a
       expect(pub.notes).toContainEqual({ code: 'empty-section', count: 4, detail: 'front, article, end, calendar' });
     }, 60_000);
 
+    it('matches a date of a series stored since by its local day, not its UTC day', async () => {
+      const { id, year: at } = await edition();
+      // 23:30 Central on 12 February is 13 February in UTC.
+      const late = await insertId(
+        api.pool,
+        `INSERT INTO event_series (slug, title, category, recurrence, starts_on, default_start, area, visibility) VALUES ($1, 'Late Supper at Heron Quay', 'lunch', 'FREQ=MONTHLY;BYMONTHDAY=12;COUNT=1', $2, '23:30', 'okaloosa', 'public') RETURNING id`,
+        [`a21-${randomUUID().slice(0, 8)}`, `${at}-02-12`],
+      );
+      await freezeChecked(content(), id, EDITOR);
+      expect((await proof(id, 'public')).input.events.map((e) => e.title)).toEqual(['Late Supper at Heron Quay']);
+      await api.pool.query(`INSERT INTO event_occurrence (series_id, title, starts_at, visibility) VALUES ($1, 'Late Supper at Heron Quay', $2, 'members')`, [late, `${at}-02-13T05:30:00Z`]);
+      const pub = await proof(id, 'public');
+      expect(pub.input.events).toEqual([]);
+      expect(pub.counts).toMatchObject({ dropped: 1 });
+      expect((await proof(id, 'members')).input.events.map((e) => e.title)).toEqual(['Late Supper at Heron Quay']);
+    }, 60_000);
+
     it('keeps a members event in the public copy as its date and area, unless it is hidden whole', async () => {
       const { id, year: at } = await edition();
       const own = await event(at, 'Members Supper at Quokka Lodge', { visibility: 'members', venue: await venue('business', 'Kite Cafe') });
