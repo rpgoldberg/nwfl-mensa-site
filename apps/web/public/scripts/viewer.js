@@ -168,13 +168,14 @@ export function clampPage(value, count) {
 }
 
 /**
- * The page in #page=N, as the leaving page's Back to the newsletter gives it.
+ * The page in #page=N, as the leaving page's Back to the newsletter gives it, or in
+ * #page=N&find=..., as a search result gives it (src/lib/search.ts). The words are not read yet.
  *
  * @param {string} hash
  * @param {number} count
  */
 export function hashPage(hash, count) {
-  const n = /^#page=(\d+)$/.exec(hash)?.[1];
+  const n = /^#page=(\d+)(?:&find=[^&]*)?$/.exec(hash)?.[1];
   return n === undefined ? undefined : clampPage(n, count);
 }
 

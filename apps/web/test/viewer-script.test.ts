@@ -114,6 +114,16 @@ describe('the page number', () => {
     for (const hash of ['', '#', '#page=', '#page=x', '#p=2', '#page=2&x']) expect(hashPage(hash, 3), hash).toBeUndefined();
   });
 
+  it('SEARCH-S5a: comes from #page=N&find=..., as a search result links, whatever the words; any other hash is as before', () => {
+    for (const words of ['', 'quokka', 'spring%20picnic', 'a%26page%3D9%23x%20%22q%22%20%3Cb%3E']) expect(hashPage(`#page=2&find=${words}`, 3), words).toBe(2);
+    expect(hashPage('#page=0', 3)).toBe(1);
+    expect(hashPage('#page=0&find=x', 3)).toBe(1);
+    expect(hashPage('#page=7&find=x', 3)).toBe(3);
+    for (const hash of ['#page=3x', '#page=3&page=9', '#page=3x&find=x', '#page=&find=x', '#page=x&find=x', '#find=x', '#find=x&page=3', '#page=3&find', '#page=3&finder=x', '#page=3&find=x&page=9', '#page=-1&find=x']) {
+      expect(hashPage(hash, 3), hash).toBeUndefined();
+    }
+  });
+
   it('is the last page whose top has reached the reading line', () => {
     expect(pageAt([-900, -10, 900], 300)).toBe(2);
     expect(pageAt([100, 1000], 300)).toBe(1);
@@ -622,6 +632,16 @@ describe('wireViewer', () => {
     const { pages } = await open();
     expect(pages[1]!.scrolled).toBe(1);
     win.location.hash = '#page=3';
+    win.dispatchEvent(new Event('hashchange'));
+    await flush();
+    expect(pages[2]!.scrolled).toBe(1);
+  });
+
+  it('SEARCH-S5a: opens at the page of #page=N&find=..., and goes there when the address changes', async () => {
+    win.location.hash = '#page=2&find=quokka';
+    const { pages } = await open();
+    expect(pages[1]!.scrolled).toBe(1);
+    win.location.hash = '#page=3&find=quokka';
     win.dispatchEvent(new Event('hashchange'));
     await flush();
     expect(pages[2]!.scrolled).toBe(1);

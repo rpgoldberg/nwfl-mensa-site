@@ -12,6 +12,7 @@ import { THEMES, setPrefs } from './prefs';
 import { SIGN_IN_OFF_URL } from './servers';
 import { signIn } from './signin';
 import { NEWSLETTER } from './stand-in';
+import { pageBox } from './viewer-bar';
 
 // As in a11y.spec.ts: WCAG 2.2 A and AA, plus AAA and best practice.
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'wcag2aaa', 'best-practice'];
@@ -277,7 +278,7 @@ test.describe('a search', () => {
     await expect(article).toBeInViewport();
   });
 
-  test('a result for an issue opens it in the reader, with the page and the words after the #, which no server is sent', async ({ page }) => {
+  test('a result for an issue opens the reader at its page; the words after the # reach no server and nothing on the page', async ({ page }) => {
     const asked: string[] = [];
     page.on('request', (r) => asked.push(r.url()));
     await page.goto('/search?q=quokka');
@@ -285,7 +286,12 @@ test.describe('a search', () => {
     await hits(page).first().getByRole('link', { name: `${newest.title}, page 2`, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/read/${newest.publicPdf}#page=2&find=quokka$`));
     await expect(page.getByRole('heading', { level: 1, name: 'Read the newsletter' })).toBeVisible();
+    // The page shown, not the address: page 2 is drawn, and is what the middle of the screen shows.
+    await expect(page.locator('#page-2 canvas')).toHaveCount(1);
+    await expect.poll(() => page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('[id^="page-"]')?.id)).toBe('page-2');
+    await expect(pageBox(page)).toHaveValue('2');
     expect(asked.filter((u) => u.includes('quokka'))).toEqual([]);
+    expect(await page.content()).not.toContain('quokka');
   });
 
   test("a member's search is asked with their token: the results are their copies, and are never stored", async ({ page }) => {
