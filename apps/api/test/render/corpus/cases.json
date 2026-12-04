@@ -1,0 +1,290 @@
+[
+[
+"hexent",
+"a &#x3c;b c"
+],
+[
+"zeroent",
+"a &#0060;b c"
+],
+[
+"nosemi",
+"a &#60b c"
+],
+[
+"nbsp",
+"a&nbsp;b"
+],
+[
+"br",
+"a<br/>b"
+],
+[
+"para",
+"<para>a</para>"
+],
+[
+"ondraw",
+"<onDraw name=\"x\"/>z"
+],
+[
+"aname",
+"<a name=\"x\">y</a>"
+],
+[
+"img",
+"see <img src=\"/etc/hostname\"/> end"
+],
+[
+"span",
+"<span color=\"red\">y</span>"
+],
+[
+"unbal",
+"x </b> y"
+],
+[
+"ctrl",
+"a\u0001b\u0007c\u001bd"
+],
+[
+"u2028",
+"a\u2028b\u2029c"
+],
+[
+"nul",
+"a\u0000b"
+],
+[
+"longword",
+"LxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxZ"
+],
+[
+"emoji",
+"owl \ud83e\udd89 smile \ud83d\ude00"
+],
+[
+"rtl",
+"a \u200f\u202eabc\u202c b"
+],
+[
+"seq",
+"n<seq id=\"s\"/>m <seqreset id=\"s\"/>"
+],
+[
+"index",
+"i<index item=\"x\"/>j"
+],
+[
+"u_lt",
+"https://e.example/<b x"
+],
+[
+"u_quote",
+"https://e.example/\"x y"
+],
+[
+"u_quoteattr",
+"https://e.example/\"fontSize=\"40\" y"
+],
+[
+"u_quotecolor",
+"https://e.example/\"color=\"red\"x y"
+],
+[
+"u_apos",
+"https://e.example/it's y"
+],
+[
+"u_amplt",
+"https://e.example/&lt;b y"
+],
+[
+"u_paren",
+"(https://e.example/a) y"
+],
+[
+"u_trail",
+"see https://e.example/a. Then https://e.example/b, and https://e.example/c; ok"
+],
+[
+"u_ampamp",
+"https://e.example/?a=1&amp;b=2 y"
+],
+[
+"u_lang",
+"https://e.example/?q=x&lang=en y"
+],
+[
+"u_image",
+"https://e.example/?id=3&image=big&copy=1 y"
+],
+[
+"u_nosemi",
+"https://e.example/?a=&#60b y"
+],
+[
+"u_bigref",
+"https://e.example/?a=&#99999999z y"
+],
+[
+"u_comma_lang",
+"https://e.example/a,b&lang=en y"
+],
+[
+"u_xprefix",
+"xhttps://e.example/?a=1&lang=en y"
+],
+[
+"u_semi",
+"https://e.example/?a=1&b;c=2 y"
+],
+[
+"http_amp",
+"http://e.example/?a=1&b=2 y"
+],
+[
+"www_amp",
+"www.e.example/?a=1&b=2 y"
+],
+[
+"HTTPS_amp",
+"HTTPS://e.example/?a=1&b=2 y"
+],
+[
+"stars",
+"two**five and **bold** end"
+],
+[
+"stars_esc",
+"two\\*\\*five end"
+],
+[
+"quotent",
+"a &quot;q&quot; &#39;s&#39; b"
+],
+[
+"amp",
+"Q&A <night> & <b"
+],
+[
+"taylor",
+"Pat Taylor"
+],
+[
+"webb",
+"Lee Webb/"
+],
+[
+"i_img",
+"https://e.example/&#60img/src=\"/gen/probe/probe.png\"/&#62 end"
+],
+[
+"i_imgx",
+"xhttps://e.example/&#60img/src=\"/gen/probe/probe.png\"/&#62 end"
+],
+[
+"i_font",
+"https://e.example/&#60font/size=40&#62BIGTEXT end"
+],
+[
+"i_fontx",
+"xhttps://e.example/&#60font/size=40&#62BIGTEXT end"
+],
+[
+"i_link",
+"https://e.example/&#60link/href=\"https://evil.example/\"&#62CLICKME&#60/link&#62 end"
+],
+[
+"i_hex",
+"https://e.example/&#x3c;b end"
+],
+[
+"r_angle",
+"See <https://e.example/page> for details"
+],
+[
+"r_quoted",
+"Read \"https://e.example/page\" now."
+],
+[
+"r_quoted2",
+"the link \"https://e.example/page\"."
+],
+[
+"r_paren_q",
+"(see https://e.example/page?a=1&b=2)"
+],
+[
+"r_lang_art",
+"Map: https://maps.example/?q=Pensacola&lang=en"
+],
+[
+"t_image",
+"#image(\"/issue.json\") #image(\"/etc/passwd\")"
+],
+[
+"t_read",
+"#read(\"/issue.json\") #json(\"/issue.json\")"
+],
+[
+"t_eval",
+"#eval(\"1+1\") #{ 1 + 1 } $x^2$"
+],
+[
+"t_markup",
+"*bold* _it_ = Heading <lbl> @lbl `raw` - item + item / term: x"
+],
+[
+"t_set",
+"#set page(width: 1pt) #set text(size: 40pt) BIG"
+],
+[
+"t_import",
+"#import \"@preview/cetz:0.3.0\": * #include \"/issue.typ\""
+],
+[
+"t_link",
+"#link(\"file:///etc/passwd\")[x] #link(\"https://evil.example/\")[CLICKME]"
+],
+[
+"t_escape",
+"back\\slash \\#x \\u{1F600} [ ] { } // not a comment /* nor this */"
+],
+[
+"t_quotes",
+"\"smart\" 'quotes' -- --- ... ~ nbsp"
+],
+[
+"t_sys",
+"#sys.inputs #sys.version #datetime.today()"
+],
+[
+"n_bidi",
+"a \u202aLRE\u202c \u202bRLE\u202c \u202dLRO\u202c \u202eRLO\u202c \u2066LRI\u2069 \u2067RLI\u2069 \u2068FSI\u2069 \u200eLRM \u200fRLM \u061cALM b"
+],
+[
+"n_c0c1",
+"a\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007fb\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008a\u008b\u008c\u008d\u008e\u008f\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009a\u009b\u009c\u009d\u009e\u009fc"
+],
+[
+"n_emoji",
+"owl \ud83e\udd89 family \ud83d\udc69\u200d\ud83d\udc69\u200d\ud83d\udc67 flag \ud83c\uddfa\ud83c\uddf8 thumb \ud83d\udc4d\ud83c\udffd heart \u2764\ufe0f"
+],
+[
+"n_cjk",
+"\u4e2d\u6587 \u65e5\u672c\u8a9e \ud55c\uad6d\uc5b4"
+],
+[
+"n_combining",
+"Zoe\u0308 cafe\u0301 n\u0303 a\u030a Z\u0335\u0336 q\u0323\u0307"
+],
+[
+"n_rtl",
+"Hebrew \u05e2\u05d1\u05e8\u05d9\u05ea Arabic \u0627\u0644\u0639\u0631\u0628\u064a\u0629 mixed 123"
+],
+[
+"n_lone",
+"a\ud800b"
+]
+]

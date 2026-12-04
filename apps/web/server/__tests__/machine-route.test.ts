@@ -544,7 +544,7 @@ describe('bodies in flight (round 4: a memory bound)', () => {
 
   // 200 more than the bound, all open at once: unbounded, they would hold about 40 MB.
   it('holds the memory of the bodies it reads, not of every socket that sends one', async () => {
-    const bodyMs = 2000;
+    const bodyMs = 4000;
     const { base } = await stack(() => ({ urls: [], more: false }), { bodyMs });
     // What is held, not what is passing through: the refused sockets' unread bytes are read and dropped
     // (node's own dump of an unread body), garbage until a collection, so collect first.
@@ -556,11 +556,23 @@ describe('bodies in flight (round 4: a memory bound)', () => {
     };
     const start = memory();
     const calls = Array.from({ length: MACHINE_READING_LIMIT + 200 }, () => rawCall(base, almost));
-    await new Promise((resolve) => setTimeout(resolve, bodyMs / 4));
-    const grown = memory() - start;
-    // The bound: the bodies being read, and a margin for 432 sockets, both ends of them in this process
-    // (round 4, Node 24: 11.8 MB held with the bound, 47.6 MB without it).
-    expect(grown).toBeLessThan(MACHINE_READING_LIMIT * MACHINE_BODY_MAX + 16 * 1024 * 1024);
+    try {
+      // Measured once the 200 past the bound have their answers, while the 16 are still being read: what
+      // is held then is what the bound holds, not refused bytes still passing through. Unbounded, no call is
+      // answered before the body time, and the measure is taken at three quarters of it, all 216 being read.
+      let answered = 0;
+      for (const call of calls) void call.then(() => (answered += 1));
+      const by = performance.now() + (bodyMs * 3) / 4;
+      while (answered < 200 && performance.now() < by) await new Promise((resolve) => setTimeout(resolve, 5));
+      const grown = memory() - start;
+      // The bound: the bodies being read, and a margin for 432 sockets, both ends of them in this process
+      // (round 4, Node 24: 11.8 MB held with the bound, 47.6 MB without it).
+      expect(grown).toBeLessThan(MACHINE_READING_LIMIT * MACHINE_BODY_MAX + 16 * 1024 * 1024);
+      expect(answered).toBe(200);
+    } finally {
+      // Every call ends in this test, failed or not, so none ends in the next one's log.
+      await Promise.all(calls);
+    }
     const statuses = (await Promise.all(calls)).map((c) => c.status.slice(9, 12));
     expect(statuses.filter((s) => s === '408')).toHaveLength(MACHINE_READING_LIMIT);
     expect(statuses.filter((s) => s === '503')).toHaveLength(200);
@@ -771,7 +783,8 @@ describe('the site guard (challenger round 1: pre-auth crash)', () => {
       expect({ status: page.status, type: page.headers['content-type'] }).toEqual({ status: 500, type: 'text/html; charset=utf-8' });
       expect(page.body.toString('utf8')).toContain('Something went wrong on our side');
     });
-    expect(lines.filter((l) => l['msg'] === 'request failed').map((l) => [l['path'], l['err']])).toEqual([[LIST, 'TypeError'], ['/about', 'TypeError']]);
+    // LOGPATH-MASK: the method is the caller's text in the path; the service is one of the site's words.
+    expect(lines.filter((l) => l['msg'] === 'request failed').map((l) => [l['path'], l['err']])).toEqual([['/nwfl.mensa.v1.LinkCheckService/*', 'TypeError'], ['/about', 'TypeError']]);
     expect(text).not.toContain('made-up fault');
     expect(web.astro).toEqual([]);
     expect((await send(web.base, '/about', { method: 'GET' })).status).toBe(200);
@@ -860,8 +873,8 @@ describe('one line per request, with the access line', () => {
     const api = await standInApi((rpc) => (rpc === 'RecordLinkVerdicts' ? new Promise(() => {}) : { urls: [], more: false }));
     const server = createSiteServer(
       (req, res) => {
-        if (req.url?.startsWith('/boom')) throw new TypeError('x');
-        if (req.url === '/slow') return void setTimeout(() => res.end('late'), 400);
+        if (req.url?.startsWith('/help')) throw new TypeError('x');
+        if (req.url === '/minutes') return void setTimeout(() => res.end('late'), 400);
         if (req.url?.startsWith('/auth/callback')) {
           res.writeHead(303, { Location: '/sign-in' });
           res.end();
@@ -893,11 +906,11 @@ describe('one line per request, with the access line', () => {
     await (await fetch(`${base}/auth/callback?code=SECRETCODE&state=SECRETSTATE`, { redirect: 'manual' })).text();
     const socket = net.connect(Number(new URL(base).port), '127.0.0.1');
     socket.on('error', () => undefined);
-    socket.write('GET /slow HTTP/1.1\r\nHost: localhost\r\n\r\n');
+    socket.write('GET /minutes HTTP/1.1\r\nHost: localhost\r\n\r\n');
     await settle(100);
     socket.destroy();
     await settle(500);
-    expect((await fetch(`${base}/boom`)).status).toBe(500);
+    expect((await fetch(`${base}/help`)).status).toBe(500);
     await (await fetch(`${base}/healthz`)).text();
     await settle();
     const lines = out.map((l) => JSON.parse(l) as Record<string, unknown>);
@@ -906,8 +919,9 @@ describe('one line per request, with the access line', () => {
       ['machine call', 'LinkCheckService/RecordLinkVerdicts', 'aborted'],
       ['request', '/about', 200],
       ['request', '/auth/callback', 303],
-      ['request', '/slow', 499],
-      ['request', '/boom', 500],
+      // LOGPATH-MASK: the site's own words, so the page the reader left and the page that failed stay apart.
+      ['request', '/minutes', 499],
+      ['request', '/help', 500],
     ]);
     expect(new Set(lines.map((l) => l['trace_id'])).size).toBe(lines.length);
     expect(err.map((l) => (JSON.parse(l) as Record<string, unknown>)['msg'])).toEqual(['request failed']);

@@ -227,6 +227,7 @@ describe('exportEvent', () => {
     host_office_id: null,
     url: null,
     accessibility_note: null,
+    phone: null,
     active: true,
     ...over,
   });

@@ -22,6 +22,7 @@ const venue = (kind: string): VenueRow => ({
   url: 'https://example.org/grill',
   accessibility_note: 'Ramp at the side',
   active: true,
+  phone: kind === 'business' ? '850-555-0123' : null,
 });
 const series: SeriesRow = {
   id: SERIES_ID,
@@ -71,6 +72,12 @@ describe('the calendar through the lens', () => {
     expect(venueFor(venue('member_home'), lens)).toMatchObject({ name: WITHHELD, business_address: null, url: null, host_office_id: HOST });
     expect(seriesFor(series, lens)?.host_office_id).toBe(HOST);
     expect(entryFor(entry({ series }), lens)?.ownerOfficeId).toBe(HOST);
+  });
+
+  // NEWS-RENDER R2: a business venue's phone goes with its address: withheld where the venue is redacted.
+  it('withholds a redacted business venue\'s phone with its address, and shows it where the venue shows', () => {
+    expect(venueFor(venue('business'), lensFor('public', policy('redact'), []))).toMatchObject({ name: WITHHELD, business_address: null, phone: null });
+    expect(venueFor(venue('business'), lensFor('public', policy('show'), []))?.phone).toBe('850-555-0123');
   });
 
   it('shows a venue as stored, or drops it, by its category', () => {

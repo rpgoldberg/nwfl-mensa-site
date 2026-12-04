@@ -101,6 +101,23 @@ describe.skipIf(!live)('the redaction leak contract', () => {
       GetItemLinks: () => [{ itemId: ids['public'] }, { itemId: ids['whole'] }, { itemId: ids['hidden'] }],
       ReadFile: () => [{ fileId: ids['publicFile'] }, { fileId: ids['wholeFile'] }],
       GetLinkTarget: () => [{ linkId: LINK.plain }, { linkId: LINK.phone }, { linkId: LINK.name }],
+      // PR2a: the edition picker's list, and the Editor's issue in both audiences (the Admin without the
+      // members group is given the public one only).
+      ListOpenEditions: () => [{}],
+      GetEditionIssue: () => [
+        { editionId: ids['edition'], audience: Audience.MEMBERS },
+        { editionId: ids['edition'], audience: Audience.PUBLIC },
+      ],
+      // NEWS-RENDER R2: the Editor's layout, its pieces through the caller's lens (officerItem).
+      GetEditionLayout: () => [{ editionId: ids['edition'] }],
+      // NEWS-RENDER R5a: a proof job and its PDF, the Editor's and the Admin's only (refused before any lookup to anyone
+      // else; test/render/proof.test.ts holds a proof's own canaries).
+      GetProof: () => [{ editionId: ids['edition'], jobId: ids['edition'] }],
+      ReadProof: () => [{ editionId: ids['edition'], jobId: ids['edition'] }],
+      // NEWS-RENDER R3a: the figures (no marked text: marks never anchor on them) and the freeze check.
+      GetTreasurerReport: () => [{ editionId: ids['edition'] }],
+      GetMembershipStats: () => [{ editionId: ids['edition'] }],
+      GetFreezeCheck: () => [{ editionId: ids['edition'] }],
     },
     'nwfl.mensa.v1.MembershipService': {
       GetMyAccount: () => [{}],
@@ -184,6 +201,14 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     'ContentService.SaveOfficeTerm',
     'ContentService.SaveEdition',
     'ContentService.FreezeEdition',
+    // NEWS-RENDER R2: the layout and the standing pieces; their answer is GetEditionLayout's pieces, through the same lens.
+    'ContentService.SaveEditionLayout',
+    'ContentService.SaveStandingPieces',
+    // NEWS-RENDER R5a: queues a proof; its answer is the job (ids, status, counts and warning codes), no issue text.
+    'ContentService.BuildProof',
+    // NEWS-RENDER R3a: the figure forms; their answer is the figures as entered, which hold no marked text.
+    'ContentService.SaveTreasurerReport',
+    'ContentService.SaveMembershipStats',
     'MembershipService.SubmitSignup',
     'MembershipService.ApproveSignup',
     'MembershipService.RejectSignup',

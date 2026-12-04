@@ -137,7 +137,9 @@ describe.skipIf(!live)('EDITOR E1: the workflow authorization matrix', () => {
   it('covers every workflow RPC of ContentService, and PreviewWorkingItem', () => {
     const workflow = ContentService.methods
       .map((method) => method.name)
-      .filter((name) => !['ListPublishedItems', 'GetPublishedItem', 'GetRoster', 'ListPublishedEditions', 'SaveOfficeTerm', 'SaveEdition', 'FreezeEdition', 'ReadFile', 'GetLinkTarget'].includes(name));
+      .filter((name) => !['ListPublishedItems', 'GetPublishedItem', 'GetRoster', 'ListPublishedEditions', 'SaveOfficeTerm', 'SaveEdition', 'FreezeEdition', 'ListOpenEditions', 'GetEditionIssue', 'GetEditionLayout', 'SaveEditionLayout', 'SaveStandingPieces', 'GetTreasurerReport', 'SaveTreasurerReport', 'GetMembershipStats', 'SaveMembershipStats', 'GetFreezeCheck', 'ReadFile', 'GetLinkTarget',
+        // NEWS-RENDER R5a: the proof's three, by role in test/render/proof.test.ts (item 20).
+        'BuildProof', 'GetProof', 'ReadProof'].includes(name));
     expect([...new Set(Object.keys(TABLE).map(rpcOf))].sort()).toEqual(workflow.sort());
     expect(Object.keys(CALLS).sort()).toEqual(Object.keys(TABLE).sort());
     for (const row of Object.values(TABLE)) expect(row).toHaveLength(PERSONAS.length);

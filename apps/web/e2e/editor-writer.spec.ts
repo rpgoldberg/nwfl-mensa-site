@@ -125,7 +125,9 @@ test.describe('writing news, with no script', () => {
     const showOn = page.getByRole('group', { name: 'Show on' });
     await expect(showOn.getByRole('checkbox', { name: 'Website' })).toBeChecked();
     await expect(showOn.getByRole('checkbox', { name: 'Also in the newsletter' })).toBeChecked();
-    await expect(showOn).toContainText('the next issue');
+    // PR2a: the issue is picked on this page now; the stand-in has no open issue, so the page says so.
+    await expect(page.getByText('No issue is being put together yet.', { exact: false })).toBeVisible();
+    await expect(page.getByText('The Newsletter Editor places it')).toHaveCount(0);
     await page.getByRole('button', { name: 'Send for approval' }).click();
     await expect(page).toHaveURL(`${SITE_URL}${LIST}?sent=1`);
     await expect(page.getByRole('status').filter({ hasText: 'Sent for approval.' })).toBeVisible();

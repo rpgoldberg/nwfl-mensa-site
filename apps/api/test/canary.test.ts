@@ -73,6 +73,18 @@ describe.skipIf(!live)('the members-only canary', () => {
       GetPublishedItem: () => [{ slug: 'canary-public' }, { slug: 'canary-link' }, { slug: 'canary-members' }, { slug: 'canary-officers' }],
       GetRoster: () => [{}],
       ListPublishedEditions: () => [{}],
+      // PR2a: the edition picker's list, and the Editor's issue in both audiences (refused to the public and a member).
+      ListOpenEditions: () => [{}],
+      GetEditionIssue: () => [{ editionId: ids['publicItem'], audience: Audience.MEMBERS }, { editionId: ids['publicItem'], audience: Audience.PUBLIC }],
+      // NEWS-RENDER R2: the Editor's layout (refused to the public and a member).
+      GetEditionLayout: () => [{ editionId: ids['publicItem'] }],
+      // NEWS-RENDER R5a: a proof job and its PDF (the Editor's and the Admin's only: refused to the public and a member).
+      GetProof: () => [{ editionId: ids['publicItem'], jobId: ids['publicItem'] }],
+      ReadProof: () => [{ editionId: ids['publicItem'], jobId: ids['publicItem'] }],
+      // NEWS-RENDER R3a: the figure forms and the freeze check (refused to the public and a member).
+      GetTreasurerReport: () => [{ editionId: ids['publicItem'] }],
+      GetMembershipStats: () => [{ editionId: ids['publicItem'] }],
+      GetFreezeCheck: () => [{ editionId: ids['publicItem'] }],
       ListWorkingItems: () => [{}],
       GetWorkingItem: () => [{ itemId: ids['publicItem'] }],
       ListItemHistory: () => [{ itemId: ids['publicItem'] }],

@@ -17,6 +17,7 @@ const venue = (name: string, url: string | null): VenueRow => ({
   host_office_id: null,
   url,
   accessibility_note: null,
+  phone: null,
   active: true,
 });
 const entry = (title: string, fields: Partial<Entry> = {}): Entry => ({

@@ -14,8 +14,15 @@
 //
 // URLs (EDITOR A3a): a venue's or an occurrence's url, and every bare URL in an
 // occurrence's detail, must pass the strict URL rule (links/rule.ts), or the
-// save is refused with a reason for each. Rows already stored are not checked
-// until they are saved again.
+// save is refused with a reason for each. A url holding < > " or ' is refused
+// too (PR2a), where the address parser alone would quietly encode it. Rows
+// already stored are not checked until they are saved again.
+//
+// Text (FIX-PR2A-1): the pieces' save rule (content/save-text.ts) on a venue's
+// name, address and city, a series' title and description, and an
+// occurrence's title, details and calendar note: line breaks saved as LF, and
+// a hidden control or direction character refused with the officer's message.
+// NEWS-RENDER R2: a business venue's phone, the same rule, then events/phone.ts.
 // ============================================================================
 import { timestampDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, type HandlerContext, type ServiceImpl } from '@connectrpc/connect';
@@ -24,7 +31,8 @@ import { type Caller, callerOf } from '../auth/caller.js';
 import { requireOffice, requireOfficer, requireUser } from '../auth/roles.js';
 import { dbError } from '../db/errors.js';
 import { refuseLongText } from '../grpc/text-limit.js';
-import { textUrlProblems, urlMessage, urlProblem } from '../links/rule.js';
+import { asLf, refuseHidden } from '../content/save-text.js';
+import { shownUrl, textUrlProblems, urlMessage, urlProblem } from '../links/rule.js';
 import type { Db } from '../db/pool.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
 import {
@@ -35,6 +43,7 @@ import {
   OccurrenceStatus,
   VenueKind,
 } from '../gen/nwfl/mensa/v1/event_pb.js';
+import { PHONE_BUSINESS_ONLY, venuePhone } from './phone.js';
 import { RecurrenceError, expand, parseRule } from './recurrence.js';
 import {
   OCCURRENCE_COLUMNS,
@@ -101,11 +110,19 @@ function required<E extends number>(map: Map<E, string>, value: E, field: string
   return name;
 }
 
+/**
+ * PR2a (B2's root cause): what an event's or a venue's url may not hold even where the address parser
+ * would encode it: < > and the quotes. White space is the strict rule's own ("written plainly").
+ */
+const UNSAFE_IN_URL = /[<>"']/;
+const UNSAFE_REASON = 'has a character a web address cannot have here (<, >, a double or single quote, or a space): type it again by hand';
+
 /** Refuses a url that is not a plain public https page, and any bad bare URL in a detail, naming each (EDITOR A3a). */
 function checkUrls(url: string | null, detail = ''): void {
   const problems: string[] = [];
   const problem = url === null ? null : urlProblem(url, { mail: false });
   if (problem !== null) problems.push(`url: ${urlMessage('the address', url as string, problem)}`);
+  else if (url !== null && UNSAFE_IN_URL.test(url)) problems.push(`url: the address "${shownUrl(url)}" ${UNSAFE_REASON}`);
   for (const found of textUrlProblems(detail)) problems.push(`detail line ${found.line}: ${found.message}`);
   if (problems.length > 0) throw invalid(problems.join('; '));
 }
@@ -145,7 +162,7 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
   const venuesById = async (client: TxClient, id: string | null): Promise<Map<string, VenueRow>> => {
     if (id === null) return new Map();
     const { rows } = await client.query<VenueRow>(
-      'SELECT id, kind, name, business_address, city, area, host_office_id, url, accessibility_note, active FROM venue WHERE id = $1',
+      'SELECT id, kind, name, business_address, city, area, host_office_id, url, accessibility_note, active, phone FROM venue WHERE id = $1',
       [id],
     );
     return new Map(rows.map((row) => [row.id, row]));
@@ -158,15 +175,28 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
       const venue = request.venue;
       if (venue === undefined) throw invalid('venue is required');
       refuseLongText({ name: venue.name, business_address: venue.businessAddress, city: venue.city, url: venue.url, accessibility_note: venue.accessibilityNote });
+      // FIX-PR2A-1: the pieces' save rule on what the issue prints of a venue.
+      const [name, address, city] = [asLf(venue.name), asLf(venue.businessAddress), asLf(venue.city)];
+      refuseHidden([
+        ['venueName', name],
+        ['venueAddress', address],
+        ['venueCity', city],
+        // NEWS-RENDER R2: the phone printed beside its events; then its format, on a business only.
+        ['venuePhone', venue.phone],
+      ]);
+      const kind = required(KIND_NAMES, venue.kind, 'kind');
+      const phone = venuePhone(venue.phone);
+      if (phone !== null && kind !== 'business') throw invalid(PHONE_BUSINESS_ONLY);
       const values = [
-        required(KIND_NAMES, venue.kind, 'kind'),
-        venue.name.trim(),
-        orNull(venue.businessAddress),
-        orNull(venue.city),
+        kind,
+        name.trim(),
+        orNull(address),
+        orNull(city),
         required(AREA_NAMES, venue.area, 'area'),
         idOrNull(venue.hostOfficeId, 'host_office_id'),
         orNull(venue.url),
         orNull(venue.accessibilityNote),
+        phone,
       ];
       checkUrls(values[6] as string | null);
       return tx(async (client) => {
@@ -174,13 +204,13 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
         const { rows } =
           id === null
             ? await client.query<VenueRow>(
-                `INSERT INTO venue (kind, name, business_address, city, area, host_office_id, url, accessibility_note, active) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+                `INSERT INTO venue (kind, name, business_address, city, area, host_office_id, url, accessibility_note, phone, active) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
                 [...values, request.active ?? true],
               )
             : await client.query<VenueRow>(
                 // Without the request's own active field, the venue keeps what it has.
                 `UPDATE venue SET kind = $1, name = $2, business_address = $3, city = $4, area = $5, host_office_id = $6, url = $7, accessibility_note = $8,
-                   active = coalesce($9, active), updated_at = now() WHERE id = $10 RETURNING *`,
+                   phone = $9, active = coalesce($10, active), updated_at = now() WHERE id = $11 RETURNING *`,
                 [...values, request.active ?? null, id],
               );
         const row = rows[0];
@@ -196,6 +226,12 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
       const series = request.series;
       if (series === undefined) throw invalid('series is required');
       refuseLongText({ slug: series.slug, title: series.title, recurrence: series.recurrence, cadence_label: series.cadenceLabel, description: series.description });
+      // FIX-PR2A-1: the pieces' save rule on a series' title and description (its dates print under that title).
+      const [seriesTitle, description] = [asLf(series.title), asLf(series.description)];
+      refuseHidden([
+        ['title', seriesTitle],
+        ['description', description],
+      ]);
       try {
         parseRule(series.recurrence);
       } catch (error) {
@@ -214,7 +250,7 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
       const start = series.defaultStart;
       const values = [
         series.slug,
-        series.title.trim(),
+        seriesTitle.trim(),
         required(CATEGORY_NAMES, series.category, 'category'),
         series.recurrence,
         orNull(series.cadenceLabel),
@@ -224,7 +260,7 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
         idOrNull(series.defaultVenueId, 'default_venue_id'),
         required(AREA_NAMES, series.area, 'area'),
         hostOfficeId,
-        orNull(series.description),
+        orNull(description),
         required(VISIBILITY_NAMES, series.visibility, 'visibility'),
       ];
       return tx(async (client) => {
@@ -262,6 +298,13 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
       const occurrence = request.occurrence;
       if (occurrence === undefined) throw invalid('occurrence is required');
       refuseLongText({ title: occurrence.title, status_note: occurrence.statusNote, detail: occurrence.detail, url: occurrence.url });
+      // FIX-PR2A-1: the pieces' save rule on what the issue and the calendar print of an event.
+      const [title, statusNote, detail] = [asLf(occurrence.title), asLf(occurrence.statusNote), asLf(occurrence.detail)];
+      refuseHidden([
+        ['title', title],
+        ['statusNote', statusNote],
+        ['details', detail],
+      ]);
       const match = occurrence.id === '' ? null : OCCURRENCE_ID.exec(occurrence.id);
       if (occurrence.id !== '' && match === null) throw invalid('malformed occurrence id');
       return tx(async (client) => {
@@ -314,16 +357,16 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
         if (startsAt === null) throw invalid('starts_at is required');
         const visibility = VISIBILITY_NAMES.get(occurrence.visibility) ?? series?.visibility ?? existing?.visibility;
         if (visibility === undefined) throw invalid('visibility is required');
-        checkUrls(orNull(occurrence.url), occurrence.detail);
+        checkUrls(orNull(occurrence.url), detail);
         const values = [
           series?.id ?? null,
-          series !== undefined ? orNull(occurrence.title) : occurrence.title.trim() === '' ? null : occurrence.title.trim(),
+          series !== undefined ? orNull(title) : title.trim() === '' ? null : title.trim(),
           startsAt,
           occurrence.endsAt !== undefined ? timestampDate(occurrence.endsAt) : null,
           idOrNull(occurrence.venueId, 'venue_id') ?? (existing === undefined && date !== undefined && !request.venueDecidedLater ? (series?.default_venue_id ?? null) : null),
           STATUS_NAMES.get(occurrence.status) ?? 'scheduled',
-          orNull(occurrence.statusNote),
-          orNull(occurrence.detail),
+          orNull(statusNote),
+          orNull(detail),
           orNull(occurrence.url),
           visibility,
           series === undefined ? ownerOfficeId : null,

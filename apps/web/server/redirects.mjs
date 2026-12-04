@@ -57,6 +57,32 @@ export function renamedPath(pathname) {
 const OLD_PAGE = /^(?:\/mobile)?\/([a-z0-9][a-z0-9-]*?)(\.html)?$/;
 
 /**
+ * What to answer for an old URL, and on an exact table hit the table key that answered it (LOGPATH-MASK:
+ * the access line logs that key, as the table holds no names; a rule's answer, .php or a retired folder
+ * or upload, has none). undefined when the site should handle it.
+ *
+ * @param {string} pathname
+ * @param {Tables} tables
+ * @returns {{ answer: Answer, key?: string } | undefined}
+ */
+export function matchOldUrl(pathname, tables) {
+  const path = pathname.toLowerCase();
+  if (path === '/login.php') return { answer: { status: 302, location: '/sign-in' } };
+  if (path.endsWith('.php') || tables.goneDirs.some((dir) => path.startsWith(dir))) return { answer: { status: 410 } };
+  if (path.startsWith('/uploads/')) {
+    const upload = tables.uploads.get(path);
+    return upload ? { answer: upload, key: path } : { answer: { status: 410 } };
+  }
+  const page = OLD_PAGE.exec(path);
+  if (!page) return undefined;
+  const key = `/${page[1]}`;
+  const answer = tables.pages.get(key);
+  // A bare path that is already a page of the new site is that page, never a loop.
+  if (!answer || ('location' in answer && answer.location === path)) return undefined;
+  return { answer, key };
+}
+
+/**
  * What to answer for an old URL, or undefined when the site should handle it.
  *
  * @param {string} pathname
@@ -64,15 +90,5 @@ const OLD_PAGE = /^(?:\/mobile)?\/([a-z0-9][a-z0-9-]*?)(\.html)?$/;
  * @returns {Answer | undefined}
  */
 export function resolveOldUrl(pathname, tables) {
-  const path = pathname.toLowerCase();
-  if (path === '/login.php') return { status: 302, location: '/sign-in' };
-  if (path.endsWith('.php') || tables.goneDirs.some((dir) => path.startsWith(dir))) return { status: 410 };
-  if (path.startsWith('/uploads/')) return tables.uploads.get(path) ?? { status: 410 };
-  const page = OLD_PAGE.exec(path);
-  if (!page) return undefined;
-  const key = `/${page[1]}`;
-  const answer = tables.pages.get(key);
-  // A bare path that is already a page of the new site is that page, never a loop.
-  if (!answer || ('location' in answer && answer.location === path)) return undefined;
-  return answer;
+  return matchOldUrl(pathname, tables)?.answer;
 }

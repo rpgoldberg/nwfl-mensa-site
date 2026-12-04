@@ -1,0 +1,152 @@
+---
+// PR2a (NEWS-SITE-ISSUE): one issue as the Newsletter Editor puts it together (ContentService
+// GetEditionIssue, read with their own token, for the copy their own audience may have: the members copy,
+// or the public copy for an Admin outside the members group; the API audits each read). It lists:
+//   - the pieces in it, in print order (pinned once frozen, else the published pieces picked for it);
+//   - the pieces picked for it that still wait for approval or publishing;
+//   - the pieces ticked for the newsletter that are in no issue yet;
+//   - NEWS-RENDER R2: "Set the layout" ("See the layout" once frozen), its own page;
+//   - NEWS-RENDER R5a: "Build proof" for each copy the person may read (a post, proof.astro, then the proof's
+//     own page with the site's reader), and the newest proofs with where each stands;
+// then, while it is open, "Freeze for print" (its own confirm page; opening a page never freezes), and
+// "Download the issue file" for each copy, by a post (download.ts).
+// Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). An id that
+// is not one, or no such issue: the plain not-found page.
+import PasswordNote from '../../../components/PasswordNote.astro';
+import Unavailable from '../../../components/Unavailable.astro';
+import Base from '../../../layouts/Base.astro';
+import { ApiNotFound } from '../../../lib/api/client';
+import { type EditionIssue, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../lib/api/editor';
+import { markUnavailable, signInFirst } from '../../../lib/api/page';
+import { runtimeDeps } from '../../../lib/auth/flow';
+import { EDITION_STATUS_WORDS, ISSUE_LINKS, editionLabel, frozenLine, issueGate, readerAudience } from '../../../lib/editor/issue';
+import { PROOF_LINKS, proofStatusLine } from '../../../lib/editor/proof';
+import { REVIEW_LINKS } from '../../../lib/editor/review';
+import { KIND_WORDS } from '../../../lib/editor/status';
+
+export const prerender = false;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const id = Astro.params.id ?? '';
+const HERE = ISSUE_LINKS.issue(id);
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+const session = Astro.locals.session;
+if (!session) return signInFirst(SIGN_IN);
+const gate = issueGate(session);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+if (gate === 'ok' && !UUID.test(id)) return Astro.rewrite('/404');
+
+let problem: 'sign-in' | 'unavailable' | undefined;
+let issue: EditionIssue | undefined;
+const audience = readerAudience(session.groups);
+if (gate === 'forbidden') Astro.response.status = 403;
+else {
+  const api = editorApi();
+  const { reader } = editorReader(session, runtimeDeps());
+  if (api === undefined) problem = 'unavailable';
+  else if (reader === undefined) problem = 'sign-in';
+  else {
+    try {
+      issue = await api.getEditionIssue(reader, id, audience);
+    } catch (error) {
+      if (error instanceof ApiNotFound) return Astro.rewrite('/404');
+      if (error instanceof NotAllowed) Astro.response.status = 403;
+      problem = error instanceof SignInAgain ? 'sign-in' : error instanceof NotAllowed ? undefined : 'unavailable';
+    }
+  }
+}
+if (problem === 'unavailable') markUnavailable(Astro.response);
+
+const edition = issue?.edition;
+const open = edition !== undefined && edition.status !== 'proof' && edition.status !== 'published';
+const numbered = edition !== undefined && edition.volume > 0 && edition.issueNumber > 0;
+const done = frozenLine(Astro.url.searchParams, issue);
+const copies = audience === 'members' ? (['members', 'public'] as const) : (['public'] as const);
+const title = edition ? editionLabel(edition) : 'Issue';
+---
+<Base path={HERE} title={title} description="One newsletter issue: its pieces, what waits, and the freeze for print.">
+  <h1>{title}</h1>
+  {(gate === 'forbidden' || Astro.response.status === 403) && <p class="lead">This page is for the Newsletter Editor and the Admin.</p>}
+  {done && <p class="notice" role="status">{done}</p>}
+  {problem === 'sign-in' && (
+    <>
+      <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>
+      <PasswordNote />
+    </>
+  )}
+  {problem === 'unavailable' && <Unavailable what="This issue" />}
+  {issue && edition && (
+    <>
+      <p class="lead">This issue is {EDITION_STATUS_WORDS[edition.status]}.{' '}
+        {open
+          ? (issue.pinCount === 1 ? '1 piece goes in it if it is frozen now.' : `${issue.pinCount} pieces go in it if it is frozen now.`)
+          : (issue.pinCount === 1 ? '1 piece is pinned in it.' : `${issue.pinCount} pieces are pinned in it.`)}
+      </p>
+
+      <section aria-labelledby="in-title">
+        <h2 id="in-title">In this issue, in print order</h2>
+        {issue.items.length === 0
+          ? <p>No published piece is in it yet.</p>
+          : <ol class="link-list">{issue.items.map((i, n) => <li>{n + 1}. <a href={REVIEW_LINKS.review(i.itemId)}>{i.title}</a> ({KIND_WORDS[i.kind]})</li>)}</ol>}
+      </section>
+
+      <section aria-labelledby="waiting-title">
+        <h2 id="waiting-title">Picked for it, waiting for approval or publishing</h2>
+        {issue.pending.length === 0
+          ? <p>None.</p>
+          : <ul class="link-list">{issue.pending.map((i) => <li><a href={REVIEW_LINKS.review(i.id)}>{i.working?.title ?? i.live?.title ?? i.slug}</a> ({KIND_WORDS[i.kind]})</li>)}</ul>}
+      </section>
+
+      <section aria-labelledby="unplaced-title">
+        <h2 id="unplaced-title">Ticked for the newsletter, not in an issue</h2>
+        <p>An approver can pick an issue for these on the Approve page.</p>
+        {issue.unplaced.length === 0
+          ? <p>None.</p>
+          : <ul class="link-list">{issue.unplaced.map((i) => <li><a href={REVIEW_LINKS.review(i.id)}>{i.working?.title ?? i.live?.title ?? i.slug}</a> ({KIND_WORDS[i.kind]})</li>)}</ul>}
+      </section>
+
+      <section aria-labelledby="layout-title">
+        <h2 id="layout-title">Layout</h2>
+        <p>{open ? 'Where each piece goes in the printed issue, and how big it is.' : 'Where each piece goes in the printed issue, as frozen.'}</p>
+        <p class="btns"><a class="button button--secondary button--wide" href={ISSUE_LINKS.layout(id)}>{open ? 'Set the layout' : 'See the layout'}</a></p>
+      </section>
+
+      <section aria-labelledby="proof-title">
+        <h2 id="proof-title">Proof</h2>
+        <p>{open
+          ? 'Build a proof to read the issue as it would print now, before it is frozen. Pieces still waiting for approval are shown in the proof only.'
+          : 'Build a proof to read the issue as it was frozen.'}</p>
+        <form method="post" action={PROOF_LINKS.build(id)} class="btns">
+          {copies.map((copy) => (
+            <button class="button button--wide" type="submit" name="copy" value={copy}>{copy === 'members' ? 'Build proof: members copy' : 'Build proof: public copy'}</button>
+          ))}
+        </form>
+        {issue.proofs.length > 0 && (
+          <ul class="link-list">
+            {issue.proofs.map((p) => <li><a href={PROOF_LINKS.page(id, p.id)}>{proofStatusLine(p)}</a></li>)}
+          </ul>
+        )}
+      </section>
+
+      {open && (
+        <section aria-labelledby="freeze-title">
+          <h2 id="freeze-title">Freeze for print</h2>
+          {numbered
+            ? <p class="btns"><a class="button button--wide" href={ISSUE_LINKS.freeze(id)}>Freeze for print</a></p>
+            : <p>Set the volume and issue number before it is frozen.</p>}
+        </section>
+      )}
+
+      <section aria-labelledby="download-title">
+        <h2 id="download-title">Download the issue file</h2>
+        <p>The issue's content as a file, for the newsletter layout. The members copy holds what only members may read.</p>
+        <form method="post" action={ISSUE_LINKS.download(id)} class="btns">
+          {copies.map((copy) => (
+            <button class="button button--secondary button--wide" type="submit" name="copy" value={copy}>{copy === 'members' ? 'Download the members copy' : 'Download the public copy'}</button>
+          ))}
+        </form>
+      </section>
+    </>
+  )}
+  <div class="btns writer-links"><a class="button button--secondary" href={ISSUE_LINKS.list}>Back to the issues</a></div>
+</Base>

@@ -45,10 +45,22 @@ import {
   type ItemLink,
   ItemState,
   ItemVisibility,
+  type GetEditionLayoutResponse,
+  type MembershipStats,
+  type TreasurerReport,
+  type LayoutPiece,
+  type LayoutPlace,
+  LayoutSection,
   MachineVerdict,
+  PieceSize,
+  type ProofJob,
+  ProofStatus,
+  type ReadProofResponse,
   ReviewerAnswer,
   VersionStatus,
 } from '../../gen/nwfl/mensa/v1/content_pb.js';
+import { Audience } from '../../gen/nwfl/mensa/v1/common_pb.js';
+import { type Edition, EditionStatus } from '../../gen/nwfl/mensa/v1/edition_pb.js';
 import {
   type EventOccurrence,
   type EventOccurrenceSchema,
@@ -302,6 +314,127 @@ export interface OfficeEvent {
   statusNote: string;
 }
 
+/** PR2a: an edition as the picker and the issue pages show it. 0 is an unset volume or issue number. */
+export interface EditionSummary {
+  id: string;
+  slug: string;
+  title: string;
+  volume: number;
+  issueNumber: number;
+  status: 'planning' | 'collecting' | 'drafting' | 'proof' | 'published';
+}
+
+export type IssueAudience = 'members' | 'public';
+
+/** PR2a: one edition as the Editor puts it together (ContentService.GetEditionIssue). */
+export interface EditionIssue {
+  edition: EditionSummary;
+  /** In print order, as the audience asked gets them. */
+  items: { itemId: string; kind: KindName; title: string }[];
+  /** Picked for it, ready or approved, not yet published. */
+  pending: EditorItem[];
+  /** Ticked for the newsletter with no edition. */
+  unplaced: EditorItem[];
+  /** The pieces the freeze pins now, or pinned. */
+  pinCount: number;
+  contentJson: string;
+  contractVersion: string;
+  /** NEWS-RENDER R5a: the newest proofs of the copies this reader may have, newest first. */
+  proofs: ProofView[];
+}
+
+/** NEWS-RENDER R5a: a proof job as the issue pages read it. */
+export interface ProofView {
+  id: string;
+  audience: IssueAudience;
+  status: 'queued' | 'done' | 'refused';
+  pages: number;
+  sizeBytes: number;
+  /** A refused proof's code (input, timeout, ...); '' otherwise. */
+  refusal: string;
+  /** Codes and counts, and for a missing glyph its code points: never the issue's text. */
+  warnings: { code: string; count: number; detail: string }[];
+  /** Whether its PDF is still kept (the newest 3 per copy are). */
+  kept: boolean;
+  /** A21.5: a finished proof of a frozen issue that what may be shown now would change; it is not given, only built again. */
+  outOfDate: boolean;
+  createdAt: Date | undefined;
+  finishedAt: Date | undefined;
+}
+
+/** R5a: the most ReadProof may stream (the renderer's output cap), and how long it may take. */
+export const PROOF_MAX_BYTES = 20 * 1024 * 1024;
+export const PROOF_TIMEOUT_MS = 60_000;
+
+/** R5a: a proof's PDF, still arriving; or not found (none, not done, or let go). */
+export type ProofRead = { kind: 'pdf'; filename: string; size: number; body: ReadableStream<Uint8Array> } | { kind: 'not_found' };
+
+/** NEWS-RENDER R2: where a piece goes in the printed issue. cover to filler: an edition's; cover and back: the standing pieces'. */
+export type SectionName = 'cover' | 'front' | 'column' | 'article' | 'flyer' | 'notes' | 'end' | 'filler' | 'back';
+export type SizeName = 'small' | 'normal' | 'large';
+
+/** R2: a piece's place: its section, its position there (1-999), and its size. */
+export interface Place {
+  itemId: string;
+  section: SectionName;
+  position: number;
+  size: SizeName;
+}
+
+/** R2: a piece with its place, none while the Editor has not placed it. */
+export interface PlacedPiece {
+  item: EditorItem;
+  place?: Place;
+}
+
+/** R2: an edition's layout as GetEditionLayout gives it. Frozen: the pins as copied, and no layout token. */
+export interface EditionLayout {
+  edition: EditionSummary;
+  pieces: PlacedPiece[];
+  standing: PlacedPiece[];
+  /** Published pages not printed in every issue yet. */
+  pageItems: EditorItem[];
+  layoutToken: string;
+  standingToken: string;
+}
+
+/** NEWS-RENDER R3a: the Treasurer's report of an issue, in cents (under 10^12 in size: exact as numbers). */
+export interface TreasurerFigures {
+  periodLabel: string;
+  beginningCents: number;
+  depositsCents: number;
+  checksCents: number;
+  endingCents: number;
+}
+
+/** R3a: the membership figures of an issue: counts only. */
+export interface MembershipFigures {
+  periodLabel: string;
+  entered: number;
+  exited: number;
+  total: number;
+}
+
+/** R3a: an issue and its figures, none while none are entered. */
+export interface IssueFigures<T> {
+  edition: EditionSummary;
+  figures?: T;
+}
+
+/** R3a (S11): the sha256 of each copy's render input, as 64 hex characters; empty while the issue cannot be built. */
+export interface FreezeHashes {
+  members: string;
+  public: string;
+}
+
+/** R3a: what the Editor checks before the freeze. */
+export interface FreezeCheck {
+  edition: EditionSummary;
+  treasurer?: TreasurerFigures;
+  membership?: MembershipFigures;
+  hashes: FreezeHashes;
+}
+
 export interface EditorApi {
   createItem(as: Reader, item: { kind: KindName; officeId: string; slug: string; title: string; onBehalfOf?: string }): Promise<EditorItem>;
   /** `base`: the version's base as the form opened it (a changed one is refused: DraftChanged); `auto`: an automatic save, of a draft only. */
@@ -349,7 +482,70 @@ export interface EditorApi {
   offices(): Promise<RosterOffice[]>;
   /** E3: the office's events from `from` to `to` (YYYY-MM-DD, Central), read as the public: its one-offs, and its series' dates. */
   officeEvents(officeId: string, from: string, to: string): Promise<OfficeEvent[]>;
+  /** PR2a: the editions still open, soonest first: the picker's list. */
+  listOpenEditions(as: Reader): Promise<EditionSummary[]>;
+  /** PR2a: the Editor's or the Admin's view of one edition, with its JSON for the audience asked (audited by the API). */
+  getEditionIssue(as: Reader, editionId: string, audience: IssueAudience): Promise<EditionIssue>;
+  /** PR2a: freezes the edition for print; how many pieces it pinned. R3a (S11): with the hashes the freeze check gave. */
+  freezeEdition(as: Reader, editionId: string, hashes: FreezeHashes): Promise<{ pinnedItems: number }>;
+  /** NEWS-RENDER R2: the edition's layout and the standing pieces (the Editor or the Admin). */
+  getEditionLayout(as: Reader, editionId: string): Promise<EditionLayout>;
+  /** R2: replaces an open edition's layout whole; a stale token is VersionChanged. */
+  saveEditionLayout(as: Reader, editionId: string, layoutToken: string, places: readonly Place[]): Promise<EditionLayout>;
+  /** R2: replaces the standing pieces whole; a stale token is VersionChanged. */
+  saveStandingPieces(as: Reader, standingToken: string, places: readonly Place[]): Promise<{ standing: PlacedPiece[]; standingToken: string }>;
+  /** NEWS-RENDER R5a: queues a proof of one copy (or gives back the one being built). */
+  buildProof(as: Reader, editionId: string, audience: IssueAudience): Promise<ProofView>;
+  /** R5a: one proof job of the edition. */
+  getProof(as: Reader, editionId: string, jobId: string): Promise<ProofView>;
+  /** R5a: a done proof's PDF, streamed (audited by the API); not found when it is not done or not kept. */
+  readProof(as: Reader, editionId: string, jobId: string): Promise<ProofRead>;
+  /** NEWS-RENDER R3a: the issue's Treasurer's report (the Treasurer or the Admin). */
+  getTreasurerReport(as: Reader, editionId: string): Promise<IssueFigures<TreasurerFigures>>;
+  /** R3a: sets it whole; refused once the issue is frozen, or when the sum does not hold. */
+  saveTreasurerReport(as: Reader, editionId: string, report: TreasurerFigures): Promise<IssueFigures<TreasurerFigures>>;
+  /** R3a: the issue's membership figures (the Membership Officer or the Admin). */
+  getMembershipStats(as: Reader, editionId: string): Promise<IssueFigures<MembershipFigures>>;
+  /** R3a: sets them whole; refused once the issue is frozen. */
+  saveMembershipStats(as: Reader, editionId: string, stats: MembershipFigures): Promise<IssueFigures<MembershipFigures>>;
+  /** R3a: the freeze check (the Editor or the Admin who reads the members' copy). */
+  getFreezeCheck(as: Reader, editionId: string): Promise<FreezeCheck>;
 }
+
+const PROOF_STATUSES = { queued: ProofStatus.QUEUED, done: ProofStatus.DONE, refused: ProofStatus.REFUSED } as const;
+
+/** R5a: a proof job from the API; a status or copy the site cannot read fails the call. */
+function proofOf(job: ProofJob | undefined): ProofView {
+  const j = present(job, 'proof');
+  const audience = j.audience === Audience.MEMBERS ? 'members' : j.audience === Audience.PUBLIC ? 'public' : undefined;
+  if (audience === undefined) throw new ConnectError('an answer the site cannot read', Code.DataLoss);
+  return {
+    id: j.id,
+    audience,
+    status: nameOf(PROOF_STATUSES, j.status),
+    pages: j.pages,
+    sizeBytes: Number(j.sizeBytes),
+    refusal: j.refusal,
+    warnings: j.warnings.map((w) => ({ code: w.code, count: w.count, detail: w.detail })),
+    kept: j.kept,
+    outOfDate: j.outOfDate,
+    createdAt: j.createdAt === undefined ? undefined : timestampDate(j.createdAt),
+    finishedAt: j.finishedAt === undefined ? undefined : timestampDate(j.finishedAt),
+  };
+}
+
+const SECTIONS: Record<SectionName, LayoutSection> = {
+  cover: LayoutSection.COVER,
+  front: LayoutSection.FRONT,
+  column: LayoutSection.COLUMN,
+  article: LayoutSection.ARTICLE,
+  flyer: LayoutSection.FLYER,
+  notes: LayoutSection.NOTES,
+  end: LayoutSection.END,
+  filler: LayoutSection.FILLER,
+  back: LayoutSection.BACK,
+};
+const SIZES: Record<SizeName, PieceSize> = { small: PieceSize.SMALL, normal: PieceSize.NORMAL, large: PieceSize.LARGE };
 
 const KINDS: Record<KindName, ContentKind> = {
   article: ContentKind.ARTICLE,
@@ -368,6 +564,13 @@ const STATUSES: Record<VersionStatusName, VersionStatus> = {
   approved: VersionStatus.APPROVED,
   superseded: VersionStatus.SUPERSEDED,
   discarded: VersionStatus.DISCARDED,
+};
+const EDITION_STATUSES: Record<EditionSummary['status'], EditionStatus> = {
+  planning: EditionStatus.PLANNING,
+  collecting: EditionStatus.COLLECTING,
+  drafting: EditionStatus.DRAFTING,
+  proof: EditionStatus.PROOF,
+  published: EditionStatus.PUBLISHED,
 };
 const VISIBILITIES: Record<VisibilityName, ItemVisibility> = { public: ItemVisibility.PUBLIC, members: ItemVisibility.MEMBERS, officers: ItemVisibility.OFFICERS };
 
@@ -442,6 +645,50 @@ function itemOf(item: ContentItem | undefined): EditorItem {
     ...(item.lastChangedAt === undefined ? {} : { lastChangedAt: timestampDate(item.lastChangedAt) }),
   };
 }
+
+function editionOf(edition: Edition | undefined): EditionSummary {
+  const e = present(edition, 'edition');
+  return { id: e.id, slug: e.slug, title: e.title, volume: e.volume, issueNumber: e.issueNumber, status: nameOf(EDITION_STATUSES, e.status) };
+}
+
+/** R3a: cents from the API as a number, exact; an amount past 10^12 in size is not one the API stores, and fails the call. */
+function centsOf(value: bigint): number {
+  if (value <= -1_000_000_000_000n || value >= 1_000_000_000_000n) throw new ConnectError('an amount out of range in the answer', Code.DataLoss);
+  return Number(value);
+}
+
+/** R3a: a report from the API. */
+const reportOf = (r: TreasurerReport): TreasurerFigures => ({
+  periodLabel: r.periodLabel,
+  beginningCents: centsOf(r.beginningCents),
+  depositsCents: centsOf(r.depositsCents),
+  checksCents: centsOf(r.checksCents),
+  endingCents: centsOf(r.endingCents),
+});
+const statsOf = (m: MembershipStats): MembershipFigures => ({ periodLabel: m.periodLabel, entered: m.entered, exited: m.exited, total: m.total });
+const reportOut = (r: TreasurerFigures) => ({
+  periodLabel: r.periodLabel,
+  beginningCents: BigInt(r.beginningCents),
+  depositsCents: BigInt(r.depositsCents),
+  checksCents: BigInt(r.checksCents),
+  endingCents: BigInt(r.endingCents),
+});
+const HEX64 = /^[0-9a-f]{64}$/;
+/** R3a (S11): a hash as 64 lowercase hex characters, both ways; anything else is none (the API then refuses the freeze). */
+const hashOf = (hex: string): string => (HEX64.test(hex) ? hex : '');
+
+/** R2: a place from the API; none when it has no section; a section or size the site cannot read fails the call. */
+function placeOf(place: LayoutPlace | undefined): Place | undefined {
+  if (place === undefined || place.section === LayoutSection.UNSPECIFIED) return undefined;
+  return { itemId: place.itemId, section: nameOf(SECTIONS, place.section), position: place.position, size: place.size === PieceSize.UNSPECIFIED ? 'normal' : nameOf(SIZES, place.size) };
+}
+
+function pieceOf(piece: LayoutPiece): PlacedPiece {
+  const place = placeOf(piece.place);
+  return { item: itemOf(piece.item), ...(place === undefined ? {} : { place }) };
+}
+
+const placeOut = (p: Place) => ({ itemId: p.itemId, section: SECTIONS[p.section], position: p.position, size: SIZES[p.size] });
 
 function stepOf(entry: HistoryEntry): HistoryStep {
   return {
@@ -687,6 +934,167 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
       const hosted = new Set(series.filter((s) => s.hostOfficeId === officeId).map((s) => s.id));
       return occurrences.filter((o) => (o.seriesId === '' ? o.ownerOfficeId === officeId : hosted.has(o.seriesId))).flatMap(officeEventOf);
     },
+    listOpenEditions: (as) => call('ListOpenEditions', as, async (o) => (await content.listOpenEditions({}, o)).editions.map((e) => editionOf(e))),
+    getEditionIssue: (as, editionId, audience) =>
+      call(
+        'GetEditionIssue',
+        as,
+        async (o) => {
+          const answer = await content.getEditionIssue({ editionId, audience: audience === 'members' ? Audience.MEMBERS : Audience.PUBLIC }, o);
+          return {
+            edition: editionOf(answer.edition),
+            items: answer.items.map((i) => ({ itemId: i.itemId, kind: nameOf(KINDS, i.kind), title: i.title })),
+            pending: answer.pending.map(itemOf),
+            unplaced: answer.unplaced.map(itemOf),
+            pinCount: answer.pinCount,
+            contentJson: answer.contentJson,
+            contractVersion: answer.contractVersion,
+            proofs: answer.proofs.map(proofOf),
+          };
+        },
+        editionId,
+      ),
+    freezeEdition: (as, editionId, hashes) =>
+      call(
+        'FreezeEdition',
+        as,
+        async (o) => ({ pinnedItems: (await content.freezeEdition({ editionId, membersInputSha256: hashOf(hashes.members), publicInputSha256: hashOf(hashes.public) }, o)).pinnedItems }),
+        editionId,
+      ),
+    getEditionLayout: (as, editionId) => call('GetEditionLayout', as, async (o) => layoutOf(await content.getEditionLayout({ editionId }, o)), editionId),
+    saveEditionLayout: (as, editionId, layoutToken, places) =>
+      call('SaveEditionLayout', as, async (o) => layoutOf(present((await content.saveEditionLayout({ editionId, layoutToken, places: places.map(placeOut) }, o)).layout, 'layout')), editionId),
+    saveStandingPieces: (as, standingToken, places) =>
+      call('SaveStandingPieces', as, async (o) => {
+        const answer = await content.saveStandingPieces({ standingToken, places: places.map(placeOut) }, o);
+        return { standing: answer.standing.map(pieceOf), standingToken: answer.standingToken };
+      }),
+    buildProof: (as, editionId, audience) =>
+      call('BuildProof', as, async (o) => proofOf((await content.buildProof({ editionId, audience: audience === 'members' ? Audience.MEMBERS : Audience.PUBLIC }, o)).job), editionId),
+    getProof: (as, editionId, jobId) => call('GetProof', as, async (o) => proofOf((await content.getProof({ editionId, jobId }, o)).job), UUID.test(jobId) ? editionId : 'not-an-id'),
+    readProof: async (as, editionId, jobId) => {
+      // An id that is not one is no proof: never sent.
+      if (!UUID.test(editionId) || !UUID.test(jobId)) return { kind: 'not_found' };
+      const abort = new AbortController();
+      try {
+        return await call('ReadProof', as, async (o) => {
+          const messages = content.readProof({ editionId, jobId }, { ...o, signal: abort.signal, timeoutMs: PROOF_TIMEOUT_MS })[Symbol.asyncIterator]();
+          const first = await messages.next();
+          const part = first.done ? undefined : first.value.part;
+          if (part?.case !== 'head') throw new ConnectError('the answer did not start with its head', Code.DataLoss);
+          if (part.value.sizeBytes > BigInt(PROOF_MAX_BYTES)) throw new ConnectError('the proof is over 20 MiB', Code.ResourceExhausted);
+          return { kind: 'pdf' as const, filename: part.value.filename, size: Number(part.value.sizeBytes), body: proofBody(messages, Number(part.value.sizeBytes), abort, log) };
+        });
+      } catch (error) {
+        abort.abort();
+        if (error instanceof ApiNotFound) return { kind: 'not_found' };
+        throw error;
+      }
+    },
+    getTreasurerReport: (as, editionId) =>
+      call(
+        'GetTreasurerReport',
+        as,
+        async (o) => {
+          const answer = await content.getTreasurerReport({ editionId }, o);
+          return { edition: editionOf(answer.edition), ...(answer.report ? { figures: reportOf(answer.report) } : {}) };
+        },
+        editionId,
+      ),
+    saveTreasurerReport: (as, editionId, report) =>
+      call(
+        'SaveTreasurerReport',
+        as,
+        async (o) => {
+          const answer = await content.saveTreasurerReport({ editionId, report: reportOut(report) }, o);
+          return { edition: editionOf(answer.edition), figures: reportOf(present(answer.report, 'report')) };
+        },
+        editionId,
+      ),
+    getMembershipStats: (as, editionId) =>
+      call(
+        'GetMembershipStats',
+        as,
+        async (o) => {
+          const answer = await content.getMembershipStats({ editionId }, o);
+          return { edition: editionOf(answer.edition), ...(answer.stats ? { figures: statsOf(answer.stats) } : {}) };
+        },
+        editionId,
+      ),
+    saveMembershipStats: (as, editionId, stats) =>
+      call(
+        'SaveMembershipStats',
+        as,
+        async (o) => {
+          const answer = await content.saveMembershipStats({ editionId, stats }, o);
+          return { edition: editionOf(answer.edition), figures: statsOf(present(answer.stats, 'stats')) };
+        },
+        editionId,
+      ),
+    getFreezeCheck: (as, editionId) =>
+      call(
+        'GetFreezeCheck',
+        as,
+        async (o) => {
+          const answer = await content.getFreezeCheck({ editionId }, o);
+          return {
+            edition: editionOf(answer.edition),
+            ...(answer.treasurer ? { treasurer: reportOf(answer.treasurer) } : {}),
+            ...(answer.membership ? { membership: statsOf(answer.membership) } : {}),
+            hashes: { members: hashOf(answer.membersInputSha256), public: hashOf(answer.publicInputSha256) },
+          };
+        },
+        editionId,
+      ),
+  };
+}
+
+/** R5a: a proof's bytes after the head, as a stream that fails on a break, or on more or fewer bytes than the head said. */
+function proofBody(messages: AsyncIterator<ReadProofResponse>, size: number, abort: AbortController, log: (line: string) => void): ReadableStream<Uint8Array> {
+  let seen = 0;
+  let letGo = false;
+  const fail = (controller: ReadableStreamDefaultController<Uint8Array>, code: string) => {
+    if (letGo) return;
+    log(JSON.stringify({ level: 'error', msg: 'api stream failed', rpc: 'ReadProof', code }));
+    abort.abort();
+    controller.error(new ApiUnavailable('ReadProof'));
+  };
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let next: IteratorResult<ReadProofResponse>;
+      try {
+        next = await messages.next();
+      } catch (error) {
+        fail(controller, codeName(ConnectError.from(error).code));
+        return;
+      }
+      if (next.done) {
+        if (seen === size) controller.close();
+        else fail(controller, 'short');
+        return;
+      }
+      const { part } = next.value;
+      if (part.case !== 'chunk') return fail(controller, 'unexpected_message');
+      seen += part.value.length;
+      if (seen > size) return fail(controller, 'too_long');
+      controller.enqueue(part.value);
+    },
+    cancel() {
+      letGo = true;
+      abort.abort();
+    },
+  });
+}
+
+/** R2: GetEditionLayout's answer as the pages read it. */
+function layoutOf(answer: GetEditionLayoutResponse): EditionLayout {
+  return {
+    edition: editionOf(answer.edition),
+    pieces: answer.pieces.map(pieceOf),
+    standing: answer.standing.map(pieceOf),
+    pageItems: answer.pageItems.map(itemOf),
+    layoutToken: answer.layoutToken,
+    standingToken: answer.standingToken,
   };
 }
 
@@ -712,6 +1120,20 @@ export function unavailableEditor(): EditorApi {
     saveVenue: fail('SaveVenue'),
     offices: fail('GetRoster'),
     officeEvents: fail('ListOccurrences'),
+    listOpenEditions: fail('ListOpenEditions'),
+    getEditionIssue: fail('GetEditionIssue'),
+    freezeEdition: fail('FreezeEdition'),
+    getEditionLayout: fail('GetEditionLayout'),
+    saveEditionLayout: fail('SaveEditionLayout'),
+    saveStandingPieces: fail('SaveStandingPieces'),
+    buildProof: fail('BuildProof'),
+    getProof: fail('GetProof'),
+    readProof: fail('ReadProof'),
+    getTreasurerReport: fail('GetTreasurerReport'),
+    saveTreasurerReport: fail('SaveTreasurerReport'),
+    getMembershipStats: fail('GetMembershipStats'),
+    saveMembershipStats: fail('SaveMembershipStats'),
+    getFreezeCheck: fail('GetFreezeCheck'),
   };
 }
 

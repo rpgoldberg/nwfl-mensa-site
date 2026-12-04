@@ -7,6 +7,7 @@ import { ContentKind, ContentService } from '../../src/gen/nwfl/mensa/v1/content
 import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
+import { freezeChecked } from '../helpers/content.js';
 
 const PUB = as('pub-token');
 const ADMIN = as('admin-token');
@@ -51,6 +52,16 @@ describe.skipIf(!live)('editions and the freeze', () => {
     return { id: itemId, version: live };
   };
 
+  // R0 refuses at render an edition (masthead) title over 120, edition.title's cap: the save refuses it first,
+  // counted in characters (code points) as the column counts them.
+  it('refuses an edition title over 120 characters, and keeps one of 120 (emoji counted as one)', async () => {
+    await expect(content.saveEdition({ edition: { ...edition('2029-02'), title: 'x'.repeat(121) } }, ADMIN)).rejects.toMatchObject({ code: Code.InvalidArgument });
+    const { rows } = await api.pool.query(`SELECT 1 FROM edition WHERE slug = '2029-02'`);
+    expect(rows).toEqual([]);
+    const emoji = '\u{1F989}'.repeat(120);
+    expect((await content.saveEdition({ edition: { ...edition('2029-02'), title: emoji } }, ADMIN)).edition?.title).toBe(emoji);
+  });
+
   it('lets the Editor or the Admin set up an edition, and nobody else', async () => {
     const created = (await content.saveEdition({ edition: edition('2027-02') }, ADMIN)).edition;
     expect(created).toMatchObject({ slug: '2027-02', status: EditionStatus.PLANNING, kind: EditionKind.REGULAR });
@@ -74,7 +85,8 @@ describe.skipIf(!live)('editions and the freeze', () => {
   });
 
   it('pins exactly the approved newsletter items of the edition, and freezes it', async () => {
-    const target = (await content.saveEdition({ edition: edition('2027-08') }, ADMIN)).edition?.id as string;
+    // D4 (PR2a): an edition is frozen only with its volume and issue.
+    const target = (await content.saveEdition({ edition: edition('2027-08', { volume: 31, issueNumber: 4 }) }, ADMIN)).edition?.id as string;
     const other = (await content.saveEdition({ edition: edition('2027-10') }, ADMIN)).edition?.id as string;
     const a = await approved(target);
     const b = await approved(target);
@@ -86,7 +98,7 @@ describe.skipIf(!live)('editions and the freeze', () => {
     await content.markReady({ itemId: pending, editionId: target }, PUB);
 
     await expect(content.freezeEdition({ editionId: target }, TREASURER)).rejects.toMatchObject({ code: Code.PermissionDenied });
-    const frozen = await content.freezeEdition({ editionId: target }, ADMIN);
+    const frozen = await freezeChecked(content, target, ADMIN);
     expect(frozen.pinnedItems).toBe(2);
     expect(frozen.edition).toMatchObject({ status: EditionStatus.PROOF });
     expect(frozen.edition?.frozenAt).toBeDefined();

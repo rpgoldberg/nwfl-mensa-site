@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1.28.0@sha256:bb22d9815c728170f72750f4e5b0d672e06176142e1d602c7e66c050100b7e5b
 # nwfl-mensa-api image. Stages: builder (compiles TypeScript) -> deps
-# (production node_modules) -> production (runtime only).
+# (production node_modules) -> typst (the issue renderer, NEWS-RENDER) ->
+# production (runtime only).
 #
 # Base: Node 24 LTS on Debian 13 (trixie) slim, pinned by DIGEST in every stage
 # so a retagged upstream image cannot change the runtime under us. Node 24
@@ -17,6 +18,13 @@
 #   - dumb-init as PID 1 forwards SIGTERM, so the graceful drain runs.
 ARG NODE_IMAGE=node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea
 ARG DEBIAN_IMAGE=debian:13.7-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4
+# NEWS-RENDER R0 (item 25): Typst, built from its release tag, the tag's commit
+# checked, with cargo auditable so the binary carries its crate list (syft and
+# Grype read it). The Rust image is pinned by digest like the others.
+ARG RUST_IMAGE=rust:1.100.0-slim-trixie@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67
+ARG TYPST_TAG=v0.15.1
+ARG TYPST_COMMIT=9dfd3a08500b7896045f907433cf7b4b02434fad
+ARG CARGO_AUDITABLE_VERSION=0.7.8
 
 # ============================================================================
 FROM ${NODE_IMAGE} AS builder
@@ -31,6 +39,9 @@ COPY src ./src
 # Readable and searchable by everyone, folders included, before the runtime
 # stage copies it (see there).
 RUN npm run build && chmod -R u=rwX,go=rX dist
+# The issue template and its fonts (NEWS-RENDER), read by dist/render.
+COPY render ./render
+RUN chmod -R u=rwX,go=rX render
 
 # ============================================================================
 FROM ${NODE_IMAGE} AS deps
@@ -44,6 +55,40 @@ COPY vendor ./vendor
 # copy would be refused. @cantoo/pdf-lib: Node loads es/ (and dist/standard-fonts, dist/upng),
 # never its CommonJS build, sources or UMD bundles.
 RUN npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund && npm cache clean --force && cd node_modules/@cantoo/pdf-lib && rm -rf cjs src ts3.4 dist/*.js dist/*.map && cd /app && chmod -R u=rwX,go=rX node_modules
+
+# ============================================================================
+FROM ${RUST_IMAGE} AS typst
+ARG TYPST_TAG
+ARG TYPST_COMMIT
+ARG CARGO_AUDITABLE_VERSION
+# Typst's own release profile (thin LTO, one codegen unit), two rustc jobs:
+# CI's runner builds the binary that ships with it. Held to 2 GB, that
+# profile runs out of memory on typst-library even with one job (NEWS-RENDER
+# R0); a 2 GB, 2 CPU builder passes --build-arg CARGO_BUILD_JOBS=1
+# --build-arg CODEGEN_UNITS=16 --build-arg LTO=false (about 10 minutes; same
+# crates, same lockfile, another binary) for local checks only.
+ARG CARGO_BUILD_JOBS=2
+ARG CODEGEN_UNITS=1
+ARG LTO=thin
+# git for the clone; pkg-config and libssl-dev for Typst's package downloader,
+# which links the system OpenSSL (the runtime installs Debian's libssl3t64,
+# patched with the base by the apt-get upgrade there).
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends git pkg-config libssl-dev && \
+    rm -rf /var/lib/apt/lists/*
+RUN cargo install cargo-auditable --locked --version "${CARGO_AUDITABLE_VERSION}"
+RUN git clone --depth 1 --branch "${TYPST_TAG}" https://github.com/typst/typst.git /typst && \
+    test "$(git -C /typst rev-parse HEAD)" = "${TYPST_COMMIT}"
+WORKDIR /typst
+# --no-default-features: no embedded fonts (the option to ignore them is gone
+# too; the renderer sets TYPST_IGNORE_EMBEDDED_FONTS for the release binary CI
+# tests with) and no `typst watch` server feature. typst-kit still links its
+# download and HTTP code (ureq, native-tls, env_proxy, tiny_http) whatever the
+# features: the renderer runs it with no network and no CA store (typst.ts).
+# Symbols stripped; the crate list is a section of its own and stays.
+RUN CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS}" CARGO_PROFILE_RELEASE_STRIP=symbols \
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CODEGEN_UNITS}" CARGO_PROFILE_RELEASE_LTO="${LTO}" \
+    cargo auditable build --release --locked -p typst-cli --no-default-features
 
 # ============================================================================
 FROM ${DEBIAN_IMAGE} AS production
@@ -60,10 +105,12 @@ LABEL org.opencontainers.image.version="${SERVICE_VERSION}"
 # image: npm, npx, corepack and yarn are build tools, and leaving them out
 # keeps their bundled dependencies (and their CVEs) out of the runtime. node
 # needs libstdc++6, libgcc-s1 and libc6, all in Debian's slim base, as are
-# util-linux's prlimit and choom (src/pdf/no-fork.ts).
+# util-linux's prlimit and choom (src/pdf/no-fork.ts, src/render/typst.ts).
+# Typst links libssl3t64. No CA store is installed: Typst's TLS setup fails
+# before any connection without one (NEWS-RENDER item 4).
 RUN apt-get update && \
     apt-get upgrade -y && \
-    apt-get install -y --no-install-recommends dumb-init && \
+    apt-get install -y --no-install-recommends dumb-init libssl3t64 && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd -g 10001 nwfl && \
     useradd -u 10001 -g nwfl -M -s /usr/sbin/nologin nwfl
@@ -83,6 +130,10 @@ WORKDIR /app
 # runners (dist/auth came out 644).
 COPY --from=deps --chown=root:root /app/node_modules ./node_modules
 COPY --from=builder --chown=root:root /app/dist ./dist
+COPY --from=builder --chown=root:root /app/render ./render
+# The issue renderer (NEWS-RENDER), run only by the render sidecar
+# (dist/render/render-sidecar.js).
+COPY --from=typst --chown=root:root --chmod=0755 /typst/target/release/typst /usr/local/bin/typst
 COPY --chown=root:root --chmod=0644 package.json ./
 
 # The commit this image is built from, and where it lives: fc-infra's pins read

@@ -73,6 +73,23 @@ export const OFFICER: Readonly<Record<string, readonly string[]>> = {
   '/officer-area/approvals/[id]': ['/officer-area/approvals/c0e20000-0000-4000-8000-000000000002'],
   '/officer-area/approvals/[id]/publish': ['/officer-area/approvals/c0e20000-0000-4000-8000-000000000004/publish'],
   '/officer-area/approvals/[id]/take-down': ['/officer-area/approvals/c0e20000-0000-4000-8000-000000000003/take-down'],
+  // PR2a: the Newsletter Editor's and the Admin's issue pages, read with their own token (src/lib/api/editor.ts).
+  '/officer-area/issues': ['/officer-area/issues'],
+  '/officer-area/issues/[id]': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001'],
+  '/officer-area/issues/[id]/freeze': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/freeze'],
+  // The issue file's download, a POST endpoint; a GET finds nothing.
+  '/officer-area/issues/[id]/download': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/download'],
+  // NEWS-RENDER R2: the Editor's layout page, read with their own token.
+  '/officer-area/issues/[id]/layout': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/layout'],
+  // NEWS-RENDER R5a: Build proof's post (a GET goes back to the issue), one proof's page, and its PDF, each read
+  // with the Editor's own token, private and no-store.
+  '/officer-area/issues/[id]/proof': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/proof'],
+  '/officer-area/issues/[id]/proof/[job]': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/proof/f0e20000-0000-4000-8000-000000000001'],
+  '/officer-area/issues/[id]/proof/[job].pdf': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/proof/f0e20000-0000-4000-8000-000000000001.pdf'],
+  // NEWS-RENDER R3a: the issue figures' list and its two forms, read with the officer's own token.
+  '/officer-area/figures': ['/officer-area/figures'],
+  '/officer-area/figures/[id]/treasurer': ['/officer-area/figures/e0e20000-0000-4000-8000-000000000001/treasurer'],
+  '/officer-area/figures/[id]/membership': ['/officer-area/figures/e0e20000-0000-4000-8000-000000000001/membership'],
 };
 
 /**

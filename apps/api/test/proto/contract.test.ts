@@ -6,7 +6,9 @@
 // The rules:
 //   - seven services, each with a separate caller (the BFF, the newsletter
 //     agent, the membership verifier);
-//   - no RPC takes an audience from the caller, except ExportEdition, and no
+//   - no RPC takes an audience from the caller, except the two issue exports
+//     (the agent's ExportEdition, and PR2a's GetEditionIssue for the Editor,
+//     which never gives an audience wider than the caller's own), and no
 //     read RPC takes a visibility filter either (P17: the audience comes from
 //     the verified token);
 //   - the membership number reaches only the verifier's pending list (out),
@@ -98,10 +100,11 @@ describe(`${PKG}: services`, () => {
     );
   });
 
-  // One exception: ReadFile streams a file of at most 10 MiB in 64 KiB chunks and stops at the drain deadline (content/files.ts).
-  it('keeps every RPC unary but ReadFile: no stream holds a drain open', () => {
+  // Two exceptions: ReadFile streams a file of at most 10 MiB in 64 KiB chunks and stops at the drain deadline
+  // (content/files.ts); NEWS-RENDER R5a's ReadProof streams a proof of at most 20 MiB the same way (content/proofs.ts).
+  it('keeps every RPC unary but ReadFile and ReadProof: no stream holds a drain open', () => {
     expect(methods().length).toBeGreaterThan(0);
-    for (const m of methods()) expect(m.methodKind, rpc(m)).toBe(rpc(m) === 'ContentService.ReadFile' ? 'server_streaming' : 'unary');
+    for (const m of methods()) expect(m.methodKind, rpc(m)).toBe(['ContentService.ReadFile', 'ContentService.ReadProof'].includes(rpc(m)) ? 'server_streaming' : 'unary');
   });
 
   // EDITOR E1: Preview names a read too (ContentService.PreviewWorkingItem). ARCHIVE-SEARCH S3: so does Search.
@@ -326,18 +329,24 @@ describe(`${PKG}: the audience comes from the token`, () => {
   const enumsIn = (message: DescMessage): string[] =>
     reachableFields(message).flatMap((f) => fieldEnum(f)?.typeName ?? []);
 
-  it('lets only NewsletterService.ExportEdition take an Audience', () => {
+  // NEWS-RENDER R5a: BuildProof names the copy its proof shows, checked against the token as GetEditionIssue's is
+  // (content/proofs.ts: never a copy wider than the caller's own); it is a write, so not a read below.
+  it('lets only the two issue exports and BuildProof take an Audience: NewsletterService.ExportEdition, ContentService.GetEditionIssue, ContentService.BuildProof', () => {
     const takers = methods()
       .filter((m) => enumsIn(m.input).includes(AUDIENCE))
       .map(rpc);
-    expect(takers).toEqual(['NewsletterService.ExportEdition']);
+    expect(takers.sort()).toEqual(['ContentService.BuildProof', 'ContentService.GetEditionIssue', 'NewsletterService.ExportEdition']);
+    const build = service('ContentService')?.methods.find((m) => m.name === 'BuildProof');
+    expect(fieldNames(build?.input)).toEqual(['edition_id', 'audience']);
     const exportEdition = service('NewsletterService')?.methods.find((m) => m.name === 'ExportEdition');
     expect(fieldNames(exportEdition?.input)).toEqual(['edition_id', 'audience']);
+    const issue = service('ContentService')?.methods.find((m) => m.name === 'GetEditionIssue');
+    expect(fieldNames(issue?.input)).toEqual(['edition_id', 'audience']);
   });
 
   it('gives no other read RPC a visibility or audience filter', () => {
     const offenders = methods()
-      .filter((m) => m.idempotency === Idempotency.NO_SIDE_EFFECTS && rpc(m) !== 'NewsletterService.ExportEdition')
+      .filter((m) => m.idempotency === Idempotency.NO_SIDE_EFFECTS && !['NewsletterService.ExportEdition', 'ContentService.GetEditionIssue'].includes(rpc(m)))
       .filter((m) => enumsIn(m.input).some((name) => VISIBILITY.has(name)))
       .map(rpc);
     expect(offenders).toEqual([]);
@@ -345,10 +354,14 @@ describe(`${PKG}: the audience comes from the token`, () => {
 });
 
 describe(`${PKG}: nothing National-sourced has a field`, () => {
-  it('has no phone, birthday, Mensaversary or home-address field anywhere', () => {
+  it('has no phone, birthday, Mensaversary or home-address field anywhere, but a business venue\'s phone', () => {
     const banned = /phone|birth|dob|mensaversary|home_address|street/;
+    // NEWS-RENDER R2 (D3): Venue.phone is a BUSINESS venue's phone, printed with its events, typed by an officer,
+    // never National-sourced: 0038's venue_phone_only_for_a_business and SaveVenue refuse it on a member's home.
+    const allowed = new Set(['Venue.phone']);
     const offenders = allMessages().flatMap((m) => m.fields.filter((f) => banned.test(f.name)).map((f) => `${m.name}.${f.name}`));
-    expect(offenders).toEqual([]);
+    expect(offenders.filter((name) => !allowed.has(name))).toEqual([]);
+    expect(offenders).toEqual(['Venue.phone']);
   });
 
   it('stores a venue by area and host office, with an address only for a business', () => {
@@ -376,11 +389,11 @@ describe(`${PKG}: rules by name as well as by type`, () => {
   const AUDIENCE_LIKE = /audience|visibility|member|officer|role|redact|public|private|as_/;
   const NUMBER_LIKE = /^(member(ship)?_?(number|num|no|nr|id)|mensa_?(number|num|no|id)|aml_?(number|id))$/;
 
-  it('gives no read RPC an audience-like field of any type, except ExportEdition.audience', () => {
+  it('gives no read RPC an audience-like field of any type, except the two issue exports\' audience', () => {
     const offenders = methods()
       .filter((m) => m.idempotency === Idempotency.NO_SIDE_EFFECTS)
       .flatMap((m) => reachableFields(m.input).filter((f) => AUDIENCE_LIKE.test(f.name)).map((f) => `${rpc(m)}.${f.name}`));
-    expect(offenders).toEqual(['NewsletterService.ExportEdition.audience']);
+    expect(offenders.sort()).toEqual(['ContentService.GetEditionIssue.audience', 'NewsletterService.ExportEdition.audience']);
   });
 
   it('returns the verifier exactly its pending list of five fields (VET: the email; OFFICER-VERIFY: the first name), nothing reachable besides', () => {

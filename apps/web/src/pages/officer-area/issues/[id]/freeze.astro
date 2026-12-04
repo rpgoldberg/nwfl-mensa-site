@@ -1,0 +1,160 @@
+---
+// PR2a (NEWS-SITE-ISSUE): Freeze for print's confirm page. Opening it changes nothing: it reads the issue
+// (GetEditionIssue) and says how many pieces the freeze pins now, and that a freeze cannot be undone (D6).
+// Only its own form's post (confirm=yes) freezes (FreezeEdition), then goes back to the issue page (303),
+// which says how many were pinned. An issue without its volume and issue number is not frozen (D4): the
+// page says so, and the API refuses it too. A refusal is said in plain words. FIX-PR2A-1 (N2): before the
+// button, it names the pieces picked for the issue that are not published (approved ones first): the freeze
+// leaves them out, and Publish refuses them in this issue afterwards.
+// NEWS-RENDER R3a (S11, D2): before the button, the figures the members' copy prints (the Treasurer's report,
+// the membership figures), read with the freeze check (GetFreezeCheck); the form carries back the check's input
+// hashes, so a figure or a piece changed since the page was opened freezes nothing, and the page says so and
+// shows the issue as it now is. Whoever does not read the members' copy is told they cannot freeze it.
+// Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). An id that
+// is not one, or no such issue: the plain not-found page. Astro's origin check refuses a cross-site post.
+import PasswordNote from '../../../../components/PasswordNote.astro';
+import Unavailable from '../../../../components/Unavailable.astro';
+import Base from '../../../../layouts/Base.astro';
+import { ApiNotFound } from '../../../../lib/api/client';
+import { EditorRefused, type EditionIssue, type FreezeCheck, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../../lib/api/editor';
+import { markUnavailable, signInFirst } from '../../../../lib/api/page';
+import { runtimeDeps } from '../../../../lib/auth/flow';
+import { FIGURE_LINKS, countText, dollars } from '../../../../lib/editor/figures';
+import { type FreezeOutcome, ISSUE_LINKS, editionLabel, issueGate, leftOut, readerAudience, runFreeze } from '../../../../lib/editor/issue';
+import { readForm } from '../../../../lib/form';
+
+export const prerender = false;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** One field. */
+const FORM_LIMIT = 1024;
+
+const id = Astro.params.id ?? '';
+const HERE = ISSUE_LINKS.freeze(id);
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+const session = Astro.locals.session;
+if (!session) return signInFirst(SIGN_IN);
+const gate = issueGate(session);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+if (gate === 'ok' && !UUID.test(id)) return Astro.rewrite('/404');
+
+let problem: 'sign-in' | 'unavailable' | undefined;
+let outcome: Exclude<FreezeOutcome, { redirect: string }> | undefined;
+let issue: EditionIssue | undefined;
+let check: FreezeCheck | undefined;
+/** R3a: why the check was refused (the Admin who does not read the members' copy). */
+let checkRefused: string | undefined;
+if (gate === 'forbidden') Astro.response.status = 403;
+else {
+  const api = editorApi();
+  const { reader } = editorReader(session, runtimeDeps());
+  if (api === undefined) problem = 'unavailable';
+  else {
+    if (Astro.request.method === 'POST') {
+      const read = await readForm(Astro.request, FORM_LIMIT);
+      if (!read.ok) return new Response(read.status === 413 ? 'Too large.' : 'Send the form.', { status: read.status, headers: read.status === 413 ? { Connection: 'close' } : {} });
+      const done = await runFreeze(api, reader, id, read.field);
+      if ('redirect' in done) return Astro.redirect(done.redirect, 303);
+      outcome = done;
+      Astro.response.status = done.status;
+    }
+    if (reader === undefined) problem = 'sign-in';
+    else if (!outcome?.gone) {
+      try {
+        issue = await api.getEditionIssue(reader, id, readerAudience(session.groups));
+        if (issue.edition.status !== 'proof' && issue.edition.status !== 'published') {
+          try {
+            check = await api.getFreezeCheck(reader, id);
+          } catch (error) {
+            // Not the caller's to freeze, or an issue that cannot be frozen as it stands (S-2: dates over 3 months):
+            // said in words, with no freeze button.
+            if (!(error instanceof NotAllowed) && !(error instanceof EditorRefused)) throw error;
+            checkRefused = error.reason;
+          }
+        }
+      } catch (error) {
+        if (error instanceof ApiNotFound && Astro.request.method !== 'POST') return Astro.rewrite('/404');
+        if (error instanceof NotAllowed) Astro.response.status = 403;
+        else problem = error instanceof SignInAgain ? 'sign-in' : error instanceof ApiNotFound ? undefined : 'unavailable';
+      }
+    }
+  }
+}
+if (problem === 'unavailable' || outcome?.unavailable) markUnavailable(Astro.response);
+
+const edition = issue?.edition;
+const open = edition !== undefined && edition.status !== 'proof' && edition.status !== 'published';
+const numbered = edition !== undefined && edition.volume > 0 && edition.issueNumber > 0;
+const title = edition ? editionLabel(edition) : 'Freeze for print';
+// FIX-PR2A-1 (N2): the pieces picked for it that are not published, which the freeze leaves out.
+const stranded = issue === undefined ? undefined : leftOut(issue.pending);
+const treasurer = check?.treasurer;
+const membership = check?.membership;
+---
+<Base path={HERE} title={`Freeze for print: ${title}`} description="Freeze an issue for print. It cannot be undone.">
+  <h1>Freeze for print: {title}</h1>
+  {(gate === 'forbidden' || Astro.response.status === 403) && !outcome?.notice && <p class="lead">This page is for the Newsletter Editor and the Admin.</p>}
+  {outcome?.gone && <p class="lead">This issue is no longer there. Nothing was frozen.</p>}
+  {(problem === 'sign-in' || outcome?.signIn) && (
+    <>
+      <p class="notice" role="alert">Your sign-in has run out. Nothing was frozen. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>
+      <PasswordNote />
+    </>
+  )}
+  {problem === 'unavailable' && <Unavailable what="This issue" />}
+  {outcome?.notice && <p class="notice" role="alert">{outcome.notice}</p>}
+  {issue && edition && !open && <p class="lead">This issue is already frozen for print. {issue.pinCount === 1 ? '1 piece is' : `${issue.pinCount} pieces are`} pinned in it.</p>}
+  {issue && edition && open && !numbered && <p class="notice" role="note">Set the volume and issue number before it is frozen. Nothing can be frozen without them.</p>}
+  {issue && edition && open && numbered && checkRefused !== undefined && <p class="notice" role="note">{checkRefused}</p>}
+  {issue && edition && open && numbered && check && (
+    <form method="post" action={HERE} class="rule-form" novalidate>
+      <section aria-labelledby="figures-title">
+        <h2 id="figures-title">The figures this issue prints</h2>
+        <p>In the members' copy only. Check them before you freeze the issue: after it, they cannot be changed.</p>
+        {treasurer ? (
+          <table class="figures">
+            <caption>Treasurer's report: {treasurer.periodLabel}</caption>
+            <thead><tr><th scope="col">Item</th><th scope="col">Amount</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Beginning balance</th><td>{dollars(treasurer.beginningCents)}</td></tr>
+              <tr><th scope="row">Deposits</th><td>{dollars(treasurer.depositsCents)}</td></tr>
+              <tr><th scope="row">Checks and deductions</th><td>{dollars(treasurer.checksCents)}</td></tr>
+              <tr><th scope="row">Ending balance</th><td>{dollars(treasurer.endingCents)}</td></tr>
+            </tbody>
+          </table>
+        ) : <p>No Treasurer's report is entered: the issue will print none. <a href={FIGURE_LINKS.treasurer(id)}>The Treasurer's report page</a>.</p>}
+        {membership ? (
+          <table class="figures">
+            <caption>Membership figures: {membership.periodLabel}</caption>
+            <thead><tr><th scope="col">Item</th><th scope="col">Count</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">New members</th><td>{countText(membership.entered)}</td></tr>
+              <tr><th scope="row">Members who left</th><td>{countText(membership.exited)}</td></tr>
+              <tr><th scope="row">Total members</th><td>{countText(membership.total)}</td></tr>
+            </tbody>
+          </table>
+        ) : <p>No membership figures are entered: the issue will print none. <a href={FIGURE_LINKS.membership(id)}>The membership figures page</a>.</p>}
+      </section>
+      <input type="hidden" name="members_hash" value={check.hashes.members} />
+      <input type="hidden" name="public_hash" value={check.hashes.public} />
+      <p class="notice notice--rule" role="note">
+        {issue.pinCount === 1 ? '1 piece will be pinned in this issue' : `${issue.pinCount} pieces will be pinned in this issue`}: the published pieces picked for it and the published pieces printed in every issue, as they are now, each in its place in the layout.
+        This cannot be undone. After it, no piece can be added to it or taken out of it, and its details cannot be changed.
+      </p>
+      {stranded && (
+        <section class="notice" role="note" aria-labelledby="left-out-title">
+          <h2 id="left-out-title">Left out of this issue</h2>
+          <p>{stranded.lead}</p>
+          <ul>{stranded.pieces.map((p) => <li>{p.text}</li>)}</ul>
+          <p>To include them, publish them first, then come back to freeze it.</p>
+        </section>
+      )}
+      <input type="hidden" name="confirm" value="yes" />
+      <div class="btns">
+        <button class="button button--wide" type="submit">Freeze for print</button>
+        <a class="button button--secondary button--wide" href={ISSUE_LINKS.issue(id)}>Go back</a>
+      </div>
+    </form>
+  )}
+  {!(issue && edition && open && numbered) && gate === 'ok' && <p><a class="button button--secondary" href={ISSUE_LINKS.issue(id)}>Back to the issue</a></p>}
+</Base>

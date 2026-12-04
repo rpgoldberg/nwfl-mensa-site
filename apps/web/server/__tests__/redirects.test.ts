@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { sectionFor } from '../../src/lib/site';
-import { compileRedirects, renamedPath, resolveOldUrl } from '../redirects.mjs';
+import { compileRedirects, matchOldUrl, renamedPath, resolveOldUrl } from '../redirects.mjs';
 
 /** A small table in the real file's shape. */
 const tables = compileRedirects({
@@ -11,6 +11,35 @@ const tables = compileRedirects({
   uploads: { '/uploads/3/4/4/5/34456428/march_2023_minutes.pdf': '/minutes#2023-03-12' },
   goneUploads: ['/uploads/3/4/4/5/34456428/membership_report_apr_2024.pdf'],
   goneDirs: ['/w_api/', '/images/spider/'],
+});
+
+// LOGPATH-MASK (SHOULD 2): the table key an old URL was answered by, which the access line logs.
+describe('matchOldUrl: the answer and, on an exact table hit, its key', () => {
+  it('gives the key of a page in any of its three forms, of an upload and of a retired upload', () => {
+    expect(matchOldUrl('/join-mensa', tables)).toEqual({ answer: { status: 301, location: '/join' }, key: '/join-mensa' });
+    expect(matchOldUrl('/Mobile/JOIN-MENSA.html', tables)).toEqual({ answer: { status: 301, location: '/join' }, key: '/join-mensa' });
+    expect(matchOldUrl('/photos.html', tables)).toEqual({ answer: { status: 302, location: '/' }, key: '/photos' });
+    expect(matchOldUrl('/2015-mind-games', tables)).toEqual({ answer: { status: 410 }, key: '/2015-mind-games' });
+    expect(matchOldUrl('/uploads/3/4/4/5/34456428/March_2023_minutes.pdf', tables)).toEqual({
+      answer: { status: 302, location: '/minutes#2023-03-12' },
+      key: '/uploads/3/4/4/5/34456428/march_2023_minutes.pdf',
+    });
+    expect(matchOldUrl('/uploads/3/4/4/5/34456428/membership_report_apr_2024.pdf', tables)).toEqual({ answer: { status: 410 }, key: '/uploads/3/4/4/5/34456428/membership_report_apr_2024.pdf' });
+  });
+
+  it('gives no key where the answer is a rule, not a table entry: .php, a retired folder, an unknown upload, sign-in', () => {
+    expect(matchOldUrl('/robin-fakename.php', tables)).toEqual({ answer: { status: 410 } });
+    expect(matchOldUrl('/w_api/robin', tables)).toEqual({ answer: { status: 410 } });
+    expect(matchOldUrl('/uploads/robin-fakename.pdf', tables)).toEqual({ answer: { status: 410 } });
+    expect(matchOldUrl('/login.php', tables)).toEqual({ answer: { status: 302, location: '/sign-in' } });
+  });
+
+  it('gives nothing for a URL the site handles, as resolveOldUrl does', () => {
+    for (const path of ['/officers', '/robin-fakename', '/news/x']) {
+      expect(matchOldUrl(path, tables)).toBeUndefined();
+      expect(resolveOldUrl(path, tables)).toBeUndefined();
+    }
+  });
 });
 
 describe('renamedPath (W-LOOK: the Calendar is Events, the Newsletter is News)', () => {

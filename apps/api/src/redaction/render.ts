@@ -40,6 +40,8 @@ export type SubjectKind = 'content_item' | 'event_series' | 'event_occurrence';
  * shown, or has no anchoredIn at all (fail closed). It does not count in affected or withheld.
  */
 export interface MarkRow {
+  /** The mark's own id, where the caller tells one mark from another (withholding). */
+  id?: string;
   subject: string;
   quote: string | null;
   category: string;
@@ -66,6 +68,11 @@ export interface Lens {
   affected(subjects: readonly string[]): boolean;
   /** How many marks on these subjects change what this audience sees (the ledger's passages withheld). */
   withheld(subjects: readonly string[]): number;
+  /**
+   * The marks `withheld` counts, by id, and whether each drops the item whole (a hidden category, or a whole-item
+   * mark). For a copy whose words were fixed earlier (render/frozen-events.ts): which marks it had then, and has now.
+   */
+  withholding(subjects: readonly string[]): Array<{ id: string; hides: boolean }>;
   text(value: string, subjects: readonly string[]): string;
   tree(tree: Tree, subjects: readonly string[]): Tree;
 }
@@ -507,6 +514,11 @@ export function lensFor(audience: string, policy: Policy, marks: readonly MarkRo
       }),
     affected: (subjects) => inText(subjects).some((mark) => actionOf(mark.category) !== 'show'),
     withheld: (subjects) => inText(subjects).filter((mark) => actionOf(mark.category) !== 'show').length,
+    withholding: (subjects) =>
+      inText(subjects).flatMap((mark) => {
+        const action = actionOf(mark.category);
+        return action === 'show' ? [] : [{ id: mark.id ?? '', hides: action === 'hide' || mark.quote === null }];
+      }),
     text: (value, subjects) => {
       const list = patterns(subjects);
       return list.length === 0 ? value : withhold(value, list);

@@ -5,6 +5,7 @@ syntax = "proto3";
 package nwfl.mensa.v1;
 
 import "google/protobuf/timestamp.proto";
+import "nwfl/mensa/v1/common.proto";
 import "nwfl/mensa/v1/edition.proto";
 import "nwfl/mensa/v1/roster.proto";
 
@@ -310,12 +311,89 @@ service ContentService {
   // Moves the edition to proof and pins the live version of each item with
   // the newsletter target in it.
   rpc FreezeEdition(FreezeEditionRequest) returns (FreezeEditionResponse);
+  // The editions still open (planning, collecting, drafting), soonest first:
+  // the edition picker's list. Whoever reads working items.
+  rpc ListOpenEditions(ListOpenEditionsRequest) returns (ListOpenEditionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // One edition as the Editor puts it together (the Editor or the Admin):
+  // its pieces in print order, the pieces picked for it that wait for
+  // approval or publication, the newsletter-ticked pieces in no edition, and
+  // the issue JSON for MEMBERS or PUBLIC, built through that audience's lens
+  // by the same build as NewsletterService.ExportEdition. No caller is given
+  // an audience wider than their own. Audited as export_read with the
+  // audience; a read that cannot be audited is not given.
+  rpc GetEditionIssue(GetEditionIssueRequest) returns (GetEditionIssueResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // NEWS-RENDER R2: an edition's layout as the Editor sets it (the Editor or
+  // the Admin): each piece picked for it with its section, position and
+  // size, the pieces printed in every issue, and the tokens a save sends
+  // back. Once frozen, the layout as the freeze copied it, read only.
+  rpc GetEditionLayout(GetEditionLayoutRequest) returns (GetEditionLayoutResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Replaces an OPEN edition's layout (the Editor or the Admin). Refused
+  // when the edition is frozen, when the token is not the layout's current
+  // one (someone changed it since), or for a piece not picked for it.
+  rpc SaveEditionLayout(SaveEditionLayoutRequest) returns (SaveEditionLayoutResponse);
+  // Replaces the pieces printed in every issue (the Editor or the Admin):
+  // published or not, of kind PAGE, on the cover or the back. Refused when
+  // the token is not the current one.
+  rpc SaveStandingPieces(SaveStandingPiecesRequest) returns (SaveStandingPiecesResponse);
+  // NEWS-RENDER R3a: an edition's Treasurer's report (the Treasurer or the
+  // Admin), printed in the members' copy only; no report while none is
+  // entered.
+  rpc GetTreasurerReport(GetTreasurerReportRequest) returns (GetTreasurerReportResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Sets an OPEN edition's Treasurer's report whole (the Treasurer or the
+  // Admin). Refused when the edition is frozen, or when beginning + deposits
+  // - checks is not the ending balance. Audited with no amount.
+  rpc SaveTreasurerReport(SaveTreasurerReportRequest) returns (SaveTreasurerReportResponse);
+  // An edition's membership figures (the Membership Officer or the Admin),
+  // printed in the members' copy only; none while none are entered.
+  rpc GetMembershipStats(GetMembershipStatsRequest) returns (GetMembershipStatsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Sets an OPEN edition's membership figures whole (the Membership Officer
+  // or the Admin): counts only, 0 or more. Refused when the edition is
+  // frozen. Audited with no count.
+  rpc SaveMembershipStats(SaveMembershipStatsRequest) returns (SaveMembershipStatsResponse);
+  // What the Editor checks before the freeze (the Editor or the Admin, who
+  // reads the members' copy): the figures as the members' copy prints them,
+  // and the sha256 of the issue's render input per audience, which
+  // FreezeEdition must be sent back. Refused for a caller who does not read
+  // the members' copy.
+  rpc GetFreezeCheck(GetFreezeCheckRequest) returns (GetFreezeCheckResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // A PDF file's bytes as the caller's audience may have them (REDACT R3c):
   // its current redacted copy, or the original only when the audience's
   // policy shows everything. The first message is the head or "not ready";
   // the chunks follow. A withheld file is answered exactly as a missing one:
   // NOT_FOUND, "file not found".
   rpc ReadFile(ReadFileRequest) returns (stream ReadFileResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // NEWS-RENDER R5a: queues a proof of one copy (MEMBERS or PUBLIC) of the
+  // edition, for the worker to render (the Editor or the Admin; no caller is
+  // given a copy wider than their own). An open edition's proof shows its
+  // published pieces, the pieces still waiting for approval and the pieces
+  // printed in every issue at their live versions; a frozen one's renders the
+  // freeze's snapshot, as the redaction is now. A proof already being built for that copy is given
+  // back instead of a second. Audited as proof_request.
+  rpc BuildProof(BuildProofRequest) returns (BuildProofResponse);
+  // One proof job: whether it is done, its pages and its warnings.
+  rpc GetProof(GetProofRequest) returns (GetProofResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // A done proof's PDF, to the Editor or the Admin only: the head, then the
+  // chunks. Audited as proof_read before a byte is given. A proof that is not
+  // done, or whose bytes were let go (only the newest 3 per copy are kept),
+  // is NOT_FOUND; one that is out_of_date is FAILED_PRECONDITION. The proof is
+  // never a stored file and never public.
+  rpc ReadProof(ReadProofRequest) returns (stream ReadProofResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
   // Where a link in a PDF copy leads (LINKS L4), for the site's leaving page
@@ -679,11 +757,278 @@ message SaveEditionResponse {
 
 message FreezeEditionRequest {
   string edition_id = 1;
+  // NEWS-RENDER R3a (S11): the input hashes GetFreezeCheck gave, each 64
+  // lowercase hex characters. A freeze whose hashes are not the issue's as it
+  // stands now is refused (ABORTED): something changed since the Editor looked.
+  string members_input_sha256 = 2;
+  string public_input_sha256 = 3;
 }
 
 message FreezeEditionResponse {
   Edition edition = 1;
   int32 pinned_items = 2;
+}
+
+message ListOpenEditionsRequest {}
+
+message ListOpenEditionsResponse {
+  repeated Edition editions = 1;
+}
+
+message GetEditionIssueRequest {
+  string edition_id = 1;
+  // MEMBERS or PUBLIC.
+  Audience audience = 2;
+}
+
+message GetEditionIssueResponse {
+  Edition edition = 1;
+  // In print order, as the audience gets them: the pinned versions once the
+  // edition is frozen, the live ones before. No content hash.
+  repeated EditionItem items = 2;
+  // Picked for this edition, ready or approved, not yet published.
+  repeated ContentItem pending = 3;
+  // Ticked for the newsletter with no edition: ready, approved or live.
+  repeated ContentItem unplaced = 4;
+  // The pieces the freeze pins now (while open) or pinned (once frozen).
+  int32 pin_count = 5;
+  string content_json = 6;
+  string contract_version = 7;
+  // NEWS-RENDER R5a: the newest proofs of the copies the caller may read,
+  // newest first, at most 6.
+  repeated ProofJob proofs = 8;
+}
+
+// NEWS-RENDER R5a: a proof job's state.
+enum ProofStatus {
+  PROOF_STATUS_UNSPECIFIED = 0;
+  // Waiting for the worker, or being rendered.
+  PROOF_STATUS_QUEUED = 1;
+  PROOF_STATUS_DONE = 2;
+  // Not rendered; `refusal` says why, by its code.
+  PROOF_STATUS_REFUSED = 3;
+}
+
+// Something the Editor should know about a proof: a code, how many, and for
+// a missing glyph the code points. Never the issue's text.
+message ProofWarning {
+  string code = 1;
+  int32 count = 2;
+  string detail = 3;
+}
+
+message ProofJob {
+  string id = 1;
+  string edition_id = 2;
+  // MEMBERS or PUBLIC: the copy the proof shows.
+  Audience audience = 3;
+  ProofStatus status = 4;
+  int32 pages = 5;
+  int64 size_bytes = 6;
+  // A refused proof's code: input, timeout, output, limit, typst, aborted,
+  // unavailable, root, gave_up or unreadable.
+  string refusal = 7;
+  repeated ProofWarning warnings = 8;
+  // Whether its PDF is still kept to read (only the newest 3 per copy are).
+  bool kept = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp finished_at = 11;
+  // A finished proof of a frozen edition that the redaction as it is now would
+  // change: it is not given (kept is false); build it again.
+  bool out_of_date = 12;
+}
+
+message BuildProofRequest {
+  string edition_id = 1;
+  // MEMBERS or PUBLIC.
+  Audience audience = 2;
+}
+
+message BuildProofResponse {
+  ProofJob job = 1;
+}
+
+message GetProofRequest {
+  string edition_id = 1;
+  string job_id = 2;
+}
+
+message GetProofResponse {
+  ProofJob job = 1;
+}
+
+message ReadProofRequest {
+  string edition_id = 1;
+  string job_id = 2;
+}
+
+message ProofHead {
+  // proof-<edition slug>-<copy>.pdf
+  string filename = 1;
+  int64 size_bytes = 2;
+}
+
+message ReadProofResponse {
+  oneof part {
+    ProofHead head = 1;
+    bytes chunk = 2;
+  }
+}
+
+// NEWS-RENDER R2: where a piece goes in the printed issue. COVER to FILLER
+// are an edition's sections; COVER and BACK hold the pieces printed in every
+// issue.
+enum LayoutSection {
+  LAYOUT_SECTION_UNSPECIFIED = 0;
+  LAYOUT_SECTION_COVER = 1;
+  LAYOUT_SECTION_FRONT = 2;
+  LAYOUT_SECTION_COLUMN = 3;
+  LAYOUT_SECTION_ARTICLE = 4;
+  LAYOUT_SECTION_FLYER = 5;
+  LAYOUT_SECTION_NOTES = 6;
+  LAYOUT_SECTION_END = 7;
+  LAYOUT_SECTION_FILLER = 8;
+  LAYOUT_SECTION_BACK = 9;
+}
+
+enum PieceSize {
+  PIECE_SIZE_UNSPECIFIED = 0;
+  PIECE_SIZE_SMALL = 1;
+  PIECE_SIZE_NORMAL = 2;
+  PIECE_SIZE_LARGE = 3;
+}
+
+// One piece's place: its section, its position in the section (1-999), and
+// its size (NORMAL when unspecified).
+message LayoutPlace {
+  string item_id = 1;
+  LayoutSection section = 2;
+  int32 position = 3;
+  PieceSize size = 4;
+}
+
+// A piece with its place; no place while the Editor has not placed it.
+message LayoutPiece {
+  ContentItem item = 1;
+  LayoutPlace place = 2;
+}
+
+message GetEditionLayoutRequest {
+  string edition_id = 1;
+}
+
+message GetEditionLayoutResponse {
+  Edition edition = 1;
+  // Open: the pieces picked for it (published, or ready or approved), placed
+  // ones in print order, then the unplaced. Frozen: its pins, as copied.
+  repeated LayoutPiece pieces = 2;
+  // The pieces printed in every issue, cover then back, in order.
+  repeated LayoutPiece standing = 3;
+  // Published pieces of kind PAGE that are not printed in every issue yet.
+  repeated ContentItem page_items = 4;
+  // Sent back with a save; empty once the edition is frozen.
+  string layout_token = 5;
+  string standing_token = 6;
+}
+
+message SaveEditionLayoutRequest {
+  string edition_id = 1;
+  string layout_token = 2;
+  // The whole layout: a piece left out has no place.
+  repeated LayoutPlace places = 3;
+}
+
+message SaveEditionLayoutResponse {
+  GetEditionLayoutResponse layout = 1;
+}
+
+message SaveStandingPiecesRequest {
+  string standing_token = 1;
+  // The whole list: a piece left out is no longer printed in every issue.
+  repeated LayoutPlace places = 2;
+}
+
+message SaveStandingPiecesResponse {
+  repeated LayoutPiece standing = 1;
+  string standing_token = 2;
+}
+
+// NEWS-RENDER R3a: the Treasurer's report of an edition, in cents.
+// beginning + deposits - checks = ending; deposits and checks are 0 or more.
+message TreasurerReport {
+  // The period it covers, as printed ("October and November 2026").
+  string period_label = 1;
+  int64 beginning_cents = 2;
+  int64 deposits_cents = 3;
+  int64 checks_cents = 4;
+  int64 ending_cents = 5;
+}
+
+// R3a: the membership figures of an edition. Counts only, nothing per member.
+message MembershipStats {
+  string period_label = 1;
+  // Members who joined in the period.
+  int32 entered = 2;
+  // Members who left in the period.
+  int32 exited = 3;
+  // Members at its end.
+  int32 total = 4;
+}
+
+message GetTreasurerReportRequest {
+  string edition_id = 1;
+}
+
+message GetTreasurerReportResponse {
+  Edition edition = 1;
+  // Unset while none is entered.
+  TreasurerReport report = 2;
+}
+
+message SaveTreasurerReportRequest {
+  string edition_id = 1;
+  TreasurerReport report = 2;
+}
+
+message SaveTreasurerReportResponse {
+  Edition edition = 1;
+  TreasurerReport report = 2;
+}
+
+message GetMembershipStatsRequest {
+  string edition_id = 1;
+}
+
+message GetMembershipStatsResponse {
+  Edition edition = 1;
+  // Unset while none are entered.
+  MembershipStats stats = 2;
+}
+
+message SaveMembershipStatsRequest {
+  string edition_id = 1;
+  MembershipStats stats = 2;
+}
+
+message SaveMembershipStatsResponse {
+  Edition edition = 1;
+  MembershipStats stats = 2;
+}
+
+message GetFreezeCheckRequest {
+  string edition_id = 1;
+}
+
+message GetFreezeCheckResponse {
+  Edition edition = 1;
+  // Unset while none is entered.
+  TreasurerReport treasurer = 2;
+  MembershipStats membership = 3;
+  // The sha256 of the issue's render input (issue-render/1) per audience, as
+  // 64 lowercase hex characters; empty while the issue cannot be built (no
+  // volume or issue number).
+  string members_input_sha256 = 4;
+  string public_input_sha256 = 5;
 }
 
 message ReadFileRequest {

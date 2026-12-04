@@ -81,7 +81,7 @@ export function workerSockets(env: Env, dirs: { engineDirs?: readonly string[] |
 }
 
 /** Throws a RetryableEngineError unless `at` is a socket (not a link to one). */
-async function mustBeSocket(at: string, what: 'engine' | 'gate'): Promise<void> {
+async function mustBeSocket(at: string, what: 'engine' | 'gate' | 'render'): Promise<void> {
   let stat;
   try {
     stat = await lstat(at);
@@ -99,7 +99,7 @@ async function mustBeSocket(at: string, what: 'engine' | 'gate'): Promise<void> 
 export async function askSidecar(
   at: string,
   frame: Buffer,
-  options: { what: 'engine' | 'gate'; magic: Buffer; maxHeader: number; maxBody: number; timeoutMs: number },
+  options: { what: 'engine' | 'gate' | 'render'; magic: Buffer; maxHeader: number; maxBody: number; timeoutMs: number },
 ): Promise<Frame> {
   const { what, timeoutMs } = options;
   await mustBeSocket(at, what);

@@ -104,6 +104,11 @@ const FROZEN: Record<Name, unknown[]> = {
     { function: 'redaction_mark_approve_removal(uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     { function: 'redaction_mark_propose_removal(uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     { function: 'redaction_propose(text,text,text,text,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
+    // NEWS-RENDER R5a (0040): the render job's three, the worker's alone. They read and write render_job, render_payload
+    // and audit_event only; never pdf_original or pdf_copy (the proof is never a stored_file).
+    { function: 'render_job_claim(integer)', owner: 'nwfl_migrator', executors: ['nwfl_migrator', 'nwfl_worker'] },
+    { function: 'render_job_finish(uuid,uuid,bytea,integer,jsonb,text)', owner: 'nwfl_migrator', executors: ['nwfl_migrator', 'nwfl_worker'] },
+    { function: 'render_job_input(uuid,uuid)', owner: 'nwfl_migrator', executors: ['nwfl_migrator', 'nwfl_worker'] },
     // ARCHIVE-SEARCH S1 (0032): the search index's two writers. Neither reads or writes pdf_original or pdf_copy: the item
     // writer takes text from the app, the page writer takes the worker's text for the copy the ledger says is served.
     { function: 'search_item_put(uuid,text,bytea,text,text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
@@ -117,8 +122,9 @@ const FROZEN: Record<Name, unknown[]> = {
     { function: 'search_page_sweep()', owner: 'nwfl_migrator', executors: ['nwfl_migrator', 'nwfl_worker'] },
     // S1 fix 1: the trigger that deletes a file's page rows when its audience may no longer open it; it reads no PDF.
     { function: 'search_page_unservable()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
-    // PROFILE-ERASE (0036): the Admin's number correction and erasure on request; each writes signup_request and
-    // audit_event only, and neither reads or writes a PDF.
+    // PROFILE-ERASE (0036): the Admin's number correction and erasure on request; neither reads or writes a PDF. Each
+    // writes signup_request and audit_event; the erasure writes member_account too, and through its triggers
+    // signup_request again (the profile's erasure) and signup_claim_release.
     { function: 'signup_request_correct_number(uuid,text,text,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     { function: 'signup_request_erase(uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
   ],

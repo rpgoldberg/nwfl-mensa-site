@@ -197,7 +197,7 @@ describe('a fault in any code a request runs before the handler', () => {
     expect((await raw(site.port, request('GET', '/news', false))).slice(0, 12)).toBe('HTTP/1.1 200');
     await settle();
     expect(site.exited()).toBe(false);
-    expect(site.output()).toContain('"msg":"request failed","path":"/throws","err":"TypeError"');
+    expect(site.output()).toContain('"msg":"request failed","path":"/*","err":"TypeError"');
     expect(site.output()).not.toContain('made-up fault');
   }, 15_000);
 });
@@ -226,7 +226,7 @@ describe('a fault before the handler, with the error page built', () => {
     expect((await raw(site.port, request('GET', '/news', false))).slice(0, 12)).toBe('HTTP/1.1 200');
     await settle();
     expect(site.exited()).toBe(false);
-    expect(site.output()).toContain('"msg":"request failed","path":"/throws","err":"TypeError"');
+    expect(site.output()).toContain('"msg":"request failed","path":"/*","err":"TypeError"');
     expect(site.output()).not.toContain('made-up fault');
   }, 15_000);
 });

@@ -76,6 +76,15 @@ export declare type Venue = Message<"nwfl.mensa.v1.Venue"> & {
    * @generated from field: bool active = 10;
    */
   active: boolean;
+
+  /**
+   * A business venue's phone, printed with its events (NEWS-RENDER R2). Saved
+   * as 850-555-0123 from any common way of writing a US number; always empty
+   * for a member's home or a virtual venue.
+   *
+   * @generated from field: string phone = 11;
+   */
+  phone: string;
 };
 
 /**

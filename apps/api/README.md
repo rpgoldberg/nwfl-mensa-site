@@ -333,7 +333,8 @@ by the handler for a precise answer, and by the database (`0007`).
   `0036`), audited by each sign-up's id. A person removed while still waiting
   is rejected and keeps what was typed, until the Admin erases it on request.
   `0036` itself erased the members removed before it. Each erasure analyses
-  the table again, so `pg_stats` holds no erased value.
+  the table again, so `pg_stats` holds no erased value (and since `0037`
+  only a superuser is shown that table's statistics at all).
 
 ## Seeding the calendar and roster
 
@@ -952,6 +953,140 @@ engine), limits of 1 CPU and 1Gi,
 memory of the container that writes them. No HEALTHCHECK or exec probe runs
 in either sidecar: any process exec'd into its namespace makes it exit 1.
 
+### The render sidecar (NEWS-RENDER)
+
+The printed issue is rendered by [Typst](https://typst.app) 0.15.1, built in
+the image from its release tag (the tag's commit checked) with `cargo
+auditable`, so the binary carries its crate list (`Dockerfile`, typst stage).
+The template is `render/issue.typ` and the fonts `render/fonts/`: Atkinson
+Hyperlegible and Lexend, then DejaVu Sans and monochrome Noto Emoji as
+fallbacks, each family beside its licence file.
+
+`src/render/render.ts` renders one `issue-render/1` input
+(`src/render/prepare.ts`: validated to the field, every tree rebuilt by
+`src/content/tree.ts`) into a PDF, or refuses it with a named code (input,
+timeout, output, limit, typst, aborted, unavailable, root, busy). The masthead
+and edition title keep their stored cap of 120 characters and a piece or
+ballot title 200 (they are set as headings); longer is refused as input. On
+the way:
+
+- control characters (C0 and C1 but tab and newline), the bidi embeddings,
+  overrides and isolates, U+FEFF and the Unicode tag characters are removed
+  from every printed string (`src/content/controls.ts`, the one rule the save
+  path also refuses by, U+FEFF and the tags excepted), and the text is
+  composed (NFC);
+- a character no shipped font draws prints as a visible `[U+XXXX]` and the
+  render warns `glyph-missing` with the code points (`src/render/fonts.ts`;
+  the table of what each font draws is read from the shipped font files on
+  the first render); a word over 24 characters is set as unbreakable
+  24-character boxes (8 in a calendar cell), adding no character, with a
+  `long-word` warning; an image that is not a uuid the caller gave as PNG
+  bytes is not drawn, with an `image-refused` warning; quotes nested past 12
+  join their parent, with a `quote-depth` warning (Typst stops at 15). A
+  warning names a code, a count and code points, never text;
+- every link goes through one `safe-link()`, https: and mailto: only, to the
+  link's percent-encoded form (non-ASCII, controls and bidi characters are
+  never raw in a link target); an event url prints as stored, through the
+  same normalising and marking as any text;
+- where a part is withheld from every copy (a redacted node), both copies
+  say what the web reader says: "(not shown)" in a line, "Part of this text
+  is not shown." for a block; the public copy's "Members-only passage, in
+  the members' copy." stands only for a members passage;
+- officers' text reaches the page only as Typst strings, never markup: the
+  template loads one file, `/issue.json`, and builds every image path itself
+  (`test/render/template.test.ts`).
+
+Each render has a job folder of its own (root: `issue.json`, `issue.typ`,
+`img/<uuid>.png`, checked before the compile; an empty read-only package
+folder), removed after. Typst runs with `--jobs 1 --pdf-standard ua-1`, only
+the shipped fonts, the creation time fixed (the edition's `frozen_at`, so a
+re-render is byte-identical), under prlimit (`src/render/typst.ts`): 256 MiB
+of address space, no thread or process, no file written, CPU seconds, 64 open
+files, no core; a 20 s wall timeout; and an environment of nothing but
+`TYPST_IGNORE_EMBEDDED_FONTS` and proxy variables pointing at a closed local
+port. The PDF streams back on stdout, and past 20 MB Typst is killed. A
+refusal's detail is error and warning counts and template locations only. The
+image has no CA store, so Typst's TLS setup fails before any connection.
+
+The sidecar: `command: ["node", "--disable-sigusr1",
+"dist/render/render-sidecar.js"]` (`src/render/service.ts`), the PDF
+sidecars' code (env allow-list, directory rule, framing and caps, PID 1, the
+namespace cleared and the socket checked before every reply). What fc's
+manifest gives it (infra request, D6), a third container in the worker's pod:
+
+- uid 10006 and gid 10006, group 10003 (the pod's fsGroup), no Secret, no
+  env beyond the allow-list, a read-only root, no ports;
+- an emptyDir at `/run/news-render` that only it and the worker mount (the
+  socket `render.sock`, mode 0660, group 10003); the worker gets
+  `NEWS_RENDER_SOCKET=/run/news-render/render.sock`;
+- a memory-backed emptyDir (`medium: Memory`, `sizeLimit: 160Mi`) at
+  `/run/news-render-scratch` for its job folders, emptied when it starts: at
+  least twice what it holds, two requests' inputs (4 MiB header and 32 MiB
+  body caps each); the PDF never touches it;
+- a memory limit of 960 Mi (1.5 times the measured peak below) and 2 CPUs at
+  most, 1 requested.
+
+It holds at most 2 requests at once, the one rendering included; a third
+connection is answered `busy` without being read, and the worker's call fails
+retryably (`socketRender`). It renders one issue at a time. The wall time, 20 s,
+covers preparing the input as well as Typst; past it the render is refused as
+`limit`. The worker refuses as input, without asking, an input over the 4 MiB
+header cap. A render that hits a limit is refused and the sidecar serves the
+next one; a request within every cap gets a PDF or a refusal, never a crash
+of the sidecar (`test/render/sidecar.test.ts`, at the caps, in a container
+held to that limit).
+
+Measured (fix round 1, the image's Typst, uid 10006, the scratch as above, in a
+2 GB container, sampled every 100 ms): 5 stress editions, the 74-case corpus
+in 10 fields, 6 editions at the 4 MiB cap and 32 MiB of images, back to back,
+peaked at 625 MiB (memory.peak; anon 502 MiB), CPU 1.54 cores at most and
+1.04 at p95, scratch 32 MiB at most. Each at the cap alone, in a fresh
+sidecar, peaked at 275-489 MiB (Thaana, no font draws it, the worst), refused
+as `limit`; two held at once at 495 MiB; three at once at 486 MiB, the third
+answered busy. The contained test holds the sidecar to 768 Mi.
+
+Tracked: Typst 0.15.1 locks the `time` crate at 0.3.37 (CVE-2026-25727, a
+stack exhaustion in its RFC 2822 parser; fixed in 0.3.47). Typst never parses
+RFC 2822 and the renderer hands it no date string (NEWS-RENDER R0 challenge),
+so it is not reachable; it goes with the next Typst release, with no lock
+change here.
+
+Tracked (TYPST-DOUBLED-CLUSTER): Typst 0.15.1 doubles, in the PDF text layer,
+a letter with two or more marks that has no composed form, when one font draws
+it glyph by glyph (Lexend, the headings). The page looks right; copy and
+screen readers get the letter twice. Text is printed composed (NFC), which
+covers every letter Unicode composes; the rest is pinned as KNOWN_DOUBLED in
+the corpus test, so a Typst that fixes it fails that test and drops the pin.
+
+Arguments: `--typst <binary>` (default `/usr/local/bin/typst`), `--scratch
+<dir>`, `--max-memory-mb <MiB>`, `--timeout-ms <ms>`. CI runs it from the image
+(`scripts/smoke-render-image.sh`); the render tests run the 0.15.1 release
+binary, installed by checksum, as `NWFL_TYPST`.
+
+#### The issue's input, per audience (NEWS-RENDER R1)
+
+`src/render/issue-input.ts` builds the `issue-render/1` input for one
+edition and one audience from the export's view
+(`src/newsletter/export.ts` `issueView`, the build `ExportEdition` and
+`GetEditionIssue` use): every piece, title and event through that audience's
+lens, never the stored text. The public copy reads each piece's public tree;
+a members piece there is its summary and the members placeholder; a members
+event is its date and area only. The members copy is lensed too: a mark the
+members cell redacts (a member's address, 0012) is withheld from it. Until
+R2's layout, a piece's place follows its kind, and a minutes piece is an
+outline (I., A., 1., a.). Every event in the grids is listed and drawn, with
+no per-day cap; one that runs over several days prints on its first day with
+"(through Sun Feb 22)", and one still running when the grids begin prints on
+their first day with both its dates (the reader is asked from 92 days
+earlier; the web's calendar is unchanged). Each picture is decoded and written again as a plain PNG
+(`src/render/issue-images.ts`: no EXIF, GPS, XMP or text chunk survives),
+under the audience's `image` cell: shown, blurred (the PDF copies' blur) or
+left out; only from a stored JPEG or PNG of the piece's own version that
+the audience may read (as the site serves files), at most
+4000 pixels a side and 20 MP. Only the Editor and the Admin build an issue,
+and the members copy only for a caller in the members audience; the render
+that uses it (R5a) records the audit row.
+
 ### The issue text in the search index (ARCHIVE-SEARCH S2)
 
 The worker also keeps the search index's issue text: the tables
@@ -1139,11 +1274,64 @@ Accepted residual risks, with no code against them:
 - A deleted or erased sign-up's names, number and email still exist in dead
   row versions until vacuum, in Postgres WAL and in backups until they age
   out; pg-nwfl's backup retention (fc-infra `tenants/nwfl/pg-nwfl.yaml`, `retentionPolicy: "3m"`, a daily base backup) bounds how long: about three months.
-  The planner's statistics (pg_stats, which the app role reads) are
-  refreshed by every erasure (0036), so they hold none of it.
+  The planner's statistics (pg_stats) are refreshed by every erasure (0036),
+  so they hold none of it; since 0037 the app role and the owner are shown
+  none of them for the tables of 0037 (below), only a superuser is.
 - Free-text fields (an event's detail, a send-back note) could hold someone's
   contact details if an officer types them. The approval screens for members
   have no notes field at all.
+
+### Row-level security (LGN4-RLS, 0037)
+
+pg-nwfl logs to csvlog, which writes an error's DETAIL even under terse
+verbosity, and a CHECK's DETAIL is the whole row ("Failing row contains
+...") and a unique's is its key. `0037` turns row-level security on, and
+FORCEs it, on every table that holds what a member or an officer types or a
+member's or officer's sub, with one policy, `lgn4_grants_only`, PERMISSIVE
+FOR ALL TO PUBLIC USING (true) WITH CHECK (true). Postgres then builds no
+such DETAIL for any role but a superuser; the SQLSTATE and the constraint's
+name stay. The policy admits every row to every role for every command, so
+the grants alone decide access, as before (test/migrations/rls-0037.test.ts
+checks every role, table and command before and after).
+
+Ops notes:
+
+- Hand writes run as `nwfl` or `nwfl_migrator`, never as `postgres`: a
+  superuser bypasses RLS, so its errors still log the row.
+- A logical dump runs as `postgres`, or with `pg_dump --enable-row-security
+  --inserts`. As the owner, pg_dump (row_security = off) errors on these
+  tables, and `COPY ... FROM` is refused for a role under RLS. CNPG's
+  backups and the restore drill are physical and not affected.
+- After a roll, this lists exactly the tables of `0037`:
+  `SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relrowsecurity AND relforcerowsecurity ORDER BY 1`.
+- The rollback is `rollback/lgn4_rls_off.sql`, outside `migrations/` so the
+  Job never applies it by itself; its header gives the steps (copy it in as
+  the next number).
+- Foreign-key actions run with FORCE off (SECURITY_NOFORCE_RLS). That keeps
+  access the same, but an error raised inside an action would log the whole
+  row: a CHECK re-checked by ON DELETE SET NULL or SET DEFAULT or by ON UPDATE
+  CASCADE, or a BEFORE trigger on a table an action deletes or updates rows
+  of. rls-0037.test.ts (CASCADE) checks, in schema public:
+  - every foreign key on a listed table, or pointing at one, is ON DELETE
+    CASCADE or NO ACTION and ON UPDATE NO ACTION, and none of its key columns
+    has a name like a member-typed column's;
+  - every foreign-key action in the schema is followed to the table it
+    deletes or updates rows of, and each BEFORE trigger it fires there must be
+    a reviewed one whose function body is pinned by md5(prosrc) (today only
+    `pdf_copy_link_guard`), writes no listed table and formats only TG_OP;
+  - no rule (other than a view's) sits on such a table or on a listed table.
+  It does not yet check, and a later unit adds: a trigger's WHEN clause or any
+  other change to its definition beyond the function body; SET NULL or SET
+  DEFAULT between unlisted tables whose new value meets a DEFAULT or a domain
+  CHECK; any schema but public; a function's proconfig; and key columns by
+  their type (today they are checked by name only).
+  Until the default-deny guard (LGN4-GUARD) lands, any new migration that
+  adds or changes a foreign-key action, a trigger, a rule, a domain CHECK or
+  a non-constant DEFAULT needs an explicit review, in its own challenge, of
+  what runs inside a foreign-key action with row security off.
+- Not covered: an input-syntax or range error (22P02, 22007, 22003) puts the
+  value in the MESSAGE, and a statement with literals instead of `$n` logs
+  them in STATEMENT.
 
 ## Versions
 

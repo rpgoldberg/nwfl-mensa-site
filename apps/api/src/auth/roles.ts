@@ -101,6 +101,23 @@ export function requireOfficerOrAdmin(caller: Caller): void {
   if (!roles.officer && !roles.admin) throw denied();
 }
 
+/** The Newsletter Editor's seat: nwfl-office-editor. */
+export const EDITOR_OFFICE = 'editor';
+
+/** The Editor or the Admin (PR2a's GetEditionIssue; NEWS-RENDER item 20). */
+export function requireEditor(caller: Caller): void {
+  const roles = requireUser(caller);
+  if (!roles.admin && !roles.offices.includes(EDITOR_OFFICE)) throw denied();
+}
+
+export const MEMBERS_COPY_NEEDED = "Freezing needs an officer who reads the members' copy: the Treasurer's report and the membership figures print there.";
+
+/** NEWS-RENDER R3a (S11, D2): the freeze, and its check, need a caller who reads the members' copy, where the figures print. */
+export function requireMembersReader(caller: Caller): void {
+  // PermissionDenied, as GetEditionIssue refuses an audience wider than the caller's own.
+  if (caller.audience === 'public') throw new ConnectError(MEMBERS_COPY_NEEDED, Code.PermissionDenied);
+}
+
 /** The Admin alone (SOLO-APPROVE: the approval switch). */
 export function requireAdmin(caller: Caller): void {
   if (!requireUser(caller).admin) throw denied();

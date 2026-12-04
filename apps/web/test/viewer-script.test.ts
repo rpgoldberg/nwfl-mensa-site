@@ -226,6 +226,24 @@ describe('wireViewer', () => {
     }
   });
 
+  it('opens the Editor\'s proof too (NEWS-RENDER R5a): only /officer-area/issues/<id>/proof/<job>.pdf, same origin, by ids', async () => {
+    const proof = '/officer-area/issues/3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7/proof/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d.pdf';
+    const { opened } = await open({}, { pdf: proof });
+    expect(opened.map((o) => (o as { url: string }).url)).toEqual([proof]);
+    for (const pdf of [
+      `${proof}?download=1`,
+      '/officer-area/issues/3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7/proof/../x.pdf',
+      '/officer-area/issues/x/proof/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d.pdf',
+      '/officer-area/issues/3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7/download',
+      `https://evil.example${proof}`,
+      `//evil.example${proof}`,
+    ]) {
+      const { opened: none, parts } = await open({}, { pdf });
+      expect(none, pdf).toEqual([]);
+      expect(parts['status']!.textContent).toBe(FAILED);
+    }
+  });
+
   it('opens the PDF without eval, wasm or XFA, and shows the controls, the page count and one box per page', async () => {
     const { opened, pdfjs, parts, pages, root } = await open();
     expect(pdfjs.GlobalWorkerOptions.workerSrc).toBe('/_astro/pdf.worker.min.abc.mjs');

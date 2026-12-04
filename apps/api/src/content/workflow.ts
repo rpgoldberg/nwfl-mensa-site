@@ -69,6 +69,7 @@ import {
 import { FILE_AUDIENCES, FILE_ROLES, ITEM_VISIBILITIES, KINDS, KIND_NAMES, STATES, VERSION_STATUSES, namesOf } from './enums.js';
 import { contentHash } from './hash.js';
 import { NESTED_TOO_DEEPLY, parseMarkup } from './markup.js';
+import { asLf, refuseHidden } from './save-text.js';
 import { deriveForApproval, normalizeTree, referencedFiles, toProtoDocument } from './tree.js';
 import { bylineFor, itemHidden, slugFor } from './redact.js';
 import { loadLens } from '../redaction/lens.js';
@@ -548,7 +549,7 @@ async function versionMessage(client: TxClient, row: VersionRow, lens: Lens, vie
  * the lens for the caller's audience. A version the lens drops (a passage mark it no longer carries)
  * is left out; undefined when the lens hides the item, or both versions.
  */
-async function officerItem(client: TxClient, itemId: string, caller: Caller): Promise<ContentItem | undefined> {
+export async function officerItem(client: TxClient, itemId: string, caller: Caller): Promise<ContentItem | undefined> {
   const { rows } = await client.query<ItemRow & { office_title: string }>(
     `SELECT i.id, i.slug, i.kind, i.office_id, o.slug AS office_slug, o.title AS office_title, i.state, i.live_version_id, i.working_version_id, i.withdrawn_at
      FROM content_item i JOIN office o ON o.id = i.office_id WHERE i.id = $1`,
@@ -672,9 +673,15 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
       const caller = callerIn(ctx);
       requireUser(caller);
       refuseLongText({ slug: request.slug, title: request.title });
+      // PR2a's save rule: line breaks as LF, and no hidden control or direction character.
+      const [typedTitle, byline] = [asLf(request.title), asLf(request.onBehalfOf)];
+      refuseHidden([
+        ['title', typedTitle],
+        ['byline', byline],
+      ]);
       const kind = KIND_NAMES.get(request.kind);
       if (kind === undefined) throw invalid('kind is required');
-      const title = publicLine(request.title.trim());
+      const title = publicLine(typedTitle.trim());
       if (title === '') throw invalid('title is required');
       return tx(async (client) => {
         const { rows } = await client.query<{ slug: string }>(`SELECT slug FROM office WHERE id = $1`, [requireId(request.officeId, 'office_id')]);
@@ -686,7 +693,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         const version = (
           await client.query<{ id: string }>(
             `INSERT INTO content_version (item_id, n, title, on_behalf_of, created_by_sub, acting_office_id) VALUES ($1, 1, $2, $3, $4, $5) RETURNING id`,
-            [item.id, title, request.onBehalfOf.trim() === '' ? null : request.onBehalfOf.trim(), caller.subject, request.officeId],
+            [item.id, title, byline.trim() === '' ? null : byline.trim(), caller.subject, request.officeId],
           )
         ).rows[0] as { id: string };
         await addEditor(client, version.id, caller.subject as string);
@@ -710,6 +717,13 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
       requireUser(caller);
       // Before anything is parsed or stored (MARKUP-DOS round 2).
       refuseLongText({ title: request.title, summary: request.summary, body_markup: request.bodyMarkup });
+      // PR2a's save rule: line breaks as LF, and no hidden control or direction character; then only these are read.
+      const draft = { title: asLf(request.title), summary: asLf(request.summary), bodyMarkup: asLf(request.bodyMarkup) };
+      refuseHidden([
+        ['title', draft.title],
+        ['summary', draft.summary],
+        ['text', draft.bodyMarkup],
+      ]);
       return tx(async (client) => {
         const item = await loadItemAs(client, caller, request.itemId);
         const { onBehalfOf } = requireOffice(caller, item.office_slug);
@@ -729,14 +743,14 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
             microsOf(request.baseUpdatedAt),
           ]);
           if (rows[0]?.same !== true) {
-            const summary = request.summary.trim();
+            const summary = draft.summary.trim();
             const carriesSaved =
-              base.title === request.title.trim() &&
+              base.title === draft.title.trim() &&
               (base.summary ?? '') === summary &&
               base.visibility === (VISIBILITY_NAMES.get(request.visibility) ?? base.visibility) &&
-              base.body_src === request.bodyMarkup;
+              base.body_src === draft.bodyMarkup;
             if (!carriesSaved) throw precondition(STALE_BASE);
-            return { item: await officerItem(client, item.id, caller), problems: parseMarkup(request.bodyMarkup).problems };
+            return { item: await officerItem(client, item.id, caller), problems: parseMarkup(draft.bodyMarkup).problems };
           }
         }
         let version = item.working_version_id !== null ? base : await newVersion(client, item, base, caller);
@@ -748,11 +762,11 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
           else await client.query(`UPDATE content_version SET status = 'draft' WHERE id = $1`, [version.id]);
           if (item.state === 'ready') await client.query(`UPDATE content_item SET state = 'draft' WHERE id = $1`, [item.id]);
         }
-        const title = publicLine(request.title.trim());
+        const title = publicLine(draft.title.trim());
         if (title === '') throw invalid('title is required');
-        publicLine(request.summary);
+        publicLine(draft.summary);
         const visibility = VISIBILITY_NAMES.get(request.visibility) ?? version.visibility;
-        const { tree, problems } = parseMarkup(request.bodyMarkup);
+        const { tree, problems } = parseMarkup(draft.bodyMarkup);
         // Nested deeper than the stored tree keeps: preview and publication would drop part of it (and far
         // deeper, storing it overflows the stack). Refused, not saved with a problem, so what saves shows.
         if (problems.some((problem) => problem.message === NESTED_TOO_DEEPLY)) throw invalid(NESTED_TOO_DEEPLY);
@@ -761,7 +775,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
             `UPDATE content_version SET title = $2, summary = $3, visibility = $4, body_src = $5, body_ast = $6,
                target_newsletter = (target_newsletter AND $4 <> 'officers'), target_email = (target_email AND $4 <> 'officers'), updated_at = now()
              WHERE id = $1 RETURNING *`,
-            [version.id, title, request.summary.trim() === '' ? null : request.summary.trim(), visibility, request.bodyMarkup, JSON.stringify(tree)],
+            [version.id, title, draft.summary.trim() === '' ? null : draft.summary.trim(), visibility, draft.bodyMarkup, JSON.stringify(tree)],
           )
         ).rows[0] as VersionRow;
         await addEditor(client, version.id, caller.subject as string);

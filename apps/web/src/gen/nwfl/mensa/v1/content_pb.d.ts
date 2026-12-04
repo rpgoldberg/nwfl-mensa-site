@@ -10,6 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { Office, OfficeTerm } from "./roster_pb.js";
 import type { Edition } from "./edition_pb.js";
+import type { Audience } from "./common_pb.js";
 
 /**
  * Describes the file nwfl/mensa/v1/content.proto.
@@ -1893,6 +1894,20 @@ export declare type FreezeEditionRequest = Message<"nwfl.mensa.v1.FreezeEditionR
    * @generated from field: string edition_id = 1;
    */
   editionId: string;
+
+  /**
+   * NEWS-RENDER R3a (S11): the input hashes GetFreezeCheck gave, each 64
+   * lowercase hex characters. A freeze whose hashes are not the issue's as it
+   * stands now is refused (ABORTED): something changed since the Editor looked.
+   *
+   * @generated from field: string members_input_sha256 = 2;
+   */
+  membersInputSha256: string;
+
+  /**
+   * @generated from field: string public_input_sha256 = 3;
+   */
+  publicInputSha256: string;
 };
 
 /**
@@ -1921,6 +1936,889 @@ export declare type FreezeEditionResponse = Message<"nwfl.mensa.v1.FreezeEdition
  * Use `create(FreezeEditionResponseSchema)` to create a new message.
  */
 export declare const FreezeEditionResponseSchema: GenMessage<FreezeEditionResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.ListOpenEditionsRequest
+ */
+export declare type ListOpenEditionsRequest = Message<"nwfl.mensa.v1.ListOpenEditionsRequest"> & {
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ListOpenEditionsRequest.
+ * Use `create(ListOpenEditionsRequestSchema)` to create a new message.
+ */
+export declare const ListOpenEditionsRequestSchema: GenMessage<ListOpenEditionsRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.ListOpenEditionsResponse
+ */
+export declare type ListOpenEditionsResponse = Message<"nwfl.mensa.v1.ListOpenEditionsResponse"> & {
+  /**
+   * @generated from field: repeated nwfl.mensa.v1.Edition editions = 1;
+   */
+  editions: Edition[];
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ListOpenEditionsResponse.
+ * Use `create(ListOpenEditionsResponseSchema)` to create a new message.
+ */
+export declare const ListOpenEditionsResponseSchema: GenMessage<ListOpenEditionsResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetEditionIssueRequest
+ */
+export declare type GetEditionIssueRequest = Message<"nwfl.mensa.v1.GetEditionIssueRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * MEMBERS or PUBLIC.
+   *
+   * @generated from field: nwfl.mensa.v1.Audience audience = 2;
+   */
+  audience: Audience;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetEditionIssueRequest.
+ * Use `create(GetEditionIssueRequestSchema)` to create a new message.
+ */
+export declare const GetEditionIssueRequestSchema: GenMessage<GetEditionIssueRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetEditionIssueResponse
+ */
+export declare type GetEditionIssueResponse = Message<"nwfl.mensa.v1.GetEditionIssueResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * In print order, as the audience gets them: the pinned versions once the
+   * edition is frozen, the live ones before. No content hash.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.EditionItem items = 2;
+   */
+  items: EditionItem[];
+
+  /**
+   * Picked for this edition, ready or approved, not yet published.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.ContentItem pending = 3;
+   */
+  pending: ContentItem[];
+
+  /**
+   * Ticked for the newsletter with no edition: ready, approved or live.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.ContentItem unplaced = 4;
+   */
+  unplaced: ContentItem[];
+
+  /**
+   * The pieces the freeze pins now (while open) or pinned (once frozen).
+   *
+   * @generated from field: int32 pin_count = 5;
+   */
+  pinCount: number;
+
+  /**
+   * @generated from field: string content_json = 6;
+   */
+  contentJson: string;
+
+  /**
+   * @generated from field: string contract_version = 7;
+   */
+  contractVersion: string;
+
+  /**
+   * NEWS-RENDER R5a: the newest proofs of the copies the caller may read,
+   * newest first, at most 6.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.ProofJob proofs = 8;
+   */
+  proofs: ProofJob[];
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetEditionIssueResponse.
+ * Use `create(GetEditionIssueResponseSchema)` to create a new message.
+ */
+export declare const GetEditionIssueResponseSchema: GenMessage<GetEditionIssueResponse>;
+
+/**
+ * Something the Editor should know about a proof: a code, how many, and for
+ * a missing glyph the code points. Never the issue's text.
+ *
+ * @generated from message nwfl.mensa.v1.ProofWarning
+ */
+export declare type ProofWarning = Message<"nwfl.mensa.v1.ProofWarning"> & {
+  /**
+   * @generated from field: string code = 1;
+   */
+  code: string;
+
+  /**
+   * @generated from field: int32 count = 2;
+   */
+  count: number;
+
+  /**
+   * @generated from field: string detail = 3;
+   */
+  detail: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ProofWarning.
+ * Use `create(ProofWarningSchema)` to create a new message.
+ */
+export declare const ProofWarningSchema: GenMessage<ProofWarning>;
+
+/**
+ * @generated from message nwfl.mensa.v1.ProofJob
+ */
+export declare type ProofJob = Message<"nwfl.mensa.v1.ProofJob"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string edition_id = 2;
+   */
+  editionId: string;
+
+  /**
+   * MEMBERS or PUBLIC: the copy the proof shows.
+   *
+   * @generated from field: nwfl.mensa.v1.Audience audience = 3;
+   */
+  audience: Audience;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.ProofStatus status = 4;
+   */
+  status: ProofStatus;
+
+  /**
+   * @generated from field: int32 pages = 5;
+   */
+  pages: number;
+
+  /**
+   * @generated from field: int64 size_bytes = 6;
+   */
+  sizeBytes: bigint;
+
+  /**
+   * A refused proof's code: input, timeout, output, limit, typst, aborted,
+   * unavailable, root, gave_up or unreadable.
+   *
+   * @generated from field: string refusal = 7;
+   */
+  refusal: string;
+
+  /**
+   * @generated from field: repeated nwfl.mensa.v1.ProofWarning warnings = 8;
+   */
+  warnings: ProofWarning[];
+
+  /**
+   * Whether its PDF is still kept to read (only the newest 3 per copy are).
+   *
+   * @generated from field: bool kept = 9;
+   */
+  kept: boolean;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 10;
+   */
+  createdAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp finished_at = 11;
+   */
+  finishedAt?: Timestamp | undefined;
+
+  /**
+   * A finished proof of a frozen edition that the redaction as it is now would
+   * change: it is not given (kept is false); build it again.
+   *
+   * @generated from field: bool out_of_date = 12;
+   */
+  outOfDate: boolean;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ProofJob.
+ * Use `create(ProofJobSchema)` to create a new message.
+ */
+export declare const ProofJobSchema: GenMessage<ProofJob>;
+
+/**
+ * @generated from message nwfl.mensa.v1.BuildProofRequest
+ */
+export declare type BuildProofRequest = Message<"nwfl.mensa.v1.BuildProofRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * MEMBERS or PUBLIC.
+   *
+   * @generated from field: nwfl.mensa.v1.Audience audience = 2;
+   */
+  audience: Audience;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.BuildProofRequest.
+ * Use `create(BuildProofRequestSchema)` to create a new message.
+ */
+export declare const BuildProofRequestSchema: GenMessage<BuildProofRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.BuildProofResponse
+ */
+export declare type BuildProofResponse = Message<"nwfl.mensa.v1.BuildProofResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.ProofJob job = 1;
+   */
+  job?: ProofJob | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.BuildProofResponse.
+ * Use `create(BuildProofResponseSchema)` to create a new message.
+ */
+export declare const BuildProofResponseSchema: GenMessage<BuildProofResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetProofRequest
+ */
+export declare type GetProofRequest = Message<"nwfl.mensa.v1.GetProofRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * @generated from field: string job_id = 2;
+   */
+  jobId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetProofRequest.
+ * Use `create(GetProofRequestSchema)` to create a new message.
+ */
+export declare const GetProofRequestSchema: GenMessage<GetProofRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetProofResponse
+ */
+export declare type GetProofResponse = Message<"nwfl.mensa.v1.GetProofResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.ProofJob job = 1;
+   */
+  job?: ProofJob | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetProofResponse.
+ * Use `create(GetProofResponseSchema)` to create a new message.
+ */
+export declare const GetProofResponseSchema: GenMessage<GetProofResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.ReadProofRequest
+ */
+export declare type ReadProofRequest = Message<"nwfl.mensa.v1.ReadProofRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * @generated from field: string job_id = 2;
+   */
+  jobId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ReadProofRequest.
+ * Use `create(ReadProofRequestSchema)` to create a new message.
+ */
+export declare const ReadProofRequestSchema: GenMessage<ReadProofRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.ProofHead
+ */
+export declare type ProofHead = Message<"nwfl.mensa.v1.ProofHead"> & {
+  /**
+   * proof-<edition slug>-<copy>.pdf
+   *
+   * @generated from field: string filename = 1;
+   */
+  filename: string;
+
+  /**
+   * @generated from field: int64 size_bytes = 2;
+   */
+  sizeBytes: bigint;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ProofHead.
+ * Use `create(ProofHeadSchema)` to create a new message.
+ */
+export declare const ProofHeadSchema: GenMessage<ProofHead>;
+
+/**
+ * @generated from message nwfl.mensa.v1.ReadProofResponse
+ */
+export declare type ReadProofResponse = Message<"nwfl.mensa.v1.ReadProofResponse"> & {
+  /**
+   * @generated from oneof nwfl.mensa.v1.ReadProofResponse.part
+   */
+  part: {
+    /**
+     * @generated from field: nwfl.mensa.v1.ProofHead head = 1;
+     */
+    value: ProofHead;
+    case: "head";
+  } | {
+    /**
+     * @generated from field: bytes chunk = 2;
+     */
+    value: Uint8Array;
+    case: "chunk";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ReadProofResponse.
+ * Use `create(ReadProofResponseSchema)` to create a new message.
+ */
+export declare const ReadProofResponseSchema: GenMessage<ReadProofResponse>;
+
+/**
+ * One piece's place: its section, its position in the section (1-999), and
+ * its size (NORMAL when unspecified).
+ *
+ * @generated from message nwfl.mensa.v1.LayoutPlace
+ */
+export declare type LayoutPlace = Message<"nwfl.mensa.v1.LayoutPlace"> & {
+  /**
+   * @generated from field: string item_id = 1;
+   */
+  itemId: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.LayoutSection section = 2;
+   */
+  section: LayoutSection;
+
+  /**
+   * @generated from field: int32 position = 3;
+   */
+  position: number;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.PieceSize size = 4;
+   */
+  size: PieceSize;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.LayoutPlace.
+ * Use `create(LayoutPlaceSchema)` to create a new message.
+ */
+export declare const LayoutPlaceSchema: GenMessage<LayoutPlace>;
+
+/**
+ * A piece with its place; no place while the Editor has not placed it.
+ *
+ * @generated from message nwfl.mensa.v1.LayoutPiece
+ */
+export declare type LayoutPiece = Message<"nwfl.mensa.v1.LayoutPiece"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.ContentItem item = 1;
+   */
+  item?: ContentItem | undefined;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.LayoutPlace place = 2;
+   */
+  place?: LayoutPlace | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.LayoutPiece.
+ * Use `create(LayoutPieceSchema)` to create a new message.
+ */
+export declare const LayoutPieceSchema: GenMessage<LayoutPiece>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetEditionLayoutRequest
+ */
+export declare type GetEditionLayoutRequest = Message<"nwfl.mensa.v1.GetEditionLayoutRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetEditionLayoutRequest.
+ * Use `create(GetEditionLayoutRequestSchema)` to create a new message.
+ */
+export declare const GetEditionLayoutRequestSchema: GenMessage<GetEditionLayoutRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetEditionLayoutResponse
+ */
+export declare type GetEditionLayoutResponse = Message<"nwfl.mensa.v1.GetEditionLayoutResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * Open: the pieces picked for it (published, or ready or approved), placed
+   * ones in print order, then the unplaced. Frozen: its pins, as copied.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.LayoutPiece pieces = 2;
+   */
+  pieces: LayoutPiece[];
+
+  /**
+   * The pieces printed in every issue, cover then back, in order.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.LayoutPiece standing = 3;
+   */
+  standing: LayoutPiece[];
+
+  /**
+   * Published pieces of kind PAGE that are not printed in every issue yet.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.ContentItem page_items = 4;
+   */
+  pageItems: ContentItem[];
+
+  /**
+   * Sent back with a save; empty once the edition is frozen.
+   *
+   * @generated from field: string layout_token = 5;
+   */
+  layoutToken: string;
+
+  /**
+   * @generated from field: string standing_token = 6;
+   */
+  standingToken: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetEditionLayoutResponse.
+ * Use `create(GetEditionLayoutResponseSchema)` to create a new message.
+ */
+export declare const GetEditionLayoutResponseSchema: GenMessage<GetEditionLayoutResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveEditionLayoutRequest
+ */
+export declare type SaveEditionLayoutRequest = Message<"nwfl.mensa.v1.SaveEditionLayoutRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * @generated from field: string layout_token = 2;
+   */
+  layoutToken: string;
+
+  /**
+   * The whole layout: a piece left out has no place.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.LayoutPlace places = 3;
+   */
+  places: LayoutPlace[];
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveEditionLayoutRequest.
+ * Use `create(SaveEditionLayoutRequestSchema)` to create a new message.
+ */
+export declare const SaveEditionLayoutRequestSchema: GenMessage<SaveEditionLayoutRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveEditionLayoutResponse
+ */
+export declare type SaveEditionLayoutResponse = Message<"nwfl.mensa.v1.SaveEditionLayoutResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.GetEditionLayoutResponse layout = 1;
+   */
+  layout?: GetEditionLayoutResponse | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveEditionLayoutResponse.
+ * Use `create(SaveEditionLayoutResponseSchema)` to create a new message.
+ */
+export declare const SaveEditionLayoutResponseSchema: GenMessage<SaveEditionLayoutResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveStandingPiecesRequest
+ */
+export declare type SaveStandingPiecesRequest = Message<"nwfl.mensa.v1.SaveStandingPiecesRequest"> & {
+  /**
+   * @generated from field: string standing_token = 1;
+   */
+  standingToken: string;
+
+  /**
+   * The whole list: a piece left out is no longer printed in every issue.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.LayoutPlace places = 2;
+   */
+  places: LayoutPlace[];
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveStandingPiecesRequest.
+ * Use `create(SaveStandingPiecesRequestSchema)` to create a new message.
+ */
+export declare const SaveStandingPiecesRequestSchema: GenMessage<SaveStandingPiecesRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveStandingPiecesResponse
+ */
+export declare type SaveStandingPiecesResponse = Message<"nwfl.mensa.v1.SaveStandingPiecesResponse"> & {
+  /**
+   * @generated from field: repeated nwfl.mensa.v1.LayoutPiece standing = 1;
+   */
+  standing: LayoutPiece[];
+
+  /**
+   * @generated from field: string standing_token = 2;
+   */
+  standingToken: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveStandingPiecesResponse.
+ * Use `create(SaveStandingPiecesResponseSchema)` to create a new message.
+ */
+export declare const SaveStandingPiecesResponseSchema: GenMessage<SaveStandingPiecesResponse>;
+
+/**
+ * NEWS-RENDER R3a: the Treasurer's report of an edition, in cents.
+ * beginning + deposits - checks = ending; deposits and checks are 0 or more.
+ *
+ * @generated from message nwfl.mensa.v1.TreasurerReport
+ */
+export declare type TreasurerReport = Message<"nwfl.mensa.v1.TreasurerReport"> & {
+  /**
+   * The period it covers, as printed ("October and November 2026").
+   *
+   * @generated from field: string period_label = 1;
+   */
+  periodLabel: string;
+
+  /**
+   * @generated from field: int64 beginning_cents = 2;
+   */
+  beginningCents: bigint;
+
+  /**
+   * @generated from field: int64 deposits_cents = 3;
+   */
+  depositsCents: bigint;
+
+  /**
+   * @generated from field: int64 checks_cents = 4;
+   */
+  checksCents: bigint;
+
+  /**
+   * @generated from field: int64 ending_cents = 5;
+   */
+  endingCents: bigint;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.TreasurerReport.
+ * Use `create(TreasurerReportSchema)` to create a new message.
+ */
+export declare const TreasurerReportSchema: GenMessage<TreasurerReport>;
+
+/**
+ * R3a: the membership figures of an edition. Counts only, nothing per member.
+ *
+ * @generated from message nwfl.mensa.v1.MembershipStats
+ */
+export declare type MembershipStats = Message<"nwfl.mensa.v1.MembershipStats"> & {
+  /**
+   * @generated from field: string period_label = 1;
+   */
+  periodLabel: string;
+
+  /**
+   * Members who joined in the period.
+   *
+   * @generated from field: int32 entered = 2;
+   */
+  entered: number;
+
+  /**
+   * Members who left in the period.
+   *
+   * @generated from field: int32 exited = 3;
+   */
+  exited: number;
+
+  /**
+   * Members at its end.
+   *
+   * @generated from field: int32 total = 4;
+   */
+  total: number;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.MembershipStats.
+ * Use `create(MembershipStatsSchema)` to create a new message.
+ */
+export declare const MembershipStatsSchema: GenMessage<MembershipStats>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetTreasurerReportRequest
+ */
+export declare type GetTreasurerReportRequest = Message<"nwfl.mensa.v1.GetTreasurerReportRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetTreasurerReportRequest.
+ * Use `create(GetTreasurerReportRequestSchema)` to create a new message.
+ */
+export declare const GetTreasurerReportRequestSchema: GenMessage<GetTreasurerReportRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetTreasurerReportResponse
+ */
+export declare type GetTreasurerReportResponse = Message<"nwfl.mensa.v1.GetTreasurerReportResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * Unset while none is entered.
+   *
+   * @generated from field: nwfl.mensa.v1.TreasurerReport report = 2;
+   */
+  report?: TreasurerReport | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetTreasurerReportResponse.
+ * Use `create(GetTreasurerReportResponseSchema)` to create a new message.
+ */
+export declare const GetTreasurerReportResponseSchema: GenMessage<GetTreasurerReportResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveTreasurerReportRequest
+ */
+export declare type SaveTreasurerReportRequest = Message<"nwfl.mensa.v1.SaveTreasurerReportRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.TreasurerReport report = 2;
+   */
+  report?: TreasurerReport | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveTreasurerReportRequest.
+ * Use `create(SaveTreasurerReportRequestSchema)` to create a new message.
+ */
+export declare const SaveTreasurerReportRequestSchema: GenMessage<SaveTreasurerReportRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveTreasurerReportResponse
+ */
+export declare type SaveTreasurerReportResponse = Message<"nwfl.mensa.v1.SaveTreasurerReportResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.TreasurerReport report = 2;
+   */
+  report?: TreasurerReport | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveTreasurerReportResponse.
+ * Use `create(SaveTreasurerReportResponseSchema)` to create a new message.
+ */
+export declare const SaveTreasurerReportResponseSchema: GenMessage<SaveTreasurerReportResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetMembershipStatsRequest
+ */
+export declare type GetMembershipStatsRequest = Message<"nwfl.mensa.v1.GetMembershipStatsRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetMembershipStatsRequest.
+ * Use `create(GetMembershipStatsRequestSchema)` to create a new message.
+ */
+export declare const GetMembershipStatsRequestSchema: GenMessage<GetMembershipStatsRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetMembershipStatsResponse
+ */
+export declare type GetMembershipStatsResponse = Message<"nwfl.mensa.v1.GetMembershipStatsResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * Unset while none are entered.
+   *
+   * @generated from field: nwfl.mensa.v1.MembershipStats stats = 2;
+   */
+  stats?: MembershipStats | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetMembershipStatsResponse.
+ * Use `create(GetMembershipStatsResponseSchema)` to create a new message.
+ */
+export declare const GetMembershipStatsResponseSchema: GenMessage<GetMembershipStatsResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveMembershipStatsRequest
+ */
+export declare type SaveMembershipStatsRequest = Message<"nwfl.mensa.v1.SaveMembershipStatsRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.MembershipStats stats = 2;
+   */
+  stats?: MembershipStats | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveMembershipStatsRequest.
+ * Use `create(SaveMembershipStatsRequestSchema)` to create a new message.
+ */
+export declare const SaveMembershipStatsRequestSchema: GenMessage<SaveMembershipStatsRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveMembershipStatsResponse
+ */
+export declare type SaveMembershipStatsResponse = Message<"nwfl.mensa.v1.SaveMembershipStatsResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.MembershipStats stats = 2;
+   */
+  stats?: MembershipStats | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveMembershipStatsResponse.
+ * Use `create(SaveMembershipStatsResponseSchema)` to create a new message.
+ */
+export declare const SaveMembershipStatsResponseSchema: GenMessage<SaveMembershipStatsResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetFreezeCheckRequest
+ */
+export declare type GetFreezeCheckRequest = Message<"nwfl.mensa.v1.GetFreezeCheckRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetFreezeCheckRequest.
+ * Use `create(GetFreezeCheckRequestSchema)` to create a new message.
+ */
+export declare const GetFreezeCheckRequestSchema: GenMessage<GetFreezeCheckRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetFreezeCheckResponse
+ */
+export declare type GetFreezeCheckResponse = Message<"nwfl.mensa.v1.GetFreezeCheckResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * Unset while none is entered.
+   *
+   * @generated from field: nwfl.mensa.v1.TreasurerReport treasurer = 2;
+   */
+  treasurer?: TreasurerReport | undefined;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.MembershipStats membership = 3;
+   */
+  membership?: MembershipStats | undefined;
+
+  /**
+   * The sha256 of the issue's render input (issue-render/1) per audience, as
+   * 64 lowercase hex characters; empty while the issue cannot be built (no
+   * volume or issue number).
+   *
+   * @generated from field: string members_input_sha256 = 4;
+   */
+  membersInputSha256: string;
+
+  /**
+   * @generated from field: string public_input_sha256 = 5;
+   */
+  publicInputSha256: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetFreezeCheckResponse.
+ * Use `create(GetFreezeCheckResponseSchema)` to create a new message.
+ */
+export declare const GetFreezeCheckResponseSchema: GenMessage<GetFreezeCheckResponse>;
 
 /**
  * @generated from message nwfl.mensa.v1.ReadFileRequest
@@ -2389,6 +3287,136 @@ export enum ReviewerAnswer {
 export declare const ReviewerAnswerSchema: GenEnum<ReviewerAnswer>;
 
 /**
+ * NEWS-RENDER R5a: a proof job's state.
+ *
+ * @generated from enum nwfl.mensa.v1.ProofStatus
+ */
+export enum ProofStatus {
+  /**
+   * @generated from enum value: PROOF_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Waiting for the worker, or being rendered.
+   *
+   * @generated from enum value: PROOF_STATUS_QUEUED = 1;
+   */
+  QUEUED = 1,
+
+  /**
+   * @generated from enum value: PROOF_STATUS_DONE = 2;
+   */
+  DONE = 2,
+
+  /**
+   * Not rendered; `refusal` says why, by its code.
+   *
+   * @generated from enum value: PROOF_STATUS_REFUSED = 3;
+   */
+  REFUSED = 3,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.ProofStatus.
+ */
+export declare const ProofStatusSchema: GenEnum<ProofStatus>;
+
+/**
+ * NEWS-RENDER R2: where a piece goes in the printed issue. COVER to FILLER
+ * are an edition's sections; COVER and BACK hold the pieces printed in every
+ * issue.
+ *
+ * @generated from enum nwfl.mensa.v1.LayoutSection
+ */
+export enum LayoutSection {
+  /**
+   * @generated from enum value: LAYOUT_SECTION_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_COVER = 1;
+   */
+  COVER = 1,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_FRONT = 2;
+   */
+  FRONT = 2,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_COLUMN = 3;
+   */
+  COLUMN = 3,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_ARTICLE = 4;
+   */
+  ARTICLE = 4,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_FLYER = 5;
+   */
+  FLYER = 5,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_NOTES = 6;
+   */
+  NOTES = 6,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_END = 7;
+   */
+  END = 7,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_FILLER = 8;
+   */
+  FILLER = 8,
+
+  /**
+   * @generated from enum value: LAYOUT_SECTION_BACK = 9;
+   */
+  BACK = 9,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.LayoutSection.
+ */
+export declare const LayoutSectionSchema: GenEnum<LayoutSection>;
+
+/**
+ * @generated from enum nwfl.mensa.v1.PieceSize
+ */
+export enum PieceSize {
+  /**
+   * @generated from enum value: PIECE_SIZE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: PIECE_SIZE_SMALL = 1;
+   */
+  SMALL = 1,
+
+  /**
+   * @generated from enum value: PIECE_SIZE_NORMAL = 2;
+   */
+  NORMAL = 2,
+
+  /**
+   * @generated from enum value: PIECE_SIZE_LARGE = 3;
+   */
+  LARGE = 3,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.PieceSize.
+ */
+export declare const PieceSizeSchema: GenEnum<PieceSize>;
+
+/**
  * @generated from enum nwfl.mensa.v1.LinkTargetStatus
  */
 export enum LinkTargetStatus {
@@ -2645,6 +3673,131 @@ export declare const ContentService: GenService<{
     output: typeof FreezeEditionResponseSchema;
   },
   /**
+   * The editions still open (planning, collecting, drafting), soonest first:
+   * the edition picker's list. Whoever reads working items.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.ListOpenEditions
+   */
+  listOpenEditions: {
+    methodKind: "unary";
+    input: typeof ListOpenEditionsRequestSchema;
+    output: typeof ListOpenEditionsResponseSchema;
+  },
+  /**
+   * One edition as the Editor puts it together (the Editor or the Admin):
+   * its pieces in print order, the pieces picked for it that wait for
+   * approval or publication, the newsletter-ticked pieces in no edition, and
+   * the issue JSON for MEMBERS or PUBLIC, built through that audience's lens
+   * by the same build as NewsletterService.ExportEdition. No caller is given
+   * an audience wider than their own. Audited as export_read with the
+   * audience; a read that cannot be audited is not given.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetEditionIssue
+   */
+  getEditionIssue: {
+    methodKind: "unary";
+    input: typeof GetEditionIssueRequestSchema;
+    output: typeof GetEditionIssueResponseSchema;
+  },
+  /**
+   * NEWS-RENDER R2: an edition's layout as the Editor sets it (the Editor or
+   * the Admin): each piece picked for it with its section, position and
+   * size, the pieces printed in every issue, and the tokens a save sends
+   * back. Once frozen, the layout as the freeze copied it, read only.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetEditionLayout
+   */
+  getEditionLayout: {
+    methodKind: "unary";
+    input: typeof GetEditionLayoutRequestSchema;
+    output: typeof GetEditionLayoutResponseSchema;
+  },
+  /**
+   * Replaces an OPEN edition's layout (the Editor or the Admin). Refused
+   * when the edition is frozen, when the token is not the layout's current
+   * one (someone changed it since), or for a piece not picked for it.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.SaveEditionLayout
+   */
+  saveEditionLayout: {
+    methodKind: "unary";
+    input: typeof SaveEditionLayoutRequestSchema;
+    output: typeof SaveEditionLayoutResponseSchema;
+  },
+  /**
+   * Replaces the pieces printed in every issue (the Editor or the Admin):
+   * published or not, of kind PAGE, on the cover or the back. Refused when
+   * the token is not the current one.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.SaveStandingPieces
+   */
+  saveStandingPieces: {
+    methodKind: "unary";
+    input: typeof SaveStandingPiecesRequestSchema;
+    output: typeof SaveStandingPiecesResponseSchema;
+  },
+  /**
+   * NEWS-RENDER R3a: an edition's Treasurer's report (the Treasurer or the
+   * Admin), printed in the members' copy only; no report while none is
+   * entered.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetTreasurerReport
+   */
+  getTreasurerReport: {
+    methodKind: "unary";
+    input: typeof GetTreasurerReportRequestSchema;
+    output: typeof GetTreasurerReportResponseSchema;
+  },
+  /**
+   * Sets an OPEN edition's Treasurer's report whole (the Treasurer or the
+   * Admin). Refused when the edition is frozen, or when beginning + deposits
+   * - checks is not the ending balance. Audited with no amount.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.SaveTreasurerReport
+   */
+  saveTreasurerReport: {
+    methodKind: "unary";
+    input: typeof SaveTreasurerReportRequestSchema;
+    output: typeof SaveTreasurerReportResponseSchema;
+  },
+  /**
+   * An edition's membership figures (the Membership Officer or the Admin),
+   * printed in the members' copy only; none while none are entered.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetMembershipStats
+   */
+  getMembershipStats: {
+    methodKind: "unary";
+    input: typeof GetMembershipStatsRequestSchema;
+    output: typeof GetMembershipStatsResponseSchema;
+  },
+  /**
+   * Sets an OPEN edition's membership figures whole (the Membership Officer
+   * or the Admin): counts only, 0 or more. Refused when the edition is
+   * frozen. Audited with no count.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.SaveMembershipStats
+   */
+  saveMembershipStats: {
+    methodKind: "unary";
+    input: typeof SaveMembershipStatsRequestSchema;
+    output: typeof SaveMembershipStatsResponseSchema;
+  },
+  /**
+   * What the Editor checks before the freeze (the Editor or the Admin, who
+   * reads the members' copy): the figures as the members' copy prints them,
+   * and the sha256 of the issue's render input per audience, which
+   * FreezeEdition must be sent back. Refused for a caller who does not read
+   * the members' copy.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetFreezeCheck
+   */
+  getFreezeCheck: {
+    methodKind: "unary";
+    input: typeof GetFreezeCheckRequestSchema;
+    output: typeof GetFreezeCheckResponseSchema;
+  },
+  /**
    * A PDF file's bytes as the caller's audience may have them (REDACT R3c):
    * its current redacted copy, or the original only when the audience's
    * policy shows everything. The first message is the head or "not ready";
@@ -2657,6 +3810,46 @@ export declare const ContentService: GenService<{
     methodKind: "server_streaming";
     input: typeof ReadFileRequestSchema;
     output: typeof ReadFileResponseSchema;
+  },
+  /**
+   * NEWS-RENDER R5a: queues a proof of one copy (MEMBERS or PUBLIC) of the
+   * edition, for the worker to render (the Editor or the Admin; no caller is
+   * given a copy wider than their own). An open edition's proof shows its
+   * published pieces, the pieces still waiting for approval and the pieces
+   * printed in every issue at their live versions; a frozen one's renders the
+   * freeze's snapshot, as the redaction is now. A proof already being built for that copy is given
+   * back instead of a second. Audited as proof_request.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.BuildProof
+   */
+  buildProof: {
+    methodKind: "unary";
+    input: typeof BuildProofRequestSchema;
+    output: typeof BuildProofResponseSchema;
+  },
+  /**
+   * One proof job: whether it is done, its pages and its warnings.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetProof
+   */
+  getProof: {
+    methodKind: "unary";
+    input: typeof GetProofRequestSchema;
+    output: typeof GetProofResponseSchema;
+  },
+  /**
+   * A done proof's PDF, to the Editor or the Admin only: the head, then the
+   * chunks. Audited as proof_read before a byte is given. A proof that is not
+   * done, or whose bytes were let go (only the newest 3 per copy are kept),
+   * is NOT_FOUND; one that is out_of_date is FAILED_PRECONDITION. The proof is
+   * never a stored file and never public.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.ReadProof
+   */
+  readProof: {
+    methodKind: "server_streaming";
+    input: typeof ReadProofRequestSchema;
+    output: typeof ReadProofResponseSchema;
   },
   /**
    * Where a link in a PDF copy leads (LINKS L4), for the site's leaving page

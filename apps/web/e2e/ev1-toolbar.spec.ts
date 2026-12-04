@@ -31,6 +31,14 @@ function periods(): string[] {
 async function useText(context: BrowserContext, baseURL: string, size: number): Promise<void> {
   await setPrefs(context, baseURL, { size: size === 175 ? 175 : 100 });
 }
+/** Whether an axe node is one week-day tile: the one element its selector finds is a link with a day. */
+async function isDayTile(page: Page, target: readonly unknown[]): Promise<boolean> {
+  if (target.length !== 1 || typeof target[0] !== 'string') return false;
+  return page.evaluate((sel) => {
+    const found = document.querySelectorAll(sel);
+    return found.length === 1 && found.item(0).matches('a.tile[data-day]');
+  }, target[0]);
+}
 async function applyText(page: Page, size: number): Promise<void> {
   if (size !== 100 && size !== 175) await page.evaluate((s) => (document.documentElement.style.fontSize = `${s}%`), size);
 }
@@ -341,12 +349,21 @@ for (const size of TEXT) {
         await page.locator('.calpick summary').click();
         await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
         const result = await new AxeBuilder({ page }).withTags(TAGS).analyze();
-        for (const v of result.violations) found.push(`${width} ${path}: ${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+        for (const v of result.violations) {
+          const nodes: string[] = [];
+          for (const n of v.nodes) {
+            const target = n.target.join(' ');
+            // At 200 % on a cover screen the week's tiles show two-letter weekdays ("We 2"), which their names
+            // ("Wed 2 December, …") do not contain: WCAG 2.5.3, an open decision in the report. Known by the
+            // element being a day tile (today's among them), never by the selector axe chose for it.
+            if (size === 200 && v.id === 'label-content-name-mismatch' && (await isDayTile(page, n.target))) continue;
+            nodes.push(target);
+          }
+          if (nodes.length > 0) found.push(`${width} ${path}: ${v.id} (${v.impact}): ${nodes.join(', ')}`);
+        }
       }
     }
-    // At 200 % on a cover screen the week's tiles show two-letter weekdays ("We 2"), which their names
-    // ("Wed 2 December, …") do not contain: WCAG 2.5.3, an open decision in the report. Nothing else.
-    const known = size === 200 ? found.filter((f) => /label-content-name-mismatch \(serious\): (a\[data-day="[\d-]+"\](, )?)+$/.test(f)) : [];
-    expect(found.filter((f) => !known.includes(f))).toEqual([]);
+    // Nothing else, on any element.
+    expect(found).toEqual([]);
   });
 }

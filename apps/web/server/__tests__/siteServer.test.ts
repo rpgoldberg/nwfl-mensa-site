@@ -364,7 +364,7 @@ describe('withSitePolicy', () => {
       expect(res.status).toBe(500);
       const line = String(error.mock.calls[0]?.[0]);
       expect(line).not.toContain('SECRETCODE');
-      expect(JSON.parse(line)).toMatchObject({ path: '/x', err: 'NonError' });
+      expect(JSON.parse(line)).toMatchObject({ path: '/*', err: 'NonError' });
     } finally {
       error.mockRestore();
     }
@@ -676,6 +676,30 @@ describe('old URLs (R16)', () => {
     const base = await serve((_req, res) => res.end('new'), undefined, redirects);
     expect(await (await fetch(`${base}/join`)).text()).toBe('new');
   });
+
+  // LOGPATH-MASK (SHOULD 2): an exact table hit is logged by its key; a rule's answer (.php, a retired folder) stays masked.
+  it('logs an old URL the table answered by its table key, and one a rule answered masked', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const upload = '/uploads/3/4/4/5/34456428/march_2023_minutes.pdf';
+      const table = compileRedirects({ moved: { '/join-mensa': '/join' }, interim: {}, gone: ['/2015-mind-games'], uploads: { [upload]: '/minutes' }, goneUploads: [], goneDirs: ['/w_api/'] });
+      const base = await serve((_req, res) => res.end('gone'), undefined, table);
+      for (const target of ['/mobile/Join-Mensa.html', upload.toUpperCase(), '/2015-mind-games.html', '/robin-fakename.php', '/w_api/robin-fakename']) {
+        await (await fetch(`${base}${target}`, { redirect: 'manual' })).text();
+      }
+      await new Promise((r) => setTimeout(r, 30));
+      const lines = log.mock.calls.map((c) => JSON.parse(String(c[0])) as Record<string, unknown>).filter((l) => l['msg'] === 'request');
+      expect(lines.map((l) => [l['path'], l['path_len'], l['status']])).toEqual([
+        ['/join-mensa', 23, 301],
+        [upload, upload.length, 302],
+        ['/2015-mind-games', 21, 410],
+        ['/*', 19, 410],
+        ['/*/*', 21, 410],
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+  });
 });
 
 describe('signed in, on a prerendered page (W4)', () => {
@@ -900,7 +924,7 @@ describe('request trace and log hygiene (LG-N3)', () => {
       });
       await (await fetch(`${base}/x`)).text();
       const [line] = parsed(error);
-      expect(line).toMatchObject({ level: 'error', msg: 'request failed', path: '/x', err: 'TypeError', service: 'nwfl-web', trace_id: id });
+      expect(line).toMatchObject({ level: 'error', msg: 'request failed', path: '/*', err: 'TypeError', service: 'nwfl-web', trace_id: id });
       expect(new Date(String(line!['time'])).toISOString()).toBe(line!['time']);
     } finally {
       error.mockRestore();
@@ -938,7 +962,7 @@ describe('request trace and log hygiene (LG-N3)', () => {
         await (await fetch(`${base}${target}`)).text();
       }
       const lines = parsed(error);
-      expect(lines.map((l) => l['path'])).toEqual(['/auth/callback', '/auth/callback', '/auth/callback', '/auth/callback', '/cookie']);
+      expect(lines.map((l) => l['path'])).toEqual(['/auth/callback', '/auth/callback', '/auth/callback', '/auth/callback', '/*']);
       expect(error.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/SECRETCODE|%3f|%23/i);
     } finally {
       error.mockRestore();
@@ -1009,15 +1033,15 @@ describe('the access line', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const base = await serve((req) => {
-        if (req.url === '/boom') throw new TypeError('x');
+        if (req.url === '/about') throw new TypeError('x');
       });
       for (let i = 0; i < 3; i++) await (await fetch(`${base}/healthz`)).text();
-      await (await fetch(`${base}/boom`)).text();
+      await (await fetch(`${base}/about`)).text();
       await (await fetch(`${base}/a%2fb`)).text();
       await settle();
       expect(access(log).map((l) => [l['path'], l['status']])).toEqual([
-        ['/boom', 500],
-        ['/a%2fb', 400],
+        ['/about', 500],
+        ['/*', 400],
       ]);
     } finally {
       log.mockRestore();
@@ -1063,7 +1087,10 @@ describe('the access line', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
       const base = await serve((_req, res) => res.end('x'));
-      for (const path of [`/${'a'.repeat(511)}`, `/${'b'.repeat(512)}`, `/${'c'.repeat(9000)}`]) await (await fetch(`${base}${path}`)).text();
+      // LOGPATH-MASK: only the site's words and ids are kept, so a long path is made of them (empty segments pad it).
+      const kept = `/news${`/${'3f2b6c1e-8d4a-4b7f-9c2e-5a1d0e7b9f64'}`.repeat(13)}`;
+      const sent = [kept.padEnd(512, '/'), kept.padEnd(513, '/'), kept.padEnd(9001, '/')];
+      for (const path of sent) await (await fetch(`${base}${path}`)).text();
       await settle();
       const lines = access(log);
       expect(lines.map((l) => [String(l['path']).length, l['path_cut']])).toEqual([
@@ -1071,7 +1098,86 @@ describe('the access line', () => {
         [512, true],
         [512, true],
       ]);
-      expect(lines[1]!['path']).toBe(`/${'b'.repeat(511)}`);
+      expect(lines[1]!['path']).toBe(sent[1]!.slice(0, 512));
+      expect(lines.map((l) => l['path_len'])).toEqual([undefined, 513, 9001]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  // LOGPATH-MASK: the same line shape, with only the site's words and ids in the path, and the original
+  // length when a path was masked (and on every 404).
+  it('masks what a caller typed into the path, keeping the line\u2019s method, status, ms and trace id', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const U = '3f2b6c1e-8d4a-4b7f-9c2e-5a1d0e7b9f64';
+      const ids: string[] = [];
+      const base = await serve((req, res) => {
+        ids.push(String(currentTrace()?.traceId));
+        if (req.url?.startsWith('/scripts/')) {
+          res.setHeader('Set-Cookie', 'plain=1; Path=/');
+          res.end('x');
+          return;
+        }
+        if (req.url?.startsWith('/search/')) throw new TypeError('x');
+        res.statusCode = req.url?.startsWith('/news/') ? 200 : 404;
+        res.end('x');
+      });
+      for (const target of [`/news/${U}`, '/members/jane.fakename@example.com', '/news/jane.fakename%40example.com?q=1', '/000012345', '/Robin%20Fakename', '/scripts/robin.fakename', '/search/robin.fakename']) {
+        await (await fetch(`${base}${target}`)).text();
+      }
+      await settle();
+      const lines = access(log);
+      expect(lines.map((l) => unstamped(JSON.stringify({ ...l, ms: 0 })))).toEqual([
+        { level: 'info', msg: 'request', method: 'GET', path: `/news/${U}`, status: 200, ms: 0 },
+        { level: 'info', msg: 'request', method: 'GET', path: '/*/*', path_len: 34, status: 404, ms: 0 },
+        { level: 'info', msg: 'request', method: 'GET', path: '/news/*', path_len: 33, status: 200, ms: 0 },
+        { level: 'info', msg: 'request', method: 'GET', path: '/*', path_len: 10, status: 404, ms: 0 },
+        { level: 'info', msg: 'request', method: 'GET', path: '/*', path_len: 17, status: 404, ms: 0 },
+        { level: 'info', msg: 'request', method: 'GET', path: '/scripts/*', path_len: 23, status: 200, ms: 0 },
+        { level: 'info', msg: 'request', method: 'GET', path: '/search/*', path_len: 22, status: 500, ms: 0 },
+      ]);
+      expect(lines.map((l) => l['trace_id'])).toEqual(ids);
+      for (const l of lines) expect(Number.isInteger(l['ms'])).toBe(true);
+      // The fault and policy lines hold the same masked path.
+      expect(error.mock.calls.map((c) => unstamped(c[0]))).toEqual([
+        { level: 'error', msg: 'dropped a cookie that is not host-only', path: '/scripts/*', cookie: 'plain' },
+        { level: 'error', msg: 'request failed', path: '/search/*', err: 'TypeError' },
+      ]);
+      const unstampedText = [...log.mock.calls, ...error.mock.calls].map((c) => JSON.stringify(unstamped(c[0]))).join('\n');
+      expect(unstampedText).not.toMatch(/fakename|robin|%40|%20|@/i);
+      expect(unstampedText.replaceAll(U, '')).not.toMatch(/\d{5}/);
+    } finally {
+      log.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  // LOGPATH-MASK (C11): the access line passes the status it logs, so a served file keeps its name and a
+  // 404 its length; a dot segment, even percent-encoded, is resolved before the path is read.
+  it('reads the path by the status it logs: a served file named, a 404 with its length, a dot segment resolved', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const U = '3f2b6c1e-8d4a-4b7f-9c2e-5a1d0e7b9f64';
+      const base = await serve((req, res) => {
+        res.statusCode = req.url?.startsWith('/_astro/') ? 200 : 404;
+        res.end('x');
+      });
+      for (const target of ['/_astro/Base.DvQfCHGV.css', `/officer-area/news/${U}/autosave`, '/news']) await (await fetch(`${base}${target}`)).text();
+      await new Promise<void>((resolve) => {
+        const s = net.connect(Number(new URL(base).port), '127.0.0.1');
+        s.on('data', () => undefined);
+        s.on('close', () => resolve());
+        s.write('GET /%2e%2e/etc HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
+      });
+      await settle();
+      expect(access(log).map((l) => [l['path'], l['path_len'], l['status']])).toEqual([
+        ['/_astro/Base.DvQfCHGV.css', undefined, 200],
+        [`/officer-area/news/${U}/autosave`, 64, 404],
+        ['/news', 5, 404],
+        ['/*', 4, 404],
+      ]);
     } finally {
       log.mockRestore();
     }
@@ -1104,10 +1210,11 @@ describe('the access line, after the request-target hotfix', () => {
       const base = await serve((_req, res) => res.end('x'));
       for (const target of ['//ok/news', '//ok/news?code=SECRET', `//${'d'.repeat(600)}`]) await (await fetch(`${base}${target}`)).text();
       await settle();
-      expect(access(log).map((l) => [l['path'], l['path_cut']])).toEqual([
-        ['//ok/news', undefined],
-        ['//ok/news', undefined],
-        [`//${'d'.repeat(510)}`, true],
+      // LOGPATH-MASK: a segment that is no word of ours is masked, so the 600 d's are one "*" with their length.
+      expect(access(log).map((l) => [l['path'], l['path_cut'], l['path_len']])).toEqual([
+        ['//*/news', undefined, 9],
+        ['//*/news', undefined, 9],
+        ['//*', undefined, 602],
       ]);
       expect(log.mock.calls.join('\n')).not.toContain('SECRET');
     } finally {
@@ -1126,7 +1233,7 @@ describe('the access line, after the request-target hotfix', () => {
       await settle();
       expect(access(log).map((l) => [l['path'], l['status']])).toEqual([
         ['/healthz', 404],
-        ['/healthzz', 404],
+        ['/*', 404],
         ['/healthz/', 404],
       ]);
     } finally {
@@ -1152,7 +1259,7 @@ describe('the access line, after the request-target hotfix', () => {
       await new Promise((r) => setTimeout(r, 50));
       socket.destroy();
       await new Promise((r) => setTimeout(r, 100));
-      expect(access(log).map((l) => [l['path'], l['status']])).toEqual([['/big', 499]]);
+      expect(access(log).map((l) => [l['path'], l['status']])).toEqual([['/*', 499]]);
     } finally {
       log.mockRestore();
     }
@@ -1175,7 +1282,7 @@ describe('the access line, after the request-target hotfix', () => {
         return [l['msg'], l['path'], l['status']];
       })).toEqual([
         ['bad request target', undefined, undefined],
-        ['request', '/nwfl.mensa.v1.LinkCheckService/ListLinksAwaitingVerdict', 404],
+        ['request', '/nwfl.mensa.v1.LinkCheckService/*', 404],
       ]);
     } finally {
       log.mockRestore();
@@ -1193,14 +1300,15 @@ describe('the access line, after the request-target hotfix', () => {
       const base = await serve((req, res) => {
         const url = String(req.url);
         ids[url] = currentTrace()?.traceId;
-        if (url === '/leave') {
+        // LOGPATH-MASK: the site's own words, so each line stays told apart by its path.
+        if (url === '/more') {
           setTimeout(() => res.end('late'), 400);
           return;
         }
-        res.writeHead(url === '/503-then-throw' ? 503 : 200, { 'Content-Type': 'text/plain' });
-        if (url.startsWith('/end-then-')) res.end('whole');
+        res.writeHead(url === '/help' ? 503 : 200, { 'Content-Type': 'text/plain' });
+        if (url === '/news' || url === '/events') res.end('whole');
         else res.write('part');
-        if (url.includes('reject')) return new Promise((_, reject) => setTimeout(() => reject(new RangeError('x')), 20));
+        if (url === '/join' || url === '/events') return new Promise((_, reject) => setTimeout(() => reject(new RangeError('x')), 20));
         throw new RangeError('x');
       });
       const port = Number(new URL(base).port);
@@ -1213,20 +1321,21 @@ describe('the access line, after the request-target hotfix', () => {
           s.write(`GET ${path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`);
           if (leaveAfter !== undefined) setTimeout(() => s.destroy(), leaveAfter);
         });
-      const faults = ['/throw-after-headers', '/reject-after-headers', '/503-then-throw', '/end-then-throw', '/end-then-reject'];
+      // Thrown after headers, rejected after headers, 503 then thrown, ended then thrown, ended then rejected.
+      const faults = ['/about', '/join', '/help', '/news', '/events'];
       for (const path of faults) await ask(path);
-      await ask('/leave', 100);
+      await ask('/more', 100);
       await new Promise((r) => setTimeout(r, 500));
       const lines = access(log);
       expect(lines.map((l) => [l['path'], l['status']])).toEqual([
-        ['/throw-after-headers', 500],
-        ['/reject-after-headers', 500],
-        ['/503-then-throw', 503],
-        ['/end-then-throw', 200],
-        ['/end-then-reject', 200],
-        ['/leave', 499],
+        ['/about', 500],
+        ['/join', 500],
+        ['/help', 503],
+        ['/news', 200],
+        ['/events', 200],
+        ['/more', 499],
       ]);
-      expect(lines.map((l) => l['trace_id'])).toEqual([...faults, '/leave'].map((p) => ids[p]));
+      expect(lines.map((l) => l['trace_id'])).toEqual([...faults, '/more'].map((p) => ids[p]));
       expect(error.mock.calls.map((c) => (JSON.parse(String(c[0])) as Record<string, unknown>)['path'])).toEqual(faults);
     } finally {
       log.mockRestore();
@@ -1249,7 +1358,7 @@ describe('the access line, after the request-target hotfix', () => {
         const body = new ReadableStream<Uint8Array>({
           async pull(c) {
             if (n++ === 0) return c.enqueue(new TextEncoder().encode('<html>head'));
-            if (url === '/stream-fault') return c.error(new Error('render fault'));
+            if (url === '/news') return c.error(new Error('render fault'));
             await new Promise((r) => setTimeout(r, 20));
             c.enqueue(new TextEncoder().encode('more'));
           },
@@ -1269,17 +1378,18 @@ describe('the access line, after the request-target hotfix', () => {
           s.on('close', () => resolve(got));
           s.write(`GET ${path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`);
         });
-      expect(await ask('/stream-fault')).toMatch(/^HTTP\/1\.1 200 OK/);
-      await ask('/leave-mid-stream', (s) => s.destroy());
-      await ask('/reset-mid-stream', (s) => s.resetAndDestroy());
+      // LOGPATH-MASK: the site's own words: /news faults mid-stream, the reader leaves /events and resets /about.
+      expect(await ask('/news')).toMatch(/^HTTP\/1\.1 200 OK/);
+      await ask('/events', (s) => s.destroy());
+      await ask('/about', (s) => s.resetAndDestroy());
       await new Promise((r) => setTimeout(r, 200));
       const lines = access(log);
       expect(lines.map((l) => [l['path'], l['status']])).toEqual([
-        ['/stream-fault', 500],
-        ['/leave-mid-stream', 499],
-        ['/reset-mid-stream', 499],
+        ['/news', 500],
+        ['/events', 499],
+        ['/about', 499],
       ]);
-      expect(lines.map((l) => l['trace_id'])).toEqual(['/stream-fault', '/leave-mid-stream', '/reset-mid-stream'].map((p) => ids[p]));
+      expect(lines.map((l) => l['trace_id'])).toEqual(['/news', '/events', '/about'].map((p) => ids[p]));
     } finally {
       log.mockRestore();
       error.mockRestore();
@@ -1299,7 +1409,7 @@ describe('the access line, after the request-target hotfix', () => {
       await res.text();
       await settle();
       expect(res.status).toBe(500);
-      expect(access(log).map((l) => [l['path'], l['status']])).toEqual([['/early', 500]]);
+      expect(access(log).map((l) => [l['path'], l['status']])).toEqual([['/*', 500]]);
       expect(error.mock.calls.map((c) => (JSON.parse(String(c[0])) as Record<string, unknown>)['msg'])).toEqual(['request failed']);
     } finally {
       log.mockRestore();

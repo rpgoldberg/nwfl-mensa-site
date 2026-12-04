@@ -12,6 +12,9 @@
 //     checked"; [Save my answers] keeps each answer at once, bound to the list's hash (a list changed
 //     since is shown again, notes kept; an answer the API did not keep is said). Each answer is posted
 //     by its row (place and key), never its address. Nobody answers for a version they changed;
+//   - "Which issue of the newsletter" (PR2a), for a piece ticked for the newsletter: the issues still open
+//     (ListOpenEditions), the one chosen when it was sent preselected (or the one open issue when none
+//     was); Approve sends the issue picked (a change is audited by the API as edition_changed);
 //   - [Approve], with "This does not publish it yet. The Webmaster publishes it." (answers chosen in the
 //     form are saved first); for the Admin who changed it, [Approve my own change (break-glass)] with a
 //     reason; for anyone else who changed it, a line saying another officer must approve it;
@@ -31,11 +34,12 @@ import PasswordNote from '../../../components/PasswordNote.astro';
 import Previews from '../../../components/Previews.astro';
 import Unavailable from '../../../components/Unavailable.astro';
 import Base from '../../../layouts/Base.astro';
-import { type EditorItem, type HistoryStep, type PieceLinks, type Preview, editorAdmits, editorApi, editorReader } from '../../../lib/api/editor';
+import { type EditionSummary, type EditorItem, type HistoryStep, type PieceLinks, type Preview, editorAdmits, editorApi, editorReader } from '../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
 import { documentHtml } from '../../../lib/document';
 import { NOTE_MAX, hashHex } from '../../../lib/editor/form';
+import { pickerOptions } from '../../../lib/editor/issue';
 import { APPROVE_NOTE, type ActingChoice, type Outcome, PARTS_HIDDEN, REVIEW_LINKS, TOO_LARGE, actingChoice, answerLabels, answerWords, doneText, machineWords, enteredForOffice, errorList, isPublisher, linkRows, linksPanel, loadFailure, reviewOffers, runReview } from '../../../lib/editor/review';
 import { type RosterOffice, signInLine } from '../../../lib/editor/writer';
 import { readForm } from '../../../lib/form';
@@ -70,17 +74,20 @@ let item: EditorItem | undefined;
 let preview: Preview | undefined;
 let links: PieceLinks | undefined;
 let history: HistoryStep[] = [];
+/** PR2a: the issues still open, for the picker; undefined when the list could not be read. */
+let open: EditionSummary[] | undefined;
 
 if (api === undefined) problem = 'unavailable';
 else {
   roster = await api.offices().catch(() => undefined);
+  if (reader !== undefined) open = await api.listOpenEditions(reader).catch(() => undefined);
   if (Astro.request.method === 'POST') {
     const read = await readForm(Astro.request, FORM_LIMIT);
     if (!read.ok && read.status !== 413) return new Response('Send the form.', { status: read.status });
     if (read.ok) {
       // runReview reads the piece again first: from a view with part of it hidden, only Send back (round 4),
       // and nothing is sent when it cannot be read (fail closed).
-      const done = await runReview(api, reader, id, read.field, actingChoice(session.groups, roster));
+      const done = await runReview(api, reader, id, read.field, actingChoice(session.groups, roster), open);
       if ('redirect' in done) return Astro.redirect(done.redirect, 303);
       outcome = done;
     } else {
@@ -137,7 +144,9 @@ const live = item?.live && working ? item.live : undefined;
 const answerOf = (row: { key: string; answer: 'yes' | 'no' | 'none' }) => kept?.answers[row.key] ?? (row.answer === 'none' ? undefined : row.answer);
 const formShown = item !== undefined && (ready || cleared);
 // N2: the problems at the top link only to the fields this page shows.
-const present = new Set(formShown ? ['acting', 'note', ...(links ? ['links'] : []), ...(breakGlass ? ['reason'] : []), ...(mayAnswer ? rows.map((r) => `note-${r.index}`) : [])] : []);
+// PR2a: the issue picker, for a piece ticked for the newsletter that waits for approval, when the open issues were read.
+const picker = ready && !offers.partial && working?.targets.newsletter === true && open !== undefined && open.length > 0 ? pickerOptions(open, working.editionId, working.editionId === '') : [];
+const present = new Set(formShown ? ['acting', 'note', ...(links ? ['links'] : []), ...(breakGlass ? ['reason'] : []), ...(picker.length > 0 ? ['edition'] : []), ...(mayAnswer ? rows.map((r) => `note-${r.index}`) : [])] : []);
 const listed = errorList(errors, present);
 const keptRows = kept ? Object.entries(kept.places).sort(([, a], [, b]) => a - b) : [];
 ---
@@ -311,6 +320,19 @@ const keptRows = kept ? Object.entries(kept.places).sort(([, a], [, b]) => a - b
       {ready && !offers.partial && (
         <section class="review-step" aria-labelledby="approve-title">
           <h2 id="approve-title">Approve</h2>
+          {picker.length > 0 && (
+            <fieldset id="edition" aria-describedby={errors['edition'] ? 'edition-hint edition-error' : 'edition-hint'}>
+              <legend>Which issue of the newsletter</legend>
+              <p class="hint" id="edition-hint">The issue it goes in once it is approved and published. Approve sends your choice.</p>
+              {errors['edition'] && <p class="error" id="edition-error">Problem: {errors['edition']}</p>}
+              {picker.map((o, i) => (
+                <div class="choice">
+                  <input type="radio" id={`edition-${i}`} name="edition" value={o.value} checked={o.checked} />
+                  <label for={`edition-${i}`}>{o.label}</label>
+                </div>
+              ))}
+            </fieldset>
+          )}
           {offers.approve
             ? (
               <>
