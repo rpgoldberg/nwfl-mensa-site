@@ -41,8 +41,9 @@ import type { Db } from '../db/pool.js';
 import type { Entry } from '../events/service.js';
 import { addDays, localDateOf } from '../events/zone.js';
 import { MEMBERS_EVENT_TITLE, type ExportAudience, areaLabel, eventTitle, monthsBetween, startTime } from '../newsletter/content-json.js';
-import { type CalendarReader, type IssueView, PINNABLE, PLACE_NAMED, type PinnedRow, issueView } from '../newsletter/export.js';
+import { type CalendarReader, type IssueView, PINNABLE, PLACE_NAMED, type PinnedRow, type ReadAs, issueView } from '../newsletter/export.js';
 import type { ImageAction } from '../pdf/images.js';
+import { type EventPin, eventPin } from './frozen-events.js';
 import { printImage } from './issue-images.js';
 import type { RenderImage } from './prepare.js';
 
@@ -87,6 +88,8 @@ export interface RenderPiece {
   title: string;
   outline: boolean;
   tree: Tree;
+  /** R5a (A14 PIC-PER-PIECE): the pictures this piece owns, the only ones the renderer draws in it. */
+  pictures: string[];
 }
 /** A page printed in every issue (or placed on the cover or the back): a box with no title. */
 export interface RenderStanding {
@@ -94,6 +97,8 @@ export interface RenderStanding {
   position: number;
   size: Size;
   tree: Tree;
+  /** As a piece's: the pictures this page owns. */
+  pictures: string[];
 }
 export interface RenderTreasurer {
   section: Section;
@@ -124,7 +129,8 @@ export interface RenderEvent {
 export interface IssueRenderInput {
   schema: 'issue-render/1';
   audience: ExportAudience;
-  edition: { masthead: string; title: string; volume: number; issueNumber: number; calendarMonths: Array<{ year: number; month: number }>; mastheadImage: null };
+  /** volume and issueNumber are null only in a proof before they are set (A12); the freeze needs both. */
+  edition: { masthead: string; title: string; volume: number | null; issueNumber: number | null; calendarMonths: Array<{ year: number; month: number }>; mastheadImage: null };
   standing: RenderStanding[];
   offices: Array<{ title: string; holders: string[] }>;
   pieces: RenderPiece[];
@@ -247,49 +253,72 @@ export interface Figures {
 export interface InputExtras {
   places?: ReadonlyMap<string, Place>;
   figures?: Figures;
+  /** R5a: a proof, which needs no volume or issue number. */
+  proof?: boolean;
 }
 
-/**
- * The issue-render input from the audience's view. Under an image policy of "hide" every picture leaves
- * the tree; otherwise each stays, and the renderer draws those it is given and names the rest in an
- * image-refused warning.
- */
 /**
  * S-2 (A17, A18): the one refusal of an issue whose calendar would print more months than it can, with what to
  * change; the freeze check, the freeze and the proof (R5a) all say this.
  */
 export const CALENDAR_TOO_LONG = `The issue's dates cover more than ${MAX_CALENDAR_MONTHS} months; shorten them.`;
 
-export function issueRenderInput(view: IssueView, imageAction: ImageAction = 'show', extras: InputExtras = {}): IssueRenderInput {
+/** A printed box's pin: the item and the version it prints. */
+export interface Pin {
+  item: string;
+  version: string;
+}
+/** Each printed box's pin and each event's, in the input's own order (R5a, A18, A21): what a later read of a snapshot needs to obey the redaction as it is then. */
+export interface Pins {
+  standing: Pin[];
+  pieces: Pin[];
+  events: EventPin[];
+}
+
+/**
+ * The issue-render input from the audience's view. Under an image policy of "hide" every picture leaves
+ * the tree; otherwise each stays, and the renderer draws those it is given and its box owns (`pictures`,
+ * filled by issueInputFor) and names the rest in an image-refused warning. A `proof` (R5a, A12) is built
+ * without the volume and issue number when they are not set yet (its notes say so); anything else needs them.
+ */
+export const issueRenderInput = (view: IssueView, imageAction: ImageAction = 'show', extras: InputExtras = {}): IssueRenderInput => inputAndRows(view, imageAction, extras).input;
+
+/** issueRenderInput, with the view's row each box was made from, in the input's order. */
+function inputAndRows(view: IssueView, imageAction: ImageAction, extras: InputExtras): { input: IssueRenderInput; rows: { standing: PinnedRow[]; pieces: PinnedRow[] } } {
   const { audience, edition } = view;
-  if (edition.volume === null || edition.issue_number === null) throw new ConnectError('set the volume and issue number before the issue is built', Code.FailedPrecondition);
+  if (extras.proof !== true && (edition.volume === null || edition.issue_number === null)) {
+    throw new ConnectError('set the volume and issue number before the issue is built', Code.FailedPrecondition);
+  }
   const calendarMonths = monthsBetween(view.grid.from, view.grid.to);
   if (calendarMonths.length > MAX_CALENDAR_MONTHS) throw new ConnectError(CALENDAR_TOO_LONG, Code.FailedPrecondition);
-  const standing: RenderStanding[] = [];
+  const boxes: Array<{ box: RenderStanding; row: PinnedRow }> = [];
   const pieces: RenderPiece[] = [];
+  const pieceRows: PinnedRow[] = [];
   const printed = printedBlocks(view, imageAction);
   view.items.forEach((item, index) => {
     const blocks = printed[index] as Block[];
     // view.items and view.rows are the same pieces, in the same order (export.ts issueView).
-    const place = extras.places?.get(view.rows[index]?.item_id ?? '');
+    const row = view.rows[index] as PinnedRow;
+    const place = extras.places?.get(row?.item_id ?? '');
     if (place !== undefined && (place.section === 'back' || (place.section === 'cover' && item.kind === 'page'))) {
-      standing.push({ section: place.section, position: place.position, size: place.size, tree: { blocks } });
+      boxes.push({ box: { section: place.section, position: place.position, size: place.size, tree: { blocks }, pictures: [] }, row });
       return;
     }
     const at = place === undefined ? { section: SECTION_OF_KIND[item.kind] ?? 'article', position: UNPLACED_FROM + index, size: 'normal' as const } : (place as Place & { section: Section });
-    pieces.push({ section: at.section, position: at.position, size: at.size, title: item.title, outline: item.kind === 'minutes', tree: { blocks } });
+    pieces.push({ section: at.section, position: at.position, size: at.size, title: item.title, outline: item.kind === 'minutes', tree: { blocks }, pictures: [] });
+    pieceRows.push(row);
   });
   // The boxes in print order (the template sorts again): the cover's, then the back's, each by position.
-  standing.sort((a, b) => (a.section === b.section ? 0 : a.section === 'cover' ? -1 : 1) || a.position - b.position);
+  boxes.sort(({ box: a }, { box: b }) => (a.section === b.section ? 0 : a.section === 'cover' ? -1 : 1) || a.position - b.position);
   // D5: the figures print in the members copy only.
   const figures = audience === 'members' ? extras.figures : undefined;
   const t = figures?.treasurer ?? null;
   const m = figures?.membership ?? null;
-  return {
+  const input: IssueRenderInput = {
     schema: 'issue-render/1',
     audience,
     edition: { masthead: MASTHEAD, title: edition.title, volume: edition.volume, issueNumber: edition.issue_number, calendarMonths, mastheadImage: null },
-    standing,
+    standing: boxes.map(({ box }) => box),
     offices: view.offices.map((office) => ({
       title: office.title,
       // A vacant term has no holder (office_term_holder_unless_vacant).
@@ -305,10 +334,17 @@ export function issueRenderInput(view: IssueView, imageAction: ImageAction = 'sh
     puzzle: null,
     ballot: null,
   };
+  return { input, rows: { standing: boxes.map(({ row }) => row), pieces: pieceRows } };
 }
 
 /** A stored picture's bytes, by file id (the object store; R5's worker gives the real one). */
 export type ImageReader = (fileId: string, objectKey: string) => Promise<Uint8Array | undefined>;
+
+/**
+ * R5a: the site keeps no picture bytes yet (the upload unit, item 24, adds the store and its reader), so a proof or a
+ * snapshot reads none: each picture a piece names is refused by the renderer with an image-refused warning.
+ */
+export const NO_PICTURE_STORE: ImageReader = () => Promise.resolve(undefined);
 
 /** The audiences whose stored files each copy may draw. */
 const READABLE_FILES: Readonly<Record<ExportAudience, readonly string[]>> = { public: ['public'], members: ['public', 'members'] };
@@ -330,27 +366,40 @@ export interface BuildDeps {
 }
 
 /**
- * The pictures the input draws, each read and printed under `action`. A piece draws only a file of its own
- * version (B-1, as content/service.ts filesFor serves them), of a type it can print, that the audience may
- * read, and only from a tree the copy prints; any other picture is left for the renderer to refuse with
- * an image-refused warning.
+ * The pictures each box of the input (a piece or a standing page) owns, set in its `pictures` (A14 PIC-PER-PIECE): a
+ * file of the box's own version (B-1, as content/service.ts filesFor serves them; a standing page's own pinned version,
+ * A13), of a type it can print, that the audience may read, named by the box's own tree. A picture a box names but does
+ * not own is left for the renderer to refuse with an image-refused warning, even when another box in the copy owns it.
+ * Returns the files, by id.
  */
-async function printedImages(db: Queryable, view: IssueView, action: ImageAction, read: ImageReader): Promise<Map<string, Buffer>> {
-  const printed = new Map<string, Buffer>();
-  if (action === 'hide') return printed;
-  // Each tree the copy prints (a piece's or a standing box's), in view.rows' order (export.ts issueView builds view.items from it).
-  const pairs = printedBlocks(view, action).flatMap((blocks, index) => imageIds({ blocks }).map((id) => [id, (view.rows[index] as PinnedRow).version_id] as const));
-  if (pairs.length === 0) return printed;
-  const { rows } = await db.query<{ id: string; object_key: string; mime_type: string }>(
-    `SELECT DISTINCT f.id, f.object_key, f.mime_type FROM stored_file f JOIN unnest($1::uuid[], $2::uuid[]) AS named (file_id, version_id)
+async function ownPictures(
+  db: Queryable,
+  audience: ExportAudience,
+  boxes: ReadonlyArray<{ box: RenderPiece | RenderStanding; row: PinnedRow }>,
+): Promise<Map<string, { object_key: string; mime_type: string }>> {
+  const files = new Map<string, { object_key: string; mime_type: string }>();
+  // Under the hide policy no tree names a picture (printedBlocks).
+  const pairs = boxes.flatMap(({ box, row }) => imageIds(box.tree).map((id) => [id, row.version_id] as const));
+  if (pairs.length === 0) return files;
+  const { rows } = await db.query<{ id: string; version_id: string; object_key: string; mime_type: string }>(
+    `SELECT DISTINCT f.id, f.version_id, f.object_key, f.mime_type FROM stored_file f JOIN unnest($1::uuid[], $2::uuid[]) AS named (file_id, version_id)
        ON f.id = named.file_id AND f.version_id = named.version_id
      WHERE f.audience = ANY($3::text[]) AND f.mime_type IN ('image/png', 'image/jpeg')`,
-    [pairs.map(([id]) => id), pairs.map(([, version]) => version), READABLE_FILES[view.audience]],
+    [pairs.map(([id]) => id), pairs.map(([, version]) => version), READABLE_FILES[audience]],
   );
-  for (const row of rows) {
-    const bytes = await read(row.id, row.object_key);
-    const png = bytes === undefined ? null : printImage(bytes, row.mime_type, action);
-    if (png !== null) printed.set(row.id, png);
+  const owned = new Set(rows.map((row) => `${row.id}/${row.version_id}`));
+  for (const { box, row } of boxes) box.pictures = imageIds(box.tree).filter((id) => owned.has(`${id}/${row.version_id}`));
+  for (const row of rows) files.set(row.id, { object_key: row.object_key, mime_type: row.mime_type });
+  return files;
+}
+
+/** Each picture read and printed under `action` (a fresh PNG); one that cannot be read or printed is not given. */
+export async function printPictures(files: ReadonlyMap<string, { object_key: string; mime_type: string }>, action: ImageAction, read: ImageReader): Promise<RenderImage[]> {
+  const printed: RenderImage[] = [];
+  for (const [id, file] of files) {
+    const bytes = await read(id, file.object_key);
+    const png = bytes === undefined ? null : printImage(bytes, file.mime_type, action);
+    if (png !== null) printed.push({ id, bytes: png });
   }
   return printed;
 }
@@ -361,11 +410,11 @@ const FROZEN = new Set(['proof', 'published']);
  * Each piece's place (R3a LAYOUT-RENDER): a frozen edition's pins as the freeze copied them (a pin made before 0038
  * has none); an open edition's layout, else the piece's standing place, as the freeze would copy them (editions.ts PLACE).
  */
-export async function placesOf(db: Queryable, edition: EditionRow, asFrozen = false): Promise<Map<string, Place>> {
+export async function placesOf(db: Queryable, edition: EditionRow, as: ReadAs = 'now'): Promise<Map<string, Place>> {
   const { rows } = await db.query<{ item_id: string; section: Place['section']; position: number; size: Size | null }>(
     FROZEN.has(edition.status)
       ? `SELECT item_id, section, position, size FROM edition_item WHERE edition_id = $1 AND section IS NOT NULL AND position IS NOT NULL`
-      : asFrozen
+      : as === 'frozen'
         ? `SELECT item_id, section, position, size FROM (SELECT i.id AS item_id, ${PLACE_NAMED} ${PINNABLE}) p WHERE section IS NOT NULL AND position IS NOT NULL`
         : `SELECT item_id, section, position, size FROM edition_layout WHERE edition_id = $1
          UNION ALL
@@ -396,35 +445,44 @@ export async function figuresOf(db: Queryable, editionId: string): Promise<Figur
 }
 
 /**
- * The issue-render input for `edition` as `audience` reads it, with no role check: buildIssueRender's and the freeze's
- * (S11) one build. The members' figures are read for the members copy only.
+ * The issue-render input for `edition` as `audience` reads it, with no role check: the one build the freeze check, the
+ * freeze (S11; its snapshot is this same input), the proof and buildIssueRender share. Each box's own pictures are named
+ * in it, and its pin beside it. The members' figures are read for the members copy only.
  */
 export async function issueInputFor(
   db: Queryable,
   calendar: CalendarReader,
   edition: EditionRow,
   audience: ExportAudience,
-  asFrozen = false,
-): Promise<{ view: IssueView; input: IssueRenderInput; imageAction: ImageAction }> {
-  const view = await issueView(db, overlappingCalendar(calendar), edition, audience, asFrozen);
+  as: ReadAs = 'now',
+): Promise<{ view: IssueView; input: IssueRenderInput; pins: Pins; files: Map<string, { object_key: string; mime_type: string }>; imageAction: ImageAction }> {
+  const view = await issueView(db, overlappingCalendar(calendar), edition, audience, as);
   const imageAction = view.lens.action('image') as ImageAction;
-  const places = await placesOf(db, edition, asFrozen);
+  const places = await placesOf(db, edition, as);
   const figures = audience === 'members' ? await figuresOf(db, edition.id) : undefined;
-  return { view, input: issueRenderInput(view, imageAction, { places, ...(figures === undefined ? {} : { figures }) }), imageAction };
+  const { input, rows } = inputAndRows(view, imageAction, { places, proof: as === 'proof', ...(figures === undefined ? {} : { figures }) });
+  const files = await ownPictures(db, audience, [
+    ...input.standing.map((box, i) => ({ box, row: rows.standing[i] as PinnedRow })),
+    ...input.pieces.map((box, i) => ({ box, row: rows.pieces[i] as PinnedRow })),
+  ]);
+  return { view, input, pins: { standing: rows.standing.map(pinOf), pieces: rows.pieces.map(pinOf), events: view.entries.map((entry) => eventPin(entry, audience, view.eventLens)) }, files, imageAction };
 }
+
+/** A view row's pin. */
+export const pinOf = (row: PinnedRow): Pin => ({ item: row.item_id, version: row.version_id });
 
 /** S11: the sha256 of an issue-render input, as the renderer is given it (its JSON). */
 export const inputSha256 = (input: IssueRenderInput): Buffer => createHash('sha256').update(JSON.stringify(input)).digest();
 
 /**
- * S11: the input hash of each audience's copy, as the edition stands in `db`'s view of it (an open one `asFrozen`: as
+ * S11: the input hash of each audience's copy, as the edition stands in `db`'s view of it (an open one as 'frozen': as
  * its freeze would pin it, A17); none before the volume and issue are set.
  */
-export async function issueInputHashes(db: Queryable, calendar: CalendarReader, edition: EditionRow, asFrozen = false): Promise<{ members: Buffer; public: Buffer } | undefined> {
+export async function issueInputHashes(db: Queryable, calendar: CalendarReader, edition: EditionRow, as: ReadAs = 'now'): Promise<{ members: Buffer; public: Buffer } | undefined> {
   if (edition.volume === null || edition.issue_number === null) return undefined;
   return {
-    members: inputSha256((await issueInputFor(db, calendar, edition, 'members', asFrozen)).input),
-    public: inputSha256((await issueInputFor(db, calendar, edition, 'public', asFrozen)).input),
+    members: inputSha256((await issueInputFor(db, calendar, edition, 'members', as)).input),
+    public: inputSha256((await issueInputFor(db, calendar, edition, 'public', as)).input),
   };
 }
 
@@ -436,8 +494,8 @@ export async function buildIssueRender(deps: BuildDeps, caller: Caller, edition:
   requireEditor(caller);
   // Never an audience wider than the caller's own (as GetEditionIssue): the Admin without the members group builds the public copy only.
   if (audience === 'members' && caller.audience === 'public') throw new ConnectError('not permitted', Code.PermissionDenied);
-  const { view, input, imageAction } = await issueInputFor(deps.db, deps.calendar, edition, audience);
-  const printed = await printedImages(deps.db, view, imageAction, deps.readImage);
+  const { input, imageAction, files } = await issueInputFor(deps.db, deps.calendar, edition, audience);
+  const images = await printPictures(files, imageAction, deps.readImage);
   const at = edition.frozen_at ?? (deps.now ?? (() => new Date()))();
-  return { input, images: [...printed].map(([id, bytes]) => ({ id, bytes })), imageAction, creationSeconds: Math.floor(at.getTime() / 1000) };
+  return { input, images, imageAction, creationSeconds: Math.floor(at.getTime() / 1000) };
 }

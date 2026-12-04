@@ -218,7 +218,7 @@ export function figureHandlers(deps: { db: Db; logger: StructuredLogger }): Part
         const edition = await loadEdition(client, request.editionId, false);
         const { treasurer, membership } = await figuresOf(client, edition.id);
         // A17: hashed as the freeze would pin it (standing pages at their live version), from this one snapshot.
-        const hashes = await issueInputHashes(client, calendarSource(client, deps.logger), edition, true);
+        const hashes = await issueInputHashes(client, calendarSource(client, deps.logger), edition, 'frozen');
         return {
           edition: await editionMessage(client, edition),
           ...(treasurer === null ? {} : { treasurer: reportMessage(treasurer) }),

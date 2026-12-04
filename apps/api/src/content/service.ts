@@ -41,6 +41,7 @@ import { type Tree, filterForPublic, normalizeTree, toProtoDocument } from './tr
 import { EDITION_SELECT, type EditionRow, editionHandlers, editionMessages } from './editions.js';
 import { figureHandlers } from './figures.js';
 import { layoutHandlers } from './layout.js';
+import { proofHandlers } from './proofs.js';
 import { workflowHandlers } from './workflow.js';
 import { linkGateHandlers } from './link-gate.js';
 import { fileHandlers } from './files.js';
@@ -272,6 +273,7 @@ export function contentRoutes(deps: ContentDeps): (router: ConnectRouter) => voi
       ...linkGateHandlers({ db, logger: deps.logger, now: deps.now }),
       ...editionHandlers({ db, logger: deps.logger }),
       ...layoutHandlers({ db }),
+      ...proofHandlers({ db, logger: deps.logger }),
       ...figureHandlers({ db, logger: deps.logger }),
       ...fileHandlers({ db }),
       ...linkHandlers({ db }),

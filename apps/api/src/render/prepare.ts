@@ -17,9 +17,12 @@
 //     character no shipped font draws becomes a visible [U+XXXX] marker,
 //     named in a glyph-missing warning (fonts.ts, item 10);
 //   - an image is drawn only when its id is a uuid the caller gave as PNG
-//     bytes within the cap; any other image node is dropped before the
-//     template sees it, with an image-refused warning (item 3). The template
-//     checks the id against the list again, and builds the path itself;
+//     bytes within the cap, AND the piece (or standing page, or puzzle) whose
+//     tree names it lists it in its own `pictures` (R5a, PIC-PER-PIECE: a
+//     picture is drawn only where its owning piece names it; none listed, none
+//     drawn); any other image node is dropped before the template sees it,
+//     with an image-refused warning (item 3). The template checks the id
+//     against the list again, and builds the path itself;
 //   - a word over LONG_WORD characters is counted in a long-word warning; the
 //     template gives it break opportunities, so nothing is lost (item 11);
 //   - a link points at its percent-encoded form, https: or mailto: only, and
@@ -206,20 +209,23 @@ function printed(c: Collect, text: string): string {
  */
 const MAX_JSON_DEPTH = 100;
 
-/** Drops, before the tree normaliser sees them, the image nodes whose id is not an accepted image (item 3). */
-function dropImages(c: Collect, value: unknown, at: string, depth = 0): unknown {
+/**
+ * Drops, before the tree normaliser sees them, the image nodes whose id is not an accepted image (item 3) or not one
+ * of the pictures the tree's own piece lists (`owned`, PIC-PER-PIECE).
+ */
+function dropImages(c: Collect, value: unknown, at: string, owned: ReadonlySet<string>, depth = 0): unknown {
   if (depth > MAX_JSON_DEPTH) throw new RenderInputError(at);
   if (Array.isArray(value)) {
     return value
       .filter((item) => {
         if (!isObject(item) || item['type'] !== 'image') return true;
-        if (typeof item['fileId'] === 'string' && c.accepted.has(item['fileId'])) return true;
+        if (typeof item['fileId'] === 'string' && c.accepted.has(item['fileId']) && owned.has(item['fileId'])) return true;
         c.refusedImages++;
         return false;
       })
-      .map((item) => dropImages(c, item, at, depth + 1));
+      .map((item) => dropImages(c, item, at, owned, depth + 1));
   }
-  if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, dropImages(c, inner, at, depth + 1)]));
+  if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, dropImages(c, inner, at, owned, depth + 1)]));
   return value;
 }
 
@@ -278,8 +284,18 @@ function printBlock(c: Collect, node: Block, quotes: number): Block[] {
   }
 }
 
-function printTree(c: Collect, value: unknown, at: string): Tree {
-  const tree = normalizeTree(dropImages(c, value, at));
+/** The pictures a piece owns (`pictures`, optional: none listed, none drawn), each a uuid. */
+function owns(value: unknown, at: string): Set<string> {
+  if (value === undefined) return new Set();
+  return new Set(list(value, at, MAX_IMAGES, (id, where) => {
+    const s = str(id, where, 36);
+    if (!UUID.test(s)) throw new RenderInputError(where);
+    return s;
+  }));
+}
+
+function printTree(c: Collect, value: unknown, at: string, owned: ReadonlySet<string>): Tree {
+  const tree = normalizeTree(dropImages(c, value, at, owned));
   return { blocks: tree.blocks.flatMap((block) => printBlock(c, block, 0)) };
 }
 
@@ -338,8 +354,9 @@ export function prepareIssue(input: unknown, options: PrepareOptions): Prepared 
   const edition = {
     masthead: t(e['masthead'], '$.edition.masthead', MAX_EDITION_TITLE),
     title: t(e['title'], '$.edition.title', MAX_EDITION_TITLE),
-    volume: int(e['volume'], '$.edition.volume', 1, 999),
-    issueNumber: int(e['issueNumber'], '$.edition.issueNumber', 1, 99),
+    // A proof before the volume and issue are set (A12): null, and the template says they are not set.
+    volume: nullable(e['volume'], (v) => int(v, '$.edition.volume', 1, 999)),
+    issueNumber: nullable(e['issueNumber'], (v) => int(v, '$.edition.issueNumber', 1, 99)),
     calendarMonths: list(e['calendarMonths'], '$.edition.calendarMonths', 3, (m, at) => {
       const month = fieldsOf(m, at, ['year', 'month']);
       return { year: int(month['year'], `${at}.year`, 2000, 2200), month: int(month['month'], `${at}.month`, 1, 12) };
@@ -348,12 +365,12 @@ export function prepareIssue(input: unknown, options: PrepareOptions): Prepared 
   };
   const position = (value: unknown, at: string): number => int(value, at, 1, MAX_POSITION);
   const standing = list(top['standing'], '$.standing', MAX_ITEMS, (x, at) => {
-    const s = fieldsOf(x, at, ['section', 'position', 'size', 'tree']);
+    const s = fieldsOf(x, at, ['section', 'position', 'size', 'tree', 'pictures']);
     return {
       section: oneOf(s['section'], `${at}.section`, STANDING_SECTIONS),
       position: position(s['position'], `${at}.position`),
       size: oneOf(s['size'], `${at}.size`, SIZES),
-      tree: printTree(c, s['tree'], `${at}.tree`),
+      tree: printTree(c, s['tree'], `${at}.tree`, owns(s['pictures'], `${at}.pictures`)),
     };
   });
   const offices = list(top['offices'], '$.offices', MAX_ITEMS, (o, at) => {
@@ -361,7 +378,7 @@ export function prepareIssue(input: unknown, options: PrepareOptions): Prepared 
     return { title: p(office['title'], `${at}.title`), holders: list(office['holders'], `${at}.holders`, MAX_ITEMS, p) };
   });
   const pieces = list(top['pieces'], '$.pieces', MAX_ITEMS, (x, at) => {
-    const piece = fieldsOf(x, at, ['section', 'position', 'size', 'title', 'outline', 'tree']);
+    const piece = fieldsOf(x, at, ['section', 'position', 'size', 'title', 'outline', 'tree', 'pictures']);
     const outline = piece['outline'] ?? false;
     if (typeof outline !== 'boolean') throw new RenderInputError(`${at}.outline`);
     return {
@@ -370,7 +387,7 @@ export function prepareIssue(input: unknown, options: PrepareOptions): Prepared 
       size: oneOf(piece['size'], `${at}.size`, SIZES),
       title: t(piece['title'], `${at}.title`, MAX_BOX_TITLE),
       outline,
-      tree: printTree(c, piece['tree'], `${at}.tree`),
+      tree: printTree(c, piece['tree'], `${at}.tree`, owns(piece['pictures'], `${at}.pictures`)),
     };
   });
   // R3a: each table takes a section and a position like any piece.
@@ -420,7 +437,10 @@ export function prepareIssue(input: unknown, options: PrepareOptions): Prepared 
       urlText: url === '' ? '' : forPrint(c.coverage, ev['url'] as string, c.missing, c.tick),
     };
   });
-  const puzzle = nullable(top['puzzle'], (x) => ({ tree: printTree(c, fieldsOf(x, '$.puzzle', ['tree'])['tree'], '$.puzzle.tree') }));
+  const puzzle = nullable(top['puzzle'], (x) => {
+    const p = fieldsOf(x, '$.puzzle', ['tree', 'pictures']);
+    return { tree: printTree(c, p['tree'], '$.puzzle.tree', owns(p['pictures'], '$.puzzle.pictures')) };
+  });
   const ballot = nullable(top['ballot'], (x) => {
     const b = fieldsOf(x, '$.ballot', ['title', 'rows']);
     return {

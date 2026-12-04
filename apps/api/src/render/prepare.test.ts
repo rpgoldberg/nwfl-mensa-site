@@ -201,6 +201,73 @@ describe('prepareIssue: images (item 3)', () => {
   });
 });
 
+describe('prepareIssue: a picture is drawn only where its owning piece names it (R5a, A14 PIC-PER-PIECE)', () => {
+  const pictureOf = (fileId: string): Json => ({ type: 'image', fileId, alt: 'A made-up picture' });
+  const drawn = (out: ReturnType<typeof prepare>, at: 'pieces' | 'standing', index: number): string[] =>
+    ((((out.data[at] as Json[])[index] as Json)['tree'] as Json)['blocks'] as Json[]).filter((b) => b['type'] === 'image').map((b) => b['fileId'] as string);
+
+  it('draws a given picture in the piece that lists it, and refuses it in a piece that names it without owning it', () => {
+    const out = prepare(
+      edition((e) => {
+        const pieces = e['pieces'] as Json[];
+        (pieces[1] as Json)['tree'] = tree(para(text('Borrowing the report’s photo:')), pictureOf(PHOTO_ID));
+        (pieces[2] as Json)['pictures'] = [MASTHEAD_ID];
+        (pieces[2] as Json)['tree'] = tree(pictureOf(PHOTO_ID), pictureOf(MASTHEAD_ID));
+      }),
+    );
+    expect(drawn(out, 'pieces', 0)).toEqual([PHOTO_ID]);
+    expect(drawn(out, 'pieces', 1)).toEqual([]);
+    expect(drawn(out, 'pieces', 2)).toEqual([MASTHEAD_ID]);
+    expect(out.warnings).toEqual([{ code: 'image-refused', count: 2 }]);
+  });
+
+  it('draws nothing for a piece that lists no pictures, or lists one it was not given', () => {
+    const out = prepare(
+      edition((e) => {
+        delete firstPiece(e)['pictures'];
+        ((e['pieces'] as Json[])[1] as Json)['pictures'] = ['11111111-2222-4333-8444-555555555555'];
+        ((e['pieces'] as Json[])[1] as Json)['tree'] = tree(pictureOf('11111111-2222-4333-8444-555555555555'));
+      }),
+    );
+    expect(drawn(out, 'pieces', 0)).toEqual([]);
+    expect(drawn(out, 'pieces', 1)).toEqual([]);
+    expect(out.warnings).toEqual([{ code: 'image-refused', count: 2 }]);
+  });
+
+  it('keeps the rule on the standing pages and the puzzle', () => {
+    const out = prepare(
+      edition((e) => {
+        e['standing'] = [
+          { section: 'cover', position: 1, size: 'normal', tree: tree(pictureOf(PHOTO_ID)) },
+          { section: 'back', position: 1, size: 'normal', tree: tree(pictureOf(PHOTO_ID)), pictures: [PHOTO_ID] },
+        ];
+        e['puzzle'] = { tree: tree(pictureOf(PHOTO_ID)) };
+      }),
+    );
+    expect(drawn(out, 'standing', 0)).toEqual([]);
+    expect(drawn(out, 'standing', 1)).toEqual([PHOTO_ID]);
+    expect((((out.data['puzzle'] as Json)['tree'] as Json)['blocks'] as Json[]).length).toBe(0);
+    expect(out.warnings).toEqual([{ code: 'image-refused', count: 2 }]);
+  });
+
+  it.each([
+    ['not a list', 'x', '$.pieces[0].pictures'],
+    ['an id that is not a uuid', ['../issue.json'], '$.pieces[0].pictures[0]'],
+    ['more than 64', Array.from({ length: 65 }, () => PHOTO_ID), '$.pieces[0].pictures'],
+  ])('refuses pictures that are %s', (_why, pictures, where) => {
+    expect(() => prepare(edition((e) => (firstPiece(e)['pictures'] = pictures)))).toThrow(`issue-render input refused at ${where}`);
+  });
+});
+
+describe('prepareIssue: a proof before the volume and issue are set (R5a, A12)', () => {
+  it('takes a null volume and issue number, and still refuses 0', () => {
+    const out = prepare(edition((e) => Object.assign(e['edition'] as Json, { volume: null, issueNumber: null })));
+    expect(out.data['edition']).toMatchObject({ volume: null, issueNumber: null });
+    expect(() => prepare(edition((e) => ((e['edition'] as Json)['volume'] = 0)))).toThrow('issue-render input refused at $.edition.volume');
+    expect(() => prepare(edition((e) => ((e['edition'] as Json)['issueNumber'] = 0)))).toThrow('issue-render input refused at $.edition.issueNumber');
+  });
+});
+
 describe('prepareIssue: long words (item 11)', () => {
   it('warns long-word for each word over LONG_WORD characters; the template breaks it, so nothing is lost', () => {
     const out = prepare(edition((e) => (firstPiece(e)['tree'] = tree(para(text(`short ${'x'.repeat(LONG_WORD + 1)} and ${'y'.repeat(2000)}`))))));

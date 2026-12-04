@@ -1,0 +1,87 @@
+---
+// NEWS-RENDER R5a: one proof of an issue, for the Newsletter Editor and the Admin (ContentService GetProof, with
+// their own token). It says where the proof stands; lists what to check (each warning a note, role="note", item
+// 23: pieces still waiting for approval, the pages printed in every issue shown as they read now, a volume or
+// issue not set, empty parts, characters with no font, pictures not drawn, and the like); and, once the proof
+// is done, shows it in the site's reader (components/PdfReader.astro), which fetches
+// /officer-area/issues/<id>/proof/<job>.pdf with the person's cookies. While it is being built, "Check again"
+// reloads the page (nothing refreshes by itself). A refused proof can be built again.
+// S5: the page and the PDF are private, no-store. Not signed in: sign in first (303). Not the Editor or the
+// Admin, or a members proof for an Admin outside the members group: told it is not theirs (403). An id that is
+// not one, another issue's proof, or no such proof: the plain not-found page.
+import PasswordNote from '../../../../../components/PasswordNote.astro';
+import PdfReader from '../../../../../components/PdfReader.astro';
+import Unavailable from '../../../../../components/Unavailable.astro';
+import Base from '../../../../../layouts/Base.astro';
+import { ApiNotFound } from '../../../../../lib/api/client';
+import { NotAllowed, type ProofView, SignInAgain, editorApi, editorReader } from '../../../../../lib/api/editor';
+import { markUnavailable, signInFirst } from '../../../../../lib/api/page';
+import { runtimeDeps } from '../../../../../lib/auth/flow';
+import { ISSUE_LINKS, issueGate } from '../../../../../lib/editor/issue';
+import { PROOF_LINKS, proofStatusLine, warningWords } from '../../../../../lib/editor/proof';
+
+export const prerender = false;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const id = Astro.params.id ?? '';
+const jobId = Astro.params.job ?? '';
+const HERE = PROOF_LINKS.page(id, jobId);
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(UUID.test(id) && UUID.test(jobId) ? HERE : ISSUE_LINKS.list)}`;
+const session = Astro.locals.session;
+if (!session) return signInFirst(SIGN_IN);
+const gate = issueGate(session);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+if (gate === 'ok' && (!UUID.test(id) || !UUID.test(jobId))) return Astro.rewrite('/404');
+
+let problem: 'sign-in' | 'unavailable' | undefined;
+let job: ProofView | undefined;
+if (gate === 'forbidden') Astro.response.status = 403;
+else {
+  const api = editorApi();
+  const { reader } = editorReader(session, runtimeDeps());
+  if (api === undefined) problem = 'unavailable';
+  else if (reader === undefined) problem = 'sign-in';
+  else {
+    try {
+      job = await api.getProof(reader, id, jobId);
+    } catch (error) {
+      if (error instanceof ApiNotFound) return Astro.rewrite('/404');
+      if (error instanceof NotAllowed) Astro.response.status = 403;
+      else problem = error instanceof SignInAgain ? 'sign-in' : 'unavailable';
+    }
+  }
+}
+if (problem === 'unavailable') markUnavailable(Astro.response);
+const copy = job?.audience === 'members' ? 'members copy' : 'public copy';
+const title = job ? `Proof of the ${copy}` : 'Proof';
+---
+<Base path={HERE} title={title} description="A proof of an issue, read before it is frozen for print.">
+  <h1>{title}</h1>
+  {(gate === 'forbidden' || Astro.response.status === 403) && <p class="lead">This page is for the Newsletter Editor and the Admin.</p>}
+  {problem === 'sign-in' && (
+    <>
+      <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>
+      <PasswordNote />
+    </>
+  )}
+  {problem === 'unavailable' && <Unavailable what="This proof" />}
+  {job && (
+    <>
+      <p class="lead" role="status">{proofStatusLine(job)}</p>
+      {job.status === 'queued' && <p class="btns"><a class="button button--wide" href={HERE}>Check again</a></p>}
+      {job.warnings.length > 0 && (
+        <section aria-labelledby="check-title">
+          <h2 id="check-title">Things to check</h2>
+          {job.warnings.map((w) => <p class="notice" role="note">{warningWords(w)}</p>)}
+        </section>
+      )}
+      {job.status === 'done' && job.kept && <PdfReader pdf={PROOF_LINKS.pdf(id, job.id)} download={PROOF_LINKS.download(id, job.id)} />}
+      {(job.status === 'refused' || (job.status === 'done' && !job.kept)) && (
+        <form method="post" action={PROOF_LINKS.build(id)} class="btns">
+          <button class="button button--wide" type="submit" name="copy" value={job.audience}>Build a new proof of the {copy}</button>
+        </form>
+      )}
+    </>
+  )}
+  {gate === 'ok' && <div class="btns writer-links"><a class="button button--secondary" href={ISSUE_LINKS.issue(id)}>Back to the issue</a></div>}
+</Base>

@@ -167,7 +167,7 @@ describe('issueGate (who the issue pages admit)', () => {
 
 describe('runDownload (the JSON download, by post)', () => {
   const READER = { bearer: 'editor.tok-en' };
-  const ISSUE: EditionIssue = { edition: edition(A), items: [], pending: [], unplaced: [], pinCount: 0, contentJson: '{\n  "audience": "members"\n}', contractVersion: '1' };
+  const ISSUE: EditionIssue = { edition: edition(A), items: [], pending: [], unplaced: [], pinCount: 0, contentJson: '{\n  "audience": "members"\n}', contractVersion: '1', proofs: [] };
   const api = (getEditionIssue: EditorApi['getEditionIssue']) => ({ getEditionIssue }) as unknown as EditorApi;
 
   it('answers the issue JSON as an attachment, never stored, read once for the copy asked', async () => {

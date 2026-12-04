@@ -10,7 +10,7 @@ import { rosterAsOf } from '../content/service.js';
 import type { Office } from '../gen/nwfl/mensa/v1/roster_pb.js';
 import type { EditionRow } from '../content/editions.js';
 import { itemHidden, slugFor } from '../content/redact.js';
-import { type Tree, filterForPublic, normalizeTree } from '../content/tree.js';
+import { type Tree, deriveForApproval, filterForPublic, normalizeTree } from '../content/tree.js';
 import type { Db } from '../db/pool.js';
 import { Audience } from '../gen/nwfl/mensa/v1/common_pb.js';
 import { calendarLens, entryFor, inCalendarOrder, visible } from '../events/redact.js';
@@ -48,6 +48,11 @@ export interface PinnedRow {
   public_ast: unknown;
   on_behalf_of: string | null;
   slug: string;
+  /**
+   * NEWS-RENDER R5a, an open edition's proof only (proofItems): a piece picked for the edition still waiting for
+   * approval (its working version), or a page printed in every issue at its live version (A15).
+   */
+  source?: 'pending' | 'standing';
 }
 
 /** The lens for an edition's items, for one audience. */
@@ -124,6 +129,40 @@ export async function editionItems(db: Queryable, edition: EditionRow, asFrozen 
   return rows;
 }
 
+/**
+ * NEWS-RENDER R5a: an OPEN edition's pieces as its proof shows them (S5, A15), only ever for the Editor's proof, never a
+ * members or public read: what editionItems gives, plus each piece picked for the edition whose working version waits
+ * for approval or publishing and is ticked for the newsletter (FIX-R5a-1 S-6, A18: one that would print once approved;
+ * ready or cleared; its public tree derived as approval derives it, when approval has not
+ * stored one yet), in place of its live version, plus each page printed in every issue (standing_piece) at its live
+ * version unless that is officers-only, as the freeze would pin it. A piece is shown once: waiting, else live, else
+ * standing. readable() and the lens still apply (issueView).
+ */
+export async function proofItems(db: Queryable, edition: EditionRow): Promise<PinnedRow[]> {
+  const columns = `i.id AS item_id, v.id AS version_id, i.kind, i.office_id, v.title, v.summary, v.visibility, v.n, v.content_hash, v.body_ast, v.public_ast,
+    v.on_behalf_of, i.slug, v.visibility AS live_visibility`;
+  const [live, pending, standing] = await Promise.all([
+    editionItems(db, edition),
+    db.query<PinnedRow>(
+      `SELECT ${columns} FROM content_item i JOIN content_version v ON v.id = i.working_version_id
+       WHERE v.status IN ('ready', 'cleared') AND v.edition_id = $1 AND v.target_newsletter AND i.state <> 'withdrawn'`,
+      [edition.id],
+    ),
+    db.query<PinnedRow>(
+      `SELECT ${columns} FROM standing_piece s JOIN content_item i ON i.id = s.item_id JOIN content_version v ON v.id = i.live_version_id
+       WHERE i.state = 'published' AND v.visibility <> 'officers' ORDER BY s.section, s.position`,
+    ),
+  ]);
+  const shown = new Map<string, PinnedRow>();
+  for (const row of pending.rows) {
+    const publicAst = row.public_ast ?? deriveForApproval({ title: row.title, summary: row.summary, visibility: row.visibility, body: row.body_ast }).publicAst;
+    shown.set(row.item_id, { ...row, public_ast: publicAst, source: 'pending' });
+  }
+  for (const row of live) if (!shown.has(row.item_id)) shown.set(row.item_id, row);
+  for (const row of standing.rows) if (!shown.has(row.item_id)) shown.set(row.item_id, { ...row, source: 'standing' });
+  return [...shown.values()];
+}
+
 const STRICTNESS = { public: 0, members: 1, officers: 2 } as const;
 
 /**
@@ -174,6 +213,8 @@ export interface IssueView {
   offices: Office[];
   /** The calendar's entries in the grids as the audience sees them (calendar lens), in calendar order. */
   entries: Entry[];
+  /** The calendar lens they were read through. */
+  eventLens: Lens;
   /** Office id to its verified role alias. */
   aliasOf: ReadonlyMap<string, string>;
 }
@@ -182,10 +223,18 @@ export interface IssueView {
 export const itemTree = (row: PinnedRow, audience: ExportAudience, lens: Lens): Tree =>
   lens.tree(audience === 'public' ? filterForPublic(normalizeTree(row.public_ast)) : normalizeTree(row.body_ast), [subjectKey('content_item', row.item_id)]);
 
+/**
+ * How an edition is read: as it stands ('now': a frozen one's pins, an open one's live pieces); an open one as its
+ * freeze would pin it ('frozen': A17, the freeze check's hash); or an open one as the Editor's proof shows it ('proof':
+ * R5a, proofItems; never a members or public read). A frozen edition is its pins whichever is asked.
+ */
+export type ReadAs = 'now' | 'frozen' | 'proof';
+
 /** The edition as `audience` sees it. Not audited here: each caller records its read first. */
-export async function issueView(db: Queryable, calendar: CalendarReader, edition: EditionRow, audience: ExportAudience, asFrozen = false): Promise<IssueView> {
+export async function issueView(db: Queryable, calendar: CalendarReader, edition: EditionRow, audience: ExportAudience, as: ReadAs = 'now'): Promise<IssueView> {
   const grid = await gridRange(db, edition);
-  const [items, offices, entries] = await Promise.all([editionItems(db, edition, asFrozen), rosterAsOf(db, `${grid.from.slice(0, 7)}-01`), calendar.calendar(grid.from, grid.to)]);
+  const pieces = as === 'proof' && !FROZEN.has(edition.status) ? proofItems(db, edition) : editionItems(db, edition, as === 'frozen');
+  const [items, offices, entries] = await Promise.all([pieces, rosterAsOf(db, `${grid.from.slice(0, 7)}-01`), calendar.calendar(grid.from, grid.to)]);
   // The export audience's lens: every item and event is built from its view, never the stored text.
   const lens = await lensOf(db, audience, items);
   const events = await calendarLens(db, audience, entries);
@@ -211,6 +260,7 @@ export async function issueView(db: Queryable, calendar: CalendarReader, edition
     }),
     offices,
     entries: inCalendarOrder(visible(entries, (entry) => entryFor(entry, events)), audience),
+    eventLens: events,
     aliasOf: new Map(offices.map((office) => [office.id, office.roleAlias])),
   };
 }

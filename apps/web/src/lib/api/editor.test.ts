@@ -9,7 +9,7 @@ import { Code, ConnectError, type ConnectRouter } from '@connectrpc/connect';
 import { connectNodeAdapter } from '@connectrpc/connect-node';
 import http2 from 'node:http2';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { newSession } from '../../../server/session.mjs';
 import { TokenStore } from '../../../server/token-store.mjs';
 import {
@@ -22,6 +22,7 @@ import {
   LayoutSection,
   MachineVerdict,
   PieceSize,
+  ProofStatus,
   ReviewerAnswer,
   VersionStatus,
 } from '../../gen/nwfl/mensa/v1/content_pb.js';
@@ -83,6 +84,7 @@ const ITEM_ID = 'c0000000-0000-4000-8000-000000000001';
 const OFFICE_ID = '11111111-1111-4111-8111-111111111111';
 const HASH = new Uint8Array(32).fill(7);
 const EDITION_ID = 'e0000000-0000-4000-8000-000000000001';
+const JOB_ID = 'f0000000-0000-4000-8000-0000000000aa';
 /** R3a (S11): two made-up input hashes, as hex. */
 const HASH_M = 'a1'.repeat(32);
 const HASH_P = 'b2'.repeat(32);
@@ -587,6 +589,8 @@ const CALLS: Record<string, (api: EditorApi) => Promise<unknown>> = {
   GetEditionLayout: (api) => api.getEditionLayout(OFFICER, EDITION_ID),
   SaveEditionLayout: (api) => api.saveEditionLayout(OFFICER, EDITION_ID, 'token', []),
   SaveStandingPieces: (api) => api.saveStandingPieces(OFFICER, 'token', []),
+  BuildProof: (api) => api.buildProof(OFFICER, EDITION_ID, 'members'),
+  GetProof: (api) => api.getProof(OFFICER, EDITION_ID, JOB_ID),
   GetTreasurerReport: (api) => api.getTreasurerReport(OFFICER, EDITION_ID),
   SaveTreasurerReport: (api) => api.saveTreasurerReport(OFFICER, EDITION_ID, { periodLabel: 'p', beginningCents: 0, depositsCents: 0, checksCents: 0, endingCents: 0 }),
   GetMembershipStats: (api) => api.getMembershipStats(OFFICER, EDITION_ID),
@@ -599,7 +603,7 @@ async function refusingServer(code: Code) {
   const refuse = () => {
     throw new ConnectError('SECRET-MESSAGE for officer.tok-en', code);
   };
-  const content = Object.fromEntries(['createItem', 'saveDraft', 'markReady', 'sendBack', 'approve', 'publish', 'getItemLinks', 'confirmLinks', 'withdraw', 'listWorkingItems', 'getWorkingItem', 'listItemHistory', 'previewWorkingItem', 'listOpenEditions', 'getEditionIssue', 'freezeEdition', 'getEditionLayout', 'saveEditionLayout', 'saveStandingPieces', 'getTreasurerReport', 'saveTreasurerReport', 'getMembershipStats', 'saveMembershipStats', 'getFreezeCheck'].map((m) => [m, refuse]));
+  const content = Object.fromEntries(['createItem', 'saveDraft', 'markReady', 'sendBack', 'approve', 'publish', 'getItemLinks', 'confirmLinks', 'withdraw', 'listWorkingItems', 'getWorkingItem', 'listItemHistory', 'previewWorkingItem', 'listOpenEditions', 'getEditionIssue', 'freezeEdition', 'getEditionLayout', 'saveEditionLayout', 'saveStandingPieces', 'getTreasurerReport', 'saveTreasurerReport', 'getMembershipStats', 'saveMembershipStats', 'getFreezeCheck', 'buildProof', 'getProof'].map((m) => [m, refuse]));
   const events = Object.fromEntries(['saveOccurrence', 'saveSeries', 'saveVenue'].map((m) => [m, refuse]));
   return grpcServer((router) => {
     router.service(ContentService, content);
@@ -873,6 +877,221 @@ describe('grpcEditor: the issue (PR2a)', () => {
     expect(asked).toBe(0);
     await expect(api.getEditionIssue(OFFICER, EDITION_ID, 'members')).rejects.toBeInstanceOf(ApiUnavailable);
     await expect(api.listOpenEditions(OFFICER)).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+});
+
+describe('grpcEditor: the proof (NEWS-RENDER R5a)', () => {
+  const JOB = {
+    id: JOB_ID,
+    editionId: EDITION_ID,
+    audience: Audience.MEMBERS,
+    status: ProofStatus.DONE,
+    pages: 12,
+    sizeBytes: 4321n,
+    refusal: '',
+    warnings: [
+      { code: 'pending', count: 2, detail: '' },
+      { code: 'glyph-missing', count: 1, detail: 'U+1F989' },
+    ],
+    kept: true,
+    outOfDate: false,
+    createdAt: timestampFromDate(new Date('2026-12-10T15:00:00Z')),
+    finishedAt: timestampFromDate(new Date('2026-12-10T15:00:20Z')),
+  };
+  const VIEW = {
+    id: JOB_ID,
+    audience: 'members',
+    status: 'done',
+    pages: 12,
+    sizeBytes: 4321,
+    refusal: '',
+    warnings: [
+      { code: 'pending', count: 2, detail: '' },
+      { code: 'glyph-missing', count: 1, detail: 'U+1F989' },
+    ],
+    kept: true,
+    outOfDate: false,
+    createdAt: new Date('2026-12-10T15:00:00Z'),
+    finishedAt: new Date('2026-12-10T15:00:20Z'),
+  };
+
+  it('builds a proof of the copy asked and reads a job back, with the officer\'s bearer', async () => {
+    const seen: unknown[] = [];
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        buildProof: (req) => {
+          seen.push(['build', req.editionId, req.audience]);
+          return { job: { ...JOB, status: ProofStatus.QUEUED, pages: 0, sizeBytes: 0n, kept: false, finishedAt: undefined } };
+        },
+        getProof: (req) => {
+          seen.push(['get', req.editionId, req.jobId]);
+          return { job: { ...JOB, audience: Audience.PUBLIC, status: ProofStatus.REFUSED, refusal: 'timeout' } };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect(await api.buildProof(OFFICER, EDITION_ID, 'public')).toEqual({ ...VIEW, status: 'queued', pages: 0, sizeBytes: 0, kept: false, finishedAt: undefined });
+    expect(await api.getProof(OFFICER, EDITION_ID, JOB_ID)).toEqual({ ...VIEW, audience: 'public', status: 'refused', refusal: 'timeout' });
+    expect(seen).toEqual([
+      ['build', EDITION_ID, Audience.PUBLIC],
+      ['get', EDITION_ID, JOB_ID],
+    ]);
+    expect(server.headers.every((h) => h['authorization'] === 'Bearer officer.tok-en')).toBe(true);
+  });
+
+  it('reads a proof that is out of date as such (A21.5)', async () => {
+    const server = await grpcServer((router) => router.service(ContentService, { getProof: () => ({ job: { ...JOB, kept: false, outOfDate: true } }) }));
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect(await api.getProof(OFFICER, EDITION_ID, JOB_ID)).toEqual({ ...VIEW, kept: false, outOfDate: true });
+  });
+
+  // FIX-R5a-1 S-1: the other answers a page acts on.
+  it('reads a job with no times, refuses one of no copy, and never sends a job id that is not one', async () => {
+    let asked = 0;
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        buildProof: () => ({ job: { ...JOB, status: ProofStatus.QUEUED, createdAt: undefined, finishedAt: undefined } }),
+        getProof: () => {
+          asked += 1;
+          return { job: { ...JOB, audience: Audience.UNSPECIFIED } };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect(await api.buildProof(OFFICER, EDITION_ID, 'members')).toMatchObject({ status: 'queued', createdAt: undefined, finishedAt: undefined });
+    await expect(api.getProof(OFFICER, EDITION_ID, JOB_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(api.getProof(OFFICER, EDITION_ID, '../x')).rejects.toBeInstanceOf(ApiNotFound);
+    expect(asked).toBe(1);
+  });
+
+  it('refuses a proof stream that ends before its head, sends a second head, or runs past its size', async () => {
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        async *readProof(req) {
+          if (req.editionId === EDITION_ID) return;
+          yield { part: { case: 'head', value: { filename: 'x.pdf', sizeBytes: 4n } } };
+          if (req.editionId === 'e0000000-0000-4000-8000-000000000002') yield { part: { case: 'head', value: { filename: 'y.pdf', sizeBytes: 4n } } };
+          else yield { part: { case: 'chunk', value: new Uint8Array(8) } };
+        },
+      }),
+    );
+    const lines: string[] = [];
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, (line) => lines.push(line));
+    await expect(api.readProof(OFFICER, EDITION_ID, JOB_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+    for (const edition of ['e0000000-0000-4000-8000-000000000002', 'e0000000-0000-4000-8000-000000000003']) {
+      const read = await api.readProof(OFFICER, edition, JOB_ID);
+      if (read.kind !== 'pdf') throw new Error(read.kind);
+      await expect(new Response(read.body).arrayBuffer(), edition).rejects.toBeInstanceOf(ApiUnavailable);
+    }
+    const codes = lines.map((l) => (JSON.parse(l) as { code?: string }).code);
+    expect(codes).toEqual(expect.arrayContaining(['unexpected_message', 'too_long']));
+  });
+
+  it('lists the issue\'s proofs', async () => {
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        getEditionIssue: () => ({ edition: { id: EDITION_ID, slug: '2027-02', status: 3 }, proofs: [JOB] }),
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect((await api.getEditionIssue(OFFICER, EDITION_ID, 'members')).proofs).toEqual([VIEW]);
+  });
+
+  it('refuses a job it cannot read: no job, or a status or copy it does not know', async () => {
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        buildProof: () => ({}),
+        getProof: () => ({ job: { ...JOB, status: ProofStatus.UNSPECIFIED } }),
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    await expect(api.buildProof(OFFICER, EDITION_ID, 'members')).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(api.getProof(OFFICER, EDITION_ID, JOB_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+
+  it('streams a proof\'s PDF after its head; a missing proof is not found; an id that is not one is never sent', async () => {
+    const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(200_000, 7)]);
+    let asked = 0;
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        async *readProof(req) {
+          asked += 1;
+          if (req.jobId !== JOB_ID) throw new ConnectError('proof not found', Code.NotFound);
+          yield { part: { case: 'head', value: { filename: 'proof-2027-02-members.pdf', sizeBytes: BigInt(pdf.length) } } };
+          for (let at = 0; at < pdf.length; at += 65536) yield { part: { case: 'chunk', value: pdf.subarray(at, at + 65536) } };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    const read = await api.readProof(OFFICER, EDITION_ID, JOB_ID);
+    if (read.kind !== 'pdf') throw new Error(read.kind);
+    expect([read.filename, read.size]).toEqual(['proof-2027-02-members.pdf', pdf.length]);
+    expect(Buffer.from(await new Response(read.body).arrayBuffer()).equals(pdf)).toBe(true);
+    expect(await api.readProof(OFFICER, EDITION_ID, 'f0000000-0000-4000-8000-0000000000bb')).toEqual({ kind: 'not_found' });
+    expect(await api.readProof(OFFICER, 'next', JOB_ID)).toEqual({ kind: 'not_found' });
+    expect(await api.readProof(OFFICER, EDITION_ID, '../x')).toEqual({ kind: 'not_found' });
+    expect(asked).toBe(2);
+  });
+
+  it('refuses a proof stream that does not start with its head, or is over 20 MiB, and makes the others what a page acts on', async () => {
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        async *readProof(req) {
+          if (req.editionId === EDITION_ID) yield { part: { case: 'chunk', value: new Uint8Array([1]) } };
+          else if (req.editionId === 'e0000000-0000-4000-8000-000000000002') yield { part: { case: 'head', value: { filename: 'x.pdf', sizeBytes: 20n * 1024n * 1024n + 1n } } };
+          else throw new ConnectError('no', Code.PermissionDenied);
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    await expect(api.readProof(OFFICER, EDITION_ID, JOB_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(api.readProof(OFFICER, 'e0000000-0000-4000-8000-000000000002', JOB_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(api.readProof(OFFICER, 'e0000000-0000-4000-8000-000000000003', JOB_ID)).rejects.toBeInstanceOf(NotAllowed);
+    await expect(api.readProof({ bearer: '' }, EDITION_ID, JOB_ID)).rejects.toBeInstanceOf(SignInAgain);
+  });
+
+  it('fails the body when the stream breaks off short of its head\'s size', async () => {
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        async *readProof() {
+          yield { part: { case: 'head', value: { filename: 'x.pdf', sizeBytes: 10n } } };
+          yield { part: { case: 'chunk', value: new Uint8Array(4) } };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    const read = await api.readProof(OFFICER, EDITION_ID, JOB_ID);
+    if (read.kind !== 'pdf') throw new Error(read.kind);
+    await expect(new Response(read.body).arrayBuffer()).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+
+  it('fails the body when the stream errors after its head, and lets the stream go when the body is cancelled', async () => {
+    const lines: string[] = [];
+    let ended = false;
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        async *readProof(req, ctx) {
+          yield { part: { case: 'head', value: { filename: 'x.pdf', sizeBytes: 1_000_000n } } };
+          yield { part: { case: 'chunk', value: new Uint8Array(8) } };
+          if (req.editionId === EDITION_ID) throw new ConnectError('broke', Code.Internal);
+          await new Promise((resolve) => ctx.signal.addEventListener('abort', resolve));
+          ended = true;
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, (line) => lines.push(line));
+    const broken = await api.readProof(OFFICER, EDITION_ID, JOB_ID);
+    if (broken.kind !== 'pdf') throw new Error(broken.kind);
+    await expect(new Response(broken.body).arrayBuffer()).rejects.toBeInstanceOf(ApiUnavailable);
+    expect(lines.map((l) => JSON.parse(l) as { rpc: string; code: string })).toContainEqual(expect.objectContaining({ rpc: 'ReadProof', code: 'internal' }));
+    const held = await api.readProof(OFFICER, 'e0000000-0000-4000-8000-000000000002', JOB_ID);
+    if (held.kind !== 'pdf') throw new Error(held.kind);
+    const reader = held.body.getReader();
+    expect((await reader.read()).value).toHaveLength(8);
+    const count = lines.length;
+    await reader.cancel();
+    await vi.waitFor(() => expect(ended).toBe(true));
+    expect(lines).toHaveLength(count);
   });
 });
 

@@ -163,7 +163,7 @@ export async function loadLens(db: Query, audience: string, subjects: Subjects, 
   ]);
   const rows: MarkRow[] = marks.rows.map((row) => {
     const subject = keyOf(row);
-    const mark: MarkRow = { subject, quote: row.quote, category: row.category };
+    const mark: MarkRow = { id: row.id, subject, quote: row.quote, category: row.category };
     if (row.field === 'file') {
       return { ...mark, file: true, anchoredIn: new Set(anchors.rows.filter((anchor) => anchor.mark_id === row.id).map((anchor) => anchor.version_id)) };
     }

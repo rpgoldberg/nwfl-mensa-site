@@ -71,6 +71,8 @@ export function syntheticEdition(): Json {
         position: 1,
         size: 'normal',
         title: 'President’s Report',
+        // R5a (PIC-PER-PIECE): the pictures this piece owns; a picture is drawn only where its owner names it.
+        pictures: [PHOTO_ID],
         tree: tree(
           { type: 'heading', level: 2, children: [text('A centred first line')] },
           para(text('We met at '), text('the lighthouse', { bold: true }), text(' and '), { type: 'link', href: 'https://example.org/minutes', children: [text('read the minutes')] }, text('.')),

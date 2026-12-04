@@ -120,6 +120,24 @@
       }
     ]
   },
+  "ContentService.BuildProof": {
+    "input": "nwfl.mensa.v1.BuildProofRequest",
+    "fields": [
+      {
+        "name": "edition_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "audience",
+        "number": 2,
+        "type": "enum",
+        "label": "optional",
+        "message": "nwfl.mensa.v1.Audience"
+      }
+    ]
+  },
   "ContentService.ConfirmLinks": {
     "input": "nwfl.mensa.v1.ConfirmLinksRequest",
     "fields": [
@@ -297,6 +315,23 @@
       {
         "name": "edition_id",
         "number": 1,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
+  },
+  "ContentService.GetProof": {
+    "input": "nwfl.mensa.v1.GetProofRequest",
+    "fields": [
+      {
+        "name": "edition_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "job_id",
+        "number": 2,
         "type": "string",
         "label": "optional"
       }
@@ -522,6 +557,23 @@
       {
         "name": "file_id",
         "number": 1,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
+  },
+  "ContentService.ReadProof": {
+    "input": "nwfl.mensa.v1.ReadProofRequest",
+    "fields": [
+      {
+        "name": "edition_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "job_id",
+        "number": 2,
         "type": "string",
         "label": "optional"
       }

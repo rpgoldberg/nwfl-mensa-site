@@ -32,10 +32,11 @@ import { CONTRACT_VERSION } from '../newsletter/content-json.js';
 import { PINNABLE, PLACE, contentJsonText, exportAudienceOf, exportContent } from '../newsletter/export.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import { subjectKey } from '../redaction/render.js';
-import { issueInputHashes } from '../render/issue-input.js';
 import { EDITION_KINDS, EDITION_STATUSES, KINDS, namesOf } from './enums.js';
 import { asLf, refuseHidden } from './save-text.js';
 import { officerItem } from './workflow.js';
+import { frozenCopies, keepSnapshot } from '../render/proof.js';
+import { latestProofs } from '../render/proof-jobs.js';
 
 const KIND_NAMES = namesOf(EDITION_KINDS);
 const STATUS_NAMES = namesOf(EDITION_STATUSES);
@@ -223,10 +224,13 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         // S11 (A17): each copy's input is built from what was just pinned, in this transaction and under the edition's
         // row lock (the figure forms wait on it, B2(3)), and must hash to what GetFreezeCheck gave the Editor; else
         // something changed since they checked it, and the transaction is rolled back: nothing is pinned or frozen.
-        const hashes = (await issueInputHashes(client, calendarSource(client, deps.logger), await load(client, edition.id))) as { members: Buffer; public: Buffer };
+        // Each is built once: the text hashed here is the text the snapshot keeps (R5a, B2(1)), for the frozen edition's
+        // proof and R5b's finals to render, not the live tables.
+        const copies = await frozenCopies(client, calendarSource(client, deps.logger), await load(client, edition.id));
         const same = (sent: string, now: Buffer): boolean => sent === now.toString('hex');
-        if (!same(request.membersInputSha256, hashes.members) || !same(request.publicInputSha256, hashes.public)) throw new ConnectError(STALE_FREEZE, Code.Aborted);
-        await client.query(`UPDATE edition SET frozen_members_input_sha256 = $2, frozen_public_input_sha256 = $3 WHERE id = $1`, [edition.id, hashes.members, hashes.public]);
+        if (!same(request.membersInputSha256, copies.members.sha256) || !same(request.publicInputSha256, copies.public.sha256)) throw new ConnectError(STALE_FREEZE, Code.Aborted);
+        await client.query(`UPDATE edition SET frozen_members_input_sha256 = $2, frozen_public_input_sha256 = $3 WHERE id = $1`, [edition.id, copies.members.sha256, copies.public.sha256]);
+        await keepSnapshot(client, edition.id, copies);
         const pinnedItems = pinned.rowCount ?? 0;
         await recordAudit(client, caller, { action: 'freeze', subjectKind: 'edition', subjectId: edition.id, fromState: edition.status, toState: 'proof', payload: { pinned_items: pinnedItems } });
         const [message] = await editionMessages(client, [await load(client, edition.id)]);
@@ -287,6 +291,8 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         pinCount: count.rows[0]?.n ?? 0,
         contentJson: contentJsonText(content),
         contractVersion: CONTRACT_VERSION,
+        // NEWS-RENDER R5a: the newest proofs of the copies this caller may read.
+        proofs: await latestProofs(db, calendar, edition, caller.audience === 'public' ? ['public'] : ['members', 'public']),
       };
     },
   };

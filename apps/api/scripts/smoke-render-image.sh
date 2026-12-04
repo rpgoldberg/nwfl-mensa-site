@@ -100,7 +100,7 @@ const issue = {
   schema: 'issue-render/1', audience: 'members',
   edition: { masthead: 'Pensa Mensa', title: 'Smoke 2099', volume: 1, issueNumber: 1, calendarMonths: [{ year: 2099, month: 2 }], mastheadImage: null },
   standing: [], offices: [{ title: 'President', holders: ['Quill Ambersmith'] }],
-  pieces: [{ section: 'front', position: 1, size: 'normal', title: 'A Report', tree: { blocks: [{ type: 'paragraph', children: [text('Made-up text, owl \u{1f989}, kanji \u6f22.')] }] } }],
+  pieces: [{ section: 'front', position: 1, size: 'normal', title: 'A Report', pictures: [], tree: { blocks: [{ type: 'paragraph', children: [text('Made-up text, owl \u{1f989}, kanji \u6f22.')] }] } }],
   treasurer: null, membership: null, events: [{ date: '2099-02-03', time: '6:00 PM', title: 'Games Night', venue: 'Hall', location: 'Niceville', phone: '', url: '' }],
   puzzle: null, ballot: null,
 };

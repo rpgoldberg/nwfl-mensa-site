@@ -29,7 +29,10 @@
 // S3: the one place a link is made, and only to https: or mailto:.
 #let safe-link(url, body) = if type(url) == str and (url.starts-with("https://") or url.starts-with("mailto:")) { link(url, text(fill: rgb(col.link), underline(body))) } else { body }
 
-#set document(title: ed.masthead + ", " + ed.title + ", Volume " + str(ed.volume) + ", Issue " + str(ed.issueNumber), author: "Northwest Florida Mensa")
+// A12 (R5a): a proof before the volume and issue are set says so; a final always has both (the freeze needs them).
+#let volno = if ed.volume == none or ed.issueNumber == none { "Volume and issue not set yet" } else { "Volume " + str(ed.volume) + ", Issue " + str(ed.issueNumber) }
+
+#set document(title: ed.masthead + ", " + ed.title + ", " + volno, author: "Northwest Florida Mensa")
 #set text(font: th.bodyFonts, lang: "en", region: "us", size: pts(th.bodySize), fill: rgb(col.text), hyphenate: false)
 #set par(justify: false, leading: 0.6em, spacing: 0.9em)
 #show heading: set text(font: th.headingFonts, weight: "semibold")
@@ -85,7 +88,7 @@
 }
 
 #set page(paper: "us-letter", margin: (x: 0.75in, top: 1in, bottom: 1in),
-  header: context { if here().page() > 1 { align(center, text(size: pts(th.floorSize), ed.masthead + ", " + ed.title + ", Volume " + str(ed.volume) + ", Issue " + str(ed.issueNumber))) } },
+  header: context { if here().page() > 1 { align(center, text(size: pts(th.floorSize), ed.masthead + ", " + ed.title + ", " + volno)) } },
   footer: context { align(center, text(size: pts(th.floorSize), str(here().page()))) })
 
 // ---------- R3a LAYOUT-RENDER: places ----------
@@ -150,7 +153,7 @@
 // ---------- cover ----------
 #if drawable(ed.mastheadImage) { align(center, image("/img/" + ed.mastheadImage + ".png", width: 5in, alt: ed.masthead)) }
 #align(center, heading(level: 1, brk(ed.masthead + ", " + ed.title)))
-#align(center, text(size: pts(th.bodySize), "Volume " + str(ed.volume) + ", Issue " + str(ed.issueNumber)))
+#align(center, text(size: pts(th.bodySize), volno))
 #section-entries("cover")
 #if d.ballot != none { align(center, text(size: pts(th.boxTitleSize), weight: "bold", fill: rgb(col.banner), "This issue holds the election ballot.")) }
 

@@ -82,6 +82,7 @@ function view(audience: 'members' | 'public', extra: Partial<IssueView> = {}): I
     items: [],
     offices: [],
     entries: [],
+    eventLens: {} as Lens,
     aliasOf: new Map([[HOST, 'hospitality@nwflorida.us']]),
     ...extra,
   };
@@ -145,8 +146,8 @@ describe('issueRenderInput: the edition and its pieces', () => {
       ['Piece 4', 'article', UNPLACED_FROM + 4, 'normal'],
     ]);
     expect(input.standing).toEqual([
-      { section: 'cover', position: 3, size: 'normal', tree: { blocks: [para('x2')] } },
-      { section: 'back', position: 1, size: 'small', tree: { blocks: [para('x3')] } },
+      { section: 'cover', position: 3, size: 'normal', tree: { blocks: [para('x2')] }, pictures: [] },
+      { section: 'back', position: 1, size: 'small', tree: { blocks: [para('x3')] }, pictures: [] },
     ]);
   });
 

@@ -1,5 +1,6 @@
 // The issue read inside the site (PDFVIEW, /read/<id>): pdf.js's core API, never its viewer.html (whose
-// ?file= opens any URL). The page names one file, the same-origin /documents/<id>.pdf for its id, and
+// ?file= opens any URL). The page names one file, the same-origin /documents/<id>.pdf for its id (or, NEWS-RENDER
+// R5a, the Editor's proof at /officer-area/issues/<id>/proof/<job>.pdf), and
 // the worker and library it was built with (data-pdf, data-worker, data-pdfjs); nothing here reads the
 // query, and nothing but a same-origin path is ever loaded. The browser fetches the file with the
 // reader's cookies, so the copy is whichever the site serves this reader.
@@ -80,7 +81,9 @@ export const loading = (n) => `Loading page ${n}`;
 /** @param {number} n */
 const pageFailed = (n) => `Page ${n} could not be shown. Use Open in another app, or Download.`;
 
-const FILE = /^\/documents\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pdf$/;
+const ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+/** An issue's /documents/<id>.pdf, or (NEWS-RENDER R5a) the Editor's proof, /officer-area/issues/<id>/proof/<job>.pdf: ids only. */
+const FILE = new RegExp(`^(?:/documents/${ID}|/officer-area/issues/${ID}/proof/${ID})\\.pdf$`);
 const LEAVING = /^\/out\/([a-z2-7]{26})$/;
 /** The only addresses a drawn link may keep: this site's leaving page, or a place in the issue. */
 const KEPT = /^(?:\/out\/[a-z2-7]{26}|#)$/;
