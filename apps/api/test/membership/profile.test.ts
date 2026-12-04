@@ -91,7 +91,7 @@ describe.skipIf(!live)('PROFILE-ID: what a person typed, kept, and shown to its 
     });
 
     it('through an approval, as the member\'s profile, which only its owner reads', async () => {
-      await membership.approveSignup({ requestId: joiner.id }, APPROVER);
+      await membership.approveSignup({ requestId: joiner.id, confirmedWarning: true }, APPROVER);
       await keptOnce(joiner);
       expect((await membership.getMyAccount({}, as('joiner-token'))).profile).toMatchObject({ firstName: joiner.first, lastName: joiner.last, membershipNumber: joiner.number });
       // Another member's account: no profile of theirs, and never the joiner's.
