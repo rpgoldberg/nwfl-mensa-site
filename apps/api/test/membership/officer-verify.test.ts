@@ -243,6 +243,19 @@ describe.skipIf(!live)('OFFICER-VERIFY: membership', () => {
       expect(await kindOf(await subOf(id))).toBe('unconfirmed');
     });
 
+    // SITE-ERROR-CONFIRM: switched on or off alike; an invited one is refused even confirmed (above), switched on.
+    it.each([['on', () => on, 'joiner'], ['off', () => off, 'joiner'], ['off, invited', () => off, 'invitee']] as const)(
+      'approves a sign-up whose check ended in an error only once confirmed (officer check %s)',
+      async (_which, api, kind) => {
+        const id = await signUp(api(), `${kind}.${next()}`);
+        await report(api(), id, VerificationOutcome.ERROR);
+        expect(await approve(api(), id)).toBe('FailedPrecondition');
+        expect(await signupRow(api(), id)).toMatchObject({ decision: 'pending', status: 'pending' });
+        expect(await approve(api(), id, true)).toBe('ok');
+        expect(await signupRow(api(), id)).toMatchObject({ decision: 'approved', status: 'member' });
+      },
+    );
+
     it('approves an other-group sign-up as a guest member, who holds no officer power', async () => {
       const token = `officer.${next()}`;
       const id = await signUp(on, token);
