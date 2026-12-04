@@ -372,7 +372,7 @@ describe.skipIf(!live)('VET: the vetting contract', () => {
     it.each([
       ['Robin Mismatch', 'email_mismatch'],
       ['Lee Secondclaim', 'duplicate_claim'],
-    ])('approves %s (%s) once confirmed, only on the officer’s word, as of today, as for NOT_FOUND, and records the confirmation', async (name, verification) => {
+    ])('approves %s (%s) once confirmed, only on the officer’s word, as of today, and records the confirmation', async (name, verification) => {
       const { id, sub } = await byName(name);
       // A verifier date unlike today, so a local match's path would show.
       await api.pool.query(`UPDATE signup_request SET verified_on = '2026-10-20' WHERE id = $1`, [id]);
@@ -383,45 +383,48 @@ describe.skipIf(!live)('VET: the vetting contract', () => {
       expect((await actions(id)).slice(-2)).toEqual(['approve', `approve_confirmed_${verification}`]);
     });
 
-    // SITE-ERROR-CONFIRM: a check that could not be completed says nothing of the person, so approving needs the box too.
-    it('refuses to approve a sign-up whose check ended in an error unless the approver confirmed it, whoever asks, and changes nothing; then approves it and records the confirmation', async () => {
-      const { id, sub } = await signup('Xan Checkerror');
-      await verifier.reportVerification({ requestId: id, outcome: VerificationOutcome.ERROR }, VERIFIER);
-      const before = await actions(id);
-      for (const [options, confirmedWarning] of [[APPROVER, undefined], [APPROVER, false], [ADMIN, false]] as const) {
-        await expect(membership.approveSignup({ requestId: id, ...(confirmedWarning === undefined ? {} : { confirmedWarning }) }, options)).rejects.toMatchObject({
-          code: Code.FailedPrecondition,
-          rawMessage: 'the membership check could not be completed: confirm the membership another way, then approve with confirmed_warning',
-        });
-      }
-      expect(await row(id)).toMatchObject({ decision: 'pending' });
-      expect(await account(sub)).toEqual({ status: 'pending', verified_on: null });
-      expect(await actions(id)).toEqual(before);
-      expect(await actions(sub)).toEqual([]);
-      await membership.approveSignup({ requestId: id, confirmedWarning: true }, APPROVER);
-      expect(await account(sub)).toEqual({ status: 'member', verified_on: '2026-10-22' });
-      expect(await actions(sub)).toEqual(['approve_attested']);
-      expect((await actions(id)).slice(-2)).toEqual(['approve', 'approve_confirmed_error']);
-    });
+    // SITE-ERROR-CONFIRM: a check that could not be completed, or did not confirm the person, needs the box too.
+    describe.each([
+      ['error', VerificationOutcome.ERROR, 'the membership check could not be completed: confirm the membership another way, then approve with confirmed_warning'],
+      ['not_found', VerificationOutcome.NOT_FOUND, 'the membership verification service did not confirm this person: confirm the membership another way, then approve with confirmed_warning'],
+    ])('a sign-up whose check ended as %s', (verification, outcome, message) => {
+      it('is not approved unless the approver confirmed it, whoever asks, and nothing changes; then it is, and the confirmation is recorded', async () => {
+        const { id, sub } = await signup(`Xan ${verification}`);
+        await verifier.reportVerification({ requestId: id, outcome }, VERIFIER);
+        const before = await actions(id);
+        for (const [options, confirmedWarning] of [[APPROVER, undefined], [APPROVER, false], [ADMIN, false]] as const) {
+          await expect(membership.approveSignup({ requestId: id, ...(confirmedWarning === undefined ? {} : { confirmedWarning }) }, options)).rejects.toMatchObject({
+            code: Code.FailedPrecondition,
+            rawMessage: message,
+          });
+        }
+        expect(await row(id)).toMatchObject({ decision: 'pending' });
+        expect(await account(sub)).toEqual({ status: 'pending', verified_on: null });
+        expect(await actions(id)).toEqual(before);
+        expect(await actions(sub)).toEqual([]);
+        await membership.approveSignup({ requestId: id, confirmedWarning: true }, APPROVER);
+        expect(await account(sub)).toEqual({ status: 'member', verified_on: '2026-10-22' });
+        expect(await actions(sub)).toEqual(['approve_attested']);
+        expect((await actions(id)).slice(-2)).toEqual(['approve', `approve_confirmed_${verification}`]);
+      });
 
-    it('rejects a sign-up whose check ended in an error with no confirmation, as before', async () => {
-      const { id, sub } = await signup('Yael Checkerror');
-      await verifier.reportVerification({ requestId: id, outcome: VerificationOutcome.ERROR }, VERIFIER);
-      await membership.rejectSignup({ requestId: id }, APPROVER);
-      expect(await row(id)).toMatchObject({ decision: 'rejected' });
-      expect((await account(sub))?.status).toBe('removed');
+      it('is rejected with no confirmation, as before', async () => {
+        const { id, sub } = await signup(`Yael ${verification}`);
+        await verifier.reportVerification({ requestId: id, outcome }, VERIFIER);
+        await membership.rejectSignup({ requestId: id }, APPROVER);
+        expect(await row(id)).toMatchObject({ decision: 'rejected' });
+        expect((await account(sub))?.status).toBe('removed');
+      });
     });
 
     it('approves every other outcome as before, flag or none, and records no confirmation', async () => {
       const local = await signup('Uma Local');
       await verifier.reportVerification({ requestId: local.id, outcome: VerificationOutcome.VERIFIED_LOCAL }, VERIFIER);
-      const missing = await signup('Vic Notfound');
-      await verifier.reportVerification({ requestId: missing.id, outcome: VerificationOutcome.NOT_FOUND }, VERIFIER);
       const unchecked = await signup('Wren Unchecked');
       await membership.approveSignup({ requestId: local.id, confirmedWarning: true }, APPROVER);
-      await membership.approveSignup({ requestId: missing.id }, APPROVER);
+      // Not checked yet: never the box, which would be on every new sign-up with the officer check off.
       await membership.approveSignup({ requestId: unchecked.id, confirmedWarning: false }, APPROVER);
-      for (const s of [local, missing, unchecked]) {
+      for (const s of [local, unchecked]) {
         expect((await account(s.sub))?.status).toBe('member');
         expect((await actions(s.id)).at(-1)).toBe('approve');
       }

@@ -264,7 +264,7 @@ test.describe('the approvers\' queue (D4)', () => {
       await expect(box).toHaveAttribute('required', '');
       await expect(box).toHaveAccessibleDescription(`Before approving: ${warning}`);
     }
-    // No warning and no box on the others: a local match, not found, another group, not checked.
+    // No warning and no box on the others: a local match, another group, not checked.
     for (const s of SIGNUP_QUEUE.filter((q) => !(q.name in VET_WARNINGS) && q.name !== 'Indy Unconfirmed')) {
       await expect(cardOf(s.name).getByRole('note')).toHaveCount(0);
       await expect(cardOf(s.name).getByRole('checkbox')).toHaveCount(0);
@@ -302,42 +302,44 @@ test.describe('the approvers\' queue (D4)', () => {
     expect(done.headers()['location']).toBe(`${QUEUE}?done=approved&request=${drew}`);
     await page.goto(QUEUE);
     await expect(cardOf('Drew Secondclaim')).toHaveCount(0);
-    // SITE-ERROR-CONFIRM: the same for a check that could not be completed, in the browser and posted without it.
-    const remy = cardOf('Remy Incomplete');
-    await remy.getByRole('button', { name: 'Approve' }).click();
-    expect(await remy.getByRole('checkbox').evaluate((box: HTMLInputElement) => box.validity.valueMissing)).toBe(true);
-    const unticked = await post(page, QUEUE, { decision: 'approve', request: QUEUE_IDS['Remy Incomplete'] });
-    expect(unticked.status()).toBe(409);
-    expect(await unticked.text()).toContain('Nothing was changed: tick the box by the warning to say you confirmed it, then approve.');
-    await remy.getByText(VET_CONFIRMS['Remy Incomplete']).click();
-    await remy.getByRole('button', { name: 'Approve' }).click();
-    await expect(page).toHaveURL(`${SITE_URL}${QUEUE}?done=approved&request=${QUEUE_IDS['Remy Incomplete']}`);
-    await expect(cardOf('Remy Incomplete')).toHaveCount(0);
+    // SITE-ERROR-CONFIRM: the same for a check that could not be completed or did not confirm the person, in the browser and posted without it.
+    for (const name of ['Remy Incomplete', 'Kendall Sample'] as const) {
+      const card = cardOf(name);
+      await card.getByRole('button', { name: 'Approve' }).click();
+      expect(await card.getByRole('checkbox').evaluate((box: HTMLInputElement) => box.validity.valueMissing)).toBe(true);
+      const unticked = await post(page, QUEUE, { decision: 'approve', request: QUEUE_IDS[name] });
+      expect(unticked.status()).toBe(409);
+      expect(await unticked.text()).toContain('Nothing was changed: tick the box by the warning to say you confirmed it, then approve.');
+      await card.getByText(VET_CONFIRMS[name]).click();
+      await card.getByRole('button', { name: 'Approve' }).click();
+      await expect(page).toHaveURL(`${SITE_URL}${QUEUE}?done=approved&request=${QUEUE_IDS[name]}`);
+      await expect(cardOf(name)).toHaveCount(0);
+    }
     // The other outcomes are approved as before, one press, no box.
-    await cardOf('Kendall Sample').getByRole('button', { name: 'Approve' }).click();
-    await expect(page).toHaveURL(`${SITE_URL}${QUEUE}?done=approved&request=${QUEUE_IDS['Kendall Sample']}`);
+    await cardOf('Jesse Example').getByRole('button', { name: 'Approve' }).click();
+    await expect(page).toHaveURL(`${SITE_URL}${QUEUE}?done=approved&request=${QUEUE_IDS['Jesse Example']}`);
     expect(await axe(page)).toEqual([]);
   });
 
-  test('approving takes one press; rejecting asks first; neither can be done to one\'s own sign-up', async ({ page }) => {
+  test('approving a confirmed sign-up takes one press; rejecting asks first; neither can be done to one\'s own sign-up', async ({ page }) => {
     await page.goto('/');
     await signIn(page, 'approver');
     await page.goto(QUEUE);
     const card = (name: string) => page.locator('.signup-card').filter({ hasText: name });
 
-    await card('Kendall Sample').getByRole('button', { name: 'Approve' }).click();
-    await expect(page).toHaveURL(`${SITE_URL}${QUEUE}?done=approved&request=${QUEUE_IDS['Kendall Sample']}`);
+    await card('Jesse Example').getByRole('button', { name: 'Approve' }).click();
+    await expect(page).toHaveURL(`${SITE_URL}${QUEUE}?done=approved&request=${QUEUE_IDS['Jesse Example']}`);
     await expect(page.getByRole('status')).toHaveText('Approved. The account now has member access.');
-    await expect(card('Kendall Sample')).toHaveCount(0);
+    await expect(card('Jesse Example')).toHaveCount(0);
 
-    await card('Jesse Example').getByRole('button', { name: 'Reject' }).click();
+    await card('Kendall Sample').getByRole('button', { name: 'Reject' }).click();
     await expect(page.getByRole('heading', { name: 'Reject this sign-up?' })).toBeVisible();
     await expect(page.getByText('A rejected sign-up is removed from the queue. Only the Admin or the Membership Officer can reopen it, so the person can sign up again.')).toBeVisible();
     expect(await axe(page)).toEqual([]);
     await page.getByRole('button', { name: 'Yes, reject it' }).click();
-    await expect(page).toHaveURL(`${SITE_URL}${QUEUE}?done=rejected&request=${QUEUE_IDS['Jesse Example']}`);
+    await expect(page).toHaveURL(`${SITE_URL}${QUEUE}?done=rejected&request=${QUEUE_IDS['Kendall Sample']}`);
     await expect(page.getByRole('status')).toHaveText('Rejected. The sign-up has been removed from the queue.');
-    await expect(card('Jesse Example')).toHaveCount(0);
+    await expect(card('Kendall Sample')).toHaveCount(0);
 
     await card('Blair Example').getByRole('button', { name: 'Approve' }).click();
     await expect(page.getByRole('alert')).toHaveText('Nothing was changed: no one approves or rejects their own sign-up.');

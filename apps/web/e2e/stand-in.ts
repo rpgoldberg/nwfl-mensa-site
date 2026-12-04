@@ -142,9 +142,11 @@ export const CHECK_FACTS = {
 /**
  * VET: what the queue says before approving a sign-up that needs a confirmation: an email the membership
  * verification service did not confirm, a number an earlier sign-up (Jordan Firstclaim, October 28,
- * approved and so no longer queued) claimed first, and (SITE-ERROR-CONFIRM) a check it could not complete.
+ * approved and so no longer queued) claimed first, and (SITE-ERROR-CONFIRM) a check it could not complete
+ * or that did not confirm the person.
  */
 export const VET_WARNINGS = {
+  'Kendall Sample': 'The membership verification service did not confirm this person. Confirm the membership another way before approving.',
   'Dana Mismatch': 'The membership verification service did not confirm this email. Confirm with the member that this sign-up is theirs, from your own mailbox, before approving.',
   'Drew Secondclaim': 'Another account already claimed this number (Jordan Firstclaim, October 28, 2026). Don\u2019t approve until an officer resolves it.',
   // Fix 1 (N2): an earlier claim since rejected is named only as closed, with its date.
@@ -154,6 +156,7 @@ export const VET_WARNINGS = {
 
 /** VET fix 1: the box by each warning that approving needs ticked, worded for its outcome. */
 export const VET_CONFIRMS = {
+  'Kendall Sample': 'The service did not confirm this person, so I confirmed the membership another way.',
   'Dana Mismatch': 'I confirmed with the member that this sign-up is theirs.',
   'Drew Secondclaim': 'I resolved the earlier claim on this number.',
   'Eli Thirdclaim': 'I resolved the earlier claim on this number.',

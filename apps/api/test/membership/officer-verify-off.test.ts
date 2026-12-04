@@ -149,7 +149,7 @@ describe.skipIf(!live).each([
     it('approves an invited sign-up whose first name did not match, on the approver\'s word', async () => {
       const id = await signUp(`invitee.${next()}`);
       await report(id, VerificationOutcome.NOT_FOUND, { firstNameMatched: false });
-      expect(await code(membership().approveSignup({ requestId: id }, as('approver')))).toBe('ok');
+      expect(await code(membership().approveSignup({ requestId: id, confirmedWarning: true }, as('approver')))).toBe('ok');
     });
 
     it('refuses an other-group match, as develop does', async () => {

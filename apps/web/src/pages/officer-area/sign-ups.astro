@@ -20,13 +20,13 @@
 // (src/lib/api/membership.ts), which alone decides who may.
 //
 // VET: an email the membership verification service did not confirm, a number another account already
-// claimed, or (SITE-ERROR-CONFIRM) a check it could not complete, never approves by itself. Its card says
-// in words what to do first (checkWarning: confirm with the member, wait for an officer, naming the
-// earlier claim, or confirm the membership another way), labelled "Before approving" in text, not by
-// colour, and the Approve button is described by it as well as by the name.
-// VET fix 1: approving any of them also needs a box ticked next to the warning, labelled for its
-// outcome (confirmText: confirmed with the member, resolved the earlier claim, or confirmed another way). The box is the
-// Approve form's own (its form attribute), required, and sent as confirmed_warning; the API refuses
+// claimed, or (SITE-ERROR-CONFIRM) a check it could not complete or that did not confirm the person, never
+// approves by itself. Its card says in words what to do first (checkWarning: confirm with the member, wait
+// for an officer, naming the earlier claim, or confirm the membership another way), labelled "Before
+// approving" in text, not by colour, and the Approve button is described by it as well as by the name.
+// VET fix 1: approving any of them also needs a box ticked next to the warning, labelled for its outcome
+// (confirmText: confirmed with the member, resolved the earlier claim, or confirmed another way). The box
+// is the Approve form's own (its form attribute), required, and sent as confirmed_warning; the API refuses
 // the approval without it, and the page then says the box was not ticked (decisionRefusal).
 //
 // REOPEN: the Admin and the Membership Officer (the nwfl-office-membership seat; not every approver)

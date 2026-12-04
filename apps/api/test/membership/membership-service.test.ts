@@ -287,7 +287,7 @@ describe.skipIf(!live)('MembershipService', () => {
       await api.pool.query(`INSERT INTO signup_request (sub, display_name, email) VALUES ('sub-notfound', 'Drew Example', 'drew@example.org')`);
       const row = await signupRow('sub-notfound');
       await report(row?.id as string, 'not_found');
-      const { account: approved } = await membership.approveSignup({ requestId: row?.id as string }, APPROVER);
+      const { account: approved } = await membership.approveSignup({ requestId: row?.id as string, confirmedWarning: true }, APPROVER);
       expect(approved?.verifiedOn).toEqual(expect.objectContaining({ year: 2026, month: 10, day: 22 }));
       expect((await audits('sub-notfound')).map((a) => a.action)).toEqual(['approve_attested']);
     });

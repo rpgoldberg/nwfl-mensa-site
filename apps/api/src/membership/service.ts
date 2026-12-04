@@ -220,8 +220,10 @@ const NUMBER_NOISE = /[\p{Zs}\p{Pd}\u2212]/gu;
 const CONFIRM_FIRST: Partial<Record<string, string>> = {
   email_mismatch: 'the membership verification service did not confirm the email: confirm with the member, then approve with confirmed_warning',
   duplicate_claim: 'another sign-up already claimed this number: resolve the earlier claim, then approve with confirmed_warning',
-  // SITE-ERROR-CONFIRM: a check that could not be completed says nothing of the person.
+  // SITE-ERROR-CONFIRM: a check that could not be completed, or that did not confirm the person. Never
+  // `unchecked`: with the officer check off that is every new sign-up, and a box always there goes unread.
   error: 'the membership check could not be completed: confirm the membership another way, then approve with confirmed_warning',
+  not_found: 'the membership verification service did not confirm this person: confirm the membership another way, then approve with confirmed_warning',
 };
 const EMAIL = /^[^@\s]+@[^@\s]+$/;
 /** The most characters in a first or a last name (0005, 0028). */

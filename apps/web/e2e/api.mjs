@@ -822,8 +822,9 @@ function decide(person, id, approve, confirmedWarning = false) {
     throw new ConnectError('an invited sign-up is approved only once the membership check confirmed it', Code.FailedPrecondition);
   }
   if (approve && request.handApproval === undefined && request.verification === Verification.VERIFIED_OTHER_GROUP) throw new ConnectError('an other-group member is not approved', Code.FailedPrecondition);
-  // VET fix 1: as the API, an email mismatch, a duplicate claim or (SITE-ERROR-CONFIRM) a check error only with the approver's confirmation.
-  if (approve && !confirmedWarning && [Verification.EMAIL_MISMATCH, Verification.DUPLICATE_CLAIM, Verification.ERROR].includes(request.verification)) {
+  // VET fix 1: as the API, an email mismatch, a duplicate claim or (SITE-ERROR-CONFIRM) a check
+  // that ended in an error or did not confirm the person, only with the approver's confirmation.
+  if (approve && !confirmedWarning && [Verification.EMAIL_MISMATCH, Verification.DUPLICATE_CLAIM, Verification.ERROR, Verification.NOT_FOUND].includes(request.verification)) {
     throw new ConnectError('confirm the warning, then approve with confirmed_warning', Code.FailedPrecondition);
   }
   decided.set(id, approve ? SignupDecision.APPROVED : SignupDecision.REJECTED);
