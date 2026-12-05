@@ -19,9 +19,21 @@
 // mid-render has counted too, and 0040 refuses a job claimed 6 times without
 // finishing. A run whose claim was taken over (its lease ran out) writes
 // nothing. One render at a time: a run ends before the next is claimed.
+//
+// R5b-1: a FINAL (0041, kind 'final') counts as stored only once the existing
+// PDF gate has read the very bytes the renderer made, for the quotes the API
+// queued with it (what the copy must not print), and passed them (item 7):
+// the gate's text check (pdf/gate-text.ts) in its capped child or its sidecar,
+// the worker's `gate` (pdf/worker.ts workerText), never a parse in this
+// process. A gate that finds a quote, cannot read the file, answers for other
+// bytes, or is not there at all refuses the final as 'gate', with a named
+// warning (gate-refused) and no bytes kept; a gate that cannot be reached is
+// retried as the renderer is. A proof is the Editor's alone and is not gated.
 // ============================================================================
 import type { Db } from '../db/pool.js';
+import { sha256Hex } from '../pdf/engine-protocol.js';
 import { RetryableEngineError } from '../pdf/regenerate.js';
+import type { Texter } from '../search/pages.js';
 import { pdfPageCount } from './pdf-pages.js';
 import type { RenderMessage } from './protocol.js';
 import { type RenderConfig, type RenderOutcome, renderIssue } from './render.js';
@@ -37,7 +49,18 @@ export const RENDER_LEASE_SECONDS = 120;
 
 export interface RenderJobOptions {
   render: Renderer;
+  /** The PDF gate's text check every final passes before it is stored (item 7); without it no final is stored. */
+  gate?: Texter;
   leaseSeconds?: number;
+}
+
+/** Why the gate refused a final: its own code, 'mismatch' (it answered for other bytes) or 'no-gate'. */
+async function gateRefusal(gate: Texter | undefined, pdf: Buffer, quotes: readonly string[]): Promise<string | null> {
+  if (gate === undefined) return 'no-gate';
+  const sha256 = sha256Hex(pdf);
+  const reply = await gate({ copy: pdf, sha256, quotes });
+  if ('code' in reply) return reply.code;
+  return reply.sha256 === sha256 ? null : 'mismatch';
 }
 
 export interface RenderJobRun {
@@ -51,7 +74,9 @@ export function localRender(config: RenderConfig): Renderer {
   return (message) => renderIssue(message.issue, { images: message.images, creationSeconds: message.creationSeconds, config });
 }
 
-type Ending = { pdf: Buffer; pages: number; warnings: RenderOutcome['warnings'] } | { refusal: string; warnings: RenderOutcome['warnings'] };
+/** A render's warnings, and the job's own: gate-refused (R5b-1) names why the gate refused a final. */
+type JobWarning = RenderOutcome['warnings'][number] | { code: 'gate-refused'; count: 1; detail: string };
+type Ending = { pdf: Buffer; pages: number; warnings: JobWarning[] } | { refusal: string; warnings: JobWarning[] };
 
 /** The job's end for a renderer's answer: a PDF whose page tree cannot be read is refused unreadable. */
 function endingOf(outcome: RenderOutcome): Ending {
@@ -80,25 +105,30 @@ export async function renderOne(db: Query, options: RenderJobOptions): Promise<R
   };
   // Past the cap, earlier runs died before they finished: the renderer is not asked again.
   if (attempts > MAX_RENDER_ATTEMPTS) return finish({ refusal: 'gave_up', warnings: [] });
-  const input = await db.query<{ input: unknown; creation_seconds: string; image_ids: string[]; images: Buffer[] }>(
-    `SELECT input, creation_seconds, image_ids, images FROM render_job_input($1, $2)`,
+  const input = await db.query<{ input: unknown; creation_seconds: string; image_ids: string[]; images: Buffer[]; kind: string; quotes: string[] }>(
+    `SELECT input, creation_seconds, image_ids, images, kind, quotes FROM render_job_input($1, $2)`,
     [jobId, claim],
   );
   const payload = input.rows[0];
   if (payload === undefined) return finish({ refusal: 'input', warnings: [] });
-  let outcome: RenderOutcome;
+  let ending: Ending;
   try {
-    outcome = await options.render({
+    const outcome = await options.render({
       issue: payload.input,
       creationSeconds: Number(payload.creation_seconds),
       images: payload.image_ids.map((id, i) => ({ id, bytes: payload.images[i] as Buffer })),
     });
+    ending = endingOf(outcome);
+    if (payload.kind === 'final' && 'pdf' in ending) {
+      const refused = await gateRefusal(options.gate, ending.pdf, payload.quotes);
+      if (refused !== null) ending = { refusal: 'gate', warnings: [...ending.warnings, { code: 'gate-refused', count: 1, detail: refused }] };
+    }
   } catch (error) {
     if (!(error instanceof RetryableEngineError)) throw error;
     if (attempts < MAX_RENDER_ATTEMPTS) return { jobId, result: 'retry' };
     return finish({ refusal: 'gave_up', warnings: [] });
   }
-  return finish(endingOf(outcome));
+  return finish(ending);
 }
 
 /** Runs until nothing is queued (at most `max` runs, a retry ending the drain); returns how many jobs ended. */

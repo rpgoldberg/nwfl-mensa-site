@@ -196,6 +196,8 @@ export function runWorker(
         : startRenderJobs({
             db: pool,
             render: socketRender({ path: renderSocket }),
+            // R5b-1 (item 7): every final passes the gate's text check before it is stored: the gate sidecar, or its capped child.
+            gate: text,
             ...(options.renderIntervalMs === undefined ? {} : { intervalMs: options.renderIntervalMs }),
             ...(options.onError === undefined ? {} : { onError: options.onError }),
           });
