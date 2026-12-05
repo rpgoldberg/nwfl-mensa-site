@@ -8,6 +8,9 @@
 // ============================================================================
 import { readAuthConfig, verifierFrom } from './auth/config.js';
 import { readConfig } from './config.js';
+import { startFinalsKeeper } from './content/finals.js';
+import { calendarSource } from './events/service.js';
+import { NO_PICTURE_STORE } from './render/issue-input.js';
 import { createPool, describeTarget } from './db/pool.js';
 import { createStructuredLogger } from './platform/logger.js';
 import { logTraceExport, logTraceExportCounts, startTelemetry } from './platform/telemetry.js';
@@ -57,6 +60,18 @@ const server = await startServer({
 
 // The redacted PDF copies are made by the worker process (src/worker.ts), as its own database role.
 
+// NEWS-RENDER R5b-1: each frozen edition's stored final PDFs kept current (content/finals.ts): queued again for the
+// worker when what a copy may print changed. Only once the tenant is verified; errors by name and code only.
+const finalsKeeper = startFinalsKeeper({
+  db: pool,
+  calendar: calendarSource(pool, logger),
+  readImage: NO_PICTURE_STORE,
+  intervalMs: config.finalsKeeperMs,
+  ready: () => tenantGate.verified,
+  onError: (error) => logger.error({ error_name: error instanceof Error ? error.name : 'unknown', error_code: (error as { code?: string }).code }, 'the finals keeper failed'),
+  onKept: (editionId, kept) => logger.info({ edition_id: editionId, queued: kept.queued, let_go: kept.letGo, too_large: kept.tooLarge }, 'final PDFs kept current'),
+});
+
 // ARCHIVE-SEARCH S1: the news-item rows no change has written since 0032. In the background; it never throws.
 void runBackfill(pool, logger);
 
@@ -69,8 +84,9 @@ const stop = (signal: string): void => {
   // SIGKILL. unref'd, so it never holds a clean exit open.
   setTimeout(() => process.exit(1), config.drainTimeoutMs + 5_000).unref();
   tenantGate.stop();
-  void server
-    .close()
+  void finalsKeeper
+    .stop()
+    .then(() => server.close())
     .then(() => pool.end())
     .then(() => telemetry.shutdown())
     .then(() => logTraceExportCounts(telemetry, logger))

@@ -1,0 +1,206 @@
+// ============================================================================
+// NEWS-RENDER R5b-1: the stored final PDFs of a frozen edition, one per copy
+// (members, public), as the API keeps them (0041: render_job kind 'final').
+//
+// At the freeze, and whenever the keeper (content/finals.ts) finds what a copy
+// may print has changed since its final was made, keepFinals queues a final
+// for the worker: its input is the frozen copy as proofOf builds it, the
+// snapshot read through today's lens (A18, A21: never the snapshot raw), its
+// creation time the edition's frozen_at (item 13), and its fingerprint the
+// sha256 of what it renders (proof.ts). The worker renders it and passes it
+// through the PDF gate with the quotes queued here before it is stored
+// (render-job.ts, item 7).
+//
+// "Would change" (A21.5) is computed as: the fingerprint of the copy as
+// proofOf builds it NOW is not the fingerprint the final was queued with. That
+// input holds every box rebuilt from its pin through today's lens, every kept
+// event (an event that lost only its phone prints without it: A21 rulings), the
+// offices, fields and figures as frozen, and the picture policy where it draws
+// a picture; so any tightening, loosening (a lifted mark: A25), policy change,
+// takedown or erasure that reaches a copy changes it, and nothing else does. A
+// final whose fingerprint is not today's is WITHHELD: no read gives it
+// (proof-jobs.ts outOfDate), its bytes are let go here (render_job_let_go),
+// and a new one is queued (B2(2): queue, not inline).
+//
+// The quotes (what a copy must not print; the gate's text check looks for each
+// in the PDF):
+//   - the passages of every active mark that withholds something from that
+//     copy, on the items and events the frozen members copy holds;
+//   - for the public copy, the members copy's text the public copy does not
+//     hold (members-only pieces, members passages, members events), in runs of
+//     at most QUOTE_RUN characters with at least MIN_LETTERS letters or digits;
+// and none that the copy's own input holds, folded as the gate folds (a public
+// title may also be in a members-only piece). They are computed from the copy
+// as it should print, never from what is queued to be printed, so a payload
+// built from the wrong copy is refused by the gate.
+// ============================================================================
+import { randomUUID } from 'node:crypto';
+import type { EditionRow } from '../content/editions.js';
+import type { ExportAudience } from '../newsletter/content-json.js';
+import { FrameError } from '../pdf/engine-protocol.js';
+import { loadLens } from '../redaction/lens.js';
+import { probeFolded, subjectKey, treeText } from '../redaction/render.js';
+import { TENANT } from '../redaction/policy.js';
+import type { BuildDeps, IssueRenderInput, Pins } from './issue-input.js';
+import { type Proof, isFrozen, proofOf } from './proof.js';
+import { encodeRenderRequest } from './protocol.js';
+
+type Queryable = BuildDeps['db'];
+const COPIES = ['members', 'public'] as const;
+
+/** A quote is a run of at most this many characters of the members copy's text. */
+export const QUOTE_RUN = 200;
+/** A run with fewer letters and digits than this is not a quote: a word that short is found by chance. */
+export const MIN_LETTERS = 8;
+/** The gate's own cap (pdf/engine-protocol.ts MAX_QUOTES, 0041's CHECK). */
+export const MAX_FINAL_QUOTES = 4096;
+/** A final refused for something that says nothing about its input is queued again this long after. */
+export const RETRY_AFTER_MS = 15 * 60 * 1000;
+/** Refusals that say nothing about the input: queued again (superseded at once, the rest after RETRY_AFTER_MS). */
+const RETRIED = new Set(['unavailable', 'gave_up', 'aborted', 'superseded']);
+
+const letters = (value: string): number => (probeFolded(value).match(/[\p{L}\p{N}]/gu) ?? []).length;
+
+/** Each text a copy's input prints, a line at a time. */
+export function printedTexts(input: IssueRenderInput): string[] {
+  const out: string[] = [input.edition.title];
+  for (const box of [...input.standing, ...input.pieces]) {
+    if ('title' in box) out.push(box.title);
+    out.push(...treeText(box.tree).split('\n'));
+  }
+  for (const event of input.events) out.push(event.title, event.venue, event.location, event.phone);
+  for (const office of input.offices) out.push(office.title, ...office.holders);
+  return out.map((line) => line.trim()).filter((line) => line !== '');
+}
+
+/** A text in runs of at most QUOTE_RUN characters, broken at spaces where it can be. */
+function runs(value: string): string[] {
+  const out: string[] = [];
+  let rest = value;
+  while (rest.length > QUOTE_RUN) {
+    const cut = rest.lastIndexOf(' ', QUOTE_RUN);
+    const at = cut > QUOTE_RUN / 2 ? cut : QUOTE_RUN;
+    out.push(rest.slice(0, at).trim());
+    rest = rest.slice(at).trim();
+  }
+  out.push(rest);
+  return out;
+}
+
+/** What each copy's final must not print (the gate's quotes), from the two copies as they should print and each copy's mark passages. */
+export function finalQuotes(inputs: Record<ExportAudience, IssueRenderInput>, marks: Record<ExportAudience, readonly string[]>): Record<ExportAudience, string[]> {
+  const quotes = (audience: ExportAudience): string[] => {
+    const own = printedTexts(inputs[audience]);
+    const ownFolded = probeFolded(own.join(' '));
+    const candidates = [...marks[audience]];
+    if (audience === 'public') {
+      const shown = new Set(own);
+      for (const line of printedTexts(inputs.members)) if (!shown.has(line)) candidates.push(...runs(line).filter((run) => letters(run) >= MIN_LETTERS));
+    }
+    const kept = [...new Set(candidates.filter((quote) => quote.trim() !== '' && !ownFolded.includes(probeFolded(quote))))];
+    return kept.slice(0, MAX_FINAL_QUOTES);
+  };
+  return { members: quotes('members'), public: quotes('public') };
+}
+
+/** The passages of the active marks that withhold something from each copy, on the items and events the frozen members copy holds. */
+async function markPassages(db: Queryable, editionId: string): Promise<Record<ExportAudience, string[]>> {
+  const pins = (await db.query<{ pins: Partial<Pins> }>(`SELECT pins FROM edition_snapshot WHERE edition_id = $1 AND audience = 'members'`, [editionId])).rows[0]?.pins ?? {};
+  const boxes = [...(pins.standing ?? []), ...(pins.pieces ?? [])];
+  const events = pins.events ?? [];
+  const subjects = {
+    items: [...new Set(boxes.map((pin) => pin.item))],
+    versions: boxes.map((pin) => pin.version),
+    series: [...new Set(events.flatMap((pin) => (pin.series === null ? [] : [pin.series])))],
+    occurrences: [...new Set(events.flatMap((pin) => (pin.occurrence === null ? [] : [pin.occurrence])))],
+  };
+  const keys = [
+    ...subjects.items.map((id) => subjectKey('content_item', id)),
+    ...subjects.series.map((id) => subjectKey('event_series', id)),
+    ...subjects.occurrences.map((id) => subjectKey('event_occurrence', id)),
+  ];
+  const passages = async (audience: ExportAudience): Promise<string[]> => {
+    const ids = (await loadLens(db, audience, subjects)).withholding(keys).map((mark) => mark.id);
+    if (ids.length === 0) return [];
+    const { rows } = await db.query<{ quote: string }>(`SELECT quote FROM redaction_mark WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND quote IS NOT NULL ORDER BY id`, [TENANT, ids]);
+    return rows.map((row) => row.quote);
+  };
+  return { members: await passages('members'), public: await passages('public') };
+}
+
+interface FinalRow {
+  id: string;
+  status: 'queued' | 'done' | 'refused';
+  refusal: string | null;
+  input_sha256: Buffer;
+  finished_at: Date | null;
+  kept: boolean;
+}
+
+/** Whether a final made from today's input stands for the copy: queued, stored, or refused for its input (or too lately to try again). */
+function stands(row: FinalRow, now: Date): boolean {
+  if (row.status === 'queued') return true;
+  if (row.status === 'done') return row.kept;
+  if (!RETRIED.has(row.refusal as string)) return true;
+  return row.refusal !== 'superseded' && now.getTime() - (row.finished_at as Date).getTime() < RETRY_AFTER_MS;
+}
+
+export interface KeptFinals {
+  /** The copies whose final was queued. */
+  queued: ExportAudience[];
+  /** How many stored finals' bytes were let go (withheld: A21.5). */
+  letGo: number;
+  /** The copies whose input was too large to send to the renderer (nothing queued). */
+  tooLarge: ExportAudience[];
+}
+
+/**
+ * Keeps a frozen edition's finals current: lets go the bytes of each stored final today's redaction would change, and
+ * queues a final of each copy that has none standing for its input now. The caller holds the edition's row lock (the
+ * freeze's, or the keeper's), so two runs never queue twice. Nothing for an open edition or one with no snapshot.
+ */
+export async function keepFinals(deps: BuildDeps, edition: EditionRow): Promise<KeptFinals> {
+  const kept: KeptFinals = { queued: [], letGo: 0, tooLarge: [] };
+  if (!isFrozen(edition)) return kept;
+  const { db } = deps;
+  if ((await db.query(`SELECT 1 FROM edition_snapshot WHERE edition_id = $1`, [edition.id])).rows.length === 0) return kept;
+  const made: Record<ExportAudience, Proof> = { members: await proofOf(deps, edition, 'members'), public: await proofOf(deps, edition, 'public') };
+  let quotes: Record<ExportAudience, string[]> | undefined;
+  const now = (deps.now ?? (() => new Date()))();
+  for (const audience of COPIES) {
+    const proof = made[audience];
+    const { rows } = await db.query<FinalRow>(
+      `SELECT j.id, j.status, j.refusal, j.input_sha256, j.finished_at, p.pdf IS NOT NULL AS kept FROM render_job j JOIN render_payload p ON p.job_id = j.id
+        WHERE j.edition_id = $1 AND j.audience = $2 AND j.kind = 'final' ORDER BY j.created_at DESC, j.id DESC`,
+      [edition.id, audience],
+    );
+    for (const row of rows) {
+      if (row.status !== 'done' || !row.kept || row.input_sha256.equals(proof.sha256)) continue;
+      const gone = await db.query<{ gone: boolean }>(`SELECT render_job_let_go($1, $2) AS gone`, [row.id, proof.sha256]);
+      if (gone.rows[0]?.gone === true) kept.letGo += 1;
+    }
+    const newest = rows.find((row) => row.input_sha256.equals(proof.sha256));
+    if (newest !== undefined && stands(newest, now)) continue;
+    try {
+      encodeRenderRequest({ issue: proof.input, creationSeconds: proof.creationSeconds, images: proof.images });
+    } catch (error) {
+      if (!(error instanceof FrameError)) throw error;
+      kept.tooLarge.push(audience);
+      continue;
+    }
+    quotes ??= finalQuotes({ members: made.members.input, public: made.public.input }, await markPassages(db, edition.id));
+    const id = randomUUID();
+    await db.query(`INSERT INTO render_job (id, edition_id, kind, audience, input_sha256) VALUES ($1, $2, 'final', $3, $4)`, [id, edition.id, audience, proof.sha256]);
+    await db.query(`INSERT INTO render_payload (job_id, input, creation_seconds, image_ids, images, warnings, quotes) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
+      id,
+      JSON.stringify(proof.input),
+      proof.creationSeconds,
+      proof.images.map((image) => image.id),
+      proof.images.map((image) => Buffer.from(image.bytes)),
+      JSON.stringify(proof.notes),
+      quotes[audience],
+    ]);
+    kept.queued.push(audience);
+  }
+  return kept;
+}

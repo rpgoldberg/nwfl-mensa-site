@@ -35,8 +35,10 @@ import { subjectKey } from '../redaction/render.js';
 import { EDITION_KINDS, EDITION_STATUSES, KINDS, namesOf } from './enums.js';
 import { asLf, refuseHidden } from './save-text.js';
 import { officerItem } from './workflow.js';
+import { keepFinals } from '../render/finals.js';
+import { NO_PICTURE_STORE } from '../render/issue-input.js';
 import { frozenCopies, keepSnapshot } from '../render/proof.js';
-import { latestProofs } from '../render/proof-jobs.js';
+import { latestFinals, latestProofs } from '../render/proof-jobs.js';
 
 const KIND_NAMES = namesOf(EDITION_KINDS);
 const STATUS_NAMES = namesOf(EDITION_STATUSES);
@@ -231,6 +233,9 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         if (!same(request.membersInputSha256, copies.members.sha256) || !same(request.publicInputSha256, copies.public.sha256)) throw new ConnectError(STALE_FREEZE, Code.Aborted);
         await client.query(`UPDATE edition SET frozen_members_input_sha256 = $2, frozen_public_input_sha256 = $3 WHERE id = $1`, [edition.id, copies.members.sha256, copies.public.sha256]);
         await keepSnapshot(client, edition.id, copies);
+        // R5b-1: both finals queued for the worker, each from the snapshot as today's redaction reads it (render/finals.ts).
+        const finals = await keepFinals({ db: client, calendar: calendarSource(client, deps.logger), readImage: NO_PICTURE_STORE }, await load(client, edition.id));
+        if (finals.tooLarge.length > 0) throw new ConnectError('the issue is too large to print: nothing was frozen', Code.FailedPrecondition);
         const pinnedItems = pinned.rowCount ?? 0;
         await recordAudit(client, caller, { action: 'freeze', subjectKind: 'edition', subjectId: edition.id, fromState: edition.status, toState: 'proof', payload: { pinned_items: pinnedItems } });
         const [message] = await editionMessages(client, [await load(client, edition.id)]);
@@ -293,6 +298,8 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         contractVersion: CONTRACT_VERSION,
         // NEWS-RENDER R5a: the newest proofs of the copies this caller may read.
         proofs: await latestProofs(db, calendar, edition, caller.audience === 'public' ? ['public'] : ['members', 'public']),
+        // R5b-1: the newest final of each of those copies, once frozen.
+        finals: await latestFinals(db, calendar, edition, caller.audience === 'public' ? ['public'] : ['members', 'public']),
       };
     },
   };

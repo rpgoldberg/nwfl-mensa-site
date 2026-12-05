@@ -14,6 +14,10 @@
 //             words already have marks applied, so a new mark is never matched
 //             against them (one that overlaps an old one would not be found);
 //   no phone  the venue no longer shows the copy the number it printed;
+//   dropped   (A23 N-1, R5b-1) its venue's kind is not the kind pinned at the
+//             freeze (a business made a home, then virtual, would print its
+//             old street address again); a pin with no kind (frozen before
+//             R5b-1) counts as changed, for a copy that prints any of its words;
 //   kept      anything else: an event only changed, moved or cancelled, or
 //             whose series was stopped, stays as frozen.
 //
@@ -39,6 +43,8 @@ export interface EventPin {
   /** The event's own local date (an event carried into the grid prints on another). */
   date: string;
   venue: string | null;
+  /** Its venue's kind at the freeze (A23 N-1); absent in a pin made before R5b-1. */
+  kind?: string | null;
   /** The marks on it or its series that withhold something from this audience: already applied to the words kept. */
   marks: string[];
   prints: EventPrints;
@@ -54,6 +60,7 @@ export function eventPin(entry: Entry, audience: ExportAudience, lens: Lens): Ev
     occurrence: entry.id.includes(':') ? null : entry.id,
     date: entry.localDate,
     venue: entry.venue?.id ?? null,
+    kind: entry.venue?.kind ?? null,
     marks: lens.withholding(entrySubjects(entry)).map((mark) => mark.id),
     prints: audience === 'public' && entry.visibility === 'members' ? 'date' : entry.venue !== undefined && showsVenue(entry.venue.kind, lens) ? 'venue' : 'event',
   };
@@ -90,6 +97,8 @@ export async function keptEvents(db: Pick<Db, 'query'>, audience: ExportAudience
     if (pin.venue === null) return [event];
     const venue = venueOf.get(pin.venue);
     if (venue === undefined || lens.action(venueCategory(venue.kind)) === 'hide') return [];
+    // A23 N-1: a venue whose kind changed since the freeze no longer means what the copy printed of it.
+    if (pin.prints !== 'date' && pin.kind !== venue.kind) return [];
     if (pin.prints !== 'venue') return [event];
     if (!showsVenue(venue.kind, lens)) return [];
     return [event.phone === (venue.phone ?? '') ? event : { ...event, phone: '' }];
