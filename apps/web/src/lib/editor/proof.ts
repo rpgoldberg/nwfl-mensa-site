@@ -55,9 +55,11 @@ export function warningWords(warning: { code: string; count: number; detail: str
     case 'redacted-since':
       return `${plural(n, 'piece reads', 'pieces read')} differently from when the issue was frozen, because what is withheld from this copy has changed since.`;
     case 'gate-refused':
-      return detail === 'withheld'
-        ? 'The site’s check found something in this copy that it must not print, so it was not kept. Tell the Webmaster.'
-        : 'The site’s check could not read the printed file, so it was not kept. Tell the Webmaster.';
+      if (detail === 'withheld') return 'The site’s check found something in this copy that it must not print, so it was not kept. Tell the Webmaster.';
+      if (detail === 'active') return 'The site’s check found something in the printed file that may not be in it (an attachment, a script or an action), so it was not kept. Tell the Webmaster.';
+      return 'The site’s check could not read the printed file, so it was not kept. Tell the Webmaster.';
+    case 'final-tries-spent':
+      return `The site tried ${n} times to make this final PDF and could not. It tries again by itself when what this copy prints changes, or now if you ask below.`;
     case 'no-snapshot':
       return 'This issue was frozen before its contents were kept at the freeze, so this proof shows its pinned pieces as they read now.';
     default:
@@ -147,6 +149,24 @@ export async function runBuildProof(api: EditorApi, reader: Reader | undefined, 
     if (error instanceof ApiNotFound) return { status: 404, gone: true };
     if (error instanceof EditorRefused) return { status: 409, notice: `No proof was built: ${sentence(error.reason)}` };
     return { status: 503, unavailable: true, notice: 'No proof was built: the site could not reach its records just now. Try again in a few minutes.' };
+  }
+}
+
+/** R5b-1 fix round 1 (B-3): where "Make the final PDFs again" posts. */
+export const FINALS_LINKS = { remake: (id: string) => `/officer-area/issues/${id}/finals` };
+
+/** "Make the final PDFs again": ask (RemakeFinals), then back to the issue page; or what the page says instead. */
+export async function runRemakeFinals(api: EditorApi, reader: Reader | undefined, editionId: string): Promise<BuildOutcome> {
+  if (reader === undefined) return { status: 401, signIn: true };
+  try {
+    await api.remakeFinals(reader, editionId);
+    return { redirect: `/officer-area/issues/${editionId}?finals=asked` };
+  } catch (error) {
+    if (error instanceof SignInAgain) return { status: 401, signIn: true };
+    if (error instanceof NotAllowed) return { status: 403, notice: 'Nothing was asked: only the Newsletter Editor or the Admin can ask for the final PDFs again.' };
+    if (error instanceof ApiNotFound) return { status: 404, gone: true };
+    if (error instanceof EditorRefused) return { status: 409, notice: `Nothing was asked: ${sentence(error.reason)}` };
+    return { status: 503, unavailable: true, notice: 'Nothing was asked: the site could not reach its records just now. Try again in a few minutes.' };
   }
 }
 

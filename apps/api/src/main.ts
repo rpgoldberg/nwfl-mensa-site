@@ -68,8 +68,10 @@ const finalsKeeper = startFinalsKeeper({
   readImage: NO_PICTURE_STORE,
   intervalMs: config.finalsKeeperMs,
   ready: () => tenantGate.verified,
-  onError: (error) => logger.error({ error_name: error instanceof Error ? error.name : 'unknown', error_code: (error as { code?: string }).code }, 'the finals keeper failed'),
-  onKept: (editionId, kept) => logger.info({ edition_id: editionId, queued: kept.queued, too_large: kept.tooLarge }, 'final PDFs kept current'),
+  // S-2: by name, code and the edition's id only.
+  onError: (error, editionId) =>
+    logger.error({ edition_id: editionId ?? '', error_name: error instanceof Error ? error.name : 'unknown', error_code: (error as { code?: string }).code }, 'the finals keeper failed'),
+  onKept: (editionId, kept) => logger.info({ edition_id: editionId, queued: kept.queued, too_large: kept.tooLarge, spent: kept.spent }, 'final PDFs kept current'),
 });
 
 // ARCHIVE-SEARCH S1: the news-item rows no change has written since 0032. In the background; it never throws.

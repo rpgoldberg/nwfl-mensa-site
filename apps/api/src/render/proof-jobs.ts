@@ -14,9 +14,10 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import type { EditionRow } from '../content/editions.js';
 import type { Db } from '../db/pool.js';
 import { Audience } from '../gen/nwfl/mensa/v1/common_pb.js';
-import { type ProofJob, ProofJobSchema, ProofStatus } from '../gen/nwfl/mensa/v1/content_pb.js';
+import { type ProofJob, ProofJobSchema, ProofStatus, ProofWarningSchema } from '../gen/nwfl/mensa/v1/content_pb.js';
 import type { ExportAudience } from '../newsletter/content-json.js';
 import type { CalendarReader } from '../newsletter/export.js';
+import { MAX_FINAL_TRIES, triesOf } from './finals.js';
 import { frozenFingerprint, isFrozen } from './proof.js';
 
 type Queryable = Pick<Db, 'query'>;
@@ -84,6 +85,15 @@ export async function queuedProofs(db: Queryable, editionId: string, audience: E
   return (await db.query<ProofRow>(`${SELECT} WHERE j.edition_id = $1 AND j.audience = $2 AND j.kind = 'proof' AND j.status = 'queued' ORDER BY j.created_at DESC, j.id`, [editionId, audience])).rows;
 }
 
+/** How many finals of this one's copy and input were made since the newest one asked for (render/finals.ts triesOf). */
+async function triesFor(db: Queryable, row: ProofRow): Promise<number> {
+  const { rows } = await db.query<{ input_sha256: Buffer; asked: boolean }>(
+    `SELECT input_sha256, asked FROM render_job WHERE edition_id = $1 AND audience = $2 AND kind = 'final' ORDER BY created_at DESC, id DESC`,
+    [row.edition_id, row.audience],
+  );
+  return triesOf(rows, row.input_sha256);
+}
+
 /** Whether a final replaces an earlier one of its copy: one made (done) before it. */
 export async function isAgain(db: Queryable, row: ProofRow): Promise<boolean> {
   if (row.kind !== 'final') return false;
@@ -104,7 +114,13 @@ export async function latestFinals(db: Queryable, calendar: CalendarReader, edit
   }
   const old = await outOfDate(db, calendar, edition, rows);
   const out: ProofJob[] = [];
-  for (const row of rows) out.push(proofMessage(row, old.has(row.id), old.has(row.id) || (await isAgain(db, row))));
+  for (const row of rows) {
+    const message = proofMessage(row, old.has(row.id), old.has(row.id) || (await isAgain(db, row)));
+    // Fix round 1 (B-3): a copy the site gave up on for this input says so, by code and count, until it is asked again.
+    const tries = row.status === 'refused' ? await triesFor(db, row) : 0;
+    if (tries >= MAX_FINAL_TRIES) message.warnings.push(create(ProofWarningSchema, { code: 'final-tries-spent', count: tries }));
+    out.push(message);
+  }
   return out;
 }
 

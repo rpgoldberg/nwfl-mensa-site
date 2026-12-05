@@ -941,6 +941,17 @@ describe('grpcEditor: the proof (NEWS-RENDER R5a)', () => {
     expect(server.headers.every((h) => h['authorization'] === 'Bearer officer.tok-en')).toBe(true);
   });
 
+  // NEWS-RENDER R5b-1 fix round 1 (B-3): the Editor asks for the final PDFs again.
+  it('asks for the finals again with the officer\'s bearer and reads back the newest of each copy', async () => {
+    const seen: unknown[] = [];
+    const final = { ...JOB, status: ProofStatus.QUEUED, final: true, again: true };
+    const server = await grpcServer((router) => router.service(ContentService, { remakeFinals: (req) => (seen.push(req.editionId), { finals: [final] }) }));
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect(await api.remakeFinals(OFFICER, EDITION_ID)).toEqual([{ ...VIEW, status: 'queued', final: true, again: true }]);
+    expect(seen).toEqual([EDITION_ID]);
+    expect(server.headers.every((h) => h['authorization'] === 'Bearer officer.tok-en')).toBe(true);
+  });
+
   it('reads a proof that is out of date as such (A21.5)', async () => {
     const server = await grpcServer((router) => router.service(ContentService, { getProof: () => ({ job: { ...JOB, kept: false, outOfDate: true } }) }));
     const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});

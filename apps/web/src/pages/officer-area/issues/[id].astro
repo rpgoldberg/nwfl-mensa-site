@@ -22,7 +22,7 @@ import { type EditionIssue, NotAllowed, SignInAgain, editorApi, editorReader } f
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
 import { EDITION_STATUS_WORDS, ISSUE_LINKS, editionLabel, frozenLine, issueGate, readerAudience } from '../../../lib/editor/issue';
-import { PROOF_LINKS, proofStatusLine } from '../../../lib/editor/proof';
+import { FINALS_LINKS, PROOF_LINKS, proofStatusLine, warningWords } from '../../../lib/editor/proof';
 import { REVIEW_LINKS } from '../../../lib/editor/review';
 import { KIND_WORDS } from '../../../lib/editor/status';
 
@@ -134,9 +134,16 @@ const title = edition ? editionLabel(edition) : 'Issue';
         <section aria-labelledby="finals-title">
           <h2 id="finals-title">Final PDFs</h2>
           <p>The site makes the final PDF of each copy when the issue is frozen, and makes it again by itself whenever what that copy may print changes (a piece taken down, something withheld or shown again). Reload this page to see where each stands.</p>
+          {Astro.url.searchParams.get('finals') === 'asked' && <p class="notice" role="status">The final PDFs were asked for again. Reload this page in a few minutes.</p>}
           {issue.finals.length === 0
             ? <p>No final PDF has been made for this issue yet.</p>
             : <ul class="link-list">{issue.finals.map((f) => <li><a href={PROOF_LINKS.page(id, f.id)}>{proofStatusLine(f)}</a></li>)}</ul>}
+          {issue.finals.flatMap((f) => f.warnings.filter((w) => w.code === 'final-tries-spent')).map((w) => <p class="notice" role="note">{warningWords(w)}</p>)}
+          {issue.finals.some((f) => f.status === 'refused') && (
+            <form method="post" action={FINALS_LINKS.remake(id)} class="btns">
+              <button class="button button--wide" type="submit">Make the final PDFs again</button>
+            </form>
+          )}
         </section>
       )}
 

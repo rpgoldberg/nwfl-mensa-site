@@ -2264,6 +2264,40 @@ export declare type GetProofResponse = Message<"nwfl.mensa.v1.GetProofResponse">
 export declare const GetProofResponseSchema: GenMessage<GetProofResponse>;
 
 /**
+ * @generated from message nwfl.mensa.v1.RemakeFinalsRequest
+ */
+export declare type RemakeFinalsRequest = Message<"nwfl.mensa.v1.RemakeFinalsRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.RemakeFinalsRequest.
+ * Use `create(RemakeFinalsRequestSchema)` to create a new message.
+ */
+export declare const RemakeFinalsRequestSchema: GenMessage<RemakeFinalsRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.RemakeFinalsResponse
+ */
+export declare type RemakeFinalsResponse = Message<"nwfl.mensa.v1.RemakeFinalsResponse"> & {
+  /**
+   * The newest final of each copy the caller may read, as GetEditionIssue lists them.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.ProofJob finals = 1;
+   */
+  finals: ProofJob[];
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.RemakeFinalsResponse.
+ * Use `create(RemakeFinalsResponseSchema)` to create a new message.
+ */
+export declare const RemakeFinalsResponseSchema: GenMessage<RemakeFinalsResponse>;
+
+/**
  * @generated from message nwfl.mensa.v1.ReadProofRequest
  */
 export declare type ReadProofRequest = Message<"nwfl.mensa.v1.ReadProofRequest"> & {
@@ -3862,6 +3896,20 @@ export declare const ContentService: GenService<{
     methodKind: "unary";
     input: typeof GetProofRequestSchema;
     output: typeof GetProofResponseSchema;
+  },
+  /**
+   * NEWS-RENDER R5b-1 fix round 1 (B-3): asks for a frozen edition's final
+   * PDFs again (the Editor or the Admin, for the copies they read), after the
+   * site gave up making one 3 times for the same input. Queues each such copy
+   * whose final does not stand; audited as finals_remake. An open edition is
+   * FAILED_PRECONDITION.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.RemakeFinals
+   */
+  remakeFinals: {
+    methodKind: "unary";
+    input: typeof RemakeFinalsRequestSchema;
+    output: typeof RemakeFinalsResponseSchema;
   },
   /**
    * A done proof's PDF, to the Editor or the Admin only: the head, then the

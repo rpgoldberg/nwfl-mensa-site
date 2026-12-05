@@ -388,6 +388,12 @@ service ContentService {
   rpc GetProof(GetProofRequest) returns (GetProofResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // NEWS-RENDER R5b-1 fix round 1 (B-3): asks for a frozen edition's final
+  // PDFs again (the Editor or the Admin, for the copies they read), after the
+  // site gave up making one 3 times for the same input. Queues each such copy
+  // whose final does not stand; audited as finals_remake. An open edition is
+  // FAILED_PRECONDITION.
+  rpc RemakeFinals(RemakeFinalsRequest) returns (RemakeFinalsResponse);
   // A done proof's PDF, to the Editor or the Admin only: the head, then the
   // chunks. R5b-1: a final's too (job_id of a final): the Editor and the Admin
   // read both copies; an officer who reads the members copy reads the members
@@ -868,6 +874,15 @@ message GetProofRequest {
 
 message GetProofResponse {
   ProofJob job = 1;
+}
+
+message RemakeFinalsRequest {
+  string edition_id = 1;
+}
+
+message RemakeFinalsResponse {
+  // The newest final of each copy the caller may read, as GetEditionIssue lists them.
+  repeated ProofJob finals = 1;
 }
 
 message ReadProofRequest {

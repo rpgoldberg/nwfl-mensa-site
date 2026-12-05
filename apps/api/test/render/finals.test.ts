@@ -232,10 +232,10 @@ describe.skipIf(!live)('the stored final PDFs (NEWS-RENDER R5b-1)', () => {
     it('keeps no finals for an open edition, nor for a frozen one with no snapshot (frozen before 0040)', async () => {
       const open = await edition();
       await piece(open, 'Open Piece', words('Still open.'));
-      expect(await keepFinals(deps(), await row(open))).toEqual({ queued: [], tooLarge: [] });
+      expect(await keepFinals(deps(), await row(open))).toEqual({ queued: [], tooLarge: [], spent: [] });
       const old = await edition();
       await owner.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [old]);
-      expect(await keepFinals(deps(), await row(old))).toEqual({ queued: [], tooLarge: [] });
+      expect(await keepFinals(deps(), await row(old))).toEqual({ queued: [], tooLarge: [], spent: [] });
       expect(await finals(old)).toEqual([]);
     });
 
@@ -393,6 +393,70 @@ describe.skipIf(!live)('the stored final PDFs (NEWS-RENDER R5b-1)', () => {
       await owner.query(`UPDATE render_job SET refusal = 'gave_up', finished_at = now() WHERE edition_id = $1 AND kind = 'final' AND audience = 'members'`, [id]);
       expect(await keep(id)).toBe(1);
       expect((await finals(id)).slice(2).map((f) => [f.audience, f.status])).toEqual([['public', 'queued']]);
+    });
+
+    // Fix round 1, B-3: bounded retries per copy and input; then a named warning until the input changes or someone asks.
+    it('makes a final the printer could not make at most 3 times per input, says so on the issue page, and makes it again when the Editor asks', async () => {
+      const { id } = await frozenIssue('Grebe Rock');
+      const giveUp = () =>
+        owner.query(`UPDATE render_job SET status = 'refused', refusal = 'gave_up', finished_at = now() - interval '16 minutes' WHERE edition_id = $1 AND kind = 'final' AND status = 'queued'`, [id]);
+      await giveUp();
+      expect(await keep(id)).toBe(2);
+      await giveUp();
+      expect(await keep(id)).toBe(2);
+      await giveUp();
+      expect(await keep(id)).toBe(0);
+      expect((await finals(id)).length).toBe(6);
+      const spent = (await listed(id)).map((f) => [f.status, f.warnings.filter((w) => w.code === 'final-tries-spent').map((w) => [w.count, w.detail])]);
+      expect(spent).toEqual([
+        [ProofStatus.REFUSED, [[3, '']]],
+        [ProofStatus.REFUSED, [[3, '']]],
+      ]);
+      // Who may ask: the Editor or the Admin, for the copies they read; never a member; never an open edition.
+      expect(await refusedWith(() => content().remakeFinals({ editionId: id }, MEMBER))).toBe(Code.PermissionDenied);
+      const open = await edition();
+      expect(await refusedWith(() => content().remakeFinals({ editionId: open }, EDITOR))).toBe(Code.FailedPrecondition);
+      const asked = await content().remakeFinals({ editionId: id }, EDITOR);
+      expect(asked.finals.map((f) => [f.audience, f.status])).toEqual([
+        [Audience.MEMBERS, ProofStatus.QUEUED],
+        [Audience.PUBLIC, ProofStatus.QUEUED],
+      ]);
+      const audit = await owner.query(`SELECT actor_sub, payload FROM audit_event WHERE action = 'finals_remake' AND subject_id = $1`, [id]);
+      expect(audit.rows).toEqual([{ actor_sub: 'sub-editor', payload: { audiences: ['members', 'public'] } }]);
+      // The count starts again from the job asked for: it and 2 more.
+      await giveUp();
+      expect(await keep(id)).toBe(2);
+      await giveUp();
+      expect(await keep(id)).toBe(2);
+      await giveUp();
+      expect(await keep(id)).toBe(0);
+      // Asked again while a copy's final stands: nothing for it.
+      await owner.query(`UPDATE render_job SET status = 'refused', refusal = 'superseded' WHERE edition_id = $1 AND kind = 'final' AND audience = 'members' AND id = (SELECT id FROM render_job WHERE edition_id = $1 AND kind = 'final' AND audience = 'members' ORDER BY created_at DESC LIMIT 1)`, [id]);
+      const lone = await content().remakeFinals({ editionId: id }, LONE_ADMIN);
+      expect(lone.finals.map((f) => [f.audience, f.status])).toEqual([[Audience.PUBLIC, ProofStatus.QUEUED]]);
+    });
+
+    // Fix round 1, S-3 (the challenger's X9): a current final whose bytes went (a newer one was stored) is made again.
+    it('makes the first final again when a mark is added and then lifted (input A, B, then A)', async () => {
+      const id = await edition();
+      const p = await piece(id, 'Shag Bay Letter', words('Meet at Whimbrel Row for the tickets.'));
+      await freezeChecked(content(), id, EDITOR);
+      await work();
+      const first = (await finals(id)).find((f) => f.audience === 'public') as FinalRow;
+      const held = await mark('content_item_id', p.itemId, 'body', 'Whimbrel Row');
+      await keep(id);
+      await work();
+      const pub = () => finals(id).then((all) => all.filter((f) => f.audience === 'public'));
+      expect((await pub()).map((f) => [f.status, f.kept])).toEqual([
+        ['done', false],
+        ['done', true],
+      ]);
+      await lift(held);
+      expect(await keep(id)).toBeGreaterThanOrEqual(1);
+      await work();
+      const again = (await pub()).at(-1) as FinalRow;
+      expect([again.status, again.kept, again.input_sha256.equals(first.input_sha256)]).toEqual(['done', true, true]);
+      expect((await content().getProof({ editionId: id, jobId: again.id }, EDITOR)).job?.outOfDate).toBe(false);
     });
   });
 

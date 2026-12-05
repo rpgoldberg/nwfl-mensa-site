@@ -190,7 +190,11 @@ interface FinalRow {
   input_sha256: Buffer;
   finished_at: Date | null;
   kept: boolean;
+  asked: boolean;
 }
+
+/** At most this many finals are made of a copy for one input, from the newest one the Editor asked for (fix round 1, B-3). */
+export const MAX_FINAL_TRIES = 3;
 
 /** Whether a final made from today's input stands for the copy: queued, stored, or refused for its input (or too lately to try again). */
 function stands(row: FinalRow, now: Date): boolean {
@@ -200,42 +204,67 @@ function stands(row: FinalRow, now: Date): boolean {
   return row.refusal !== 'superseded' && now.getTime() - (row.finished_at as Date).getTime() < RETRY_AFTER_MS;
 }
 
+/** How many finals of one input were tried since the newest asked for (rows newest first, all of one copy). */
+export function triesOf(rows: ReadonlyArray<Pick<FinalRow, 'input_sha256' | 'asked'>>, sha256: Buffer): number {
+  const since = rows.findIndex((row) => row.asked);
+  return (since === -1 ? rows : rows.slice(0, since + 1)).filter((row) => row.input_sha256.equals(sha256)).length;
+}
+
+const FINAL_ROWS = `SELECT j.id, j.status, j.refusal, j.input_sha256, j.finished_at, j.asked, p.pdf IS NOT NULL AS kept FROM render_job j JOIN render_payload p ON p.job_id = j.id
+  WHERE j.edition_id = $1 AND j.audience = $2 AND j.kind = 'final' ORDER BY j.created_at DESC, j.id DESC`;
+
 export interface KeptFinals {
   /** The copies whose final was queued. */
   queued: ExportAudience[];
   /** The copies whose input was too large to send to the renderer (nothing queued). */
   tooLarge: ExportAudience[];
+  /** The copies whose final the site gave up making (MAX_FINAL_TRIES for one input): nothing queued until it changes or is asked for. */
+  spent: ExportAudience[];
+}
+
+/** What a frozen edition's finals would be made from now: each copy as proofOf builds it, and the gate's quotes. */
+export interface FinalsPlan {
+  editionId: string;
+  made: Record<ExportAudience, Proof>;
+  quotes: Record<ExportAudience, string[]>;
 }
 
 /**
- * Keeps a frozen edition's finals current: lets go the bytes of each stored final today's redaction would change, and
- * queues a final of each copy that has none standing for its input now. The caller holds the edition's row lock (the
- * freeze's, or the keeper's), so two runs never queue twice. Nothing for an open edition or one with no snapshot.
+ * Builds what a frozen edition's finals would be made from now (fix round 1, N-7: no row lock is needed, nor taken).
+ * Undefined for an open edition or one with no snapshot.
  */
-export async function keepFinals(deps: BuildDeps, edition: EditionRow): Promise<KeptFinals> {
-  const kept: KeptFinals = { queued: [], tooLarge: [] };
-  if (!isFrozen(edition)) return kept;
+export async function planFinals(deps: BuildDeps, edition: EditionRow): Promise<FinalsPlan | undefined> {
+  if (!isFrozen(edition)) return undefined;
   const { db } = deps;
-  if ((await db.query(`SELECT 1 FROM edition_snapshot WHERE edition_id = $1`, [edition.id])).rows.length === 0) return kept;
+  if ((await db.query(`SELECT 1 FROM edition_snapshot WHERE edition_id = $1`, [edition.id])).rows.length === 0) return undefined;
   const made: Record<ExportAudience, Proof> = { members: await proofOf(deps, edition, 'members'), public: await proofOf(deps, edition, 'public') };
-  let quotes: Record<ExportAudience, string[]> | undefined;
-  const now = (deps.now ?? (() => new Date()))();
-  for (const audience of COPIES) {
-    const proof = made[audience];
-    const { rows } = await db.query<FinalRow>(
-      `SELECT j.id, j.status, j.refusal, j.input_sha256, j.finished_at, p.pdf IS NOT NULL AS kept FROM render_job j JOIN render_payload p ON p.job_id = j.id
-        WHERE j.edition_id = $1 AND j.audience = $2 AND j.kind = 'final' ORDER BY j.created_at DESC, j.id DESC`,
-      [edition.id, audience],
-    );
+  const quotes = finalQuotes({ members: made.members.input, public: made.public.input }, await markPassages(db, edition.id));
+  return { editionId: edition.id, made, quotes };
+}
+
+/**
+ * Queues a final of each copy that has none standing for its planned input. The caller holds the edition's row lock
+ * (the freeze's, the keeper's or RemakeFinals'), so two runs never queue twice. A copy tried MAX_FINAL_TRIES times for
+ * one input is spent; `asked` (the Editor or the Admin asked again) queues it all the same and starts the count again.
+ */
+export async function queueFinals(db: Queryable, plan: FinalsPlan, options: { now: Date; asked?: readonly ExportAudience[]; copies?: readonly ExportAudience[] }): Promise<KeptFinals> {
+  const kept: KeptFinals = { queued: [], tooLarge: [], spent: [] };
+  for (const audience of options.copies ?? COPIES) {
+    const proof = plan.made[audience];
+    const asked = options.asked?.includes(audience) === true;
+    const { rows } = await db.query<FinalRow>(FINAL_ROWS, [plan.editionId, audience]);
     const newest = rows.find((row) => row.input_sha256.equals(proof.sha256));
-    if (newest !== undefined && stands(newest, now)) continue;
+    if (newest !== undefined && stands(newest, options.now)) continue;
+    if (!asked && triesOf(rows, proof.sha256) >= MAX_FINAL_TRIES) {
+      kept.spent.push(audience);
+      continue;
+    }
     if (!fitsRenderer(proof)) {
       kept.tooLarge.push(audience);
       continue;
     }
-    quotes ??= finalQuotes({ members: made.members.input, public: made.public.input }, await markPassages(db, edition.id));
     const id = randomUUID();
-    await db.query(`INSERT INTO render_job (id, edition_id, kind, audience, input_sha256) VALUES ($1, $2, 'final', $3, $4)`, [id, edition.id, audience, proof.sha256]);
+    await db.query(`INSERT INTO render_job (id, edition_id, kind, audience, input_sha256, asked) VALUES ($1, $2, 'final', $3, $4, $5)`, [id, plan.editionId, audience, proof.sha256, asked]);
     await db.query(`INSERT INTO render_payload (job_id, input, creation_seconds, image_ids, images, warnings, quotes) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [
       id,
       JSON.stringify(proof.input),
@@ -243,9 +272,16 @@ export async function keepFinals(deps: BuildDeps, edition: EditionRow): Promise<
       proof.images.map((image) => image.id),
       proof.images.map((image) => Buffer.from(image.bytes)),
       JSON.stringify(proof.notes),
-      quotes[audience],
+      plan.quotes[audience],
     ]);
     kept.queued.push(audience);
   }
   return kept;
+}
+
+/** The freeze's step (its transaction holds the edition's row): plan and queue both finals. */
+export async function keepFinals(deps: BuildDeps, edition: EditionRow): Promise<KeptFinals> {
+  const plan = await planFinals(deps, edition);
+  if (plan === undefined) return { queued: [], tooLarge: [], spent: [] };
+  return queueFinals(deps.db, plan, { now: (deps.now ?? (() => new Date()))() });
 }

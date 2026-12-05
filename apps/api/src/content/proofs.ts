@@ -50,7 +50,8 @@ import { FrameError } from '../pdf/engine-protocol.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import { type ImageReader, NO_PICTURE_STORE } from '../render/issue-input.js';
 import { frozenFingerprint, isFrozen, proofOf } from '../render/proof.js';
-import { type ProofRow, isAgain, outOfDate, proofMessage, proofPdf, proofRow, queuedProofs } from '../render/proof-jobs.js';
+import { planFinals, queueFinals } from '../render/finals.js';
+import { type ProofRow, isAgain, latestFinals, outOfDate, proofMessage, proofPdf, proofRow, queuedProofs } from '../render/proof-jobs.js';
 import { encodeRenderRequest } from '../render/protocol.js';
 import { CHUNK_BYTES } from './files.js';
 import { EDITION_SELECT, type EditionRow, requireEditor } from './editions.js';
@@ -152,6 +153,30 @@ export function proofHandlers(deps: { db: Db; logger: StructuredLogger; readImag
       } catch (error) {
         throw dbError(error);
       }
+    },
+
+    // Fix round 1 (B-3): the Editor or the Admin asks for the finals again, for the copies they read: each copy whose
+    // final does not stand is queued (past the cap of tries), under the edition's row, and the asking is audited.
+    remakeFinals: async (request, ctx) => {
+      const caller = callerIn(ctx);
+      requireEditor(caller);
+      if (!UUID.test(request.editionId)) throw invalid('edition_id is not an id');
+      const edition = await editionOf(request.editionId);
+      if (edition === undefined) throw new ConnectError('edition not found', Code.NotFound);
+      if (!isFrozen(edition)) throw new ConnectError('the edition is not frozen: it has no final PDFs yet', Code.FailedPrecondition);
+      const copies: ExportAudience[] = caller.audience === 'public' ? ['public'] : ['members', 'public'];
+      const plan = await planFinals({ db, calendar, readImage: deps.readImage ?? NO_PICTURE_STORE }, edition);
+      if (plan === undefined) throw new ConnectError('the edition was frozen before its contents were kept: it has no final PDFs', Code.FailedPrecondition);
+      try {
+        await inTransaction(db, async (client) => {
+          await client.query(`SELECT 1 FROM edition WHERE id = $1 FOR UPDATE`, [edition.id]);
+          const kept = await queueFinals(client, plan, { now: new Date(), asked: copies, copies });
+          await recordAudit(client, caller, { action: 'finals_remake', subjectKind: 'edition', subjectId: edition.id, payload: { audiences: kept.queued } });
+        });
+      } catch (error) {
+        throw dbError(error);
+      }
+      return { finals: await latestFinals(db, calendar, edition, copies) };
     },
 
     getProof: async (request, ctx) => {

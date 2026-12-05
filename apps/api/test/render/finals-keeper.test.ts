@@ -18,6 +18,12 @@ import { live, url } from '../helpers/pg.js';
 
 const EDITOR = as('editor-token');
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Supersedes the edition's queued finals, as if never rendered, and marks them asked (as RemakeFinals does), so the cap of tries counts from them. */
+const RETIRE = `UPDATE render_job SET status = 'refused', refusal = 'superseded', finished_at = now(), asked = true WHERE edition_id = $1 AND kind = 'final' AND status = 'queued'`;
+const waitFor = async (done: () => boolean, ms = 5_000): Promise<void> => {
+  const deadline = Date.now() + ms;
+  while (!done() && Date.now() < deadline) await wait(10);
+};
 
 describe.skipIf(!live)('the finals keeper (NEWS-RENDER R5b-1)', () => {
   let api: Api;
@@ -50,7 +56,7 @@ describe.skipIf(!live)('the finals keeper (NEWS-RENDER R5b-1)', () => {
 
   it('queues nothing while the tenant is not verified, then keeps the finals at its interval; stop() waits for the pass', async () => {
     // As if the freeze's finals were replaced before they were rendered: the keeper must queue them again.
-    await owner.query(`UPDATE render_job SET status = 'refused', refusal = 'superseded', finished_at = now() WHERE edition_id = $1 AND kind = 'final'`, [edition]);
+    await owner.query(RETIRE, [edition]);
     let ready = false;
     const kept: string[] = [];
     const keeper = startFinalsKeeper({ ...deps(), intervalMs: 20, ready: () => ready, onKept: (id, k) => kept.push(`${id}:${k.queued.join(',')}`) });
@@ -76,9 +82,86 @@ describe.skipIf(!live)('the finals keeper (NEWS-RENDER R5b-1)', () => {
     expect(errors.length).toBeGreaterThanOrEqual(2);
   });
 
+  // Fix round 1, N-7: a pass only when something that can change a rendering moved (the 0016 ledger head's stamp, an
+  // event, a series or a venue, a final ending); never with the edition's row held while it builds.
+  it('runs a pass only when something that can change a rendering moved', async () => {
+    let passes = 0;
+    const keeper = startFinalsKeeper({ ...deps(), intervalMs: 10, onPass: () => void (passes += 1) });
+    try {
+      await wait(300);
+      expect(passes).toBe(1);
+      // A change the ledger records (a policy cell, a mark, a takedown) stamps its head.
+      await owner.query(`SELECT publication_ledger_stamp()`);
+      await waitFor(() => passes === 2);
+      await wait(150);
+      expect(passes).toBe(2);
+      // A venue changed by the events writer (it sets updated_at).
+      await owner.query(`INSERT INTO venue (kind, name, area) VALUES ('virtual', 'Keeper Room', 'virtual')`);
+      await waitFor(() => passes === 3);
+      await wait(150);
+      expect(passes).toBe(3);
+    } finally {
+      await keeper.stop();
+    }
+  });
+
+  it('builds a copy with the edition’s row free: another run can take it while the keeper reads', async () => {
+    await owner.query(RETIRE, [edition]);
+    const probe = await api.pool.connect();
+    const seen: string[] = [];
+    const watched = {
+      ...api.pool,
+      connect: api.pool.connect.bind(api.pool),
+      query: async (sql: string, values?: unknown[]) => {
+        if (/FROM edition_snapshot/.test(sql)) {
+          try {
+            await probe.query('BEGIN');
+            await probe.query(`SELECT 1 FROM edition WHERE id = $1 FOR UPDATE NOWAIT`, [edition]);
+            seen.push('free');
+          } catch (error) {
+            seen.push(String((error as { code?: string }).code));
+          } finally {
+            await probe.query('ROLLBACK');
+          }
+        }
+        return api.pool.query(sql, values);
+      },
+    } as unknown as typeof api.pool;
+    try {
+      await keepAllFinals({ ...deps(), db: watched });
+    } finally {
+      probe.release();
+    }
+    expect(seen.length).toBeGreaterThan(0);
+    expect([...new Set(seen)]).toEqual(['free']);
+  });
+
+  // Fix round 1, S-2: one edition the keeper cannot keep never stops the others.
+  it('keeps every other edition when one fails, and names the one that failed by id', async () => {
+    const broken = await insertId(
+      api.pool,
+      `INSERT INTO edition (slug, volume, issue_number, title, kind, period_start, period_end, status) VALUES ('1999-02', 1, 1, 'Made-up Old Issue', 'regular', '1999-02-01', '1999-03-31', 'collecting') RETURNING id`,
+    );
+    await owner.query(`UPDATE edition SET status = 'proof', frozen_at = '1999-03-01' WHERE id = $1`, [broken]);
+    // A malformed snapshot (no pins): the old edition cannot be kept.
+    await owner.query(`INSERT INTO edition_snapshot (edition_id, audience, input, input_sha256, pins) VALUES ($1, 'members', '{"schema":"issue-render/1"}', sha256('x'), '{}'), ($1, 'public', '{"schema":"issue-render/1"}', sha256('x'), '{}')`, [broken]);
+    await owner.query(RETIRE, [edition]);
+    const before = await finals();
+    const failed: Array<[string, string]> = [];
+    try {
+      expect(await keepAllFinals(deps(), undefined, (id, error) => failed.push([id, (error as Error).name]))).toBe(2);
+      expect(await finals()).toBe(before + 2);
+      expect(failed.map(([id]) => id)).toEqual([broken]);
+      // Without a listener, the failure is the pass's.
+      await expect(keepAllFinals(deps())).rejects.toThrow();
+    } finally {
+      await owner.query(`DELETE FROM edition_snapshot WHERE edition_id = $1`, [broken]);
+    }
+  });
+
   it('skips an edition another run holds, so no final is queued twice', async () => {
     const holder = await api.pool.connect();
-    await owner.query(`UPDATE render_job SET status = 'refused', refusal = 'superseded', finished_at = now() WHERE edition_id = $1 AND kind = 'final' AND status = 'queued'`, [edition]);
+    await owner.query(RETIRE, [edition]);
     const before = await finals();
     try {
       await holder.query('BEGIN');

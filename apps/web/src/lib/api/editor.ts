@@ -504,6 +504,8 @@ export interface EditorApi {
   buildProof(as: Reader, editionId: string, audience: IssueAudience): Promise<ProofView>;
   /** R5a: one proof job of the edition. */
   getProof(as: Reader, editionId: string, jobId: string): Promise<ProofView>;
+  /** R5b-1 fix round 1 (B-3): asks for a frozen issue's final PDFs again; the newest of each copy the reader may have. */
+  remakeFinals(as: Reader, editionId: string): Promise<ProofView[]>;
   /** R5a: a done proof's PDF, streamed (audited by the API); not found when it is not done or not kept. */
   readProof(as: Reader, editionId: string, jobId: string): Promise<ProofRead>;
   /** NEWS-RENDER R3a: the issue's Treasurer's report (the Treasurer or the Admin). */
@@ -980,6 +982,7 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
       }),
     buildProof: (as, editionId, audience) =>
       call('BuildProof', as, async (o) => proofOf((await content.buildProof({ editionId, audience: audience === 'members' ? Audience.MEMBERS : Audience.PUBLIC }, o)).job), editionId),
+    remakeFinals: (as, editionId) => call('RemakeFinals', as, async (o) => (await content.remakeFinals({ editionId }, o)).finals.map(proofOf), editionId),
     getProof: (as, editionId, jobId) => call('GetProof', as, async (o) => proofOf((await content.getProof({ editionId, jobId }, o)).job), UUID.test(jobId) ? editionId : 'not-an-id'),
     readProof: async (as, editionId, jobId) => {
       // An id that is not one is no proof: never sent.
@@ -1137,6 +1140,7 @@ export function unavailableEditor(): EditorApi {
     saveStandingPieces: fail('SaveStandingPieces'),
     buildProof: fail('BuildProof'),
     getProof: fail('GetProof'),
+    remakeFinals: fail('RemakeFinals'),
     readProof: fail('ReadProof'),
     getTreasurerReport: fail('GetTreasurerReport'),
     saveTreasurerReport: fail('SaveTreasurerReport'),
