@@ -77,39 +77,96 @@ export function money(cents: number): string {
 
 type Node = { type?: string; text?: string; href?: string; alt?: string; children?: unknown[]; items?: unknown[][] };
 
-/** Every text leaf of a tree: each text node, each link's target, each picture's alt text (fix round 1, S-1). */
-function treeLeaves(nodes: readonly unknown[], out: PrintedText[]): void {
-  for (const raw of nodes) {
-    const node = raw as Node;
-    if (typeof node.text === 'string') out.push({ text: node.text, exact: false });
-    if (typeof node.href === 'string') out.push({ text: node.href, exact: true });
-    if (typeof node.alt === 'string') out.push({ text: node.alt, exact: false });
-    if (Array.isArray(node.children)) treeLeaves(node.children, out);
-    if (Array.isArray(node.items)) for (const item of node.items) treeLeaves(item, out);
+/**
+ * Fix round 2 (RB-1, A31): the strings the template (render/issue.typ) prints of itself, classed: `any` copy may carry
+ * them (so a members-only text equal to one is no leak), only the `members` copy carries the figure tables', and
+ * `notPrinted` are names, paths and keys. The template's own test fails on a string it adds that is not classed here.
+ * The PDF's metadata the renderer writes (its title, the author, the producer) is in `any` or built from the input.
+ */
+export const TEMPLATE_TEXT = {
+  any: [
+    'Northwest Florida Mensa', 'Executive Committee', 'Vacant', 'and', 'Event Summary List', 'Event Schedule for', ', continued',
+    'Volume', ', Issue', 'Volume and issue not set yet', 'This issue holds the election ballot.', 'Mensa Moments', 'Position', 'Name', 'X to select',
+    "Members-only passage, in the members' copy.", '(not shown)', 'Part of this text is not shown.',
+    'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December',
+    'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Typst',
+  ],
+  members: [
+    "Treasurer's Report", 'Item', 'Amount', 'Beginning balance', 'Deposits', 'Checks and deductions', 'Ending balance',
+    'Membership Report', 'Count', 'New members', 'Members who left', 'Total members',
+  ],
+  notPrinted: [
+    'article', 'back', 'bold', 'box', 'column', 'cover', 'en', 'end', 'filler', 'flyer', 'front', 'heading', 'https://', 'image', 'italic', 'large',
+    'link', 'list', 'mailto:', 'members', 'membership', 'normal', 'notes', 'outline', 'paragraph', 'piece', 'quote', 'regular', 'semibold', 'small',
+    'standing', 'text', 'treasurer', 'us', 'us-letter', '/issue.json', '/img/', '.png', '<title>, continued',
+  ],
+} as const;
+
+const PLACEHOLDER = "Members-only passage, in the members' copy.";
+
+/** An inline run as the template prints it for the copy (issue.typ inl): a members span is the placeholder in the public copy. */
+function inlineText(nodes: readonly unknown[], audience: ExportAudience, exact: PrintedText[]): string {
+  return nodes
+    .map((raw) => {
+      const node = raw as Node;
+      if (node.type === 'text') return node.text ?? '';
+      if (node.type === 'link') {
+        if (typeof node.href === 'string') exact.push({ text: node.href, exact: true });
+        return inlineText(node.children ?? [], audience, exact);
+      }
+      if (node.type === 'members') return audience === 'members' ? inlineText(node.children ?? [], audience, exact) : PLACEHOLDER;
+      return '(not shown)';
+    })
+    .join('');
+}
+
+/** Each block as the template prints it for the copy (issue.typ blk), one text per paragraph or heading; link targets and alt texts apart. */
+function blockTexts(blocks: readonly unknown[], audience: ExportAudience, out: PrintedText[]): void {
+  for (const raw of blocks) {
+    const block = raw as Node;
+    if (block.type === 'paragraph' || block.type === 'heading') {
+      const exact: PrintedText[] = [];
+      out.push({ text: inlineText(block.children ?? [], audience, exact), exact: false }, ...exact);
+    } else if (block.type === 'list') for (const item of block.items ?? []) blockTexts(item, audience, out);
+    else if (block.type === 'quote') blockTexts(block.children ?? [], audience, out);
+    else if (block.type === 'image') out.push({ text: block.alt ?? '', exact: true });
+    else if (block.type === 'members') {
+      if (audience === 'members') blockTexts(block.children ?? [], audience, out);
+      else out.push({ text: PLACEHOLDER, exact: false });
+    } else out.push({ text: 'Part of this text is not shown.', exact: false });
   }
 }
 
 /**
- * Every text a copy's input prints (fix round 1, S-1): the edition's title; each box's title and every leaf of its
- * tree; each event's title, time, venue, place, phone and URL; each office and holder; the Treasurer's and the
- * membership tables (their titles, periods and figures as printed).
+ * Every text a copy's input prints, as the template prints it (fix round 2, RB-1): the masthead, the edition's title
+ * and volume line (also the PDF's title); each box's title and each of its blocks (with each link's target and each
+ * picture's alt text apart); each event's title, time, venue, place, phone and URL; each office and holder; the
+ * Treasurer's and the membership tables (their titles, periods and figures as printed) in the members copy.
  */
 export function printedTexts(input: IssueRenderInput): PrintedText[] {
   const prose = (text: string): PrintedText => ({ text, exact: false });
   const exact = (text: string): PrintedText => ({ text, exact: true });
-  const out: PrintedText[] = [prose(input.edition.title)];
+  const ed = input.edition;
+  const volno = ed.volume === null || ed.issueNumber === null ? 'Volume and issue not set yet' : `Volume ${ed.volume}, Issue ${ed.issueNumber}`;
+  const out: PrintedText[] = [prose(ed.title), prose(ed.masthead), exact(volno), prose(`${ed.masthead}, ${ed.title}, ${volno}`)];
   for (const box of [...input.standing, ...input.pieces]) {
     if ('title' in box) out.push(prose(box.title));
-    treeLeaves(box.tree.blocks, out);
+    blockTexts(box.tree.blocks, input.audience, out);
   }
   for (const event of input.events) out.push(prose(event.title), exact(event.time), prose(event.venue), prose(event.location), exact(event.phone), exact(event.url));
   for (const office of input.offices) out.push(prose(office.title), ...office.holders.map(prose));
-  if (input.treasurer !== null) {
+  if (input.audience === 'members' && input.treasurer !== null) {
     const t = input.treasurer;
     out.push(exact("Treasurer's Report"), prose(t.period), ...[t.beginningCents, t.depositsCents, t.checksCents, t.endingCents].map((cents) => exact(money(cents))));
   }
-  if (input.membership !== null) out.push(exact('Membership Report'), prose(input.membership.period), exact('Total members'));
+  if (input.audience === 'members' && input.membership !== null) out.push(exact('Membership Report'), prose(input.membership.period), exact('Total members'));
   return out.map((t) => ({ ...t, text: t.text.trim() })).filter((t) => t.text !== '');
+}
+
+/** What a copy legitimately carries, folded: its printed text, the template's strings any copy prints, its metadata. */
+function ownText(input: IssueRenderInput): string {
+  const own = [...printedTexts(input).map((t) => t.text), ...TEMPLATE_TEXT.any, ...(input.audience === 'members' ? TEMPLATE_TEXT.members : [])];
+  return own.map(probeFolded).join('\u0001');
 }
 
 /** A text in runs of at most QUOTE_RUN characters, broken at spaces where it can be. */
@@ -126,21 +183,22 @@ function runs(value: string): string[] {
   return out;
 }
 
-/** What each copy's final must not print (the gate's quotes), from the two copies as they should print and each copy's mark passages. */
+/**
+ * What each copy's final must not print (the gate's quotes): each copy's mark passages and, for the public copy, every
+ * text the members copy prints that the public copy does not legitimately carry (A31): a text that occurs anywhere in
+ * the public copy's own text (its printed text, the template's strings, its metadata) is never a quote.
+ */
 export function finalQuotes(inputs: Record<ExportAudience, IssueRenderInput>, marks: Record<ExportAudience, readonly string[]>): Record<ExportAudience, string[]> {
   const quotes = (audience: ExportAudience): string[] => {
-    const own = printedTexts(inputs[audience]);
-    const ownFolded = probeFolded(own.map((t) => t.text).join(' '));
+    const own = ownText(inputs[audience]);
     const candidates = [...marks[audience]];
     if (audience === 'public') {
-      const shown = new Set(own.map((t) => t.text));
       for (const t of printedTexts(inputs.members)) {
-        if (shown.has(t.text)) continue;
         if (t.exact) candidates.push(t.text.slice(0, QUOTE_RUN * 10));
         else candidates.push(...runs(t.text).filter((run) => letters(run) >= MIN_LETTERS));
       }
     }
-    const kept = [...new Set(candidates.filter((quote) => quote.trim() !== '' && !ownFolded.includes(probeFolded(quote))))];
+    const kept = [...new Set(candidates.filter((quote) => quote.trim() !== '' && !own.includes(probeFolded(quote))))];
     return kept.slice(0, MAX_FINAL_QUOTES);
   };
   return { members: quotes('members'), public: quotes('public') };

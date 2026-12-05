@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 // NEWS-RENDER R5b-1: the gate's quotes for each final (finalQuotes) and the renderer's size check (fitsRenderer), on
 // made-up inputs. The live paths (the freeze, the keeper, the reads) are test/render/finals*.test.ts.
 import { describe, expect, it } from 'vitest';
-import { MIN_LETTERS, QUOTE_RUN, finalQuotes, fitsRenderer, money, printedTexts } from './finals.js';
+import { MIN_LETTERS, QUOTE_RUN, TEMPLATE_TEXT, finalQuotes, fitsRenderer, money, printedTexts } from './finals.js';
 import type { IssueRenderInput } from './issue-input.js';
 
 const tree = (...lines: string[]) => ({ blocks: lines.map((line) => ({ type: 'paragraph', children: [{ type: 'text', text: line }] })) });
@@ -22,7 +24,7 @@ const input = (audience: 'members' | 'public', pieces: Array<[string, string[]]>
   }) as unknown as IssueRenderInput;
 
 describe('printedTexts', () => {
-  it('lists what a copy prints, leaf by leaf: the title, each box (a standing page has no title), each event (its time exact) and office', () => {
+  it('lists what a copy prints, block by block: the masthead, title and volume line, each box (a standing page has no title), each event (its time exact) and office', () => {
     const texts = printedTexts(
       input('members', [['A Piece', ['First line.', 'Second line.']]], {
         events: [{ date: '2099-02-03', time: '6:00 PM', title: 'Games Night', venue: 'The Copper Kettle', location: 'Fort Walton Beach', phone: '', url: '' }],
@@ -30,6 +32,9 @@ describe('printedTexts', () => {
     );
     expect(texts.map((t) => [t.text, t.exact])).toEqual([
       ['Made-up Issue', false],
+      ['Pensa Mensa', false],
+      ['Volume 1, Issue 1', true],
+      ['Pensa Mensa, Made-up Issue, Volume 1, Issue 1', false],
       ['A standing page every issue prints.', false],
       ['A Piece', false],
       ['First line.', false],
@@ -41,6 +46,38 @@ describe('printedTexts', () => {
       ['President', false],
       ['Quill Ambersmith', false],
     ]);
+  });
+});
+
+// Fix round 2 (RB-1, A31): prose is quoted per block as printed; the template's strings are classed, and drift fails.
+describe('the template’s own text', () => {
+  it('classes every string the template can print: what any copy carries, what only the members copy carries', () => {
+    const source = readFileSync(fileURLToPath(new URL('../../render/issue.typ', import.meta.url)), 'utf8');
+    const literals = [...source.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1] as string);
+    const contents = [...source.matchAll(/\[([^\[\]#]*)\]/g)].map((m) => (m[1] as string).replaceAll('*', ''));
+    const printable = [...new Set([...literals, ...contents].map((t) => t.trim()).filter((t) => /[A-Za-z]{2}/.test(t)))];
+    const classed = new Set<string>([...TEMPLATE_TEXT.any, ...TEMPLATE_TEXT.members, ...TEMPLATE_TEXT.notPrinted]);
+    expect(printable.filter((t) => !classed.has(t))).toEqual([]);
+  });
+
+  it('quotes a members-only paragraph whole, as printed, never a run of it alone; a link’s target and a picture’s alt apart', () => {
+    const members = input('members', [['Party', []]]);
+    (members.pieces[0] as unknown as { tree: unknown }).tree = {
+      blocks: [
+        { type: 'paragraph', children: [{ type: 'text', text: 'Join the ' }, { type: 'text', text: 'Northwest Florida Mensa', bold: true }, { type: 'link', href: 'https://example.com/party', children: [{ type: 'text', text: ' party' }] }, { type: 'text', text: ' tonight.' }] },
+        { type: 'image', fileId: 'x', alt: 'The Larchmont clubhouse at dusk' },
+      ],
+    };
+    const quotes = finalQuotes({ members, public: input('public', []) }, { members: [], public: [] }).public;
+    expect(quotes).toContain('Join the Northwest Florida Mensa party tonight.');
+    expect(quotes).toContain('https://example.com/party');
+    expect(quotes).toContain('The Larchmont clubhouse at dusk');
+    expect(quotes).not.toContain('Northwest Florida Mensa');
+  });
+
+  it('drops a members-only text the public copy carries: its own text, the template’s, its metadata', () => {
+    const members = input('members', [['Executive Committee', ['Northwest Florida Mensa', 'Made-up Issue']]]);
+    expect(finalQuotes({ members, public: input('public', []) }, { members: [], public: [] }).public).toEqual([]);
   });
 });
 

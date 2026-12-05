@@ -16,6 +16,7 @@ import { para, syntheticEdition, text, tree } from './fixture.js';
 import { HAVE_TYPST, realRender, scratchDir } from './inspect.js';
 
 type Json = Record<string, unknown>;
+const heading = (...children: Json[]): Json => ({ type: 'heading', level: 2, children });
 
 /** A members input and the public input it would print, which lacks only what `edit` adds to the members one. */
 function pair(edit: (members: Json) => void): { members: IssueRenderInput; pub: IssueRenderInput } {
@@ -67,6 +68,52 @@ describe.skipIf(!HAVE_TYPST)('the members input printed as the public final, rea
       const sound = await realRender(pub, [], scratch.dir);
       if (sound.kind !== 'pdf') throw new Error(`render refused: ${sound.code}`);
       expect('pages' in (await textReply({ kind: 'text', copy: sound.pdf, quotes, whole: true }))).toBe(true);
+    } finally {
+      scratch.remove();
+    }
+  }, 120_000);
+});
+
+// Fix round 2 (RB-1, A31): a quote is members-only only if the public copy does not legitimately carry its text: the
+// public input's printed text, the template's own strings and the metadata the renderer writes. A SOUND public final
+// (rendered from the public input) is stored; each member-only class above is still refused.
+describe.skipIf(!HAVE_TYPST)('a sound public final, when members-only text is also text the public copy carries', () => {
+  const run = (words: string) => piece('Holiday Party Plans', para(text('Join the '), text(words, { bold: true }), text(' party at the Larchmont clubhouse.')));
+  const SOUND: Array<[string, (m: Json) => void]> = [
+    ['a bold run that is the PDF’s author', run('Northwest Florida Mensa')],
+    ['a bold run that is a box title the template prints', run('Executive Committee')],
+    ['a bold run that is the masthead', run('Pensa Mensa')],
+    ['a bold run that is a month the calendar prints', run('February')],
+    ['a whole block that is the PDF’s author', piece('Members Corner', para(text('Northwest Florida Mensa')))],
+    ['a piece title that is a box title the template prints', piece('Executive Committee', para(text('Zz.')))],
+    ['a heading that is the masthead', piece('Members Corner', heading(text('Pensa Mensa')))],
+    ['a block that is the volume line', piece('Members Corner', para(text('Volume 99, Issue 1')))],
+  ];
+  it.each(SOUND)('%s: the public final is stored', async (_what, edit) => {
+    const { members, pub } = pair(edit);
+    const quotes = finalQuotes({ members, public: pub }, { members: [], public: [] }).public;
+    const scratch = scratchDir();
+    try {
+      const out = await realRender(pub, [], scratch.dir);
+      if (out.kind !== 'pdf') throw new Error(`render refused: ${out.code}`);
+      const reading = await textReply({ kind: 'text', copy: out.pdf, quotes, whole: true });
+      expect('code' in reading ? reading.code : 'passed').toBe('passed');
+    } finally {
+      scratch.remove();
+    }
+  }, 120_000);
+
+  it('still refuses the members input as the public final when the block around such a run is members-only', async () => {
+    const { members, pub } = pair(run('Northwest Florida Mensa'));
+    const quotes = finalQuotes({ members, public: pub }, { members: [], public: [] }).public;
+    expect(quotes).toContainEqual(expect.stringContaining('Join the Northwest Florida Mensa party at the Larchmont clubhouse.'));
+    expect(quotes).not.toContain('Northwest Florida Mensa');
+    const scratch = scratchDir();
+    try {
+      const out = await realRender(members, [], scratch.dir);
+      if (out.kind !== 'pdf') throw new Error(`render refused: ${out.code}`);
+      const reading = await textReply({ kind: 'text', copy: out.pdf, quotes, whole: true });
+      expect('code' in reading ? reading.code : 'passed').toBe('withheld');
     } finally {
       scratch.remove();
     }
