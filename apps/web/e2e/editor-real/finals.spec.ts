@@ -182,6 +182,27 @@ test('a final’s page and PDF: 303 for the public, 403 for a plain officer', as
   await officer.context.close();
 });
 
+// Fix round 1 (B-3): "Make the final PDFs again" posts to the real API (RemakeFinals): the Editor is sent back to the
+// issue page, which says it was asked; a plain officer is turned away (403); the public is sent to sign in (303).
+test('Make the final PDFs again: 303 for the public, 403 for a plain officer, back to the issue for the Editor', async ({ browser, playwright }) => {
+  const remake = `${ISSUES}/${ids['e']}/finals`;
+  const anon = await playwright.request.newContext({ baseURL: EDITOR_REAL.siteUrl, ignoreHTTPSErrors: true });
+  expect((await anon.post(remake, { form: { go: '1' }, headers: { Origin: EDITOR_REAL.siteUrl }, maxRedirects: 0 })).status()).toBe(303);
+  await anon.dispose();
+  const officer = await person(browser, 'treasurer');
+  expect((await officer.page.request.post(remake, { form: { go: '1' }, headers: { Origin: EDITOR_REAL.siteUrl }, maxRedirects: 0 })).status()).toBe(403);
+  await officer.context.close();
+  const editor = await person(browser, 'editor');
+  const asked = await editor.page.request.post(remake, { form: { go: '1' }, headers: { Origin: EDITOR_REAL.siteUrl }, maxRedirects: 0 });
+  expect(asked.status()).toBe(303);
+  expect(asked.headers()['location']).toBe(`${ISSUES}/${ids['e']}?finals=asked`);
+  await editor.page.goto(`${ISSUES}/${ids['e']}?finals=asked`);
+  await expect(editor.page.getByRole('region', { name: 'Final PDFs' }).getByRole('status')).toContainText('asked for again');
+  // Both finals stand, so nothing is made again: the same two are ready.
+  expect(await finalsUntil(editor.page, /is ready/)).toHaveLength(2);
+  await editor.context.close();
+});
+
 test('the issue page with its final PDFs is accessible at 360 and 1280 px', async ({ browser }) => {
   const editor = await person(browser, 'editor');
   const p = editor.page;
