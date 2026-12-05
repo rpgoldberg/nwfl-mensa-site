@@ -81,4 +81,22 @@ describe('the whole-file check’s structure rules', () => {
     const launch = pdf(graph('<</S/Launch/F(run.exe)>>'));
     expect(await child({ copy: launch, quotes: [], whole: true })).toEqual({ sha256: sha256Hex(launch), code: 'active' });
   }, 30_000);
+
+  it('checks an action reached by reference, and one named twice by /Next, once each', async () => {
+    const chain = (target: string): Buffer => {
+      const objects = page('/Annots[6 0 R]');
+      objects.push('<</Type/Annot/Subtype/Link/Rect[10 10 30 30]/A 7 0 R>>');
+      objects.push('<</S/URI/URI(https://example.com/quillzap)/Next[8 0 R 8 0 R]>>');
+      objects.push(target);
+      return pdf(objects);
+    };
+    expect(await finalScan(chain('<</S/GoTo/D[3 0 R/Fit]>>'), ['Zephyrquill'])).toBeNull();
+    expect(await finalScan(chain('<</S/Launch/F(run.exe)>>'), [])).toBe('active');
+  });
+
+  it('answers unfinished for a one-revision file pdf-lib cannot load', async () => {
+    const objects = page();
+    objects[0] = '[1 2 oops';
+    expect(await finalScan(pdf(objects), [])).toBe('unfinished');
+  });
 });
