@@ -243,6 +243,8 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5a (0040)', () => {
         { rel: 'render_job', col: 'status', def: "'queued'::text" },
         { rel: 'render_payload', col: 'image_ids', def: "'{}'::uuid[]" },
         { rel: 'render_payload', col: 'images', def: "'{}'::bytea[]" },
+        // NEWS-RENDER R5b-1 (0041): the gate's quotes, a constant default.
+        { rel: 'render_payload', col: 'quotes', def: "'{}'::text[]" },
         { rel: 'render_payload', col: 'warnings', def: "'[]'::jsonb" },
       ]);
     });

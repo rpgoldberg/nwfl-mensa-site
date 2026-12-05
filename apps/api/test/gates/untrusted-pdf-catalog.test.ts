@@ -109,6 +109,9 @@ const FROZEN: Record<Name, unknown[]> = {
     { function: 'render_job_claim(integer)', owner: 'nwfl_migrator', executors: ['nwfl_migrator', 'nwfl_worker'] },
     { function: 'render_job_finish(uuid,uuid,bytea,integer,jsonb,text)', owner: 'nwfl_migrator', executors: ['nwfl_migrator', 'nwfl_worker'] },
     { function: 'render_job_input(uuid,uuid)', owner: 'nwfl_migrator', executors: ['nwfl_migrator', 'nwfl_worker'] },
+    // NEWS-RENDER R5b-1 (0041): the app role's let-go of a withheld final's or an out-of-date proof's bytes (A21.5, A23
+    // N-4). It reads render_job and edition and only sets render_payload.pdf to NULL; never pdf_original or pdf_copy.
+    { function: 'render_job_let_go(uuid,bytea)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     // ARCHIVE-SEARCH S1 (0032): the search index's two writers. Neither reads or writes pdf_original or pdf_copy: the item
     // writer takes text from the app, the page writer takes the worker's text for the copy the ledger says is served.
     { function: 'search_item_put(uuid,text,bytea,text,text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
