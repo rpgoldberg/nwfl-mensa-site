@@ -30,13 +30,13 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EDITION_SELECT, type EditionRow } from '../../src/content/editions.js';
-import { keepAllFinals } from '../../src/content/finals.js';
+import { keepAllFinals, startFinalsKeeper } from '../../src/content/finals.js';
 import { calendarSource } from '../../src/events/service.js';
 import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
 import { ContentService, ProofStatus } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { createStructuredLogger } from '../../src/platform/logger.js';
 import { probeFolded } from '../../src/redaction/render.js';
-import { printedTexts } from '../../src/render/finals.js';
+import { keepFinals, printedTexts } from '../../src/render/finals.js';
 import type { IssueRenderInput } from '../../src/render/issue-input.js';
 import { proofOf } from '../../src/render/proof.js';
 import { drainRenderJobs } from '../../src/render/render-job.js';
@@ -225,6 +225,41 @@ describe.skipIf(!live)('the stored final PDFs (NEWS-RENDER R5b-1)', () => {
       expect(written).toBe(Code.FailedPrecondition);
       expect(await keep(id)).toBe(0);
       expect((await finals(id)).map((f) => [f.id, f.kept])).toEqual(before.map((f) => [f.id, true]));
+    });
+  });
+
+  describe('what is not kept', () => {
+    it('keeps no finals for an open edition, nor for a frozen one with no snapshot (frozen before 0040)', async () => {
+      const open = await edition();
+      await piece(open, 'Open Piece', words('Still open.'));
+      expect(await keepFinals(deps(), await row(open))).toEqual({ queued: [], letGo: 0, tooLarge: [] });
+      const old = await edition();
+      await owner.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [old]);
+      expect(await keepFinals(deps(), await row(old))).toEqual({ queued: [], letGo: 0, tooLarge: [] });
+      expect(await finals(old)).toEqual([]);
+    });
+
+    it('refuses a freeze whose issue is too large to send to the renderer: nothing is frozen or queued', async () => {
+      const id = await edition();
+      // 50 paragraphs of 90,000 characters each: every one within the renderer's string cap, 4.5 MB in all.
+      await piece(id, 'A Very Long Piece', { blocks: Array.from({ length: 50 }, (_, i) => paragraph(text(`${i} ${'z'.repeat(90_000)}`))) });
+      const refused = await freezeChecked(content(), id, EDITOR).then(
+        () => undefined,
+        (error: unknown) => ConnectError.from(error),
+      );
+      expect([refused?.code, refused?.rawMessage]).toEqual([Code.FailedPrecondition, 'the issue is too large to print: nothing was frozen']);
+      expect((await owner.query(`SELECT 1 FROM edition_snapshot WHERE edition_id = $1`, [id])).rowCount).toBe(0);
+      expect([(await row(id)).status, await finals(id)]).toEqual(['collecting', []]);
+    }, 120_000);
+
+    it('runs the keeper with neither a readiness check nor a listener', async () => {
+      const { id } = await frozenIssue('Smew Reach');
+      await owner.query(`UPDATE render_job SET status = 'refused', refusal = 'superseded', finished_at = now() WHERE edition_id = $1 AND kind = 'final'`, [id]);
+      const keeper = startFinalsKeeper({ ...deps(), intervalMs: 10 });
+      const deadline = Date.now() + 10_000;
+      while ((await finals(id)).length < 4 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+      await keeper.stop();
+      expect((await finals(id)).length).toBe(4);
     });
   });
 

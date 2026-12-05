@@ -105,9 +105,10 @@ export function finalQuotes(inputs: Record<ExportAudience, IssueRenderInput>, ma
 
 /** The passages of the active marks that withhold something from each copy, on the items and events the frozen members copy holds. */
 async function markPassages(db: Queryable, editionId: string): Promise<Record<ExportAudience, string[]>> {
-  const pins = (await db.query<{ pins: Partial<Pins> }>(`SELECT pins FROM edition_snapshot WHERE edition_id = $1 AND audience = 'members'`, [editionId])).rows[0]?.pins ?? {};
-  const boxes = [...(pins.standing ?? []), ...(pins.pieces ?? [])];
-  const events = pins.events ?? [];
+  // The freeze writes both copies' snapshots, each with every kind of pin (proof.ts keepSnapshot); keepFinals checked one is there.
+  const { pins } = (await db.query<{ pins: Pins }>(`SELECT pins FROM edition_snapshot WHERE edition_id = $1 AND audience = 'members'`, [editionId])).rows[0] as { pins: Pins };
+  const boxes = [...pins.standing, ...pins.pieces];
+  const events = pins.events;
   const subjects = {
     items: [...new Set(boxes.map((pin) => pin.item))],
     versions: boxes.map((pin) => pin.version),
@@ -126,6 +127,17 @@ async function markPassages(db: Queryable, editionId: string): Promise<Record<Ex
     return rows.map((row) => row.quote);
   };
   return { members: await passages('members'), public: await passages('public') };
+}
+
+/** Whether a proof can be sent to the renderer: false when its request would be over the protocol's caps (protocol.ts). */
+export function fitsRenderer(proof: Pick<Proof, 'input' | 'creationSeconds' | 'images'>): boolean {
+  try {
+    encodeRenderRequest({ issue: proof.input, creationSeconds: proof.creationSeconds, images: proof.images });
+    return true;
+  } catch (error) {
+    if (error instanceof FrameError) return false;
+    throw error;
+  }
 }
 
 interface FinalRow {
@@ -174,17 +186,12 @@ export async function keepFinals(deps: BuildDeps, edition: EditionRow): Promise<
         WHERE j.edition_id = $1 AND j.audience = $2 AND j.kind = 'final' ORDER BY j.created_at DESC, j.id DESC`,
       [edition.id, audience],
     );
-    for (const row of rows) {
-      if (row.status !== 'done' || !row.kept || row.input_sha256.equals(proof.sha256)) continue;
-      const gone = await db.query<{ gone: boolean }>(`SELECT render_job_let_go($1, $2) AS gone`, [row.id, proof.sha256]);
-      if (gone.rows[0]?.gone === true) kept.letGo += 1;
-    }
+    const stale = rows.filter((row) => row.status === 'done' && row.kept && !row.input_sha256.equals(proof.sha256)).map((row) => row.id);
+    const gone = await db.query<{ n: number }>(`SELECT count(*) FILTER (WHERE render_job_let_go(job, $2))::int AS n FROM unnest($1::uuid[]) AS job`, [stale, proof.sha256]);
+    kept.letGo += (gone.rows[0] as { n: number }).n;
     const newest = rows.find((row) => row.input_sha256.equals(proof.sha256));
     if (newest !== undefined && stands(newest, now)) continue;
-    try {
-      encodeRenderRequest({ issue: proof.input, creationSeconds: proof.creationSeconds, images: proof.images });
-    } catch (error) {
-      if (!(error instanceof FrameError)) throw error;
+    if (!fitsRenderer(proof)) {
       kept.tooLarge.push(audience);
       continue;
     }
