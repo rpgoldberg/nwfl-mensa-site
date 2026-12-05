@@ -30,6 +30,12 @@ describe.skipIf(!live)('the finals keeper (NEWS-RENDER R5b-1)', () => {
   let office: string;
   let edition: string;
   let owner: pg.Client;
+  let ownerUrl = '';
+  const ids = (result: { rows: Array<{ id: string }> }): [string, string] => {
+    const [a, b] = result.rows.map((row) => row.id);
+    if (a === undefined || b === undefined) throw new Error('two rows are needed');
+    return [a, b];
+  };
   const deps = () => ({ db: api.pool, calendar: calendarSource(api.pool, createStructuredLogger({ sink: () => {} })), readImage: () => Promise.resolve(undefined) });
   const finals = async (): Promise<number> => (await api.pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM render_job WHERE edition_id = $1 AND kind = 'final'`, [edition])).rows[0]?.n as number;
 
@@ -38,7 +44,8 @@ describe.skipIf(!live)('the finals keeper (NEWS-RENDER R5b-1)', () => {
     const db = (await api.pool.query<{ db: string }>('SELECT current_database() AS db')).rows[0]?.db as string;
     const target = new URL(url as string);
     target.pathname = `/${db}`;
-    owner = new pg.Client({ connectionString: target.toString() });
+    ownerUrl = target.toString();
+    owner = new pg.Client({ connectionString: ownerUrl });
     await owner.connect();
     office = await insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('publications', 'Publications Officer', 'appointed') RETURNING id`);
     edition = await insertId(
@@ -184,15 +191,54 @@ describe.skipIf(!live)('the finals keeper (NEWS-RENDER R5b-1)', () => {
     }
   });
 
-  // Fix round 2 (RN-4): a change whose transaction began before a pass and commits after it is still seen.
-  it('sees a venue change that commits after a pass, though its transaction began before a later one', async () => {
-    const venues = await owner.query<{ id: string }>(
-      `INSERT INTO venue (kind, name, area) VALUES ('virtual', 'Late Room A', 'virtual'), ('virtual', 'Late Room B', 'virtual') RETURNING id`,
-    );
-    const [a, b] = venues.rows.map((r) => r.id) as [string, string];
+  // Fix round 2 (RN-4), recheck 2 (RS-1): for each table the change stamp digests, a change whose transaction began
+  // before a later write and commits after a pass that saw that write is still seen (a count and a latest time miss it).
+  const RACES: Array<[string, () => Promise<[string, string]>, string]> = [
+    [
+      'a venue',
+      async () => ids(await owner.query(`INSERT INTO venue (kind, name, area) VALUES ('virtual', 'Late Room A', 'virtual'), ('virtual', 'Late Room B', 'virtual') RETURNING id`)),
+      `UPDATE venue SET name = name || '2', updated_at = now() WHERE id = $1`,
+    ],
+    [
+      'an event',
+      async () => ids(await owner.query(`INSERT INTO event_occurrence (title, starts_at, visibility) VALUES ('Late Supper A', '2061-02-10T18:00:00Z', 'public'), ('Late Supper B', '2061-02-11T18:00:00Z', 'public') RETURNING id`)),
+      `UPDATE event_occurrence SET title = title || '2', updated_at = now() WHERE id = $1`,
+    ],
+    [
+      'a series',
+      async () =>
+        ids(
+          await owner.query(
+            `INSERT INTO event_series (slug, title, category, recurrence, starts_on, area) VALUES ('late-a', 'Late Lunch A', 'lunch', 'FREQ=MONTHLY', '2061-02-01', 'virtual'), ('late-b', 'Late Lunch B', 'lunch', 'FREQ=MONTHLY', '2061-02-01', 'virtual') RETURNING id`,
+          ),
+        ),
+      `UPDATE event_series SET title = title || '2', updated_at = now() WHERE id = $1`,
+    ],
+    [
+      'a final',
+      async () => ids(await owner.query(`SELECT id FROM render_job WHERE edition_id = $1 AND kind = 'final' AND finished_at IS NOT NULL ORDER BY created_at LIMIT 2`, [edition])),
+      `UPDATE render_job SET finished_at = now() WHERE id = $1`,
+    ],
+    [
+      'an edition',
+      async () => {
+        const made = ids(
+          await owner.query(
+            `INSERT INTO edition (slug, volume, issue_number, title, kind, period_start, period_end, status) VALUES ('1998-02', 1, 1, 'Made-up Late A', 'regular', '1998-02-01', '1998-03-31', 'collecting'), ('1998-04', 1, 2, 'Made-up Late B', 'regular', '1998-04-01', '1998-05-31', 'collecting') RETURNING id`,
+          ),
+        );
+        await owner.query(`UPDATE edition SET status = 'proof', frozen_at = '1998-03-01' WHERE id = ANY($1::uuid[])`, [made]);
+        return made;
+      },
+      `UPDATE edition SET status = 'published' WHERE id = $1`,
+    ],
+  ];
+  it.each(RACES)('sees %s changed by a transaction that began before a later change and commits after a pass saw it', async (_what, rows, write) => {
+    const [a, b] = await rows();
     let passes = 0;
     const keeper = startFinalsKeeper({ ...deps(), intervalMs: 20, onPass: () => void (passes += 1) });
-    const late = await api.pool.connect();
+    const late = new pg.Client({ connectionString: ownerUrl });
+    await late.connect();
     try {
       await waitFor(() => passes >= 1);
       await wait(100);
@@ -200,19 +246,18 @@ describe.skipIf(!live)('the finals keeper (NEWS-RENDER R5b-1)', () => {
       await late.query(`SELECT now()`);
       await wait(50);
       // Another write, later in time, commits first; a pass sees it.
-      await owner.query(`UPDATE venue SET name = 'Late Room B2', updated_at = now() WHERE id = $1`, [b]);
+      await owner.query(write, [b]);
       const seen = passes;
       await waitFor(() => passes > seen);
       await wait(100);
-      // The early transaction writes and commits now: its updated_at is older than the one the pass saw.
-      // (As events/writes.ts does, as the app's role.)
-      await late.query(`UPDATE venue SET name = 'Late Room A2', updated_at = now() WHERE id = $1`, [a]);
+      // The early transaction writes and commits now: its time is older than the one the pass saw.
+      await late.query(write, [a]);
       const before = passes;
       await late.query('COMMIT');
       await waitFor(() => passes > before, 2_000);
       expect(passes).toBeGreaterThan(before);
     } finally {
-      late.release();
+      await late.end();
       await keeper.stop();
     }
   });
