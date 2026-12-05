@@ -10,6 +10,9 @@
 //               replaces is refused 'superseded' at the next claim and never rendered (A23 N-3).
 //   CLAIM       a final is claimed once under racing claims.
 //   KEEP        only the newest done final per edition and copy keeps its bytes (proofs keep 3).
+//   FILE (A25)  each done final is a stored_file of its edition (its copy's audience, role primary, its size and
+//               sha256), named on its job (render_job.file_id, NO ACTION); a proof or a refused final is none;
+//               nothing sets edition.public_pdf_file_id.
 //   LET GO      render_job_let_go (the app role's): clears the bytes of a done job of a FROZEN edition whose input
 //               hash is not the one given (a withheld final, an out-of-date proof: A21.5, A23 N-4); never an open
 //               edition's, never one still current; the worker cannot call it.
@@ -56,6 +59,7 @@ describe('0041 as written', () => {
     expect(header).toMatch(/[Nn]o (new )?table/);
     expect(header).toMatch(/LISTED/);
     expect(header).toMatch(/public_pdf_file_id/);
+    expect(header).toMatch(/stored_file/);
   });
 
   it('waits 5 s at most for a lock, as its first statement', () => {
@@ -307,6 +311,68 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-1 (0041)', () => {
       expect(await kept(finals)).toEqual([false, false, true]);
       expect(await kept([pub])).toEqual([true]);
       expect(await kept(proofs)).toEqual([true, true, true]);
+    });
+  });
+
+  describe('FILE (A25)', () => {
+    const fileOf = (job: string) =>
+      one<{ file_id: string | null }>(owner, `SELECT file_id FROM render_job WHERE id = $1`, [job]).then((r) => r.file_id);
+
+    it('makes each done final a stored_file of its edition, of its copy’s audience, named on its job; nothing else', async () => {
+      await drain();
+      const ed = await edition('proof');
+      const { slug } = await one<{ slug: string }>(owner, `SELECT slug FROM edition WHERE id = $1`, [ed]);
+      const members = await queue(ed);
+      await done(members, 'members final');
+      const pub = await queue(ed, { audience: 'public' });
+      await done(pub, 'public final');
+      for (const [job, audience, bytes] of [[members, 'members', 'members final'], [pub, 'public', 'public final']] as const) {
+        const file = await fileOf(job);
+        const pdf = Buffer.from(`%PDF-1.7 ${bytes}`);
+        expect(await one(owner, `SELECT edition_id, version_id, audience, role, mime_type, size_bytes::int AS size, sha256, filename, object_key, public_copy_of FROM stored_file WHERE id = $1`, [file])).toEqual({
+          edition_id: ed,
+          version_id: null,
+          audience,
+          role: 'primary',
+          mime_type: 'application/pdf',
+          size: pdf.length,
+          sha256: sha(pdf.toString()),
+          filename: `${slug}-${audience}.pdf`,
+          object_key: `render-final/${job}`,
+          public_copy_of: null,
+        });
+      }
+      const audit = await one<{ payload: Record<string, unknown> }>(owner, `SELECT payload FROM audit_event WHERE action = 'render' AND payload ->> 'job' = $1`, [pub]);
+      expect(audit.payload['file']).toBe(await fileOf(pub));
+      const proof = await queue(ed, { kind: 'proof' });
+      await done(proof, 'proof');
+      const refused = await queue(ed, { input: 'refused' });
+      const held = await claimJob(refused);
+      expect(await finish(refused, held.claim, null, null, 'gate')).toBe(true);
+      expect([await fileOf(proof), await fileOf(refused)]).toEqual([null, null]);
+      expect(await one(owner, `SELECT count(*)::int AS n FROM stored_file WHERE edition_id = $1`, [ed])).toEqual({ n: 2 });
+      // R5b-2's Publish points public_pdf_file_id at a stored public final; nothing here does.
+      expect(await one(owner, `SELECT public_pdf_file_id FROM edition WHERE id = $1`, [ed])).toEqual({ public_pdf_file_id: null });
+    });
+
+    it('keeps the file row of a final whose bytes were replaced; the app role cannot name a file on a job', async () => {
+      await drain();
+      const ed = await edition('proof');
+      const first = await queue(ed, { input: 'first' });
+      await done(first, 'first');
+      const second = await queue(ed, { input: 'second' });
+      await done(second, 'second');
+      expect(await kept([first, second])).toEqual([false, true]);
+      expect(await fileOf(first)).not.toBeNull();
+      expect(await fileOf(second)).not.toBe(await fileOf(first));
+      expect(await sqlstate(app, `UPDATE render_job SET file_id = NULL WHERE id = $1`, [second])).toBe(NOT_PERMITTED);
+      expect(await sqlstate(app, `INSERT INTO render_job (id, edition_id, kind, audience, input_sha256, file_id) VALUES ($1, $2, 'final', 'public', sha256('f'), $3)`, [randomUUID(), ed, await fileOf(first)])).toBe(NOT_PERMITTED);
+      // Only a done final names a file (the owner, past every grant, is held by the CHECK).
+      expect(await sqlstate(owner, `UPDATE render_job SET file_id = $1 WHERE id = (SELECT id FROM render_job WHERE kind = 'proof' LIMIT 1)`, [await fileOf(first)])).toBe(CHECK_VIOLATION);
+    });
+
+    it('gives the new key NO ACTION both ways', async () => {
+      expect(await one(owner, `SELECT confdeltype::text AS del, confupdtype::text AS upd, confrelid::regclass::text AS target FROM pg_constraint WHERE contype = 'f' AND conrelid = 'render_job'::regclass AND conkey = ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid = 'render_job'::regclass AND attname = 'file_id')]`)).toEqual({ del: 'a', upd: 'a', target: 'stored_file' });
     });
   });
 

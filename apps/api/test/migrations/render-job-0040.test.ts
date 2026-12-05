@@ -219,7 +219,8 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5a (0040)', () => {
         `SELECT conname AS name, confdeltype::text AS del, confupdtype::text AS upd FROM pg_constraint WHERE contype = 'f' AND conrelid::regclass::text = ANY($1) ORDER BY 1`,
         [NEW],
       );
-      expect(rows.length).toBe(3);
+      // 0040's three, and 0041's render_job.file_id (R5b-1, A25): every one NO ACTION.
+      expect(rows.length).toBe(4);
       for (const fk of rows) expect([fk.name, fk.del, fk.upd]).toEqual([fk.name, 'a', 'a']);
     });
 

@@ -107,7 +107,10 @@ describe.skipIf(!live)('a final PDF, as the worker renders it (NEWS-RENDER R5b-1
     expect(asked[0]?.sha256).toBe(sha(tinyPdf(3)));
     expect(await job(id)).toEqual({ kind: 'final', status: 'done', refusal: null, pages: 3, attempts: 1 });
     expect((await payload(id)).pdf).toEqual(tinyPdf(3));
-    expect(await audits(id)).toEqual([{ job: id, kind: 'final', audience: 'public', pages: 3, size_bytes: tinyPdf(3).length, sha256: sha(tinyPdf(3)), refusal: null }]);
+    // A25: the stored final is a stored_file of the edition, named in the audit row.
+    const file = (await owner.query<{ file_id: string }>(`SELECT file_id FROM render_job WHERE id = $1`, [id])).rows[0]?.file_id;
+    expect(file).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await audits(id)).toEqual([{ job: id, kind: 'final', audience: 'public', pages: 3, size_bytes: tinyPdf(3).length, sha256: sha(tinyPdf(3)), refusal: null, file }]);
   });
 
   it('gates the members final too, with its own quotes (B1: the gate on both copies)', async () => {

@@ -3,9 +3,14 @@
 -- now (A18, A21), and kept until a newer one of the same copy is made.
 --
 -- No new table. A final is a render_job of kind 'final' (0040), its bytes in render_payload.pdf (LISTED: RLS
--- enabled and forced, 0037's one policy), so it is never a stored_file and nothing here can serve it to the public.
+-- enabled and forced, 0037's one policy). Each DONE final is also a stored_file of its edition (A25): audience
+-- members or public, role primary, its size and sha256, object_key 'render-final/<job id>' (where its bytes are),
+-- named on its job (render_job.file_id), so that R5b-2's Publish can point edition.public_pdf_file_id at it (0007's
+-- key needs a stored_file of that edition and audience public) and its ledger can name it. The file has no
+-- pdf_original, so ReadFile (pdf/store.ts inputsFor) never serves it and the regeneration job never takes it.
 -- Nothing in this file writes edition.public_pdf_file_id: R5b-2's Publish does, from the stored public final.
 --
+--   render_job.file_id  the stored_file a done final is (NULL for a proof and for any job not done). Ids only.
 --   render_job.kind     'proof' or 'final'.
 --   render_job.refusal  gains 'gate' (the PDF gate refused the final: it printed what the copy withholds, or could not
 --                       be read; no final of that copy is stored) and 'superseded' (a newer job of the same edition,
@@ -23,9 +28,13 @@
 -- clear bytes, never write them, and never an open edition's.
 --
 -- F3 (PLAN H; required until LGN4-GUARD merges):
---   * Foreign keys: none added; render_job's and render_payload's keys stay NO ACTION (ON DELETE and ON UPDATE).
---   * No trigger, no rule and no domain is added. The CHECKs are table CHECKs (kind, refusal, the quotes' count),
---     replaced in place.
+--   * Foreign keys: one added, render_job.file_id -> stored_file (id), NO ACTION (ON DELETE and ON UPDATE), like
+--     every other key of render_job and render_payload. Its check runs with row security off, but its DETAIL holds
+--     only uuids, and it does nothing on delete, so no code runs inside a key action.
+--   * No trigger, no rule and no domain is added. The CHECKs are table CHECKs (kind, refusal, the quotes' count, a
+--     file only on a done final), replaced or added in place. A final's stored_file row is inserted by
+--     render_job_finish (a definer), so stored_file's own triggers (0011, 0029: version files only) run as they do
+--     for the issue loader's edition PDF, and pass.
 --   * No new table; render_payload stays LISTED (RLS enabled and forced), so a CHECK's error on its new column
 --     carries no DETAIL for the app role, the worker or the owner. render_job stays NOT_LISTED (ids, fixed words,
 --     counters, hashes and times).
@@ -43,12 +52,17 @@ ALTER TABLE render_job DROP CONSTRAINT render_job_refusal;
 ALTER TABLE render_job ADD CONSTRAINT render_job_refusal
   CHECK (refusal IN ('input', 'timeout', 'output', 'limit', 'typst', 'aborted', 'unavailable', 'root', 'gave_up', 'unreadable', 'gate', 'superseded'));
 
--- 2. The gate's quotes, queued with the job (the app role writes them and never reads them back).
+-- 2. The stored_file a done final is (A25).
+ALTER TABLE render_job ADD COLUMN file_id uuid REFERENCES stored_file (id);
+ALTER TABLE render_job ADD CONSTRAINT render_job_file_once UNIQUE (file_id);
+ALTER TABLE render_job ADD CONSTRAINT render_job_file_is_final CHECK (file_id IS NULL OR (kind = 'final' AND status = 'done'));
+
+-- 3. The gate's quotes, queued with the job (the app role writes them and never reads them back).
 ALTER TABLE render_payload ADD COLUMN quotes text[] NOT NULL DEFAULT '{}'
   CONSTRAINT render_payload_quotes CHECK (cardinality(quotes) <= 4096);
 GRANT INSERT (quotes) ON render_payload TO nwfl;
 
--- 3. The claim: first, as before, a job claimed 6 times without finishing is refused gave_up; then a queued job that
+-- 4. The claim: first, as before, a job claimed 6 times without finishing is refused gave_up; then a queued job that
 --    no live lease holds and that a newer queued job of the same edition, kind and copy, built from another input,
 --    replaces is refused superseded (A23 N-3: a proof or a final a mark made stale is never rendered). Neither writes
 --    an audit row (no render ended). Then the oldest queued job no live lease holds is leased, as before.
@@ -83,7 +97,7 @@ BEGIN
 END
 $fn$;
 
--- 4. The input of a job its caller holds the live lease on, with its kind, its copy and its gate quotes.
+-- 5. The input of a job its caller holds the live lease on, with its kind, its copy and its gate quotes.
 DROP FUNCTION render_job_input(uuid, uuid);
 CREATE FUNCTION render_job_input(p_job uuid, p_claim uuid)
   RETURNS TABLE (input jsonb, creation_seconds bigint, image_ids uuid[], images bytea[], kind text, audience text, quotes text[])
@@ -97,13 +111,15 @@ BEGIN
 END
 $fn$;
 
--- 5. The finish, as 0040's, with the quotes let go too; a final keeps the bytes of the newest done one per edition and
---    copy only (the one before it was made from what the copy printed then), a proof the newest 3.
+-- 6. The finish, as 0040's, with the quotes let go too; a final keeps the bytes of the newest done one per edition and
+--    copy only (the one before it was made from what the copy printed then), a proof the newest 3. A done final
+--    becomes a stored_file of its edition (A25), named on its job and in its audit row.
 CREATE OR REPLACE FUNCTION render_job_finish(p_job uuid, p_claim uuid, p_pdf bytea, p_pages integer, p_warnings jsonb, p_refusal text) RETURNS boolean
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $fn$
 DECLARE
   v_job render_job;
   v_sha bytea;
+  v_file uuid;
 BEGIN
   SELECT * INTO v_job FROM render_job WHERE id = p_job AND claim = p_claim AND status = 'queued' FOR UPDATE;
   IF NOT FOUND THEN
@@ -114,7 +130,13 @@ BEGIN
   END IF;
   IF p_pdf IS NOT NULL THEN
     v_sha := sha256(p_pdf);
-    UPDATE render_job SET status = 'done', pages = p_pages, size_bytes = octet_length(p_pdf), sha256 = v_sha,
+    IF v_job.kind = 'final' THEN
+      INSERT INTO stored_file (edition_id, object_key, filename, mime_type, size_bytes, sha256, audience, role)
+        SELECT e.id, 'render-final/' || p_job, e.slug || '-' || v_job.audience || '.pdf', 'application/pdf', octet_length(p_pdf), v_sha, v_job.audience, 'primary'
+          FROM edition e WHERE e.id = v_job.edition_id
+        RETURNING id INTO v_file;
+    END IF;
+    UPDATE render_job SET status = 'done', pages = p_pages, size_bytes = octet_length(p_pdf), sha256 = v_sha, file_id = v_file,
                           claim = NULL, claimed_until = NULL, finished_at = clock_timestamp() WHERE id = p_job;
   ELSE
     UPDATE render_job SET status = 'refused', refusal = p_refusal, claim = NULL, claimed_until = NULL, finished_at = clock_timestamp() WHERE id = p_job;
@@ -124,7 +146,8 @@ BEGIN
   INSERT INTO audit_event (actor_kind, action, subject_kind, subject_id, payload)
     VALUES ('system', 'render', 'edition', v_job.edition_id::text,
             jsonb_build_object('job', p_job, 'kind', v_job.kind, 'audience', v_job.audience, 'pages', p_pages,
-                               'size_bytes', octet_length(p_pdf), 'sha256', encode(v_sha, 'hex'), 'refusal', p_refusal));
+                               'size_bytes', octet_length(p_pdf), 'sha256', encode(v_sha, 'hex'), 'refusal', p_refusal)
+            || CASE WHEN v_file IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('file', v_file) END);
   UPDATE render_payload p SET pdf = NULL, input = '{}'::jsonb, image_ids = '{}', images = '{}', quotes = '{}'
     WHERE p.pdf IS NOT NULL AND p.job_id IN (
       SELECT j.id FROM render_job j
@@ -134,7 +157,7 @@ BEGIN
 END
 $fn$;
 
--- 6. The app role's let-go (A21.5, A23 N-4): the bytes of a done job of a frozen edition that today's redaction would
+-- 7. The app role's let-go (A21.5, A23 N-4): the bytes of a done job of a frozen edition that today's redaction would
 --    no longer render as they are (its input hash is not p_now, the one the API computed now). Returns whether bytes
 --    were let go. Only ever clears.
 CREATE FUNCTION render_job_let_go(p_job uuid, p_now bytea) RETURNS boolean
