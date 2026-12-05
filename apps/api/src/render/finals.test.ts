@@ -54,7 +54,7 @@ describe('the template’s own text', () => {
   it('classes every string the template can print: what any copy carries, what only the members copy carries', () => {
     const source = readFileSync(fileURLToPath(new URL('../../render/issue.typ', import.meta.url)), 'utf8');
     const literals = [...source.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1] as string);
-    const contents = [...source.matchAll(/\[([^\[\]#]*)\]/g)].map((m) => (m[1] as string).replaceAll('*', ''));
+    const contents = [...source.matchAll(/\[([^[\]#]*)\]/g)].map((m) => (m[1] as string).replaceAll('*', ''));
     const printable = [...new Set([...literals, ...contents].map((t) => t.trim()).filter((t) => /[A-Za-z]{2}/.test(t)))];
     const classed = new Set<string>([...TEMPLATE_TEXT.any, ...TEMPLATE_TEXT.members, ...TEMPLATE_TEXT.notPrinted]);
     expect(printable.filter((t) => !classed.has(t))).toEqual([]);
