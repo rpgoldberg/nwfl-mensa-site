@@ -23,7 +23,8 @@ export const API = fileURLToPath(new URL('../..', import.meta.url)).replace(/\/$
 /** The Dockerfile's base image, digest-pinned: the production image's own node and util-linux. */
 export const NODE_IMAGE = (/^ARG NODE_IMAGE=(\S+)$/m.exec(readFileSync(path.join(API, 'Dockerfile'), 'utf8')) as RegExpExecArray)[1] as string;
 /** The safety caps (the coordinator's, round 2): every contained case runs under all of them. */
-export const CAPS = ['--memory=2g', '--memory-swap=2g', '--pids-limit=512', '--cpus=2', '--network', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp'];
+/** A27: and no core file (1, not 0: a piped core_pattern ignores 0 and dumps anyway). */
+export const CAPS = ['--memory=2g', '--memory-swap=2g', '--pids-limit=512', '--cpus=2', '--network', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp', '--ulimit', 'core=1'];
 
 const user = `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`;
 /** Every container started here and not yet seen to exit, by name. */

@@ -7,6 +7,9 @@
 //   LOG_LEVEL      info
 //   DRAIN_TIMEOUT_MS 20000  how long in-flight calls may finish after SIGTERM;
 //                           keep it under the pod's terminationGracePeriod.
+//   FINALS_KEEPER_MS 60000  how often the API checks that each frozen edition's
+//                        stored final PDFs still print what may be printed, and
+//                        queues them again when not (NEWS-RENDER R5b-1); 1 s to 1 h.
 //   TENANT    nwflorida  the chapter this deployment serves (tenant.ts),
 //                        checked against the tenant row at startup.
 //   LINK_ORIGIN  https://nwflorida.us  what a PDF copy's links point to
@@ -24,6 +27,8 @@ export interface ServiceConfig {
   healthPort: number;
   logLevel: LogLevel;
   drainTimeoutMs: number;
+  /** FINALS_KEEPER_MS (content/finals.ts startFinalsKeeper). */
+  finalsKeeperMs: number;
   /** TENANT (tenant.ts). */
   tenant: string;
   /** LINK_ORIGIN, checked (link-annots.ts linkOrigin). */
@@ -55,5 +60,11 @@ export function readConfig(env: Env = process.env): ServiceConfig {
     throw new Error('DRAIN_TIMEOUT_MS must be a whole number of milliseconds');
   }
 
-  return { host: env['HOST'] ?? '0.0.0.0', grpcPort, healthPort, logLevel, drainTimeoutMs, tenant: parseTenant(env['TENANT']), linkOrigin: linkOrigin(env) };
+  const keeperRaw = env['FINALS_KEEPER_MS'] ?? '60000';
+  const finalsKeeperMs = Number(keeperRaw);
+  if (!/^\d+$/.test(keeperRaw) || finalsKeeperMs < 1000 || finalsKeeperMs > 3_600_000) {
+    throw new Error('FINALS_KEEPER_MS must be a whole number of milliseconds from 1000 to 3600000');
+  }
+
+  return { host: env['HOST'] ?? '0.0.0.0', grpcPort, healthPort, logLevel, drainTimeoutMs, finalsKeeperMs, tenant: parseTenant(env['TENANT']), linkOrigin: linkOrigin(env) };
 }

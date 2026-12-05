@@ -206,6 +206,8 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     'ContentService.SaveStandingPieces',
     // NEWS-RENDER R5a: queues a proof; its answer is the job (ids, status, counts and warning codes), no issue text.
     'ContentService.BuildProof',
+    // NEWS-RENDER R5b-1 fix round 1 (B-3): asks for the finals again; its answer is the finals' jobs, no issue text.
+    'ContentService.RemakeFinals',
     // NEWS-RENDER R3a: the figure forms; their answer is the figures as entered, which hold no marked text.
     'ContentService.SaveTreasurerReport',
     'ContentService.SaveMembershipStats',

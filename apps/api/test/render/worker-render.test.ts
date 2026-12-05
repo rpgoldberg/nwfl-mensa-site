@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runWorker } from '../../src/pdf/worker.js';
 import { type Api, insertId, startApi } from '../helpers/api.js';
 import { WORKER, WORKER_PW, live, url } from '../helpers/pg.js';
-import { RENDER_SIDECAR_ENTRY, type Spawned, listening, socketDir, spawnSidecar } from '../helpers/sidecar.js';
+import { GATE_CHILD_SOURCE, NODE_FLAGS, RENDER_SIDECAR_ENTRY, type Spawned, listening, socketDir, spawnSidecar } from '../helpers/sidecar.js';
 import { images, syntheticEdition } from './fixture.js';
 import { CREATED, HAVE_TYPST, TYPST, scratchDir } from './inspect.js';
 
@@ -36,6 +36,25 @@ describe.skipIf(!live || !HAVE_TYPST)('the worker process runs the render job th
     await api.pool.query(`INSERT INTO render_payload (job_id, input, creation_seconds, image_ids, images) VALUES ($1, $2, $3, $4, $5)`, [id, JSON.stringify(syntheticEdition()), CREATED, pics.map((p) => p.id), pics.map((p) => p.bytes)]);
     return id;
   };
+  let slugs = 60;
+  /** R5b-1: a final of the public copy, with the gate's quotes. */
+  const queueFinal = async (quotes: string[]): Promise<string> => {
+    const id = randomUUID();
+    // An edition of its own: a newer final of the same copy would supersede it (0041).
+    const ownEdition = await insertId(
+      api.pool,
+      `INSERT INTO edition (slug, volume, issue_number, title, kind, period_start, period_end) VALUES ($1, 43, 2, 'Made-up', 'regular', '2035-04-01', '2035-05-31') RETURNING id`,
+      [`20${String(slugs++).padStart(2, '0')}-06`],
+    );
+    const input = syntheticEdition();
+    input['audience'] = 'public';
+    input['treasurer'] = null;
+    input['membership'] = null;
+    await api.pool.query(`INSERT INTO render_job (id, edition_id, kind, audience, input_sha256) VALUES ($1, $2, 'final', 'public', sha256($3::bytea))`, [id, ownEdition, Buffer.from(id)]);
+    await api.pool.query(`INSERT INTO render_payload (job_id, input, creation_seconds, quotes) VALUES ($1, $2, $3, $4)`, [id, JSON.stringify(input), CREATED, quotes]);
+    return id;
+  };
+  const refusal = async (id: string): Promise<string | null> => (await api.pool.query<{ refusal: string | null }>(`SELECT refusal FROM render_job WHERE id = $1`, [id])).rows[0]?.refusal ?? null;
   const status = async (id: string): Promise<string> => (await api.pool.query<{ status: string }>(`SELECT status FROM render_job WHERE id = $1`, [id])).rows[0]?.status as string;
 
   beforeAll(async () => {
@@ -84,6 +103,32 @@ describe.skipIf(!live || !HAVE_TYPST)('the worker process runs the render job th
     await job.stop();
     expect(await status(id)).toBe('done');
   }, 60_000);
+
+  // R5b-1, item 7: the worker gives its render job its gate (workerText: the capped child here, the sidecar when
+  // PDF_GATE_SOCKET is set), so a final is stored only through it.
+  it('passes each final through the worker’s own gate: a clean one is stored, one printing a quote is refused', async () => {
+    const clean = await queueFinal(['Quillfeather Made-up Canary']);
+    const leaked = await queueFinal(['Games Night']);
+    // Fix round 1 (B-1): a quote only in a link's target (the page prints the link's words, not its URI).
+    const offPage = await queueFinal(['https://example.org/minutes']);
+    const errors: unknown[] = [];
+    const job = runWorker({
+      env: env({ NEWS_RENDER_SOCKET: sock.socket }),
+      renderSocketDirs: [path.dirname(sock.socket)],
+      gateChild: GATE_CHILD_SOURCE,
+      gateNodeFlags: NODE_FLAGS,
+      intervalMs: 20,
+      renderIntervalMs: 20,
+      onError: (error) => errors.push(error),
+    });
+    const deadline = Date.now() + 60_000;
+    while (((await status(clean)) === 'queued' || (await status(leaked)) === 'queued' || (await status(offPage)) === 'queued') && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+    await job.stop();
+    expect(errors).toEqual([]);
+    expect([await status(clean), await refusal(clean)]).toEqual(['done', null]);
+    expect([await status(leaked), await refusal(leaked)]).toEqual(['refused', 'gate']);
+    expect([await status(offPage), await refusal(offPage)]).toEqual(['refused', 'gate']);
+  }, 90_000);
 
   it('refuses to start with a render socket outside /run/news-render', () => {
     expect(() => runWorker({ env: env({ NEWS_RENDER_SOCKET: sock.socket }), intervalMs: 20 })).toThrow('NEWS_RENDER_SOCKET must be an absolute path directly in /run/news-render');

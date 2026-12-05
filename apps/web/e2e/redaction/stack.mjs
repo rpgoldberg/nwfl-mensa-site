@@ -45,6 +45,9 @@
 // worker asks the render sidecar; this local stack uses R0's local path): with the real Typst when
 // NWFL_TYPST names it, else a stand-in that answers every proof with a made-up two-page PDF (the CI web
 // job has no Typst). /fixture says which (renderer: typst or stand-in).
+// NEWS-RENDER R5b-1: every final passes the PDF gate's text check in its capped child (the worker's in-pod mode,
+// dist/pdf/gate-isolated.js isolatedText) before it is stored, and the API keeps the finals current every second
+// (FINALS_KEEPER_MS), so a takedown's re-render shows within a few seconds.
 //
 // Ready when GET /fixture on STACK_PORT answers: the canaries, the ids the
 // test needs and how many times each canary is stored (the positive control:
@@ -83,6 +86,7 @@ const API_WORKER = path.resolve(import.meta.dirname, '../../../api/dist/worker.j
 // NEWS-RENDER R5a: the worker's pool and the render job, from the API's build.
 const API_WORKER_POOL = path.resolve(import.meta.dirname, '../../../api/dist/pdf/worker.js');
 const API_RENDER_JOB = path.resolve(import.meta.dirname, '../../../api/dist/render/render-job.js');
+const API_GATE = path.resolve(import.meta.dirname, '../../../api/dist/pdf/gate-isolated.js');
 const TYPST = process.env['NWFL_TYPST'];
 
 // The roles the API's own test helpers use (apps/api/test/helpers/pg.ts); 0000_grants.sql names nwfl.
@@ -458,6 +462,7 @@ try {
       GRPC_PORT: String(apiPort),
       HEALTH_PORT: String(healthPort),
       LOG_LEVEL: 'warn',
+      FINALS_KEEPER_MS: '1000',
       ...(oidc.issuer ? { SITE_OIDC_ISSUER: oidc.issuer } : {}),
       ...(oidc.jwks ? { SITE_OIDC_JWKS_URL: oidc.jwks } : {}),
       ...(oidc.ca ? { NODE_EXTRA_CA_CERTS: oidc.ca } : {}),
@@ -491,9 +496,11 @@ try {
   const standIn = async () => ({ kind: 'pdf', pdf: syntheticPdf({ pages: [{ lines: ['A stand-in proof', 'Page one'], fill: [0.9, 0.95, 0.9] }, { lines: ['Page two'], fill: [0.95, 0.9, 0.9] }] }), warnings: [] });
   if (TYPST) renderScratch = mkdtempSync(path.join(tmpdir(), 'nwfl-proof-'));
   const render = TYPST && renderScratch ? localRender({ typst: TYPST, scratch: renderScratch }) : standIn;
+  const { isolatedText } = await import(API_GATE);
   rendering = startRenderJobs({
     db: renderPool,
     render,
+    gate: isolatedText(),
     intervalMs: 500,
     onError: (/** @type {unknown} */ error) => console.error(`redaction stack: a render run failed (${error instanceof Error ? error.name : 'unknown'})`),
   });

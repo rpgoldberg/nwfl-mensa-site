@@ -305,8 +305,9 @@ describe.skipIf(!live)('a frozen copy obeys today’s redaction (NEWS-RENDER R5a
         ).rows[0] as { pins: { events: unknown[] }; input: { events: Array<{ date: string }> } };
         expect(input.events.map((e) => e.date), copy).toEqual([`${at}-02-10`, `${at}-02-12`]);
         expect(pins.events, copy).toEqual([
-          { series: null, occurrence: one, date: `${at}-02-10`, venue: inn, marks: [held], prints: 'venue' },
-          { series: rule, occurrence: null, date: `${at}-02-12`, venue: null, marks: [], prints: 'event' },
+          // R5b-1 (A23 N-1): each pin keeps its venue's kind too.
+          { series: null, occurrence: one, date: `${at}-02-10`, venue: inn, kind: 'business', marks: [held], prints: 'venue' },
+          { series: rule, occurrence: null, date: `${at}-02-12`, venue: null, kind: null, marks: [], prints: 'event' },
         ]);
       }
     }, 60_000);

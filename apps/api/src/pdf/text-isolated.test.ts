@@ -2,6 +2,7 @@
 // same child, flags, limits and watchdog as a check, and only a well-formed text reply is an answer.
 // The children are stand-ins (test/pdf/gate-children) but for the last test, which runs the real
 // gate-child.ts on a synthetic PDF. Every name is made up.
+import { PDFDocument } from '@cantoo/pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { GATE_CHILD_SOURCE, NODE_FLAGS, gateStandIn } from '../../test/helpers/sidecar.js';
 import { pagesPdf } from '../../test/search/synthetic.js';
@@ -50,5 +51,15 @@ describe('isolatedText', () => {
     // The same child, sent a check: a verdict, as before.
     const check = await isolatedGate({ module: GATE_CHILD_SOURCE, nodeFlags: NODE_FLAGS })({ copy, original: copy, quotes: ['Ferry Park'], image: 'show' });
     expect(check).toMatchObject({ verdict: { pass: false, code: 'withheld' }, sha256: sha256Hex(copy) });
+  }, 60_000);
+
+  // NEWS-RENDER R5b-1 fix round 1 (B-1): a final's whole-file check, in the same real child.
+  it('runs the real child\u2019s whole-file check for a final: a quote off the page is found only when it is asked for', async () => {
+    const real = isolatedText({ module: GATE_CHILD_SOURCE, nodeFlags: NODE_FLAGS });
+    const doc = await PDFDocument.load(await pagesPdf([['Picnic at Ferry Park']]), { updateMetadata: false });
+    doc.setTitle('Kestrel Ambry Title');
+    const copy = await doc.save();
+    expect(await real({ copy, quotes: ['Kestrel Ambry'] })).toMatchObject({ sha256: sha256Hex(copy), pages: [{ text: 'Picnic at Ferry Park', extra: '' }] });
+    expect(await real({ copy, quotes: ['Kestrel Ambry'], whole: true })).toEqual({ sha256: sha256Hex(copy), code: 'withheld' });
   }, 60_000);
 });

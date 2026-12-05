@@ -2043,6 +2043,15 @@ export declare type GetEditionIssueResponse = Message<"nwfl.mensa.v1.GetEditionI
    * @generated from field: repeated nwfl.mensa.v1.ProofJob proofs = 8;
    */
   proofs: ProofJob[];
+
+  /**
+   * NEWS-RENDER R5b-1: once the edition is frozen, the newest final PDF of
+   * each copy the caller may read (members first), with final set: being
+   * made, made again (again), stored, withheld (out_of_date) or refused.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.ProofJob finals = 9;
+   */
+  finals: ProofJob[];
 };
 
 /**
@@ -2148,11 +2157,28 @@ export declare type ProofJob = Message<"nwfl.mensa.v1.ProofJob"> & {
 
   /**
    * A finished proof of a frozen edition that the redaction as it is now would
-   * change: it is not given (kept is false); build it again.
+   * change: it is not given (kept is false); build it again. For a final
+   * (R5b-1, A21.5): withheld until the site makes it again by itself.
    *
    * @generated from field: bool out_of_date = 12;
    */
   outOfDate: boolean;
+
+  /**
+   * NEWS-RENDER R5b-1: a stored final PDF of a frozen edition, made by the
+   * site at the freeze and again whenever what the copy may print changes; not
+   * a proof. The same reads (GetProof, ReadProof) give it.
+   *
+   * @generated from field: bool final = 13;
+   */
+  final: boolean;
+
+  /**
+   * A final that replaces an earlier final of the same copy: being made again.
+   *
+   * @generated from field: bool again = 14;
+   */
+  again: boolean;
 };
 
 /**
@@ -2236,6 +2262,40 @@ export declare type GetProofResponse = Message<"nwfl.mensa.v1.GetProofResponse">
  * Use `create(GetProofResponseSchema)` to create a new message.
  */
 export declare const GetProofResponseSchema: GenMessage<GetProofResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.RemakeFinalsRequest
+ */
+export declare type RemakeFinalsRequest = Message<"nwfl.mensa.v1.RemakeFinalsRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.RemakeFinalsRequest.
+ * Use `create(RemakeFinalsRequestSchema)` to create a new message.
+ */
+export declare const RemakeFinalsRequestSchema: GenMessage<RemakeFinalsRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.RemakeFinalsResponse
+ */
+export declare type RemakeFinalsResponse = Message<"nwfl.mensa.v1.RemakeFinalsResponse"> & {
+  /**
+   * The newest final of each copy the caller may read, as GetEditionIssue lists them.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.ProofJob finals = 1;
+   */
+  finals: ProofJob[];
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.RemakeFinalsResponse.
+ * Use `create(RemakeFinalsResponseSchema)` to create a new message.
+ */
+export declare const RemakeFinalsResponseSchema: GenMessage<RemakeFinalsResponse>;
 
 /**
  * @generated from message nwfl.mensa.v1.ReadProofRequest
@@ -3838,8 +3898,24 @@ export declare const ContentService: GenService<{
     output: typeof GetProofResponseSchema;
   },
   /**
+   * NEWS-RENDER R5b-1 fix round 1 (B-3): asks for a frozen edition's final
+   * PDFs again (the Editor or the Admin, for the copies they read), after the
+   * site gave up making one 3 times for the same input. Queues each such copy
+   * whose final does not stand; audited as finals_remake. An open edition is
+   * FAILED_PRECONDITION.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.RemakeFinals
+   */
+  remakeFinals: {
+    methodKind: "unary";
+    input: typeof RemakeFinalsRequestSchema;
+    output: typeof RemakeFinalsResponseSchema;
+  },
+  /**
    * A done proof's PDF, to the Editor or the Admin only: the head, then the
-   * chunks. Audited as proof_read before a byte is given. A proof that is not
+   * chunks. R5b-1: a final's too (job_id of a final): the Editor and the Admin
+   * read both copies; an officer who reads the members copy reads the members
+   * final; audited as final_read. A withheld final is FAILED_PRECONDITION. Audited as proof_read before a byte is given. A proof that is not
    * done, or whose bytes were let go (only the newest 3 per copy are kept),
    * is NOT_FOUND; one that is out_of_date is FAILED_PRECONDITION. The proof is
    * never a stored file and never public.

@@ -243,10 +243,11 @@ export function isolatedGate(options: IsolatedGateOptions = {}): (job: GateJob) 
  * A reader that takes the text of each copy's pages in a new capped child process (ARCHIVE-SEARCH S2, gate-text.ts):
  * the gate's child, with a job of kind "text". Only a text reply within the caps is an answer. Never rejects.
  */
-export function isolatedText(options: IsolatedGateOptions = {}): (job: { copy: Uint8Array; quotes: readonly string[] }) => Promise<TextOutcome> {
+export function isolatedText(options: IsolatedGateOptions = {}): (job: { copy: Uint8Array; quotes: readonly string[]; whole?: boolean }) => Promise<TextOutcome> {
   const run = childRunner(options, asTextReply);
   return async (job) => {
-    const ran = await run({ kind: 'text', copy: job.copy, quotes: [...job.quotes] });
+    // R5b-1 fix round 1 (B-1): a final's whole-file check runs in the same capped child.
+    const ran = await run({ kind: 'text', copy: job.copy, quotes: [...job.quotes], ...(job.whole === true ? { whole: true } : {}) });
     return 'answer' in ran ? ran.answer : { sha256: null, code: 'unfinished', cause: ran.cause };
   };
 }

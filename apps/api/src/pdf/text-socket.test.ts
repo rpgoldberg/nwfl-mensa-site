@@ -6,7 +6,9 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { gateStandIn } from '../../test/helpers/sidecar.js';
+import { PDFDocument } from '@cantoo/pdf-lib';
+import { GATE_CHILD_SOURCE, NODE_FLAGS, gateStandIn } from '../../test/helpers/sidecar.js';
+import { pagesPdf } from '../../test/search/synthetic.js';
 import { GATE_REPLY_MAGIC, encodeFrame, encodeGateReply, sha256Hex } from './engine-protocol.js';
 import { startGateSidecar } from './gate-service.js';
 import { RetryableEngineError } from './regenerate.js';
@@ -59,6 +61,17 @@ describe('the gate sidecar, asked for text', () => {
     const { socket } = await sidecar('text');
     expect(await socketText({ path: socket })({ copy: COPY, sha256: SHA, quotes: ['Kestrel Ambry'] })).toEqual({ sha256: SHA, pages: [{ text: 'text:5', extra: 'Kestrel Ambry' }] });
   });
+
+  // NEWS-RENDER R5b-1 fix round 1 (B-1): a final's whole-file check goes over the socket to the sidecar's real child.
+  it('passes a final\u2019s whole-file check to its real child, which refuses a quote found off the page', async () => {
+    const { socket } = await sidecar('unused', { module: GATE_CHILD_SOURCE, nodeFlags: NODE_FLAGS });
+    const doc = await PDFDocument.load(await pagesPdf([['Picnic at Ferry Park']]), { updateMetadata: false });
+    doc.setSubject('Kestrel Ambry Subject');
+    const copy = await doc.save();
+    const sha = sha256Hex(copy);
+    expect(await socketText({ path: socket })({ copy, sha256: sha, quotes: ['Kestrel Ambry'], whole: true })).toEqual({ sha256: sha, code: 'withheld' });
+    expect(await socketText({ path: socket })({ copy, sha256: sha, quotes: ['Kestrel Ambry'] })).toMatchObject({ sha256: sha, pages: [{ text: 'Picnic at Ferry Park', extra: '' }] });
+  }, 60_000);
 
   it('still checks a copy on the same socket', async () => {
     const { socket } = await sidecar('pass');

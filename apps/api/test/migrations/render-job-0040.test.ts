@@ -219,7 +219,8 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5a (0040)', () => {
         `SELECT conname AS name, confdeltype::text AS del, confupdtype::text AS upd FROM pg_constraint WHERE contype = 'f' AND conrelid::regclass::text = ANY($1) ORDER BY 1`,
         [NEW],
       );
-      expect(rows.length).toBe(3);
+      // 0040's three, and 0041's render_job.file_id (R5b-1, A25): every one NO ACTION.
+      expect(rows.length).toBe(4);
       for (const fk of rows) expect([fk.name, fk.del, fk.upd]).toEqual([fk.name, 'a', 'a']);
     });
 
@@ -238,11 +239,15 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5a (0040)', () => {
       );
       expect(rows).toEqual([
         { rel: 'edition_snapshot', col: 'created_at', def: 'now()' },
+        // NEWS-RENDER R5b-1 fix round 1 (0041): asked, a constant default.
+        { rel: 'render_job', col: 'asked', def: 'false' },
         { rel: 'render_job', col: 'attempts', def: '0' },
         { rel: 'render_job', col: 'created_at', def: 'now()' },
         { rel: 'render_job', col: 'status', def: "'queued'::text" },
         { rel: 'render_payload', col: 'image_ids', def: "'{}'::uuid[]" },
         { rel: 'render_payload', col: 'images', def: "'{}'::bytea[]" },
+        // NEWS-RENDER R5b-1 (0041): the gate's quotes, a constant default.
+        { rel: 'render_payload', col: 'quotes', def: "'{}'::text[]" },
         { rel: 'render_payload', col: 'warnings', def: "'[]'::jsonb" },
       ]);
     });
@@ -297,7 +302,7 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5a (0040)', () => {
           const e = error as { code?: string; constraint?: string; detail?: string };
           expect([e.code, e.constraint]).toEqual([CHECK_VIOLATION, 'render_job_input_sha256']);
           // render_job is NOT_LISTED: its DETAIL shows the row, which has no text to show.
-          expect((e.detail ?? '').replace(/^Failing row contains \(|\)\.$/g, '').split(', ').filter((v) => !/^(null|[0-9a-f-]{36}|\\xabcd|proof|members|queued|\d+|\d{4}-\d\d-\d\d .*)$/.test(v))).toEqual([]);
+          expect((e.detail ?? '').replace(/^Failing row contains \(|\)\.$/g, '').split(', ').filter((v) => !/^(null|[0-9a-f-]{36}|\\xabcd|proof|members|queued|\d+|f|\d{4}-\d\d-\d\d .*)$/.test(v))).toEqual([]);
         }
       }
       expect(await sqlstate(app, `UPDATE render_job SET input_sha256 = sha256('y') WHERE edition_id = $1`, [ed])).toBe(NOT_PERMITTED);

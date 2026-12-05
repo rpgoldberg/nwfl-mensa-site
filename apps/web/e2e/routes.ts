@@ -84,6 +84,8 @@ export const OFFICER: Readonly<Record<string, readonly string[]>> = {
   // NEWS-RENDER R5a: Build proof's post (a GET goes back to the issue), one proof's page, and its PDF, each read
   // with the Editor's own token, private and no-store.
   '/officer-area/issues/[id]/proof': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/proof'],
+  // NEWS-RENDER R5b-1 fix round 1 (B-3): Make the final PDFs again's post (a GET goes back to the issue).
+  '/officer-area/issues/[id]/finals': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/finals'],
   '/officer-area/issues/[id]/proof/[job]': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/proof/f0e20000-0000-4000-8000-000000000001'],
   '/officer-area/issues/[id]/proof/[job].pdf': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/proof/f0e20000-0000-4000-8000-000000000001.pdf'],
   // NEWS-RENDER R3a: the issue figures' list and its two forms, read with the officer's own token.

@@ -341,6 +341,8 @@ export interface EditionIssue {
   contractVersion: string;
   /** NEWS-RENDER R5a: the newest proofs of the copies this reader may have, newest first. */
   proofs: ProofView[];
+  /** NEWS-RENDER R5b-1: once frozen, the newest final PDF of each copy this reader may have (members first). */
+  finals: ProofView[];
 }
 
 /** NEWS-RENDER R5a: a proof job as the issue pages read it. */
@@ -358,6 +360,10 @@ export interface ProofView {
   kept: boolean;
   /** A21.5: a finished proof of a frozen issue that what may be shown now would change; it is not given, only built again. */
   outOfDate: boolean;
+  /** R5b-1: a stored final PDF of a frozen issue (made by the site, never built by the Editor), read the same way. */
+  final: boolean;
+  /** R5b-1: a final that replaces an earlier one of its copy: being made again. */
+  again: boolean;
   createdAt: Date | undefined;
   finishedAt: Date | undefined;
 }
@@ -498,6 +504,8 @@ export interface EditorApi {
   buildProof(as: Reader, editionId: string, audience: IssueAudience): Promise<ProofView>;
   /** R5a: one proof job of the edition. */
   getProof(as: Reader, editionId: string, jobId: string): Promise<ProofView>;
+  /** R5b-1 fix round 1 (B-3): asks for a frozen issue's final PDFs again; the newest of each copy the reader may have. */
+  remakeFinals(as: Reader, editionId: string): Promise<ProofView[]>;
   /** R5a: a done proof's PDF, streamed (audited by the API); not found when it is not done or not kept. */
   readProof(as: Reader, editionId: string, jobId: string): Promise<ProofRead>;
   /** NEWS-RENDER R3a: the issue's Treasurer's report (the Treasurer or the Admin). */
@@ -529,6 +537,8 @@ function proofOf(job: ProofJob | undefined): ProofView {
     warnings: j.warnings.map((w) => ({ code: w.code, count: w.count, detail: w.detail })),
     kept: j.kept,
     outOfDate: j.outOfDate,
+    final: j.final,
+    again: j.again,
     createdAt: j.createdAt === undefined ? undefined : timestampDate(j.createdAt),
     finishedAt: j.finishedAt === undefined ? undefined : timestampDate(j.finishedAt),
   };
@@ -950,6 +960,7 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
             contentJson: answer.contentJson,
             contractVersion: answer.contractVersion,
             proofs: answer.proofs.map(proofOf),
+            finals: answer.finals.map(proofOf),
           };
         },
         editionId,
@@ -971,6 +982,7 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
       }),
     buildProof: (as, editionId, audience) =>
       call('BuildProof', as, async (o) => proofOf((await content.buildProof({ editionId, audience: audience === 'members' ? Audience.MEMBERS : Audience.PUBLIC }, o)).job), editionId),
+    remakeFinals: (as, editionId) => call('RemakeFinals', as, async (o) => (await content.remakeFinals({ editionId }, o)).finals.map(proofOf), editionId),
     getProof: (as, editionId, jobId) => call('GetProof', as, async (o) => proofOf((await content.getProof({ editionId, jobId }, o)).job), UUID.test(jobId) ? editionId : 'not-an-id'),
     readProof: async (as, editionId, jobId) => {
       // An id that is not one is no proof: never sent.
@@ -1128,6 +1140,7 @@ export function unavailableEditor(): EditorApi {
     saveStandingPieces: fail('SaveStandingPieces'),
     buildProof: fail('BuildProof'),
     getProof: fail('GetProof'),
+    remakeFinals: fail('RemakeFinals'),
     readProof: fail('ReadProof'),
     getTreasurerReport: fail('GetTreasurerReport'),
     saveTreasurerReport: fail('SaveTreasurerReport'),
