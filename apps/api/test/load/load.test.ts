@@ -332,6 +332,20 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
       expect(await counts()).toEqual(before);
     });
 
+    it('loads a December-January issue under its two-year title, then finds it unchanged (LOAD-DEC)', async () => {
+      const options = { period: '2026-12', volume: 30, number: 6 };
+      const first = await applyBundle(api.pool, parseBundle(await bundleJson(options)));
+      expect(first.status).toBe('loaded');
+      const version = (
+        await api.pool.query(`SELECT i.slug, v.title, v.summary FROM content_item i JOIN content_version v ON v.id = i.live_version_id WHERE i.id = $1`, [first.itemId])
+      ).rows;
+      expect(version).toEqual([{ slug: 'pensa-mensa-2026-12', title: 'Pensa Mensa, December 2026-January 2027', summary: 'Volume 30, Number 6' }]);
+      const before = await counts();
+      const again = await applyBundle(api.pool, parseBundle(await bundleJson(options)));
+      expect(again).toEqual({ ...first, status: 'unchanged' });
+      expect(await counts()).toEqual(before);
+    });
+
     it('changes nothing when the marks arrive in another order', async () => {
       const before = await counts();
       const again = await applyBundle(api.pool, parseBundle(await bundleJson({ publicPdf: pub, membersPdf: members, marks: [...MARKS].reverse() })));
