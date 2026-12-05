@@ -77,6 +77,6 @@ export async function finalScan(copy: Uint8Array, quotes: readonly string[]): Pr
     return 'unfinished';
   }
   const objects = doc.context.enumerateIndirectObjects().map(([, object]) => object);
-  if ([doc.catalog, doc.context.trailerInfo.Info, ...objects].some((object) => isActive(object as PDFObject | undefined))) return 'active';
+  if ([doc.catalog, doc.context.trailerInfo.Info, ...objects].some((object) => isActive(object))) return 'active';
   return (await checkCopy(copy, quotes)) === null ? null : 'withheld';
 }
