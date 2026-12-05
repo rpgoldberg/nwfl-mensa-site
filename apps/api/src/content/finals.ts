@@ -8,7 +8,8 @@
 //
 // Fix round 1:
 //   N-7  a pass runs only when something that can change a rendering moved
-//        since the last clean pass (changeStamp: the 0016 ledger head's stamp,
+//        since the last clean pass (a pass that skipped a held edition is not
+//        clean, fix round 2 RB-2) (changeStamp: the 0016 ledger head's stamp,
 //        which a takedown, a mark and a policy change take; the events, series
 //        and venues, whose writes do not take it but set updated_at; the
 //        finals' own endings; a final whose retry fell due). Each edition is
@@ -34,7 +35,12 @@ export interface KeeperDeps extends Omit<BuildDeps, 'db'> {
 }
 
 /** One pass over every frozen edition with a snapshot, oldest first; returns how many finals it queued. */
-export async function keepAllFinals(deps: KeeperDeps, onKept?: (editionId: string, kept: KeptFinals) => void, onError?: (editionId: string, error: unknown) => void): Promise<number> {
+export async function keepAllFinals(
+  deps: KeeperDeps,
+  onKept?: (editionId: string, kept: KeptFinals) => void,
+  onError?: (editionId: string, error: unknown) => void,
+  onSkipped?: (editionId: string) => void,
+): Promise<number> {
   const { rows } = await deps.db.query<EditionRow>(
     `${EDITION_SELECT} WHERE e.status IN ('proof', 'published') AND EXISTS (SELECT 1 FROM edition_snapshot s WHERE s.edition_id = e.id) ORDER BY e.frozen_at, e.id`,
   );
@@ -48,7 +54,11 @@ export async function keepAllFinals(deps: KeeperDeps, onKept?: (editionId: strin
         const held = (await client.query(`SELECT 1 FROM edition WHERE id = $1 FOR UPDATE SKIP LOCKED`, [edition.id])).rows.length > 0;
         return held ? queueFinals(client, plan, { now: (deps.now ?? (() => new Date()))() }) : undefined;
       });
-      if (kept === undefined) continue;
+      // Another run holds the row (fix round 2, RB-2): the caller hears it, so the pass is not taken as clean.
+      if (kept === undefined) {
+        onSkipped?.(edition.id);
+        continue;
+      }
       queued += kept.queued.length;
       onKept?.(edition.id, kept);
     } catch (error) {
@@ -60,21 +70,25 @@ export async function keepAllFinals(deps: KeeperDeps, onKept?: (editionId: strin
 }
 
 /**
- * What a pass would see that can change a rendering (N-7), as one string: the ledger head's stamp; each of the event,
- * series and venue tables' row count and latest updated_at; the finals' count and latest ending; and how many finals
- * refused for a reason that says nothing of their input are past their retry wait.
+ * What a pass would see that can change a rendering (N-7), as one string: the ledger head (its seq and stamp, which a
+ * takedown, a mark and a policy change move); a digest of every event, series and venue row's id and updated_at, and
+ * of every final's id, status and ending; the frozen editions; and how many refused finals are past their retry wait.
+ * Fix round 2 (RN-4): digests, not count and latest time, so a write whose transaction began before an earlier commit
+ * (its updated_at older than the latest seen) still changes the string once it commits.
  */
 export async function changeStamp(db: Pick<Db, 'query'>): Promise<string> {
+  const digest = (table: string, columns: string, where = ''): string =>
+    `(SELECT count(*) || ':' || coalesce(sum(hashtextextended(${columns}, 0)), 0) FROM ${table} ${where})`;
   const { rows } = await db.query<{ stamp: string }>(
     `SELECT concat_ws('|',
-       (SELECT stamp::text FROM publication_ledger_head),
-       (SELECT count(*) || ':' || coalesce(max(updated_at)::text, '') FROM event_occurrence),
-       (SELECT count(*) || ':' || coalesce(max(updated_at)::text, '') FROM event_series),
-       (SELECT count(*) || ':' || coalesce(max(updated_at)::text, '') FROM venue),
-       (SELECT count(*) || ':' || coalesce(max(finished_at)::text, '') FROM render_job WHERE kind = 'final'),
+       (SELECT seq || ':' || stamp::text FROM publication_ledger_head),
+       ${digest('event_occurrence', `id::text || updated_at::text`)},
+       ${digest('event_series', `id::text || updated_at::text`)},
+       ${digest('venue', `id::text || updated_at::text`)},
+       ${digest('render_job', `id::text || status || coalesce(finished_at::text, '')`, `WHERE kind = 'final'`)},
+       ${digest('edition', `id::text || status`, `WHERE status IN ('proof', 'published')`)},
        (SELECT count(*) FROM render_job WHERE kind = 'final' AND status = 'refused' AND refusal IN ('unavailable', 'gave_up', 'aborted')
-           AND finished_at < now() - make_interval(secs => $1)),
-       (SELECT count(*) FROM edition WHERE status IN ('proof', 'published'))) AS stamp`,
+           AND finished_at < now() - make_interval(secs => $1))) AS stamp`,
     [RETRY_AFTER_MS / 1000],
   );
   return (rows[0] as { stamp: string }).stamp;
@@ -111,10 +125,17 @@ export function startFinalsKeeper(
     if (stamp === last) return;
     options.onPass?.();
     let clean = true;
-    await keepAllFinals(options, changed, (editionId, error) => {
-      clean = false;
-      options.onError?.(error, editionId);
-    });
+    await keepAllFinals(
+      options,
+      changed,
+      (editionId, error) => {
+        clean = false;
+        options.onError?.(error, editionId);
+      },
+      () => {
+        clean = false;
+      },
+    );
     if (clean) last = stamp;
   };
   const schedule = (): void => {

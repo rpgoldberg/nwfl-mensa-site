@@ -159,6 +159,64 @@ describe.skipIf(!live)('the finals keeper (NEWS-RENDER R5b-1)', () => {
     }
   });
 
+  // Fix round 2 (RB-2, the challenger's K4): a pass that skipped a held edition is not clean; the next tick runs again
+  // and queues once the row is free, with nothing else changed.
+  it('runs again after a pass that skipped a held edition, and queues its finals once the row is free', async () => {
+    let passes = 0;
+    const keeper = startFinalsKeeper({ ...deps(), intervalMs: 20, onPass: () => void (passes += 1) });
+    const holder = await api.pool.connect();
+    try {
+      await waitFor(() => passes >= 1);
+      const before = await finals();
+      await holder.query('BEGIN');
+      await holder.query(`SELECT 1 FROM edition WHERE id = $1 FOR UPDATE`, [edition]);
+      await owner.query(RETIRE, [edition]);
+      const at = passes;
+      await waitFor(() => passes >= at + 2);
+      expect(await finals()).toBe(before);
+      await holder.query('ROLLBACK');
+      const deadline = Date.now() + 5_000;
+      while ((await finals()) < before + 2 && Date.now() < deadline) await wait(20);
+      expect(await finals()).toBe(before + 2);
+    } finally {
+      holder.release();
+      await keeper.stop();
+    }
+  });
+
+  // Fix round 2 (RN-4): a change whose transaction began before a pass and commits after it is still seen.
+  it('sees a venue change that commits after a pass, though its transaction began before a later one', async () => {
+    const venues = await owner.query<{ id: string }>(
+      `INSERT INTO venue (kind, name, area) VALUES ('virtual', 'Late Room A', 'virtual'), ('virtual', 'Late Room B', 'virtual') RETURNING id`,
+    );
+    const [a, b] = venues.rows.map((r) => r.id) as [string, string];
+    let passes = 0;
+    const keeper = startFinalsKeeper({ ...deps(), intervalMs: 20, onPass: () => void (passes += 1) });
+    const late = await api.pool.connect();
+    try {
+      await waitFor(() => passes >= 1);
+      await wait(100);
+      await late.query('BEGIN');
+      await late.query(`SELECT now()`);
+      await wait(50);
+      // Another write, later in time, commits first; a pass sees it.
+      await owner.query(`UPDATE venue SET name = 'Late Room B2', updated_at = now() WHERE id = $1`, [b]);
+      const seen = passes;
+      await waitFor(() => passes > seen);
+      await wait(100);
+      // The early transaction writes and commits now: its updated_at is older than the one the pass saw.
+      // (As events/writes.ts does, as the app's role.)
+      await late.query(`UPDATE venue SET name = 'Late Room A2', updated_at = now() WHERE id = $1`, [a]);
+      const before = passes;
+      await late.query('COMMIT');
+      await waitFor(() => passes > before, 2_000);
+      expect(passes).toBeGreaterThan(before);
+    } finally {
+      late.release();
+      await keeper.stop();
+    }
+  });
+
   it('skips an edition another run holds, so no final is queued twice', async () => {
     const holder = await api.pool.connect();
     await owner.query(RETIRE, [edition]);
