@@ -2,7 +2,10 @@
 // revision of our own Typst output: one xref section, nothing after its last %%EOF but an end of line. And a chain of
 // actions is checked once per object, so a /Next graph that fans out answers at once. Every name is made up.
 import { describe, expect, it } from 'vitest';
+import { GATE_CHILD_SOURCE, NODE_FLAGS } from '../../test/helpers/sidecar.js';
+import { sha256Hex } from './engine-protocol.js';
 import { finalScan } from './final-scan.js';
+import { isolatedText } from './gate-isolated.js';
 
 /** A PDF from its objects (1-based: 1 the catalog, 2 the pages, 3 the page), with one xref section. */
 function pdf(objects: string[]): Buffer {
@@ -45,12 +48,25 @@ describe('the whole-file check’s structure rules', () => {
     expect(await finalScan(Buffer.concat([first, Buffer.from(update + tail, 'latin1')]), ['Nothing here'])).toBe('active');
   });
 
+  it('refuses a second xref section even with one %%EOF (the first revision\u2019s end cut away)', async () => {
+    const first = pdf([...page(), content('Zephyrquill Members Canary')]);
+    const cut = first.subarray(0, first.lastIndexOf('%%EOF'));
+    const at = cut.length;
+    const update = `4 0 obj\n${content('A plain public page.')}\nendobj\n`;
+    const xref = at + Buffer.byteLength(update, 'latin1');
+    const tail = `xref\n0 1\n0000000000 65535 f \n4 1\n${String(at).padStart(10, '0')} 00000 n \ntrailer\n<</Size 7/Root 1 0 R/Prev ${first.lastIndexOf('xref\n')}>>\nstartxref\n${xref}\n%%EOF\n`;
+    const copy = Buffer.concat([cut, Buffer.from(update + tail, 'latin1')]);
+    expect(copy.toString('latin1').split('%%EOF')).toHaveLength(2);
+    expect(await finalScan(copy, ['Nothing here'])).toBe('active');
+  });
+
   it('refuses bytes after the last %%EOF', async () => {
     const one = pdf(page());
     expect(await finalScan(Buffer.concat([one, Buffer.from('x\u0001\u0002 compressed tail', 'latin1')]), [])).toBe('active');
     expect(await finalScan(Buffer.concat([one, Buffer.from('\n\n')]), [])).toBe('active');
   });
 
+  // Run in the gate's real capped child with a short deadline: an unbounded walk would block this process.
   it('checks each action once: a 40-level /Next graph, each level naming the next twice, is answered at once', async () => {
     const graph = (last: string): string[] => {
       const objects = page('/Annots[6 0 R]');
@@ -59,9 +75,10 @@ describe('the whole-file check’s structure rules', () => {
       objects.push(last);
       return objects;
     };
-    const started = Date.now();
-    expect(await finalScan(pdf(graph('<</S/URI/URI(https://example.com/end)>>')), [])).toBeNull();
-    expect(await finalScan(pdf(graph('<</S/Launch/F(run.exe)>>')), [])).toBe('active');
-    expect(Date.now() - started).toBeLessThan(5_000);
+    const child = isolatedText({ module: GATE_CHILD_SOURCE, nodeFlags: NODE_FLAGS, timeoutMs: 15_000 });
+    const sound = pdf(graph('<</S/URI/URI(https://example.com/end)>>'));
+    expect(await child({ copy: sound, quotes: ['Zephyrquill'], whole: true })).toMatchObject({ sha256: sha256Hex(sound), pages: [{ text: 'A plain public page.' }] });
+    const launch = pdf(graph('<</S/Launch/F(run.exe)>>'));
+    expect(await child({ copy: launch, quotes: [], whole: true })).toEqual({ sha256: sha256Hex(launch), code: 'active' });
   }, 30_000);
 });
