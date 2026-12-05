@@ -63,7 +63,7 @@ describe.skipIf(!live)('a final PDF, as the worker renders it (NEWS-RENDER R5b-1
   const payload = (id: string): Promise<{ warnings: unknown; pdf: Buffer | null }> =>
     app.query<{ warnings: unknown; pdf: Buffer | null }>(`SELECT warnings, pdf FROM render_payload WHERE job_id = $1`, [id]).then((r) => r.rows[0] as { warnings: unknown; pdf: Buffer | null });
   const audits = (id: string): Promise<Array<Record<string, unknown>>> =>
-    owner.query(`SELECT payload FROM audit_event WHERE action = 'render' AND payload ->> 'job' = $1`, [id]).then((r) => r.rows.map((row) => row.payload as Record<string, unknown>));
+    owner.query<{ payload: Record<string, unknown> }>(`SELECT payload FROM audit_event WHERE action = 'render' AND payload ->> 'job' = $1`, [id]).then((r) => r.rows.map((row) => row.payload));
   const settle = (): Promise<number> => drainRenderJobs(worker, { render: () => Promise.resolve({ kind: 'refused', code: 'input', warnings: [] }) });
   const tiny = () => Promise.resolve({ kind: 'pdf' as const, pdf: tinyPdf(3), warnings: [] });
 

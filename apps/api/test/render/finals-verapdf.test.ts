@@ -111,7 +111,7 @@ describe.skipIf(!live || !HAVE_TYPST)('a frozen edition’s finals, rendered for
     expect(gated).toHaveLength(2);
     expect(gated.some((g) => g.quotes.some((q) => q.includes('Quillmere boathouse')))).toBe(true);
     const squeeze = (s: string) => s.replace(/\s+/g, '');
-    const [members, pub] = finals as [{ pdf: Buffer }, { pdf: Buffer }];
+    const [members, pub] = finals as unknown as [{ pdf: Buffer }, { pdf: Buffer }];
     expect(squeeze((await inspect(members.pdf)).text)).toContain(squeeze(MEMBERS_PASSAGE));
     expect(squeeze((await inspect(pub.pdf)).text)).not.toContain(squeeze('Quillmere'));
   }, 120_000);
