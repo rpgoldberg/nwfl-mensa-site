@@ -109,6 +109,8 @@ describe.skipIf(!live || !HAVE_TYPST)('the worker process runs the render job th
   it('passes each final through the worker’s own gate: a clean one is stored, one printing a quote is refused', async () => {
     const clean = await queueFinal(['Quillfeather Made-up Canary']);
     const leaked = await queueFinal(['Games Night']);
+    // Fix round 1 (B-1): a quote only in a link's target (the page prints the link's words, not its URI).
+    const offPage = await queueFinal(['https://example.org/minutes']);
     const errors: unknown[] = [];
     const job = runWorker({
       env: env({ NEWS_RENDER_SOCKET: sock.socket }),
@@ -120,11 +122,12 @@ describe.skipIf(!live || !HAVE_TYPST)('the worker process runs the render job th
       onError: (error) => errors.push(error),
     });
     const deadline = Date.now() + 60_000;
-    while (((await status(clean)) === 'queued' || (await status(leaked)) === 'queued') && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+    while (((await status(clean)) === 'queued' || (await status(leaked)) === 'queued' || (await status(offPage)) === 'queued') && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
     await job.stop();
     expect(errors).toEqual([]);
     expect([await status(clean), await refusal(clean)]).toEqual(['done', null]);
     expect([await status(leaked), await refusal(leaked)]).toEqual(['refused', 'gate']);
+    expect([await status(offPage), await refusal(offPage)]).toEqual(['refused', 'gate']);
   }, 90_000);
 
   it('refuses to start with a render socket outside /run/news-render', () => {

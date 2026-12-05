@@ -17,7 +17,7 @@ describe('the caps', () => {
   it('are the plan\'s: 300 pages, 64 KiB a page, 4 MiB in all, and a reply the worker\'s reader takes', () => {
     expect([TEXT_MAX_PAGES, TEXT_MAX_PAGE_BYTES, TEXT_MAX_BYTES]).toEqual([300, 64 * 1024, 4 * 1024 * 1024]);
     expect(MAX_TEXT_REPLY_BYTES).toBeLessThanOrEqual(MAX_OUTPUT_BYTES);
-    expect(TEXT_CODES).toEqual(['withheld', 'over-cap', 'unfinished', 'mismatch']);
+    expect(TEXT_CODES).toEqual(['withheld', 'over-cap', 'unfinished', 'mismatch', 'active']);
   });
 });
 
@@ -53,6 +53,17 @@ describe('the text request', () => {
     const request = decodeTextRequest(frame);
     expect({ ...request, copy: [...request.copy] }).toEqual({ copy: [...COPY], sha256: SHA, quotes: ['Kestrel Ambry'] });
     expect(encodeTextRequest({ copy: COPY, sha256: SHA, quotes: [] }).subarray(0, 4)).toEqual(GATE_REQUEST_MAGIC);
+  });
+
+  // NEWS-RENDER R5b-1 fix round 1 (B-1): a final PDF's request asks for the whole-file check, and says so in its header.
+  it('carries whole: true for a final PDF\u2019s whole-file check, and only true; a reading without it is as before', () => {
+    const frame = framed(encodeTextRequest({ copy: COPY, sha256: SHA, quotes: ['Kestrel Ambry'], whole: true }));
+    expect(frame.header).toEqual({ v: PROTOCOL_VERSION, kind: 'text', sha256: SHA, quotes: ['Kestrel Ambry'], whole: true });
+    expect(decodeTextRequest(frame).whole).toBe(true);
+    expect(framed(encodeTextRequest({ copy: COPY, sha256: SHA, quotes: [], whole: false })).header).toEqual({ v: PROTOCOL_VERSION, kind: 'text', sha256: SHA, quotes: [] });
+    const good = { v: PROTOCOL_VERSION, kind: 'text', sha256: SHA, quotes: [] };
+    for (const whole of [false, 'yes', 1, null]) expect(() => decodeTextRequest({ header: { ...good, whole }, body: Buffer.from(COPY) }), String(whole)).toThrow(FrameError);
+    expect('whole' in decodeTextRequest({ header: good, body: Buffer.from(COPY) })).toBe(false);
   });
 
   it('is not taken for a check, nor a check for it', () => {

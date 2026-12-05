@@ -58,7 +58,8 @@ export interface RenderJobOptions {
 async function gateRefusal(gate: Texter | undefined, pdf: Buffer, quotes: readonly string[]): Promise<string | null> {
   if (gate === undefined) return 'no-gate';
   const sha256 = sha256Hex(pdf);
-  const reply = await gate({ copy: pdf, sha256, quotes });
+  // Fix round 1 (B-1): the whole file, not its page text alone.
+  const reply = await gate({ copy: pdf, sha256, quotes, whole: true });
   if ('code' in reply) return reply.code;
   return reply.sha256 === sha256 ? null : 'mismatch';
 }

@@ -10,7 +10,8 @@
 // On the gate's socket and in its frames (engine-protocol.ts), told from a
 // check by its header alone:
 //
-//   text request = "NGQ1", header {v: 3, kind: "text", sha256, quotes}, body the copy
+//   text request = "NGQ1", header {v: 3, kind: "text", sha256, quotes[, whole: true]}, body the copy
+//                  (whole: a final PDF's whole-file check first, final-scan.ts; NEWS-RENDER R5b-1 fix round 1)
 //   text reply   = "NGA1", header {v: 3, verdict: "text", sha256, pages: n},
 //                  body a JSON list of n [text, extra] pairs; or
 //                  header {v: 3, verdict: "no-text", code, sha256}, no body
@@ -41,14 +42,20 @@ export const MAX_TEXT_REPLY_BYTES = 2 * TEXT_MAX_BYTES + 64 * 1024;
  * Why a reading gave no text: the copy still holds a passage its audience withholds; it is over a cap; the child
  * crashed, ran out of time or memory, or could not read it; or the bytes are not the ones named.
  */
-export type TextCode = 'withheld' | 'over-cap' | 'unfinished' | 'mismatch';
-export const TEXT_CODES: readonly TextCode[] = ['withheld', 'over-cap', 'unfinished', 'mismatch'];
+export type TextCode = 'withheld' | 'over-cap' | 'unfinished' | 'mismatch' | 'active';
+export const TEXT_CODES: readonly TextCode[] = ['withheld', 'over-cap', 'unfinished', 'mismatch', 'active'];
 
 /** What the worker asks: the copy with its sha256, and what its audience withholds. */
 export interface TextRequest {
   copy: Uint8Array;
   sha256: string;
   quotes: readonly string[];
+  /**
+   * NEWS-RENDER R5b-1 fix round 1 (B-1): a final PDF's whole-file check before its pages are read (final-scan.ts):
+   * active content refused ("active"), every quote looked for in the whole file ("withheld"). Sent as `whole: true`
+   * in the header only when set, so a search reading's frames are as they were.
+   */
+  whole?: boolean;
 }
 
 /** What a reading answers: the sha256 of the copy it was sent and the text of its pages, or why there is none. */
@@ -106,7 +113,11 @@ export function encodeTextRequest(request: TextRequest): Buffer {
   if (copy.byteLength === 0 || copy.byteLength > MAX_OUTPUT_BYTES) throw new FrameError('the copy is outside the gate input cap');
   if (!isHash(request.sha256)) throw new FrameError('the hash is not a sha256');
   if (!validQuotes([...request.quotes])) throw new FrameError('the quotes are over a cap');
-  const frame = encodeFrame(GATE_REQUEST_MAGIC, { v: PROTOCOL_VERSION, kind: 'text', sha256: request.sha256, quotes: [...request.quotes] }, copy);
+  const frame = encodeFrame(
+    GATE_REQUEST_MAGIC,
+    { v: PROTOCOL_VERSION, kind: 'text', sha256: request.sha256, quotes: [...request.quotes], ...(request.whole === true ? { whole: true } : {}) },
+    copy,
+  );
   if (frame.readUInt32BE(4) > MAX_REQUEST_HEADER_BYTES) throw new FrameError('the request header is over its cap');
   return frame;
 }
@@ -114,12 +125,16 @@ export function encodeTextRequest(request: TextRequest): Buffer {
 /** The gate's reading of a text request frame: exactly the typed request, or a FrameError. */
 export function decodeTextRequest(frame: Frame): TextRequest {
   const { header, body } = frame;
-  if (!isRecord(header) || !hasExactly(header, ['v', 'kind', 'sha256', 'quotes']) || header['kind'] !== 'text') throw new FrameError('the text request header is not a text request');
+  const whole = isRecord(header) && Object.hasOwn(header, 'whole');
+  if (!isRecord(header) || !hasExactly(header, whole ? ['v', 'kind', 'sha256', 'quotes', 'whole'] : ['v', 'kind', 'sha256', 'quotes']) || header['kind'] !== 'text') {
+    throw new FrameError('the text request header is not a text request');
+  }
+  if (whole && header['whole'] !== true) throw new FrameError('the text request asks for the whole file with something but true');
   if (header['v'] !== PROTOCOL_VERSION) throw new FrameError('the text request is of another version');
   if (!isHash(header['sha256'])) throw new FrameError('the hash is not a sha256');
   if (!validQuotes(header['quotes'])) throw new FrameError('the quotes are not a list of text within the caps');
   if (body.length === 0 || body.length > MAX_OUTPUT_BYTES) throw new FrameError('the copy is outside the gate input cap');
-  return { copy: new Uint8Array(body.buffer, body.byteOffset, body.length), sha256: header['sha256'], quotes: header['quotes'] };
+  return { copy: new Uint8Array(body.buffer, body.byteOffset, body.length), sha256: header['sha256'], quotes: header['quotes'], ...(whole ? { whole: true } : {}) };
 }
 
 /**

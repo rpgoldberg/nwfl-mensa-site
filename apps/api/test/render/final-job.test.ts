@@ -17,7 +17,12 @@
 //            prints a members passage is refused, a clean one is stored.
 // Every value here is made up.
 // ============================================================================
+import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { textReply } from '../../src/pdf/gate-text.js';
@@ -89,6 +94,15 @@ describe.skipIf(!live)('a final PDF, as the worker renders it (NEWS-RENDER R5b-1
     if (db !== undefined) await dropDatabase(db);
   });
 
+  it('asks the gate for its whole-file check of every final (fix round 1, B-1), never of a proof', async () => {
+    await settle();
+    const final = await queue({ quotes: ['Made-up members passage'] });
+    const asked: TextRequest[] = [];
+    await renderOne(worker, { render: tiny, gate: (request) => (asked.push(request), pass(request)) });
+    expect(asked.map((r) => r.whole)).toEqual([true]);
+    expect(await job(final)).toMatchObject({ status: 'done' });
+  });
+
   it('item 7: stores a final only once the gate has read those very bytes for the copy’s quotes and passed them', async () => {
     await settle();
     const id = await queue({ quotes: ['Made-up members passage'] });
@@ -126,6 +140,7 @@ describe.skipIf(!live)('a final PDF, as the worker renders it (NEWS-RENDER R5b-1
     ['could not read it', 'unfinished', (): ReturnType<Texter> => Promise.resolve({ sha256: null, code: 'unfinished' })],
     ['found it over its caps', 'over-cap', (): ReturnType<Texter> => Promise.resolve({ sha256: sha(tinyPdf(3)), code: 'over-cap' })],
     ['passed other bytes', 'mismatch', (): ReturnType<Texter> => Promise.resolve({ sha256: sha(tinyPdf(4)), pages: [{ text: 'other', extra: '' }] })],
+    ['finds active content in it', 'active', (): ReturnType<Texter> => Promise.resolve({ sha256: sha(tinyPdf(3)), code: 'active' })],
   ])('refuses the final as gate when the gate %s: no bytes kept, a named warning, its audit row', async (_why, detail, gate) => {
     await settle();
     const id = await queue({ quotes: ['Made-up members passage'] });
@@ -194,7 +209,7 @@ describe.skipIf(!live)('a final PDF, as the worker renders it (NEWS-RENDER R5b-1
 
   describe.skipIf(!HAVE_TYPST)('with Typst and the gate’s own text check', () => {
     const scratch = scratchDir();
-    const gate: Texter = (request) => textReply({ kind: 'text', copy: request.copy, quotes: request.quotes });
+    const gate: Texter = (request) => textReply({ kind: 'text', copy: request.copy, quotes: request.quotes, ...(request.whole === true ? { whole: true } : {}) });
     const LEAK = 'Made-up members-only passage about the Quillfeather picnic';
     const publicInput = (body: string): unknown => {
       const input = syntheticEdition();
@@ -217,7 +232,78 @@ describe.skipIf(!live)('a final PDF, as the worker renders it (NEWS-RENDER R5b-1
       const clean = await queue({ input: publicInput('A public piece everyone may read.'), quotes: [LEAK] });
       expect(await renderOne(worker, { render, gate })).toEqual({ jobId: clean, result: 'done' });
       expect((await payload(clean)).pdf?.subarray(0, 5).toString()).toBe('%PDF-');
-      scratch.remove();
     }, 120_000);
+
+    // Fix round 1, B-1 (A28): the public final's check reads the WHOLE file, not its page text alone. Each final below
+    // carries the canary in one place only, off the page (the challenger's cases; Typst 0.15.1 with ua-1, or by hand);
+    // each is refused, as the page-text controls are. An embedded file, a script or an action is refused outright.
+    const CANARY = 'Zephyrquill Members Canary';
+    const FONTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../render/fonts');
+    const typst = (source: string): Buffer => {
+      const dir = mkdtempSync(path.join(tmpdir(), 'nwfl-b1-'));
+      try {
+        writeFileSync(path.join(dir, 'in.typ'), `#set document(title: "Public issue")\n#set text(lang: "en", font: "Atkinson Hyperlegible")\n${source}\n`);
+        execFileSync(TYPST as string, ['compile', '--ignore-system-fonts', '--font-path', FONTS, '--pdf-standard', 'ua-1', path.join(dir, 'in.typ'), path.join(dir, 'out.pdf')], { stdio: 'ignore', timeout: 60_000 });
+        return readFileSync(path.join(dir, 'out.pdf'));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const hand = (where: 'actualtext' | 'textannot' | 'page' | 'javascript' | 'launch'): Buffer => {
+      const span = where === 'actualtext' ? `/Span <</ActualText (${CANARY} ActualText)>> BDC BT /F1 12 Tf 72 700 Td (Hidden words) Tj ET EMC\n` : '';
+      const content = `BT /F1 12 Tf 72 720 Td (A plain public page.${where === 'page' ? ` ${CANARY} Page` : ''}) Tj ET\n${span}`;
+      const annot: Record<string, string> = {
+        textannot: `<</Type/Annot/Subtype/Text/Rect[10 10 30 30]/Contents(${CANARY} Note)>>`,
+        javascript: '<</Type/Annot/Subtype/Link/Rect[10 10 30 30]/A<</S/JavaScript/JS(app.alert\\(1\\))>>>>',
+        launch: '<</Type/Annot/Subtype/Link/Rect[10 10 30 30]/A<</S/Launch/F(run.exe)>>>>',
+      };
+      const objects = [
+        '<</Type/Catalog/Pages 2 0 R>>',
+        '<</Type/Pages/Count 1/Kids[3 0 R]>>',
+        `<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R${annot[where] ? '/Annots[6 0 R]' : ''}>>`,
+        `<</Length ${Buffer.byteLength(content, 'latin1')}>>\nstream\n${content}endstream`,
+        '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
+        annot[where] ?? '<<>>',
+      ];
+      let body = '%PDF-1.7\n';
+      const offsets = objects.map((obj, i) => {
+        const at = Buffer.byteLength(body, 'latin1');
+        body += `${i + 1} 0 obj\n${obj}\nendobj\n`;
+        return at;
+      });
+      const xref = Buffer.byteLength(body, 'latin1');
+      body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<</Size ${objects.length + 1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`;
+      return Buffer.from(body, 'latin1');
+    };
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='black'/></svg>`;
+    it.each([
+      ['the page text (control, Typst)', 'withheld', () => typst(`A plain public page. ${CANARY} Page.`)],
+      ['the page text (control, by hand)', 'withheld', () => hand('page')],
+      ['the Info and XMP (title, author, keywords)', 'withheld', () => typst(`#set document(title: "${CANARY} Title", author: "${CANARY} Author", keywords: ("${CANARY} Keyword",))\nA plain public page.`)],
+      ['an outline title', 'withheld', () => typst(`#show heading: it => [#hide(it.body)]\n#heading(bookmarked: true, outlined: false)[${CANARY} Bookmark]\nA plain public page.`)],
+      ['a figure’s /Alt', 'withheld', () => typst(`A plain public page.\n#image(bytes("${svg}"), format: "svg", width: 1cm, alt: "${CANARY} Alt")`)],
+      ['a link target /URI', 'withheld', () => typst(`A plain public page. #link("https://example.com/Zephyrquill-Members-Canary-Link")[Read more]`)],
+      ['an embedded file', 'active', () => typst(`A plain public page.\n#pdf.attach("note.txt", bytes("${CANARY} Attachment"), relationship: "supplement", mime-type: "text/plain", description: "${CANARY} AttachDesc")`)],
+      ['an /ActualText', 'withheld', () => hand('actualtext')],
+      ['an annotation’s /Contents', 'withheld', () => hand('textannot')],
+      ['a JavaScript action', 'active', () => hand('javascript')],
+      ['a Launch action', 'active', () => hand('launch')],
+    ] as const)('refuses a public final carrying the canary in %s (%s)', async (_where, code, bytes) => {
+      await settle();
+      const pdf = bytes();
+      const id = await queue({ quotes: [CANARY, 'Zephyrquill-Members-Canary'] });
+      expect(await renderOne(worker, { render: () => Promise.resolve({ kind: 'pdf', pdf, warnings: [] }), gate })).toEqual({ jobId: id, result: 'refused' });
+      const refused = await payload(id);
+      expect(refused.pdf).toBeNull();
+      expect(refused.warnings).toContainEqual({ code: 'gate-refused', count: 1, detail: code });
+    }, 60_000);
+
+    it('passes a clean final with a plain link and a picture with its alt text', async () => {
+      await settle();
+      const pdf = typst(`A plain public page. #link("https://example.com/minutes")[Read the minutes]\n#image(bytes("${svg}"), format: "svg", width: 1cm, alt: "A black square")`);
+      const id = await queue({ quotes: [CANARY] });
+      expect(await renderOne(worker, { render: () => Promise.resolve({ kind: 'pdf', pdf, warnings: [] }), gate })).toEqual({ jobId: id, result: 'done' });
+      scratch.remove();
+    }, 60_000);
   });
 });

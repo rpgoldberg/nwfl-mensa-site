@@ -26,6 +26,7 @@
 // ============================================================================
 import { type PageText, pageText } from '../search/text.js';
 import { sha256Hex } from './engine-protocol.js';
+import { finalScan } from './final-scan.js';
 import { loadPdfJs, spells } from './gate.js';
 import { textMatches } from './match.js';
 import { TEXT_MAX_BYTES, TEXT_MAX_PAGES, TEXT_MAX_PAGE_BYTES, type TextReply } from './text-protocol.js';
@@ -35,6 +36,8 @@ export interface TextJob {
   kind: 'text';
   copy: Uint8Array;
   quotes: readonly string[];
+  /** NEWS-RENDER R5b-1 fix round 1 (B-1): a final PDF: its whole-file check (final-scan.ts) before its pages are read. */
+  whole?: boolean;
 }
 
 /** Whether a message to the gate's child asks for text; anything else is a check. */
@@ -54,6 +57,10 @@ export function pageOf(items: readonly unknown[]): PageText {
 /** The reading of one copy: its pages' text, or the code that says why there is none. Never rejects. */
 export async function textReply(job: TextJob, caps: { pageBytes?: number; bytes?: number } = {}): Promise<TextReply> {
   const sha256 = sha256Hex(job.copy);
+  if (job.whole === true) {
+    const refused = await finalScan(job.copy, job.quotes);
+    if (refused !== null) return { sha256, code: refused };
+  }
   const pageBytes = caps.pageBytes ?? TEXT_MAX_PAGE_BYTES;
   const allBytes = caps.bytes ?? TEXT_MAX_BYTES;
   try {
