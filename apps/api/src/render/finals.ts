@@ -40,7 +40,7 @@ import type { EditionRow } from '../content/editions.js';
 import type { ExportAudience } from '../newsletter/content-json.js';
 import { FrameError } from '../pdf/engine-protocol.js';
 import { loadLens } from '../redaction/lens.js';
-import { probeFolded, subjectKey, treeText } from '../redaction/render.js';
+import { probeFolded, subjectKey } from '../redaction/render.js';
 import { TENANT } from '../redaction/policy.js';
 import type { BuildDeps, IssueRenderInput, Pins } from './issue-input.js';
 import { type Proof, isFrozen, proofOf } from './proof.js';

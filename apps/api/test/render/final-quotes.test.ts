@@ -19,7 +19,7 @@ type Json = Record<string, unknown>;
 
 /** A members input and the public input it would print, which lacks only what `edit` adds to the members one. */
 function pair(edit: (members: Json) => void): { members: IssueRenderInput; pub: IssueRenderInput } {
-  const base = syntheticEdition() as Json;
+  const base = syntheticEdition();
   base['treasurer'] = null;
   base['membership'] = null;
   base['puzzle'] = null;
