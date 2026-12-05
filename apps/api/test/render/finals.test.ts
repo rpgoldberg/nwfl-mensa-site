@@ -186,7 +186,7 @@ describe.skipIf(!live)('the stored final PDFs (NEWS-RENDER R5b-1)', () => {
       // A members-only piece's title is a quote only where the public copy does not print it (a teaser would).
       expect(pub.quotes.some((q) => q.includes('Members Corner Bulletin'))).toBe(!JSON.stringify(pub.input).includes('Members Corner Bulletin'));
       // Nothing the public copy prints is a quote (folded as the gate folds), so a sound public final passes.
-      const printed = probeFolded(printedTexts(pub.input as unknown as IssueRenderInput).join(' '));
+      const printed = probeFolded(printedTexts(pub.input as unknown as IssueRenderInput).map((t) => t.text).join(' '));
       expect(printed).toContain(probeFolded('Ospreyvale opens the harbor.'));
       expect(pub.quotes.filter((q) => printed.includes(probeFolded(q)))).toEqual([]);
       expect(members.quotes).toEqual([]);

@@ -62,16 +62,54 @@ const RETRIED = new Set(['unavailable', 'gave_up', 'aborted', 'superseded']);
 
 const letters = (value: string): number => (probeFolded(value).match(/[\p{L}\p{N}]/gu) ?? []).length;
 
-/** Each text a copy's input prints, a line at a time. */
-export function printedTexts(input: IssueRenderInput): string[] {
-  const out: string[] = [input.edition.title];
-  for (const box of [...input.standing, ...input.pieces]) {
-    if ('title' in box) out.push(box.title);
-    out.push(...treeText(box.tree).split('\n'));
+/** A text a copy prints: prose (quoted in runs, and only with enough letters to be its own) or an exact string (a URL, a time, a figure as printed, a table's title: quoted whole). */
+export interface PrintedText {
+  text: string;
+  exact: boolean;
+}
+
+/** Cents as the template prints them (issue.typ money): dollars grouped, two decimals, below zero in parentheses. */
+export function money(cents: number): string {
+  const a = Math.abs(cents);
+  const s = `${Math.trunc(a / 100).toLocaleString('en-US')}.${String(a % 100).padStart(2, '0')}`;
+  return cents < 0 ? `(${s})` : s;
+}
+
+type Node = { type?: string; text?: string; href?: string; alt?: string; children?: unknown[]; items?: unknown[][] };
+
+/** Every text leaf of a tree: each text node, each link's target, each picture's alt text (fix round 1, S-1). */
+function treeLeaves(nodes: readonly unknown[], out: PrintedText[]): void {
+  for (const raw of nodes) {
+    const node = raw as Node;
+    if (typeof node.text === 'string') out.push({ text: node.text, exact: false });
+    if (typeof node.href === 'string') out.push({ text: node.href, exact: true });
+    if (typeof node.alt === 'string') out.push({ text: node.alt, exact: false });
+    if (Array.isArray(node.children)) treeLeaves(node.children, out);
+    if (Array.isArray(node.items)) for (const item of node.items) treeLeaves(item, out);
   }
-  for (const event of input.events) out.push(event.title, event.venue, event.location, event.phone);
-  for (const office of input.offices) out.push(office.title, ...office.holders);
-  return out.map((line) => line.trim()).filter((line) => line !== '');
+}
+
+/**
+ * Every text a copy's input prints (fix round 1, S-1): the edition's title; each box's title and every leaf of its
+ * tree; each event's title, time, venue, place, phone and URL; each office and holder; the Treasurer's and the
+ * membership tables (their titles, periods and figures as printed).
+ */
+export function printedTexts(input: IssueRenderInput): PrintedText[] {
+  const prose = (text: string): PrintedText => ({ text, exact: false });
+  const exact = (text: string): PrintedText => ({ text, exact: true });
+  const out: PrintedText[] = [prose(input.edition.title)];
+  for (const box of [...input.standing, ...input.pieces]) {
+    if ('title' in box) out.push(prose(box.title));
+    treeLeaves(box.tree.blocks, out);
+  }
+  for (const event of input.events) out.push(prose(event.title), exact(event.time), prose(event.venue), prose(event.location), exact(event.phone), exact(event.url));
+  for (const office of input.offices) out.push(prose(office.title), ...office.holders.map(prose));
+  if (input.treasurer !== null) {
+    const t = input.treasurer;
+    out.push(exact("Treasurer's Report"), prose(t.period), ...[t.beginningCents, t.depositsCents, t.checksCents, t.endingCents].map((cents) => exact(money(cents))));
+  }
+  if (input.membership !== null) out.push(exact('Membership Report'), prose(input.membership.period), exact('Total members'));
+  return out.map((t) => ({ ...t, text: t.text.trim() })).filter((t) => t.text !== '');
 }
 
 /** A text in runs of at most QUOTE_RUN characters, broken at spaces where it can be. */
@@ -92,11 +130,15 @@ function runs(value: string): string[] {
 export function finalQuotes(inputs: Record<ExportAudience, IssueRenderInput>, marks: Record<ExportAudience, readonly string[]>): Record<ExportAudience, string[]> {
   const quotes = (audience: ExportAudience): string[] => {
     const own = printedTexts(inputs[audience]);
-    const ownFolded = probeFolded(own.join(' '));
+    const ownFolded = probeFolded(own.map((t) => t.text).join(' '));
     const candidates = [...marks[audience]];
     if (audience === 'public') {
-      const shown = new Set(own);
-      for (const line of printedTexts(inputs.members)) if (!shown.has(line)) candidates.push(...runs(line).filter((run) => letters(run) >= MIN_LETTERS));
+      const shown = new Set(own.map((t) => t.text));
+      for (const t of printedTexts(inputs.members)) {
+        if (shown.has(t.text)) continue;
+        if (t.exact) candidates.push(t.text.slice(0, QUOTE_RUN * 10));
+        else candidates.push(...runs(t.text).filter((run) => letters(run) >= MIN_LETTERS));
+      }
     }
     const kept = [...new Set(candidates.filter((quote) => quote.trim() !== '' && !ownFolded.includes(probeFolded(quote))))];
     return kept.slice(0, MAX_FINAL_QUOTES);

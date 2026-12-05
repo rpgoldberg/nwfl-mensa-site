@@ -1,7 +1,7 @@
 // NEWS-RENDER R5b-1: the gate's quotes for each final (finalQuotes) and the renderer's size check (fitsRenderer), on
 // made-up inputs. The live paths (the freeze, the keeper, the reads) are test/render/finals*.test.ts.
 import { describe, expect, it } from 'vitest';
-import { MIN_LETTERS, QUOTE_RUN, finalQuotes, fitsRenderer, printedTexts } from './finals.js';
+import { MIN_LETTERS, QUOTE_RUN, finalQuotes, fitsRenderer, money, printedTexts } from './finals.js';
 import type { IssueRenderInput } from './issue-input.js';
 
 const tree = (...lines: string[]) => ({ blocks: lines.map((line) => ({ type: 'paragraph', children: [{ type: 'text', text: line }] })) });
@@ -22,13 +22,31 @@ const input = (audience: 'members' | 'public', pieces: Array<[string, string[]]>
   }) as unknown as IssueRenderInput;
 
 describe('printedTexts', () => {
-  it('lists what a copy prints a line at a time: the title, each box (a standing page has no title), each event and office', () => {
+  it('lists what a copy prints, leaf by leaf: the title, each box (a standing page has no title), each event (its time exact) and office', () => {
     const texts = printedTexts(
       input('members', [['A Piece', ['First line.', 'Second line.']]], {
         events: [{ date: '2099-02-03', time: '6:00 PM', title: 'Games Night', venue: 'The Copper Kettle', location: 'Fort Walton Beach', phone: '', url: '' }],
       }),
     );
-    expect(texts).toEqual(['Made-up Issue', 'A standing page every issue prints.', 'A Piece', 'First line.', 'Second line.', 'Games Night', 'The Copper Kettle', 'Fort Walton Beach', 'President', 'Quill Ambersmith']);
+    expect(texts.map((t) => [t.text, t.exact])).toEqual([
+      ['Made-up Issue', false],
+      ['A standing page every issue prints.', false],
+      ['A Piece', false],
+      ['First line.', false],
+      ['Second line.', false],
+      ['Games Night', false],
+      ['6:00 PM', true],
+      ['The Copper Kettle', false],
+      ['Fort Walton Beach', false],
+      ['President', false],
+      ['Quill Ambersmith', false],
+    ]);
+  });
+});
+
+describe('money', () => {
+  it('prints cents as the template does: grouped dollars, two decimals, below zero in parentheses', () => {
+    expect([money(0), money(7), money(123456), money(9876543), money(-99993)]).toEqual(['0.00', '0.07', '1,234.56', '98,765.43', '(999.93)']);
   });
 });
 
@@ -62,6 +80,14 @@ describe('finalQuotes', () => {
     expect(quotes.filter((q) => q.startsWith('word')).join(' ')).toBe(spaced);
     // Two equal runs are one quote.
     expect(quotes.filter((q) => q.startsWith('x'))).toEqual(['x'.repeat(200), 'x'.repeat(50)]);
+  });
+
+  it('quotes a members-only URL whole, cut at 2,000 characters (the gate’s cap on a quote)', () => {
+    const url = `https://example.com/${'p'.repeat(3000)}`;
+    const members = input('members', [['Linked', []]]);
+    (members.pieces[0] as unknown as { tree: unknown }).tree = { blocks: [{ type: 'paragraph', children: [{ type: 'link', href: url, children: [{ type: 'text', text: 'the map' }] }] }] };
+    const quotes = finalQuotes({ members, public: input('public', []) }, { members: [], public: [] }).public;
+    expect(quotes).toContain(url.slice(0, 2000));
   });
 
   it('keeps at most 4096 quotes (the gate’s own cap)', () => {
