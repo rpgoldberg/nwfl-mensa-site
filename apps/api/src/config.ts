@@ -60,8 +60,9 @@ export function readConfig(env: Env = process.env): ServiceConfig {
     throw new Error('DRAIN_TIMEOUT_MS must be a whole number of milliseconds');
   }
 
-  const finalsKeeperMs = Number(env['FINALS_KEEPER_MS'] ?? '60000');
-  if (!Number.isInteger(finalsKeeperMs) || finalsKeeperMs < 1000 || finalsKeeperMs > 3_600_000 || env['FINALS_KEEPER_MS'] === '') {
+  const keeperRaw = env['FINALS_KEEPER_MS'] ?? '60000';
+  const finalsKeeperMs = Number(keeperRaw);
+  if (!/^\d+$/.test(keeperRaw) || finalsKeeperMs < 1000 || finalsKeeperMs > 3_600_000) {
     throw new Error('FINALS_KEEPER_MS must be a whole number of milliseconds from 1000 to 3600000');
   }
 

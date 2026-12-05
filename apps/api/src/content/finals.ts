@@ -3,8 +3,8 @@
 // has its finals kept current (render/finals.ts keepFinals): a takedown, a
 // mark added or lifted, a policy cell changed, an erasure, an event changed
 // past what its pin allows (A6 B2(2), A21, A25) makes a stored final out of
-// date; the read withholds it at once (proof-jobs.ts), and the keeper lets its
-// bytes go and queues it again for the worker. Queued, never rendered inline:
+// date; the read withholds it at once (proof-jobs.ts), and the keeper queues
+// it again for the worker, whose finish lets the old one's bytes go. Queued, never rendered inline:
 // the change's own request is never held up by a render.
 //
 // One edition at a time, each in a transaction of its own under the edition's
@@ -55,7 +55,7 @@ export function startFinalsKeeper(
   let current: Promise<void> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
   const changed = (editionId: string, kept: KeptFinals): void => {
-    if (kept.queued.length + kept.letGo + kept.tooLarge.length > 0) options.onKept?.(editionId, kept);
+    if (kept.queued.length + kept.tooLarge.length > 0) options.onKept?.(editionId, kept);
   };
   const schedule = (): void => {
     timer = setTimeout(tick, options.intervalMs);

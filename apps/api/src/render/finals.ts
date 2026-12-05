@@ -19,8 +19,9 @@
 // a picture; so any tightening, loosening (a lifted mark: A25), policy change,
 // takedown or erasure that reaches a copy changes it, and nothing else does. A
 // final whose fingerprint is not today's is WITHHELD: no read gives it
-// (proof-jobs.ts outOfDate), its bytes are let go here (render_job_let_go),
-// and a new one is queued (B2(2): queue, not inline).
+// (proof-jobs.ts outOfDate), and a new one is queued (B2(2): queue, not
+// inline). Its bytes stay until the worker's finish stores the newer one
+// (0041; fix round 1, B-2): the API never lets a final go.
 //
 // The quotes (what a copy must not print; the gate's text check looks for each
 // in the PDF):
@@ -160,8 +161,6 @@ function stands(row: FinalRow, now: Date): boolean {
 export interface KeptFinals {
   /** The copies whose final was queued. */
   queued: ExportAudience[];
-  /** How many stored finals' bytes were let go (withheld: A21.5). */
-  letGo: number;
   /** The copies whose input was too large to send to the renderer (nothing queued). */
   tooLarge: ExportAudience[];
 }
@@ -172,7 +171,7 @@ export interface KeptFinals {
  * freeze's, or the keeper's), so two runs never queue twice. Nothing for an open edition or one with no snapshot.
  */
 export async function keepFinals(deps: BuildDeps, edition: EditionRow): Promise<KeptFinals> {
-  const kept: KeptFinals = { queued: [], letGo: 0, tooLarge: [] };
+  const kept: KeptFinals = { queued: [], tooLarge: [] };
   if (!isFrozen(edition)) return kept;
   const { db } = deps;
   if ((await db.query(`SELECT 1 FROM edition_snapshot WHERE edition_id = $1`, [edition.id])).rows.length === 0) return kept;
@@ -186,9 +185,6 @@ export async function keepFinals(deps: BuildDeps, edition: EditionRow): Promise<
         WHERE j.edition_id = $1 AND j.audience = $2 AND j.kind = 'final' ORDER BY j.created_at DESC, j.id DESC`,
       [edition.id, audience],
     );
-    const stale = rows.filter((row) => row.status === 'done' && row.kept && !row.input_sha256.equals(proof.sha256)).map((row) => row.id);
-    const gone = await db.query<{ n: number }>(`SELECT count(*) FILTER (WHERE render_job_let_go(job, $2))::int AS n FROM unnest($1::uuid[]) AS job`, [stale, proof.sha256]);
-    kept.letGo += (gone.rows[0] as { n: number }).n;
     const newest = rows.find((row) => row.input_sha256.equals(proof.sha256));
     if (newest !== undefined && stands(newest, now)) continue;
     if (!fitsRenderer(proof)) {

@@ -71,7 +71,7 @@ describe('0041 as written', () => {
     expect(body).not.toMatch(/CREATE\s+(OR\s+REPLACE\s+)?(TRIGGER|RULE|DOMAIN|PROCEDURE)/i);
     expect(body).not.toMatch(/CREATE\s+TABLE/i);
     expect(body).not.toMatch(/ON\s+(DELETE|UPDATE)\s+(CASCADE|SET|RESTRICT)/i);
-    expect(body.match(/DEFAULT\s+('[^']*'|[a-z_]+\(\)|\d+)/gi)?.map((d) => d.trim())).toEqual(["DEFAULT '{}'"]);
+    expect(body.match(/DEFAULT\s+('[^']*'|[a-z_]+\(\)|\d+|false|true)/gi)?.map((d) => d.trim())).toEqual(["DEFAULT false", "DEFAULT '{}'"]);
   });
 
   it('never writes edition.public_pdf_file_id, in its statements or its functions', () => {
@@ -312,6 +312,49 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-1 (0041)', () => {
       expect(await kept([pub])).toEqual([true]);
       expect(await kept(proofs)).toEqual([true, true, true]);
     });
+
+    // Fix round 1, B-2 and N-2: the newest final is the one queued last, not the one finished last.
+    it('never lets a stale final that finishes last take the place of a newer one stored before it', async () => {
+      await drain();
+      const ed = await edition('proof');
+      const stale = await queue(ed, { input: 'before the takedown' });
+      const held = await claimJob(stale);
+      const newer = await queue(ed, { input: 'after the takedown' });
+      await done(newer, 'newer');
+      expect(await finish(stale, held.claim, Buffer.from('%PDF-1.7 stale'), 1)).toBe(true);
+      expect(await kept([stale, newer])).toEqual([false, true]);
+    });
+  });
+
+  describe('NAME (fix round 1, B-3)', () => {
+    it('names a final’s file within the filename CHECK for any slug the slug CHECK allows: the longest -xtra-<digits> ones', async () => {
+      await drain();
+      for (const digits of [190, 5000]) {
+        const slug = `2051-02-xtra-${'9'.repeat(digits)}`;
+        const { id } = await one<{ id: string }>(
+          app,
+          `INSERT INTO edition (slug, volume, issue_number, title, kind, period_start, period_end, status) VALUES ($1, 41, 99, 'Made-up issue', 'xtra', '2051-02-01', '2051-02-28', 'collecting') RETURNING id`,
+          [slug],
+        );
+        await owner.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [id]);
+        const job = await queue(id, { audience: 'public' });
+        await done(job, `long slug ${digits}`);
+        const file = await one<{ filename: string }>(owner, `SELECT f.filename FROM stored_file f JOIN render_job j ON j.file_id = f.id WHERE j.id = $1`, [job]);
+        expect(file.filename.length).toBeLessThanOrEqual(200);
+        expect(file.filename).toMatch(/^2051-02-xtra-9+-public\.pdf$/);
+      }
+    });
+  });
+
+  describe('ASKED (fix round 1, B-3)', () => {
+    it('lets the app role queue a final the Editor asked for again (asked = true); a job is not asked by default', async () => {
+      const ed = await edition('proof');
+      const id = randomUUID();
+      expect(await sqlstate(app, `INSERT INTO render_job (id, edition_id, kind, audience, input_sha256, asked) VALUES ($1, $2, 'final', 'public', sha256('a'), true)`, [id, ed])).toBe('ok');
+      expect(await one(owner, `SELECT asked FROM render_job WHERE id = $1`, [id])).toEqual({ asked: true });
+      expect(await one(owner, `SELECT asked FROM render_job WHERE id = $1`, [await queue(ed)])).toEqual({ asked: false });
+      expect(await sqlstate(app, `UPDATE render_job SET asked = false WHERE id = $1`, [id])).toBe(NOT_PERMITTED);
+    });
   });
 
   describe('FILE (A25)', () => {
@@ -380,13 +423,13 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-1 (0041)', () => {
     const letGo = (client: pg.Pool | pg.Client, job: string, now: Buffer): Promise<boolean> =>
       client.query<{ gone: boolean }>(`SELECT render_job_let_go($1, $2) AS gone`, [job, now]).then((r) => r.rows[0]?.gone === true);
 
-    it('clears the bytes of a done job of a frozen edition whose input is not the current one, and only that', async () => {
+    it('clears the bytes of a done PROOF of a frozen edition whose input is not the current one, and only that', async () => {
       await drain();
       const frozen = await edition('proof');
       const open = await edition();
-      const stale = await queue(frozen, { input: 'then' });
+      const stale = await queue(frozen, { kind: 'proof', input: 'then' });
       await done(stale, 'stale');
-      const current = await queue(frozen, { audience: 'public', input: 'now' });
+      const current = await queue(frozen, { kind: 'proof', audience: 'public', input: 'now' });
       await done(current, 'current');
       const openProof = await queue(open, { kind: 'proof', input: 'then' });
       await done(openProof, 'open');
@@ -396,6 +439,17 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-1 (0041)', () => {
       expect(await letGo(app, stale, sha('now'))).toBe(false);
       expect(await kept([stale, current, openProof])).toEqual([false, true, true]);
       expect(await one(owner, `SELECT status, sha256 IS NOT NULL AS hashed FROM render_job WHERE id = $1`, [stale])).toEqual({ status: 'done', hashed: true });
+    });
+
+    // Fix round 1, B-2: the app role never lets a final go, whatever hash it passes: only the worker's finish clears one.
+    it('never clears a final, current or not, frozen or published', async () => {
+      await drain();
+      const frozen = await edition('proof');
+      const published = await edition('published');
+      const finals = [await queue(frozen, { input: 'then' }), await queue(published, { audience: 'public', input: 'then' })];
+      for (const job of finals) await done(job, job);
+      for (const job of finals) expect(await letGo(app, job, sha('a hash the app made up'))).toBe(false);
+      expect(await kept(finals)).toEqual([true, true]);
     });
 
     it('is the app role’s alone: SECURITY DEFINER with a fixed search_path, not PUBLIC’s or the worker’s, and checks its hash', async () => {

@@ -232,10 +232,10 @@ describe.skipIf(!live)('the stored final PDFs (NEWS-RENDER R5b-1)', () => {
     it('keeps no finals for an open edition, nor for a frozen one with no snapshot (frozen before 0040)', async () => {
       const open = await edition();
       await piece(open, 'Open Piece', words('Still open.'));
-      expect(await keepFinals(deps(), await row(open))).toEqual({ queued: [], letGo: 0, tooLarge: [] });
+      expect(await keepFinals(deps(), await row(open))).toEqual({ queued: [], tooLarge: [] });
       const old = await edition();
       await owner.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [old]);
-      expect(await keepFinals(deps(), await row(old))).toEqual({ queued: [], letGo: 0, tooLarge: [] });
+      expect(await keepFinals(deps(), await row(old))).toEqual({ queued: [], tooLarge: [] });
       expect(await finals(old)).toEqual([]);
     });
 
@@ -264,7 +264,7 @@ describe.skipIf(!live)('the stored final PDFs (NEWS-RENDER R5b-1)', () => {
   });
 
   describe('A21.5 and B2(2): a stored final that today’s redaction would change', () => {
-    it('a takedown: withheld at once (not listed as ready, not read, bytes let go), re-rendered by the keeper’s queue, then the new one is read', async () => {
+    it('a takedown: withheld at once (not listed as ready, not read), re-rendered by the keeper’s queue; its bytes go only when the new one is stored', async () => {
       const { id, shown } = await frozenIssue('Bittern Quay');
       await work();
       const [oldMembers, oldPublic] = (await finals(id)) as [FinalRow, FinalRow];
@@ -275,9 +275,8 @@ describe.skipIf(!live)('the stored final PDFs (NEWS-RENDER R5b-1)', () => {
         expect([got?.outOfDate, got?.kept, got?.final]).toEqual([true, false, true]);
         expect(await refusedWith(() => read(id, old.id))).toBe(Code.FailedPrecondition);
       }
-      expect((await finals(id)).map((f) => f.kept)).toEqual([false, false]);
-      // Its bytes gone, a read still says why it is not given.
-      for (const old of [oldMembers, oldPublic]) expect(await refusedWith(() => read(id, old.id))).toBe(Code.FailedPrecondition);
+      // Fix round 1 (B-2): no read lets a final go; its bytes stay, never given, until a newer final of its copy is stored.
+      expect((await finals(id)).map((f) => f.kept)).toEqual([true, true]);
       expect((await listed(id)).map((f) => [f.outOfDate, f.kept, f.again])).toEqual([
         [true, false, true],
         [true, false, true],
@@ -297,7 +296,11 @@ describe.skipIf(!live)('the stored final PDFs (NEWS-RENDER R5b-1)', () => {
       ]);
       // A second run of the keeper queues nothing more.
       expect(await keep(id)).toBe(0);
+      expect((await finals(id)).slice(0, 2).map((f) => f.kept)).toEqual([true, true]);
       await work();
+      // The worker's finish stored the new ones and let the old ones go.
+      expect((await finals(id)).map((f) => f.kept)).toEqual([false, false, true, true]);
+      for (const old of [oldMembers, oldPublic]) expect(await refusedWith(() => read(id, old.id))).toBe(Code.FailedPrecondition);
       const now = await listed(id);
       expect(now.map((f) => [f.status, f.kept, f.outOfDate])).toEqual([
         [ProofStatus.DONE, true, false],
@@ -327,12 +330,15 @@ describe.skipIf(!live)('the stored final PDFs (NEWS-RENDER R5b-1)', () => {
         const after = await finals(id);
         const stale = after.slice(0, 2);
         const again = after.slice(2);
-        // The public copy changes (the policy withholds a member's address from it); a copy that changed loses its stored
-        // final's bytes and gets a new one queued, a copy that did not keeps its final as it is.
+        // The public copy changes (the policy withholds a member's address from it); a copy that changed gets a new final
+        // queued and its stored one is withheld (kept until the new one is stored, B-2); a copy that did not keeps its final.
         const queuedFor = new Set(again.map((g) => g.audience));
         expect(queuedFor.has('public')).toBe(true);
         expect(again.every((g) => g.status === 'queued')).toBe(true);
-        for (const f of stale) expect([f.audience, f.kept]).toEqual([f.audience, !queuedFor.has(f.audience)]);
+        for (const f of stale) {
+          const got = (await content().getProof({ editionId: id, jobId: f.id }, EDITOR)).job;
+          expect([f.audience, f.kept, got?.outOfDate]).toEqual([f.audience, true, queuedFor.has(f.audience)]);
+        }
         for (const f of again) expect(f.input_sha256.equals(before.find((b) => b.audience === f.audience)?.input_sha256 as Buffer)).toBe(false);
         if (how === 'loosen') for (const f of again) expect(JSON.stringify(f.input)).toContain('Avocet Row');
         else for (const f of again.filter((g) => g.audience === 'public')) expect(JSON.stringify(f.input)).not.toContain('Avocet Row');

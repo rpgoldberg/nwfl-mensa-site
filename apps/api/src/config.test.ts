@@ -19,6 +19,8 @@ describe('readConfig', () => {
     expect(readConfig({ FINALS_KEEPER_MS: '1000' }).finalsKeeperMs).toBe(1000);
     expect(readConfig({ FINALS_KEEPER_MS: '3600000' }).finalsKeeperMs).toBe(3_600_000);
     for (const bad of ['999', '3600001', '1.5', 'often', '']) expect(() => readConfig({ FINALS_KEEPER_MS: bad }), bad).toThrow(/FINALS_KEEPER_MS/);
+    // Fix round 1, N-3: digits only (Number() would read these as numbers in range).
+    for (const odd of [' 60000', '60000 ', '1e4', '0x3e8', '0b1111101000', '60000.0', '+60000']) expect(() => readConfig({ FINALS_KEEPER_MS: odd }), odd).toThrow(/FINALS_KEEPER_MS/);
   });
 
   it('reads LINK_ORIGIN at boot (LINKS L3 fix 1, N5): a bad one stops the server; production takes no localhost', () => {

@@ -30,8 +30,8 @@
 // members final; nobody else reads either, and the public final is read by
 // the Editor and the Admin alone until R5b-2's Publish. Each read is audited
 // as final_read before a byte is given. A final today's redaction would change
-// is WITHHELD (FAILED_PRECONDITION), its bytes let go, until the keeper's new
-// one is made (content/finals.ts).
+// is WITHHELD (FAILED_PRECONDITION) until the keeper's new one is made
+// (content/finals.ts); only the worker's finish lets its bytes go.
 // ============================================================================
 import { randomUUID } from 'node:crypto';
 import { Code, ConnectError, type HandlerContext, type ServiceImpl } from '@connectrpc/connect';
@@ -167,12 +167,13 @@ export function proofHandlers(deps: { db: Db; logger: StructuredLogger; readImag
       const pdf = await proofPdf(db, row.id);
       const edition = (await editionOf(row.edition_id)) as EditionRow;
       const final = row.kind === 'final';
-      // Checked with the bytes in hand, last before they are given. Out of date: its bytes are let go (A23 N-4), and
+      // Checked with the bytes in hand, last before they are given. Out of date: a proof's bytes are let go (A23 N-4), and
       // it is withheld (a final until the keeper's new one is made; a proof until it is built again), and says so
       // even once its bytes are gone.
       const now = row.status === 'done' ? await frozenFingerprintOf(edition, row) : undefined;
       if (now !== undefined) {
-        if (pdf !== undefined) await db.query(`SELECT render_job_let_go($1, $2)`, [row.id, now]);
+        // A23 N-4: an out-of-date proof's bytes go now; a final's never by a read (fix round 1, B-2: the worker's finish).
+        if (!final && pdf !== undefined) await db.query(`SELECT render_job_let_go($1, $2)`, [row.id, now]);
         throw new ConnectError(final ? 'this final PDF is out of date: it is being made again' : 'this proof is out of date: build it again', Code.FailedPrecondition);
       }
       if (pdf === undefined) throw notFound();
