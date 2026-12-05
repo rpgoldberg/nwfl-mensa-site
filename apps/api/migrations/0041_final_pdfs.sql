@@ -33,8 +33,8 @@
 --     only uuids, and it does nothing on delete, so no code runs inside a key action.
 --   * No trigger, no rule and no domain is added. The CHECKs are table CHECKs (kind, refusal, the quotes' count, a
 --     file only on a done final), replaced or added in place. A final's stored_file row is inserted by
---     render_job_finish (a definer), so stored_file's own triggers (0011, 0029: version files only) run as they do
---     for the issue loader's edition PDF, and pass.
+--     render_job_finish (a definer); stored_file's own triggers (0011, 0029) look only at a version's files, so they
+--     run and pass for an edition's file. stored_file is LISTED (0037), so a CHECK there carries no DETAIL either.
 --   * No new table; render_payload stays LISTED (RLS enabled and forced), so a CHECK's error on its new column
 --     carries no DETAIL for the app role, the worker or the owner. render_job stays NOT_LISTED (ids, fixed words,
 --     counters, hashes and times).
