@@ -911,6 +911,8 @@ describe('grpcEditor: the proof (NEWS-RENDER R5a)', () => {
     ],
     kept: true,
     outOfDate: false,
+    final: false,
+    again: false,
     createdAt: new Date('2026-12-10T15:00:00Z'),
     finishedAt: new Date('2026-12-10T15:00:20Z'),
   };
@@ -987,14 +989,17 @@ describe('grpcEditor: the proof (NEWS-RENDER R5a)', () => {
     expect(codes).toEqual(expect.arrayContaining(['unexpected_message', 'too_long']));
   });
 
-  it('lists the issue\'s proofs', async () => {
+  it('lists the issue\'s proofs, and (R5b-1) its final PDFs', async () => {
+    const final = { ...JOB, id: 'f0000000-0000-4000-8000-0000000000bb', audience: Audience.PUBLIC, status: ProofStatus.QUEUED, final: true, again: true };
     const server = await grpcServer((router) =>
       router.service(ContentService, {
-        getEditionIssue: () => ({ edition: { id: EDITION_ID, slug: '2027-02', status: 3 }, proofs: [JOB] }),
+        getEditionIssue: () => ({ edition: { id: EDITION_ID, slug: '2027-02', status: 3 }, proofs: [JOB], finals: [final] }),
       }),
     );
     const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
-    expect((await api.getEditionIssue(OFFICER, EDITION_ID, 'members')).proofs).toEqual([VIEW]);
+    const issue = await api.getEditionIssue(OFFICER, EDITION_ID, 'members');
+    expect(issue.proofs).toEqual([VIEW]);
+    expect(issue.finals).toEqual([{ ...VIEW, id: 'f0000000-0000-4000-8000-0000000000bb', audience: 'public', status: 'queued', final: true, again: true }]);
   });
 
   it('refuses a job it cannot read: no job, or a status or copy it does not know', async () => {

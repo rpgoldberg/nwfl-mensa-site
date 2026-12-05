@@ -242,6 +242,8 @@ describe.skipIf(!live)('the stored final PDFs (NEWS-RENDER R5b-1)', () => {
         expect(await refusedWith(() => read(id, old.id))).toBe(Code.FailedPrecondition);
       }
       expect((await finals(id)).map((f) => f.kept)).toEqual([false, false]);
+      // Its bytes gone, a read still says why it is not given.
+      for (const old of [oldMembers, oldPublic]) expect(await refusedWith(() => read(id, old.id))).toBe(Code.FailedPrecondition);
       expect((await listed(id)).map((f) => [f.outOfDate, f.kept, f.again])).toEqual([
         [true, false, true],
         [true, false, true],

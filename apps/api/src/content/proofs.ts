@@ -165,16 +165,17 @@ export function proofHandlers(deps: { db: Db; logger: StructuredLogger; readImag
       const caller = callerIn(ctx);
       const row = await job(caller, request.editionId, request.jobId);
       const pdf = await proofPdf(db, row.id);
-      if (pdf === undefined) throw notFound();
       const edition = (await editionOf(row.edition_id)) as EditionRow;
       const final = row.kind === 'final';
       // Checked with the bytes in hand, last before they are given. Out of date: its bytes are let go (A23 N-4), and
-      // it is withheld (a final until the keeper's new one is made; a proof until it is built again).
-      const now = await frozenFingerprintOf(edition, row);
+      // it is withheld (a final until the keeper's new one is made; a proof until it is built again), and says so
+      // even once its bytes are gone.
+      const now = row.status === 'done' ? await frozenFingerprintOf(edition, row) : undefined;
       if (now !== undefined) {
-        await db.query(`SELECT render_job_let_go($1, $2)`, [row.id, now]);
+        if (pdf !== undefined) await db.query(`SELECT render_job_let_go($1, $2)`, [row.id, now]);
         throw new ConnectError(final ? 'this final PDF is out of date: it is being made again' : 'this proof is out of date: build it again', Code.FailedPrecondition);
       }
+      if (pdf === undefined) throw notFound();
       // Recorded before a byte is given: a read that cannot be audited is not given.
       await inTransaction(db, (client) =>
         recordAudit(client, caller, { action: final ? 'final_read' : 'proof_read', subjectKind: 'edition', subjectId: row.edition_id, payload: { job: row.id, audience: row.audience } }),

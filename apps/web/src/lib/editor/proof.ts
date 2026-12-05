@@ -5,6 +5,8 @@
 // (public/scripts/viewer.js), which fetches /officer-area/issues/<id>/proof/<job>.pdf: the PDF read with the
 // Editor's own token (ReadProof, audited by the API) and answered private, no-store (S5: a proof holds pieces
 // still waiting for approval, so no cache may keep it). Every address is built from the ids alone.
+// NEWS-RENDER R5b-1: a frozen issue's stored final PDFs open on the same page, by their job, with words of their own:
+// the site makes them at the freeze and again whenever what a copy may print changes; the Editor never builds one.
 import { ApiNotFound, type Reader } from '../api/client';
 import { type EditorApi, EditorRefused, type IssueAudience, NotAllowed, type ProofView, SignInAgain } from '../api/editor';
 
@@ -52,6 +54,10 @@ export function warningWords(warning: { code: string; count: number; detail: str
         : `${n} pieces or events frozen in this issue are left out: each was taken down, is now for fewer readers than this copy, or holds something now withheld.`;
     case 'redacted-since':
       return `${plural(n, 'piece reads', 'pieces read')} differently from when the issue was frozen, because what is withheld from this copy has changed since.`;
+    case 'gate-refused':
+      return detail === 'withheld'
+        ? 'The site’s check found something in this copy that it must not print, so it was not kept. Tell the Webmaster.'
+        : 'The site’s check could not read the printed file, so it was not kept. Tell the Webmaster.';
     case 'no-snapshot':
       return 'This issue was frozen before its contents were kept at the freeze, so this proof shows its pinned pieces as they read now.';
     default:
@@ -79,6 +85,10 @@ export function refusalWords(code: string): string {
       return 'The printer could not be reached.';
     case 'aborted':
       return 'Printing was stopped.';
+    case 'gate':
+      return 'The site’s check of the printed file did not pass it.';
+    case 'superseded':
+      return 'A newer one was asked for before it was printed.';
     default:
       return 'The proof could not be made.';
   }
@@ -87,8 +97,26 @@ export function refusalWords(code: string): string {
 /** FIX-R5a-1 N-8: a proof queued this long waits for the service that prints proofs, not for its turn. */
 const LONG_WAIT_MS = 5 * 60 * 1000;
 
-/** Where a proof stands, in one sentence or two. */
+const CHANGED = 'because what this copy may print has changed';
+
+/** R5b-1: where a final PDF stands, in one sentence or two. */
+function finalStatusLine(job: ProofView, now: Date): string {
+  const copy = COPY_WORDS[job.audience];
+  if (job.status === 'queued') {
+    if (job.createdAt !== undefined && now.getTime() - job.createdAt.getTime() >= LONG_WAIT_MS) {
+      return `The final PDF of ${copy} has waited 5 minutes or more. The service that prints may not be running yet: tell the Webmaster. It is made once it runs.`;
+    }
+    return job.again ? `The final PDF of ${copy} is being made again, ${CHANGED} since it was made. It takes a few minutes.` : `The final PDF of ${copy} is being made. It takes a few minutes.`;
+  }
+  if (job.status === 'refused') return `The final PDF of ${copy} could not be kept. ${refusalWords(job.refusal)} Tell the Webmaster.`;
+  if (job.outOfDate) return `The final PDF of ${copy} is out of date and is not given: it is being made again, ${CHANGED}.`;
+  if (!job.kept) return `This final PDF of ${copy} was replaced by a newer one.`;
+  return `The final PDF of ${copy} is ready: ${plural(job.pages, 'page', 'pages')}.`;
+}
+
+/** Where a proof (or, R5b-1, a final PDF) stands, in one sentence or two. */
 export function proofStatusLine(job: ProofView, now: Date = new Date()): string {
+  if (job.final) return finalStatusLine(job, now);
   const copy = COPY_WORDS[job.audience];
   if (job.status === 'queued') {
     if (job.createdAt !== undefined && now.getTime() - job.createdAt.getTime() >= LONG_WAIT_MS) {

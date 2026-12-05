@@ -19,6 +19,8 @@ const job = (patch: Partial<ProofView> = {}): ProofView => ({
   warnings: [],
   kept: true,
   outOfDate: false,
+  final: false,
+  again: false,
   createdAt: undefined,
   finishedAt: undefined,
   ...patch,
@@ -54,6 +56,8 @@ describe('warningWords (item 23)', () => {
     [{ code: 'dropped', count: 3, detail: '' }, '3 pieces or events frozen in this issue are left out: each was taken down, is now for fewer readers than this copy, or holds something now withheld.'],
     [{ code: 'redacted-since', count: 1, detail: '' }, '1 piece reads differently from when the issue was frozen, because what is withheld from this copy has changed since.'],
     [{ code: 'redacted-since', count: 2, detail: '' }, '2 pieces read differently from when the issue was frozen, because what is withheld from this copy has changed since.'],
+    [{ code: 'gate-refused', count: 1, detail: 'withheld' }, 'The site’s check found something in this copy that it must not print, so it was not kept. Tell the Webmaster.'],
+    [{ code: 'gate-refused', count: 1, detail: 'unfinished' }, 'The site’s check could not read the printed file, so it was not kept. Tell the Webmaster.'],
     [{ code: 'something-new', count: 2, detail: 'x' }, 'Something to check in this proof (something-new, 2).'],
   ])('says %o as %j', (warning, words) => {
     expect(warningWords(warning)).toBe(words);
@@ -76,6 +80,8 @@ describe('refusalWords and proofStatusLine', () => {
     ['unavailable', 'The printer could not be reached.'],
     ['gave_up', 'The printer could not be reached.'],
     ['aborted', 'Printing was stopped.'],
+    ['gate', 'The site’s check of the printed file did not pass it.'],
+    ['superseded', 'A newer one was asked for before it was printed.'],
     ['other', 'The proof could not be made.'],
   ])('says %s as %j', (code, words) => {
     expect(refusalWords(code)).toBe(words);
@@ -96,6 +102,29 @@ describe('refusalWords and proofStatusLine', () => {
       'This proof of the members copy has waited 5 minutes or more. The service that prints proofs may not be running yet: tell the Webmaster. It is built once it runs.',
     );
     expect(proofStatusLine(job({ status: 'refused', refusal: 'timeout' }))).toBe('This proof of the members copy could not be made. Printing took longer than it may. Try again; if it happens again, tell the Webmaster.');
+  });
+
+  // NEWS-RENDER R5b-1: the stored final PDFs, made by the site at the freeze and again whenever what a copy may print
+  // changes; the Editor never builds one.
+  it('says where a final PDF stands', () => {
+    const final = (patch: Partial<ProofView> = {}) => job({ final: true, ...patch });
+    expect(proofStatusLine(final({ status: 'queued' }))).toBe('The final PDF of the members copy is being made. It takes a few minutes.');
+    expect(proofStatusLine(final({ status: 'queued', again: true }))).toBe(
+      'The final PDF of the members copy is being made again, because what this copy may print has changed since it was made. It takes a few minutes.',
+    );
+    expect(proofStatusLine(final({ audience: 'public' }))).toBe('The final PDF of the public copy is ready: 12 pages.');
+    expect(proofStatusLine(final({ pages: 1, again: true }))).toBe('The final PDF of the members copy is ready: 1 page.');
+    expect(proofStatusLine(final({ kept: false, outOfDate: true, again: true }))).toBe(
+      'The final PDF of the members copy is out of date and is not given: it is being made again, because what this copy may print has changed.',
+    );
+    expect(proofStatusLine(final({ kept: false }))).toBe('This final PDF of the members copy was replaced by a newer one.');
+    expect(proofStatusLine(final({ status: 'refused', refusal: 'gate' }))).toBe(
+      'The final PDF of the members copy could not be kept. The site’s check of the printed file did not pass it. Tell the Webmaster.',
+    );
+    const at = new Date('2035-02-01T12:00:00Z');
+    expect(proofStatusLine(final({ status: 'queued', createdAt: new Date('2035-02-01T11:50:00Z') }), at)).toBe(
+      'The final PDF of the members copy has waited 5 minutes or more. The service that prints may not be running yet: tell the Webmaster. It is made once it runs.',
+    );
   });
 });
 

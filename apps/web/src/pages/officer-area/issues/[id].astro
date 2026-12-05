@@ -8,6 +8,8 @@
 //   - NEWS-RENDER R2: "Set the layout" ("See the layout" once frozen), its own page;
 //   - NEWS-RENDER R5a: "Build proof" for each copy the person may read (a post, proof.astro, then the proof's
 //     own page with the site's reader), and the newest proofs with where each stands;
+//   - NEWS-RENDER R5b-1: once frozen, the final PDF of each copy (made by the site at the freeze and again whenever
+//     what a copy may print changes), each with where it stands, opening on its own page in the site's reader;
 // then, while it is open, "Freeze for print" (its own confirm page; opening a page never freezes), and
 // "Download the issue file" for each copy, by a post (download.ts).
 // Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). An id that
@@ -127,6 +129,16 @@ const title = edition ? editionLabel(edition) : 'Issue';
           </ul>
         )}
       </section>
+
+      {!open && (
+        <section aria-labelledby="finals-title">
+          <h2 id="finals-title">Final PDFs</h2>
+          <p>The site makes the final PDF of each copy when the issue is frozen, and makes it again by itself whenever what that copy may print changes (a piece taken down, something withheld or shown again). Reload this page to see where each stands.</p>
+          {issue.finals.length === 0
+            ? <p>No final PDF has been made for this issue yet.</p>
+            : <ul class="link-list">{issue.finals.map((f) => <li><a href={PROOF_LINKS.page(id, f.id)}>{proofStatusLine(f)}</a></li>)}</ul>}
+        </section>
+      )}
 
       {open && (
         <section aria-labelledby="freeze-title">

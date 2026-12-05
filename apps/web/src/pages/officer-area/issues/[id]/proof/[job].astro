@@ -6,6 +6,9 @@
 // is done, shows it in the site's reader (components/PdfReader.astro), which fetches
 // /officer-area/issues/<id>/proof/<job>.pdf with the person's cookies. While it is being built, "Check again"
 // reloads the page (nothing refreshes by itself). A refused proof can be built again.
+// NEWS-RENDER R5b-1: a final PDF of a frozen issue opens here too, by its job: titled as the copy's final PDF, with
+// "Check again" while it is being made (again), and never a build button (the site makes it); a withheld final
+// says it is being made again, and the new one is on the issue page.
 // S5: the page and the PDF are private, no-store. Not signed in: sign in first (303). Not the Editor or the
 // Admin, or a members proof for an Admin outside the members group: told it is not theirs (403). An id that is
 // not one, another issue's proof, or no such proof: the plain not-found page.
@@ -53,9 +56,11 @@ else {
 }
 if (problem === 'unavailable') markUnavailable(Astro.response);
 const copy = job?.audience === 'members' ? 'members copy' : 'public copy';
-const title = job ? `Proof of the ${copy}` : 'Proof';
+const title = job ? `${job.final ? 'Final PDF' : 'Proof'} of the ${copy}` : 'Proof';
+// A withheld final's own page stays withheld: its new one is listed on the issue page ("Back to the issue").
+const waiting = job?.status === 'queued';
 ---
-<Base path={HERE} title={title} description="A proof of an issue, read before it is frozen for print.">
+<Base path={HERE} title={title} description={job?.final ? 'The final PDF of a frozen issue, as the site keeps it.' : 'A proof of an issue, read before it is frozen for print.'}>
   <h1>{title}</h1>
   {(gate === 'forbidden' || Astro.response.status === 403) && <p class="lead">This page is for the Newsletter Editor and the Admin.</p>}
   {problem === 'sign-in' && (
@@ -68,7 +73,7 @@ const title = job ? `Proof of the ${copy}` : 'Proof';
   {job && (
     <>
       <p class="lead" role="status">{proofStatusLine(job)}</p>
-      {job.status === 'queued' && <p class="btns"><a class="button button--wide" href={HERE}>Check again</a></p>}
+      {waiting && <p class="btns"><a class="button button--wide" href={HERE}>Check again</a></p>}
       {job.warnings.length > 0 && (
         <section aria-labelledby="check-title">
           <h2 id="check-title">Things to check</h2>
@@ -76,7 +81,7 @@ const title = job ? `Proof of the ${copy}` : 'Proof';
         </section>
       )}
       {job.status === 'done' && job.kept && <PdfReader pdf={PROOF_LINKS.pdf(id, job.id)} download={PROOF_LINKS.download(id, job.id)} />}
-      {(job.status === 'refused' || (job.status === 'done' && !job.kept)) && (
+      {!job.final && (job.status === 'refused' || (job.status === 'done' && !job.kept)) && (
         <form method="post" action={PROOF_LINKS.build(id)} class="btns">
           <button class="button button--wide" type="submit" name="copy" value={job.audience}>Build a new proof of the {copy}</button>
         </form>

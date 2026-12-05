@@ -341,6 +341,8 @@ export interface EditionIssue {
   contractVersion: string;
   /** NEWS-RENDER R5a: the newest proofs of the copies this reader may have, newest first. */
   proofs: ProofView[];
+  /** NEWS-RENDER R5b-1: once frozen, the newest final PDF of each copy this reader may have (members first). */
+  finals: ProofView[];
 }
 
 /** NEWS-RENDER R5a: a proof job as the issue pages read it. */
@@ -358,6 +360,10 @@ export interface ProofView {
   kept: boolean;
   /** A21.5: a finished proof of a frozen issue that what may be shown now would change; it is not given, only built again. */
   outOfDate: boolean;
+  /** R5b-1: a stored final PDF of a frozen issue (made by the site, never built by the Editor), read the same way. */
+  final: boolean;
+  /** R5b-1: a final that replaces an earlier one of its copy: being made again. */
+  again: boolean;
   createdAt: Date | undefined;
   finishedAt: Date | undefined;
 }
@@ -529,6 +535,8 @@ function proofOf(job: ProofJob | undefined): ProofView {
     warnings: j.warnings.map((w) => ({ code: w.code, count: w.count, detail: w.detail })),
     kept: j.kept,
     outOfDate: j.outOfDate,
+    final: j.final,
+    again: j.again,
     createdAt: j.createdAt === undefined ? undefined : timestampDate(j.createdAt),
     finishedAt: j.finishedAt === undefined ? undefined : timestampDate(j.finishedAt),
   };
@@ -950,6 +958,7 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
             contentJson: answer.contentJson,
             contractVersion: answer.contractVersion,
             proofs: answer.proofs.map(proofOf),
+            finals: answer.finals.map(proofOf),
           };
         },
         editionId,
