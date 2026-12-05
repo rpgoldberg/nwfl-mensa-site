@@ -13,7 +13,7 @@
 //     execs Typst: address space, RLIMIT_NPROC 1 (no thread, no process: the
 //     kernel counts the uid's tasks, and the caller already has some), output
 //     file size 0 (Typst writes the PDF to stdout and no file), CPU
-//     seconds, open files, no core file. The 20 MB output cap holds on
+//     seconds, open files, no core file (a 1-byte limit: A27). The 20 MB output cap holds on
 //     stdout as it streams: past it the child is killed (S7). A wall timeout kills it (SIGKILL),
 //     and so does the caller's abort. The container's own memory limit is the
 //     outer bound (fc's manifest; README, "The render sidecar").
@@ -93,7 +93,10 @@ export function typstArgs(p: TypstPaths): string[] {
 
 export function prlimitArgs(limits: TypstLimits): string[] {
   const pair = (n: number): string => `${n}:${n}`;
-  return [`--as=${pair(limits.maxMemoryBytes)}`, '--nproc=1:1', '--fsize=0:0', `--cpu=${pair(Math.ceil(limits.timeoutMs / 1000) + 1)}`, '--nofile=64:64', '--core=0:0', '--'];
+  // A27: the core limit is 1 byte, not 0. With a piped core_pattern (systemd-coredump on many nodes, WSL's crash
+  // capture) the kernel ignores a limit of 0 and dumps anyway; only 1 skips the dump. A Typst core holds the issue's
+  // text, members-only included, so none may ever be written.
+  return [`--as=${pair(limits.maxMemoryBytes)}`, '--nproc=1:1', '--fsize=0:0', `--cpu=${pair(Math.ceil(limits.timeoutMs / 1000) + 1)}`, '--nofile=64:64', '--core=1:1', '--'];
 }
 
 export interface TypstRun {

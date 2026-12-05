@@ -42,14 +42,14 @@ describe('typstArgs', () => {
 });
 
 describe('prlimitArgs (item 5)', () => {
-  it('caps address space, processes (no thread, no fork), file writes (none: the PDF goes to stdout), CPU time, open files and core dumps', () => {
+  it('caps address space, processes (no thread, no fork), file writes (none: the PDF goes to stdout), CPU time, open files and core dumps (1:1, not 0:0: a piped core_pattern ignores 0 and still dumps, A27)', () => {
     expect(prlimitArgs({ timeoutMs: 20_000, maxOutputBytes: 20 * 1024 * 1024, maxMemoryBytes: 1024 ** 3 })).toEqual([
       '--as=1073741824:1073741824',
       '--nproc=1:1',
       '--fsize=0:0',
       '--cpu=21:21',
       '--nofile=64:64',
-      '--core=0:0',
+      '--core=1:1',
       '--',
     ]);
   });
@@ -74,7 +74,8 @@ describe('runTypst', () => {
     expect(limits).toMatch(/Max processes\s+1\s+1/);
     expect(limits).toMatch(/Max file size\s+0\s+0/);
     expect(limits).toMatch(/Max address space\s+268435456\s+268435456/);
-    expect(limits).toMatch(/Max core file size\s+0\s+0/);
+    // A27: 1 byte, not 0 (a piped core_pattern ignores 0).
+    expect(limits).toMatch(/Max core file size\s+1\s+1/);
     const envRun = await run(script('env', 'exec env'));
     const seen: Record<string, string> = Object.fromEntries((envRun.stdout as Buffer).toString('utf8').trim().split('\n').map((line) => line.split(/=(.*)/s).slice(0, 2) as [string, string]));
     delete seen['PWD'];
