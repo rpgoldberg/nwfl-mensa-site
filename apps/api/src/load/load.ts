@@ -20,7 +20,9 @@
 //     Job: a file redirected into it, a terminal or a device is refused.
 //   - Known fields only, as own keys. The title, summary, slug and filenames
 //     are built here from the period, volume and number, so no free text,
-//     and so no personal data, reaches them (the S4 contract).
+//     and so no personal data, reaches them (the S4 contract). The title
+//     names the period's two months: "October-November 2026", and for a
+//     December period "December 2026-January 2027", each month's own year.
 //   - Refused before the database: a public file with no marks, a marks
 //     hash other than the approved one, a PDF over 10 MiB (or not a PDF),
 //     and a mark category outside the personal-data categories. Marks carry
@@ -132,9 +134,12 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 /** The S4 contract: built from the period, volume and number alone, so it can carry no personal data. */
 export function issueContract(issue: Issue): { slug: string; title: string; summary: string } {
   const [year, month] = issue.period.split('-').map(Number) as [number, number];
+  const first = MONTHS[month - 1] as string;
+  // A December issue runs into January of the next year, so each month carries its own year.
+  const months = month === 12 ? `${first} ${year}-${MONTHS[0] as string} ${year + 1}` : `${first}-${MONTHS[month] as string} ${year}`;
   return {
     slug: `pensa-mensa-${issue.period}`,
-    title: `Pensa Mensa, ${MONTHS[month - 1] as string}-${MONTHS[month] as string} ${year}`,
+    title: `Pensa Mensa, ${months}`,
     summary: `Volume ${issue.volume}, Number ${issue.number}`,
   };
 }
@@ -193,8 +198,7 @@ export function parseBundle(input: unknown): Bundle {
   const issueJson = object(own(json, 'issue'), 'issue');
   known(issueJson, 'issue', ['period', 'volume', 'number']);
   const period = matching(own(issueJson, 'period'), /^[0-9]{4}-(0[1-9]|1[0-2])$/, 'issue.period', 'the first month, YYYY-MM');
-  // The S4 title names two months of one year; a December issue runs into the next year.
-  if (period.endsWith('-12')) throw new LoadError('issue.period: a December-January issue spans two years, which the S4 title contract cannot name yet');
+  // Any month 01-12: the S4 title names a December issue's two years (issueContract).
   const issue: Issue = { period, volume: wholeNumber(own(issueJson, 'volume'), 'issue.volume', 999), number: wholeNumber(own(issueJson, 'number'), 'issue.number', 12) };
 
   const office = matching(own(json, 'office'), /^[a-z0-9][a-z0-9-]{0,62}$/, 'office', "an office's slug");

@@ -20,6 +20,7 @@ import { TokenStore } from '../../server/token-store.mjs';
 import { readerFor } from '../lib/auth/bearer';
 import type { Tokens } from '../lib/auth/oidc';
 import { isPublicEvent, liveData } from './live';
+import { currentIssue, issuesByYear } from './site-data';
 
 const SERIES = '0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20';
 const ONE_OFF = '7d3e2a10-5b6c-4f7d-8e9f-0a1b2c3d4e5f';
@@ -401,7 +402,7 @@ describe('liveData files', () => {
 });
 
 // The newsletter on /news: the issue loader's items (apps/api README, "Loading a newsletter issue"):
-// one public DOCUMENT per issue, titled "Pensa Mensa, <Month>-<Month> <Year>", volume and number in
+// one public DOCUMENT per issue, titled "Pensa Mensa, <Month>-<Month> <Year>" (December: "December <Year>-January <Year+1>"), volume and number in
 // the summary, holding a public PDF and a members PDF. Made-up ids and hashes only.
 describe('liveData.issues (the newsletter)', () => {
   const ID = { oct: 'd0c00000-0000-4000-8000-000000000010', aug: 'd0c00000-0000-4000-8000-000000000008', jun: 'd0c00000-0000-4000-8000-000000000006' };
@@ -523,6 +524,51 @@ describe('liveData.issues (the newsletter)', () => {
           ]),
       }),
     ).issues();
+    expect(issues).toEqual([]);
+  });
+
+  // The loader's title for a December period (apps/api load.ts issueContract): each month with its own year.
+  it('lists a December-January issue as period YYYY-12, newest first, the current issue for the home page', async () => {
+    const issues = await liveData(
+      reads({
+        listPublishedItems: () =>
+          Promise.resolve([
+            issue('Pensa Mensa, October-November 2026', { files: files('oct') }),
+            issue('Pensa Mensa, December 2026-January 2027', { id: ID.aug, summary: 'Volume 30, Number 6', files: files('aug') }),
+            issue('Pensa Mensa, December 2025-January 2026', { id: ID.jun, summary: 'Volume 29, Number 6', files: files('jun') }),
+          ]),
+      }),
+    ).issues();
+    expect(issues).toEqual([
+      { period: '2026-12', label: 'Pensa Mensa, December 2026-January 2027', summary: 'Volume 30, Number 6', pdf: `/documents/${PUBLIC_PDF.aug}.pdf`, source: 'pipeline' },
+      { period: '2026-10', label: 'Pensa Mensa, October-November 2026', summary: 'Volume 30, Number 5', pdf: `/documents/${PUBLIC_PDF.oct}.pdf`, source: 'pipeline' },
+      { period: '2025-12', label: 'Pensa Mensa, December 2025-January 2026', summary: 'Volume 29, Number 6', pdf: `/documents/${PUBLIC_PDF.jun}.pdf`, source: 'pipeline' },
+    ]);
+    expect(currentIssue(issues)?.period).toBe('2026-12');
+    expect(issuesByYear(issues)).toEqual([
+      ['2026', [issues[1]]],
+      ['2025', [issues[2]]],
+    ]);
+  });
+
+  it('rejects a December title whose second year is not the next one, and every other two-year or one-year December form', async () => {
+    const titles = [
+      'Pensa Mensa, December-January 2026',
+      'Pensa Mensa, December-January 2027',
+      'Pensa Mensa, December 2026-January 2026',
+      'Pensa Mensa, December 2026-January 2028',
+      'Pensa Mensa, December 2027-January 2026',
+      'Pensa Mensa, December 2026-February 2027',
+      'Pensa Mensa, November 2026-December 2026',
+      'Pensa Mensa, October 2026-November 2026',
+      'Pensa Mensa, December 2026-January 27',
+      'Pensa Mensa, December 26-January 2027',
+      'Pensa Mensa, December 2026 - January 2027',
+      'Pensa Mensa, December 2026-January 2027, extra',
+      'Pensa Mensa, December 9999-January 10000',
+      'pensa mensa, december 2026-january 2027',
+    ];
+    const issues = await liveData(reads({ listPublishedItems: () => Promise.resolve(titles.map((t) => issue(t))) })).issues();
     expect(issues).toEqual([]);
   });
 
@@ -690,6 +736,14 @@ describe('liveData.news', () => {
     expect(news.signedIn).toBe(true);
     expect(news.tokenRefused).toBe(false);
     expect(news.issues).toEqual([{ ...ANONYMOUS.issues[0], membersPdf: `/documents/${UUIDS.issueMembers}.pdf` }]);
+    const december = (answer: Partial<Record<ContentKind, ContentItem[]>>) => ({
+      ...answer,
+      [ContentKind.DOCUMENT]: (answer[ContentKind.DOCUMENT] ?? []).map((i) => create(ContentItemSchema, { ...i, live: { ...i.live!, title: 'Pensa Mensa, December 2026-January 2027' } })),
+    });
+    const dec = await liveData(api((as) => december(as ? memberAnswer() : publicAnswer())).reads).news(member);
+    expect(dec.issues).toEqual([{ ...ANONYMOUS.issues[0], period: '2026-12', label: 'Pensa Mensa, December 2026-January 2027', membersPdf: `/documents/${UUIDS.issueMembers}.pdf` }]);
+    const decPublic = await liveData(api(() => december(memberAnswer())).reads).news();
+    expect(decPublic.issues).toEqual([{ ...ANONYMOUS.issues[0], period: '2026-12', label: 'Pensa Mensa, December 2026-January 2027' }]);
     const [open, picnic, ...rest] = news.items;
     expect(rest).toEqual([]);
     expect(open).toMatchObject({ slug: 'open-letter', membersOnly: false });
