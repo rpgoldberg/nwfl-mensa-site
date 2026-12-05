@@ -244,8 +244,20 @@ function membersPdfs(files: readonly StoredFile[]): FileLink[] {
 const publicItems = (items: readonly ContentItem[]) => items.filter((i) => i.live?.visibility === ItemVisibility.PUBLIC).map((i) => itemView(i));
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-/** The issue loader's title (apps/api README, "Loading a newsletter issue"): two months of one year. */
+/** The issue loader's title (apps/api README, "Loading a newsletter issue"): two months of one year, except December (below). */
 const ISSUE_TITLE = new RegExp(`^Pensa Mensa, (${MONTHS.join('|')})-(${MONTHS.join('|')}) ([0-9]{4})$`);
+/** Its title for a December period (apps/api load.ts issueContract): each month with its own year. */
+const DECEMBER_TITLE = /^Pensa Mensa, December ([0-9]{4})-January ([0-9]{4})$/;
+
+/** The period ("YYYY-MM") a loader's title names, or undefined for any other title. */
+function issuePeriod(title: string): string | undefined {
+  const december = DECEMBER_TITLE.exec(title);
+  if (december !== null) return String(Number(december[1]) + 1) === december[2] ? `${december[1]}-12` : undefined;
+  const [, first, second, year] = ISSUE_TITLE.exec(title) ?? [];
+  const month = MONTHS.indexOf(first ?? '');
+  return month < 0 || MONTHS[month + 1] !== second ? undefined : `${year}-${pad(month + 1)}`;
+}
+
 /** The API's largest page: some eight years of issues. */
 const ISSUES_PAGE = 50;
 /** One page of articles on /news; the page token is never used, so it never reaches a URL. */
@@ -259,12 +271,11 @@ export const ARTICLES_PAGE = 10;
 function issueView(item: ContentItem, members = false): Issue | undefined {
   const live = item.live;
   if (item.kind !== ContentKind.DOCUMENT || live?.visibility !== ItemVisibility.PUBLIC) return undefined;
-  const [, first, second, year] = ISSUE_TITLE.exec(live.title) ?? [];
-  const month = MONTHS.indexOf(first ?? '');
-  if (month < 0 || MONTHS[month + 1] !== second) return undefined;
+  const period = issuePeriod(live.title);
+  if (period === undefined) return undefined;
   const pdf = publicPdfs(live.files)[0];
   if (pdf === undefined) return undefined;
-  const issue: Issue = { period: `${year}-${pad(month + 1)}`, label: live.title, summary: live.summary, pdf: pdf.href, source: 'pipeline' };
+  const issue: Issue = { period, label: live.title, summary: live.summary, pdf: pdf.href, source: 'pipeline' };
   // The issue loader's members copy: audience members, role primary (apps/api/src/load/load.ts).
   const copy = members ? membersPdfs(live.files)[0] : undefined;
   return copy === undefined ? issue : { ...issue, membersPdf: copy.href };

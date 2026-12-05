@@ -119,6 +119,11 @@ describe('parseBundle', () => {
     expect(bundle.marks).toEqual(MARKS);
   });
 
+  it('reads a December-January bundle: the period ending -12 is no longer refused (LOAD-DEC)', async () => {
+    const bundle = parseBundle(await bundleJson({ period: '2026-12', volume: 30, number: 6 }));
+    expect(bundle.issue).toEqual({ period: '2026-12', volume: 30, number: 6 });
+  });
+
   it.each([
     ['not an object', () => [], /the bundle must be a JSON object/],
     ['an unknown field', (j: Record<string, unknown>) => ({ ...j, notes: 'x' }), /unknown field notes/],
@@ -126,7 +131,6 @@ describe('parseBundle', () => {
     ['another format', (j: Record<string, unknown>) => withPath(j, ['format'], 'nwfl-issue/3'), /format/],
     ['an unknown issue field', (j: Record<string, unknown>) => withPath(j, ['issue', 'title'], 'Free text'), /issue: unknown field title/],
     ['a period that is not YYYY-MM', (j: Record<string, unknown>) => withPath(j, ['issue', 'period'], '2026-1'), /issue\.period/],
-    ['a December period', (j: Record<string, unknown>) => withPath(j, ['issue', 'period'], '2026-12'), /December/],
     ['a volume that is not a whole number', (j: Record<string, unknown>) => withPath(j, ['issue', 'volume'], 30.5), /issue\.volume/],
     ['a number out of range', (j: Record<string, unknown>) => withPath(j, ['issue', 'number'], 13), /issue\.number/],
     ['no office', (j: Record<string, unknown>) => withPath(j, ['office'], undefined), /office/],
@@ -232,6 +236,31 @@ describe('the S4 contract', () => {
     });
     expect(issueContract({ period: '2026-08', volume: 30, number: 4 }).title).toBe('Pensa Mensa, August-September 2026');
     expect(issueContract({ period: '2025-01', volume: 29, number: 1 }).title).toBe('Pensa Mensa, January-February 2025');
+  });
+
+  it('names a December issue December-January, the second month in the next year; slug and summary keep their form', () => {
+    expect(issueContract({ period: '2026-12', volume: 30, number: 6 })).toEqual({
+      slug: 'pensa-mensa-2026-12',
+      title: 'Pensa Mensa, December 2026-January 2027',
+      summary: 'Volume 30, Number 6',
+    });
+    expect(issueContract({ period: '2099-12', volume: 103, number: 6 }).title).toBe('Pensa Mensa, December 2099-January 2100');
+  });
+
+  it.each([
+    ['2027-01', 'January-February 2027'],
+    ['2027-02', 'February-March 2027'],
+    ['2027-03', 'March-April 2027'],
+    ['2027-04', 'April-May 2027'],
+    ['2027-05', 'May-June 2027'],
+    ['2027-06', 'June-July 2027'],
+    ['2027-07', 'July-August 2027'],
+    ['2027-08', 'August-September 2027'],
+    ['2027-09', 'September-October 2027'],
+    ['2027-10', 'October-November 2027'],
+    ['2027-11', 'November-December 2027'],
+  ])('names %s as before: %s, one year', (period, months) => {
+    expect(issueContract({ period, volume: 31, number: 1 })).toEqual({ slug: `pensa-mensa-${period}`, title: `Pensa Mensa, ${months}`, summary: 'Volume 31, Number 1' });
   });
 });
 
