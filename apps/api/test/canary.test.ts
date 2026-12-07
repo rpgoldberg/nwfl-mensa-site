@@ -85,6 +85,11 @@ describe.skipIf(!live)('the members-only canary', () => {
       GetTreasurerReport: () => [{ editionId: ids['publicItem'] }],
       GetMembershipStats: () => [{ editionId: ids['publicItem'] }],
       GetFreezeCheck: () => [{ editionId: ids['publicItem'] }],
+      // NEWS-RENDER R5b-2: the sign page, the officer home's line and the publish check (refused to the public and a member;
+      // the line is empty for a member).
+      GetSignoff: () => [{ editionId: ids['publicItem'] }],
+      ListSignoffWaiting: () => [{}],
+      GetPublishCheck: () => [{ editionId: ids['publicItem'] }],
       ListWorkingItems: () => [{}],
       GetWorkingItem: () => [{ itemId: ids['publicItem'] }],
       ListItemHistory: () => [{ itemId: ids['publicItem'] }],

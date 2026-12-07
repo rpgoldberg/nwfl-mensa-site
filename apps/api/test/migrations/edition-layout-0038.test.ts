@@ -80,6 +80,8 @@ describe('0038 as written', () => {
 describe.skipIf(!live)('schema after NEWS-RENDER R2 (0038)', () => {
   let fresh: string;
   let upgraded: string;
+  /** At 0041 (below 0042's guard), with a site freeze made at 0037: only for the check that needs a pre-0042 freeze. */
+  let before42: string;
   let app: pg.Pool;
   let owner: pg.Client;
   let office: string;
@@ -88,18 +90,18 @@ describe.skipIf(!live)('schema after NEWS-RENDER R2 (0038)', () => {
   let n = 0;
 
   const one = async <T>(client: pg.Pool | pg.Client, textSql: string, values: unknown[] = []): Promise<T> => (await client.query(textSql, values)).rows[0] as T;
-  const edition = async (status = 'collecting'): Promise<string> => {
+  const edition = async (status = 'collecting', pool: pg.Pool = app): Promise<string> => {
     n += 1;
     const { id } = await one<{ id: string }>(
-      app,
+      pool,
       `INSERT INTO edition (slug, volume, issue_number, title, kind, period_start, period_end, status) VALUES ($1, 41, $2, 'Made-up issue', 'regular', '2031-02-01', '2031-03-31', $3) RETURNING id`,
       [`2031-${String(n).padStart(2, '0')}`, n, status],
     );
     return id;
   };
-  const piece = async (editionId?: string): Promise<string> => {
+  const piece = async (editionId?: string, pool: pg.Pool = app): Promise<string> => {
     n += 1;
-    const { itemId } = await publishItem(app, { slug: `lay-${n}`, officeId: office, title: `Made-up piece ${n}`, body: { blocks: [paragraph(text('Made-up text.'))] }, ...(editionId ? { editionId } : {}) });
+    const { itemId } = await publishItem(pool, { slug: `lay-${n}`, officeId: office, title: `Made-up piece ${n}`, body: { blocks: [paragraph(text('Made-up text.'))] }, ...(editionId ? { editionId } : {}) });
     return itemId;
   };
 
@@ -108,7 +110,8 @@ describe.skipIf(!live)('schema after NEWS-RENDER R2 (0038)', () => {
     const all = await migrate(fresh);
     if (all.code !== 0) throw new Error(`fresh migrate failed: ${all.stderr}`);
 
-    // On top of 0037, with a frozen edition's pins already there.
+    // On top of 0037, with an edition's pins already there, migrated to HEAD (A38: F3, MODEL and FROZEN run at head).
+    // The pins' edition is frozen at head, as the owner: 0042 refuses to apply over a site freeze with no sign-off.
     upgraded = await freshDatabase('nwfl_layout0038_up');
     const at37 = await migrate(upgraded, await treeBelow(`${upgraded}-at37`, 38));
     if (at37.code !== 0) throw new Error(`migrate to 0037 failed: ${at37.stderr}`);
@@ -119,16 +122,37 @@ describe.skipIf(!live)('schema after NEWS-RENDER R2 (0038)', () => {
     frozen = await edition();
     const before = [await piece(frozen), await piece(frozen)];
     await app.query(`INSERT INTO edition_item (edition_id, item_id, version_id) SELECT $1, i.id, i.live_version_id FROM content_item i WHERE i.id = ANY($2)`, [frozen, before]);
-    await app.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [frozen]);
     const up = await migrate(upgraded);
-    if (up.code !== 0) throw new Error(`migrate 0037 -> 0038 failed: ${up.stderr}`);
+    if (up.code !== 0) throw new Error(`migrate 0037 -> head failed: ${up.stderr}`);
+    await owner.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [frozen]);
     open = await edition();
+
+    // Only the pre-0042 site freeze: pins frozen at 0037, then 0038 to 0041 on top of them.
+    before42 = await freshDatabase('nwfl_layout0038_b42');
+    const b37 = await migrate(before42, await treeBelow(`${before42}-at37`, 38));
+    if (b37.code !== 0) throw new Error(`migrate to 0037 failed: ${b37.stderr}`);
+    const early = new pg.Pool({ connectionString: urlFor(APP, APP_PW, before42), max: 2 });
+    try {
+      const earlyOffice = (await one<{ id: string }>(early, `INSERT INTO office (slug, title, kind) VALUES ('publications', 'Publications Officer', 'appointed') RETURNING id`)).id;
+      const ed = await edition('collecting', early);
+      const items: string[] = [];
+      for (let i = 0; i < 2; i++) {
+        n += 1;
+        items.push((await publishItem(early, { slug: `lay-${n}`, officeId: earlyOffice, title: `Made-up piece ${n}`, body: { blocks: [paragraph(text('Made-up text.'))] }, editionId: ed })).itemId);
+      }
+      await early.query(`INSERT INTO edition_item (edition_id, item_id, version_id) SELECT $1, i.id, i.live_version_id FROM content_item i WHERE i.id = ANY($2)`, [ed, items]);
+      await early.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [ed]);
+    } finally {
+      await early.end();
+    }
+    const b41 = await migrate(before42, await treeBelow(`${before42}-to41`, 42));
+    if (b41.code !== 0) throw new Error(`migrate 0037 -> 0041 over a site freeze failed: ${b41.stderr}`);
   }, 120_000);
 
   afterAll(async () => {
     await app?.end();
     await owner?.end();
-    for (const db of [fresh, upgraded]) {
+    for (const db of [fresh, upgraded, before42]) {
       if (db === undefined) continue;
       await dockerExec(['sh', '-c', `rm -rf /tmp/${db}-*`]);
       await dropDatabase(db);
@@ -149,12 +173,23 @@ describe.skipIf(!live)('schema after NEWS-RENDER R2 (0038)', () => {
       }
     });
 
-    it('keeps the earlier pins whole, with no layout', async () => {
-      const { rows } = await app.query(`SELECT section, position, size, taken_down_at FROM edition_item WHERE edition_id = $1`, [frozen]);
-      expect(rows).toEqual([
+    it('keeps the earlier pins whole, with no layout: at head, and frozen before 0038 (to 0041, below the 0042 guard)', async () => {
+      const blank = [
         { section: null, position: null, size: null, taken_down_at: null },
         { section: null, position: null, size: null, taken_down_at: null },
-      ]);
+      ];
+      expect((await app.query(`SELECT section, position, size, taken_down_at FROM edition_item WHERE edition_id = $1`, [frozen])).rows).toEqual(blank);
+      const early = new pg.Client({ connectionString: urlFor(MIGRATOR, MIGRATOR_PW, before42) });
+      await early.connect();
+      try {
+        const { rows } = await early.query(
+          `SELECT i.section, i.position, i.size, i.taken_down_at FROM edition_item i JOIN edition e ON e.id = i.edition_id WHERE e.status = 'proof' AND e.frozen_at IS NOT NULL`,
+        );
+        expect(rows).toEqual(blank);
+        expect((await early.query(`SELECT count(*)::int AS n FROM schema_migrations WHERE filename LIKE '0038_%'`)).rows).toEqual([{ n: 1 }]);
+      } finally {
+        await early.end();
+      }
     });
 
     it('adds exactly the two tables, each NOT_LISTED with its reason (no RLS), and keeps venue forced', async () => {
@@ -336,7 +371,7 @@ describe.skipIf(!live)('schema after NEWS-RENDER R2 (0038)', () => {
         `INSERT INTO edition_item (edition_id, item_id, version_id, section, position, size) SELECT $1, id, live_version_id, 'front', 1, 'normal' FROM content_item WHERE id = $2`,
         [ed, pinned],
       );
-      await app.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [ed]);
+      await owner.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [ed]);
     });
 
     it.each([

@@ -15,7 +15,7 @@ export const ROUTE_WORDS = new Set([
   'calendar.ics', 'callback', 'documents', 'download', 'event', 'events', 'events.ics', 'figures', 'finals', 'finances', 'freeze', 'gone', 'governance',
   'healthz', 'help', 'home-screen', 'issues', 'join', 'layout', 'member-records', 'membership', 'minutes', 'more', 'new', 'news', 'newsletter',
   'officer-area', 'officers', 'out', 'prefs', 'preview', 'privacy', 'proof', 'publish', 'read', 'robots.txt', 'search',
-  'series', 'sign-in', 'sign-out', 'sign-ups', 'signed-out', 'sitemap.xml', 'take-down', 'treasurer',
+  'series', 'sign', 'sign-in', 'sign-out', 'sign-ups', 'signed-out', 'sitemap.xml', 'take-down', 'treasurer',
   '_astro', 'fonts', 'icons', 'licences', 'manifest.webmanifest', 'scripts',
   'nwfl.mensa.v1.LinkCheckService', 'nwfl.mensa.v1.NewsletterService',
 ]);
@@ -43,6 +43,11 @@ export const PARAM_ROUTES = Object.freeze({
   '/officer-area/issues/[id]/proof': 'uuid',
   '/officer-area/issues/[id]/proof/[job]': 'uuid',
   '/officer-area/issues/[id]/proof/[job].pdf': 'uuid',
+  // NEWS-RENDER R5b-2: the sign-off page, a sign-off copy and its PDF, and the publish page.
+  '/officer-area/issues/[id]/sign': 'uuid',
+  '/officer-area/issues/[id]/sign/[job]': 'uuid',
+  '/officer-area/issues/[id]/sign/[job].pdf': 'uuid',
+  '/officer-area/issues/[id]/publish': 'uuid',
   '/officer-area/figures/[id]/treasurer': 'uuid',
   '/officer-area/figures/[id]/membership': 'uuid',
   '/officer-area/news/[id]': 'uuid',

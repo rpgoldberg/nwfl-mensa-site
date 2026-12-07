@@ -122,7 +122,8 @@ describe.skipIf(!live)('editions and the freeze', () => {
     const pinned = await api.pool.query<{ version_id: string }>(`SELECT version_id FROM edition_item WHERE edition_id = $1 AND item_id = $2`, [target, a.id]);
     expect(pinned.rows[0]?.version_id).toBe(a.version);
     const audited = await api.pool.query<{ action: string; payload: unknown }>(`SELECT action, payload FROM audit_event WHERE subject_kind = 'edition' AND subject_id = $1 ORDER BY id`, [target]);
-    expect(audited.rows.map((r) => r.action)).toEqual(['create', 'freeze']);
-    expect(audited.rows[1]?.payload).toEqual({ pinned_items: 2 });
+    // R5b-2 (A26 S1): the sign-off the freeze needs is audited on the edition before it.
+    expect(audited.rows.map((r) => r.action)).toEqual(['create', 'signoff_request', 'signoff_signed', 'freeze']);
+    expect(audited.rows[3]?.payload).toEqual({ pinned_items: 2 });
   });
 });

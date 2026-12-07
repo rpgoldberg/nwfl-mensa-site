@@ -77,6 +77,8 @@ describe('0039 as written', () => {
 describe.skipIf(!live)('schema after NEWS-RENDER R3a (0039)', () => {
   let fresh: string;
   let upgraded: string;
+  /** At 0041 (below 0042's guard), with a site freeze made at 0038: only for the check that needs a pre-0042 freeze. */
+  let before42: string;
   let app: pg.Pool;
   let owner: pg.Client;
   let frozen: string;
@@ -116,23 +118,42 @@ describe.skipIf(!live)('schema after NEWS-RENDER R3a (0039)', () => {
     const all = await migrate(fresh);
     if (all.code !== 0) throw new Error(`fresh migrate failed: ${all.stderr}`);
 
-    // On top of 0038, with a frozen edition already there.
+    // On top of 0038, migrated to HEAD (A38: F3, MODEL and FROZEN run at head).
     upgraded = await freshDatabase('nwfl_figures0039_up');
     const at38 = await migrate(upgraded, await treeBelow(`${upgraded}-at38`, 39));
     if (at38.code !== 0) throw new Error(`migrate to 0038 failed: ${at38.stderr}`);
     app = new pg.Pool({ connectionString: urlFor(APP, APP_PW, upgraded), max: 4 });
     owner = new pg.Client({ connectionString: urlFor(MIGRATOR, MIGRATOR_PW, upgraded) });
     await owner.connect();
-    frozen = await edition();
-    await app.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [frozen]);
+    await edition();
     const up = await migrate(upgraded);
-    if (up.code !== 0) throw new Error(`migrate 0038 -> 0039 failed: ${up.stderr}`);
+    if (up.code !== 0) throw new Error(`migrate 0038 -> head failed: ${up.stderr}`);
+
+    // Only the pre-0042 site freeze: an edition frozen at 0038, then 0039 to 0041 on top of it.
+    before42 = await freshDatabase('nwfl_figures0039_b42');
+    const b38 = await migrate(before42, await treeBelow(`${before42}-at38`, 39));
+    if (b38.code !== 0) throw new Error(`migrate to 0038 failed: ${b38.stderr}`);
+    const early = new pg.Client({ connectionString: urlFor(APP, APP_PW, before42) });
+    await early.connect();
+    try {
+      frozen = (
+        await one<{ id: string }>(
+          early,
+          `INSERT INTO edition (slug, volume, issue_number, title, kind, period_start, period_end, status) VALUES ('2032-99', 41, 99, 'Made-up issue', 'regular', '2032-02-01', '2032-03-31', 'collecting') RETURNING id`,
+        )
+      ).id;
+      await early.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [frozen]);
+    } finally {
+      await early.end();
+    }
+    const b41 = await migrate(before42, await treeBelow(`${before42}-to41`, 42));
+    if (b41.code !== 0) throw new Error(`migrate 0038 -> 0041 over a site freeze failed: ${b41.stderr}`);
   }, 120_000);
 
   afterAll(async () => {
     await app?.end();
     await owner?.end();
-    for (const db of [fresh, upgraded]) {
+    for (const db of [fresh, upgraded, before42]) {
       if (db === undefined) continue;
       await dockerExec(['sh', '-c', `rm -rf /tmp/${db}-*`]);
       await dropDatabase(db);
@@ -153,12 +174,19 @@ describe.skipIf(!live)('schema after NEWS-RENDER R3a (0039)', () => {
       }
     });
 
-    it('keeps an edition frozen before 0039 frozen, with no input hashes', async () => {
-      expect(await one(app, `SELECT status, frozen_members_input_sha256, frozen_public_input_sha256 FROM edition WHERE id = $1`, [frozen])).toEqual({
-        status: 'proof',
-        frozen_members_input_sha256: null,
-        frozen_public_input_sha256: null,
-      });
+    it('keeps an edition frozen before 0039 frozen, with no input hashes (to 0041, below the 0042 guard)', async () => {
+      const early = new pg.Client({ connectionString: urlFor(MIGRATOR, MIGRATOR_PW, before42) });
+      await early.connect();
+      try {
+        expect(await one(early, `SELECT status, frozen_members_input_sha256, frozen_public_input_sha256 FROM edition WHERE id = $1`, [frozen])).toEqual({
+          status: 'proof',
+          frozen_members_input_sha256: null,
+          frozen_public_input_sha256: null,
+        });
+        expect((await early.query(`SELECT count(*)::int AS n FROM schema_migrations WHERE filename LIKE '0039_%'`)).rows).toEqual([{ n: 1 }]);
+      } finally {
+        await early.end();
+      }
     });
 
     it('adds exactly the two tables, each with RLS enabled and forced and 0037\'s one policy', async () => {
@@ -362,10 +390,11 @@ describe.skipIf(!live)('schema after NEWS-RENDER R3a (0039)', () => {
     });
 
     it('stores an edition\'s input hashes as 32 bytes, or none', async () => {
+      // Written as the owner: since 0042 (R5b-2 fix round 1, S-1) only edition_freeze_signoff sets the pair.
       const ed = await edition();
-      expect(await sqlstate(app, `UPDATE edition SET frozen_members_input_sha256 = $2, frozen_public_input_sha256 = $3 WHERE id = $1`, [ed, Buffer.alloc(32, 1), Buffer.alloc(32, 2)])).toBe('ok');
-      expect(await sqlstate(app, `UPDATE edition SET frozen_members_input_sha256 = $2 WHERE id = $1`, [ed, Buffer.alloc(31)])).toBe(CHECK_VIOLATION);
-      expect(await sqlstate(app, `UPDATE edition SET frozen_public_input_sha256 = $2 WHERE id = $1`, [ed, Buffer.alloc(33)])).toBe(CHECK_VIOLATION);
+      expect(await sqlstate(owner, `UPDATE edition SET frozen_members_input_sha256 = $2, frozen_public_input_sha256 = $3 WHERE id = $1`, [ed, Buffer.alloc(32, 1), Buffer.alloc(32, 2)])).toBe('ok');
+      expect(await sqlstate(owner, `UPDATE edition SET frozen_members_input_sha256 = $2 WHERE id = $1`, [ed, Buffer.alloc(31)])).toBe(CHECK_VIOLATION);
+      expect(await sqlstate(owner, `UPDATE edition SET frozen_public_input_sha256 = $2 WHERE id = $1`, [ed, Buffer.alloc(33)])).toBe(CHECK_VIOLATION);
     });
 
     it('audits on the new subjects (N4), and still refuses an unknown one', async () => {

@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import pg from 'pg';
 import { deriveForApproval } from '../../src/content/tree.js';
 import { url } from './pg.js';
+import { makeSignoffCopies } from './signoff-copies.js';
 import type { CallOptions, Client } from '@connectrpc/connect';
 import type { ContentService, FreezeEditionResponse } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 
@@ -99,7 +100,8 @@ export const membersSpan = (value: string): unknown => ({ type: 'members', child
 
 /**
  * NEWS-RENDER R3a (S11): the freeze as the Editor makes it: the freeze check first, then the freeze with the input
- * hashes the check gave.
+ * hashes the check gave. R5b-2 (A26 S1): between them, the caller asks for a sign-off of that pair and the made-up
+ * Member at Large (mal-token) signs it; a caller who may not ask goes on to the freeze, which refuses them itself.
  */
 export async function freezeChecked(
   content: Client<typeof ContentService>,
@@ -107,5 +109,24 @@ export async function freezeChecked(
   options?: CallOptions,
 ): Promise<FreezeEditionResponse> {
   const check = await content.getFreezeCheck({ editionId }, options);
-  return content.freezeEdition({ editionId, membersInputSha256: check.membersInputSha256, publicInputSha256: check.publicInputSha256 }, options);
+  const pair = { membersInputSha256: check.membersInputSha256, publicInputSha256: check.publicInputSha256 };
+  await signedOff(content, editionId, pair, options);
+  return content.freezeEdition({ editionId, ...pair }, options);
+}
+
+/** R5b-2: asks for a sign-off of `pair` as `options`, and the made-up Member at Large signs it; a refused ask is left to the caller's next step. */
+export async function signedOff(
+  content: Client<typeof ContentService>,
+  editionId: string,
+  pair: { membersInputSha256: string; publicInputSha256: string },
+  options?: CallOptions,
+): Promise<void> {
+  let requestId: string;
+  try {
+    requestId = (await content.openSignoff({ editionId, ...pair }, options)).signoff?.id as string;
+  } catch {
+    return;
+  }
+  await makeSignoffCopies(editionId);
+  await content.signOffEdition({ requestId, ...pair }, { headers: { authorization: 'Bearer mal-token' } });
 }

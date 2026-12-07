@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { Office, OfficeTerm } from "./roster_pb.js";
 import type { Edition } from "./edition_pb.js";
-import type { Audience } from "./common_pb.js";
+import type { Audience, Date } from "./common_pb.js";
 
 /**
  * Describes the file nwfl/mensa/v1/content.proto.
@@ -3053,6 +3053,668 @@ export declare type GetLinkTargetResponse = Message<"nwfl.mensa.v1.GetLinkTarget
 export declare const GetLinkTargetResponseSchema: GenMessage<GetLinkTargetResponse>;
 
 /**
+ * One signer's turn: 1 the Member at Large, 2 the President, 3 any other officer.
+ *
+ * @generated from message nwfl.mensa.v1.SignoffTurn
+ */
+export declare type SignoffTurn = Message<"nwfl.mensa.v1.SignoffTurn"> & {
+  /**
+   * @generated from field: int32 tier = 1;
+   */
+  tier: number;
+
+  /**
+   * Unset while no clock runs (nobody told the Member at Large yet).
+   *
+   * @generated from field: google.protobuf.Timestamp opens_at = 2;
+   */
+  opensAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: bool open = 3;
+   */
+  open: boolean;
+
+  /**
+   * An earlier turn sent this pair back: this turn never signs it.
+   *
+   * @generated from field: bool barred = 4;
+   */
+  barred: boolean;
+
+  /**
+   * holder, vacant, no_answer, declared_away or stood_aside.
+   *
+   * @generated from field: string reason = 5;
+   */
+  reason: string;
+
+  /**
+   * Hours after the Member at Large is told that this turn opens (unless the Member at Large is away), from the one
+   * wait the database keeps (signoff_wait): 0, 72 and 144 today.
+   *
+   * @generated from field: int32 hours_after_told = 6;
+   */
+  hoursAfterTold: number;
+
+  /**
+   * That wait in hours: what "no answer" means.
+   *
+   * @generated from field: int32 wait_hours = 7;
+   */
+  waitHours: number;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SignoffTurn.
+ * Use `create(SignoffTurnSchema)` to create a new message.
+ */
+export declare const SignoffTurnSchema: GenMessage<SignoffTurn>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SignoffDecision
+ */
+export declare type SignoffDecision = Message<"nwfl.mensa.v1.SignoffDecision"> & {
+  /**
+   * signed or sent_back.
+   *
+   * @generated from field: string decision = 1;
+   */
+  decision: string;
+
+  /**
+   * @generated from field: int32 tier = 2;
+   */
+  tier: number;
+
+  /**
+   * @generated from field: string reason = 3;
+   */
+  reason: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp decided_at = 4;
+   */
+  decidedAt?: Timestamp | undefined;
+
+  /**
+   * A send-back's note: given only to a caller who reads the members copy and
+   * is the Editor, the Admin or the one who sent it back.
+   *
+   * @generated from field: string note = 5;
+   */
+  note: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SignoffDecision.
+ * Use `create(SignoffDecisionSchema)` to create a new message.
+ */
+export declare const SignoffDecisionSchema: GenMessage<SignoffDecision>;
+
+/**
+ * @generated from message nwfl.mensa.v1.Signoff
+ */
+export declare type Signoff = Message<"nwfl.mensa.v1.Signoff"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string edition_id = 2;
+   */
+  editionId: string;
+
+  /**
+   * @generated from field: string members_input_sha256 = 3;
+   */
+  membersInputSha256: string;
+
+  /**
+   * @generated from field: string public_input_sha256 = 4;
+   */
+  publicInputSha256: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.SignoffStatus status = 5;
+   */
+  status: SignoffStatus;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp requested_at = 6;
+   */
+  requestedAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp told_at = 7;
+   */
+  toldAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.SignoffHow told_how = 8;
+   */
+  toldHow: SignoffHow;
+
+  /**
+   * @generated from field: repeated nwfl.mensa.v1.SignoffTurn turns = 9;
+   */
+  turns: SignoffTurn[];
+
+  /**
+   * Unset while undecided.
+   *
+   * @generated from field: nwfl.mensa.v1.SignoffDecision decision = 10;
+   */
+  decision?: SignoffDecision | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.Signoff.
+ * Use `create(SignoffSchema)` to create a new message.
+ */
+export declare const SignoffSchema: GenMessage<Signoff>;
+
+/**
+ * A piece as the sign-off proof prints it in the members copy: its office and title.
+ *
+ * @generated from message nwfl.mensa.v1.SignoffPiece
+ */
+export declare type SignoffPiece = Message<"nwfl.mensa.v1.SignoffPiece"> & {
+  /**
+   * @generated from field: string office = 1;
+   */
+  office: string;
+
+  /**
+   * @generated from field: string title = 2;
+   */
+  title: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SignoffPiece.
+ * Use `create(SignoffPieceSchema)` to create a new message.
+ */
+export declare const SignoffPieceSchema: GenMessage<SignoffPiece>;
+
+/**
+ * @generated from message nwfl.mensa.v1.OpenSignoffRequest
+ */
+export declare type OpenSignoffRequest = Message<"nwfl.mensa.v1.OpenSignoffRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * @generated from field: string members_input_sha256 = 2;
+   */
+  membersInputSha256: string;
+
+  /**
+   * @generated from field: string public_input_sha256 = 3;
+   */
+  publicInputSha256: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.OpenSignoffRequest.
+ * Use `create(OpenSignoffRequestSchema)` to create a new message.
+ */
+export declare const OpenSignoffRequestSchema: GenMessage<OpenSignoffRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.OpenSignoffResponse
+ */
+export declare type OpenSignoffResponse = Message<"nwfl.mensa.v1.OpenSignoffResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Signoff signoff = 1;
+   */
+  signoff?: Signoff | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.OpenSignoffResponse.
+ * Use `create(OpenSignoffResponseSchema)` to create a new message.
+ */
+export declare const OpenSignoffResponseSchema: GenMessage<OpenSignoffResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.RecordSignoffToldRequest
+ */
+export declare type RecordSignoffToldRequest = Message<"nwfl.mensa.v1.RecordSignoffToldRequest"> & {
+  /**
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.SignoffHow how = 2;
+   */
+  how: SignoffHow;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.RecordSignoffToldRequest.
+ * Use `create(RecordSignoffToldRequestSchema)` to create a new message.
+ */
+export declare const RecordSignoffToldRequestSchema: GenMessage<RecordSignoffToldRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.RecordSignoffToldResponse
+ */
+export declare type RecordSignoffToldResponse = Message<"nwfl.mensa.v1.RecordSignoffToldResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Signoff signoff = 1;
+   */
+  signoff?: Signoff | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.RecordSignoffToldResponse.
+ * Use `create(RecordSignoffToldResponseSchema)` to create a new message.
+ */
+export declare const RecordSignoffToldResponseSchema: GenMessage<RecordSignoffToldResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.DeclareSignoffAwayRequest
+ */
+export declare type DeclareSignoffAwayRequest = Message<"nwfl.mensa.v1.DeclareSignoffAwayRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * True: "I stand aside for this issue"; else away until away_until.
+   *
+   * @generated from field: bool stand_aside = 2;
+   */
+  standAside: boolean;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.Date away_until = 3;
+   */
+  awayUntil?: Date | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.DeclareSignoffAwayRequest.
+ * Use `create(DeclareSignoffAwayRequestSchema)` to create a new message.
+ */
+export declare const DeclareSignoffAwayRequestSchema: GenMessage<DeclareSignoffAwayRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.DeclareSignoffAwayResponse
+ */
+export declare type DeclareSignoffAwayResponse = Message<"nwfl.mensa.v1.DeclareSignoffAwayResponse"> & {
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.DeclareSignoffAwayResponse.
+ * Use `create(DeclareSignoffAwayResponseSchema)` to create a new message.
+ */
+export declare const DeclareSignoffAwayResponseSchema: GenMessage<DeclareSignoffAwayResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SignOffEditionRequest
+ */
+export declare type SignOffEditionRequest = Message<"nwfl.mensa.v1.SignOffEditionRequest"> & {
+  /**
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+
+  /**
+   * The pair the signer read, each 64 lowercase hex characters.
+   *
+   * @generated from field: string members_input_sha256 = 2;
+   */
+  membersInputSha256: string;
+
+  /**
+   * @generated from field: string public_input_sha256 = 3;
+   */
+  publicInputSha256: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SignOffEditionRequest.
+ * Use `create(SignOffEditionRequestSchema)` to create a new message.
+ */
+export declare const SignOffEditionRequestSchema: GenMessage<SignOffEditionRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SignOffEditionResponse
+ */
+export declare type SignOffEditionResponse = Message<"nwfl.mensa.v1.SignOffEditionResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Signoff signoff = 1;
+   */
+  signoff?: Signoff | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SignOffEditionResponse.
+ * Use `create(SignOffEditionResponseSchema)` to create a new message.
+ */
+export declare const SignOffEditionResponseSchema: GenMessage<SignOffEditionResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SendBackEditionRequest
+ */
+export declare type SendBackEditionRequest = Message<"nwfl.mensa.v1.SendBackEditionRequest"> & {
+  /**
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+
+  /**
+   * @generated from field: string members_input_sha256 = 2;
+   */
+  membersInputSha256: string;
+
+  /**
+   * @generated from field: string public_input_sha256 = 3;
+   */
+  publicInputSha256: string;
+
+  /**
+   * What to change: 1 to 2000 characters, the pieces' save rule.
+   *
+   * @generated from field: string note = 4;
+   */
+  note: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SendBackEditionRequest.
+ * Use `create(SendBackEditionRequestSchema)` to create a new message.
+ */
+export declare const SendBackEditionRequestSchema: GenMessage<SendBackEditionRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SendBackEditionResponse
+ */
+export declare type SendBackEditionResponse = Message<"nwfl.mensa.v1.SendBackEditionResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Signoff signoff = 1;
+   */
+  signoff?: Signoff | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SendBackEditionResponse.
+ * Use `create(SendBackEditionResponseSchema)` to create a new message.
+ */
+export declare const SendBackEditionResponseSchema: GenMessage<SendBackEditionResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetSignoffRequest
+ */
+export declare type GetSignoffRequest = Message<"nwfl.mensa.v1.GetSignoffRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetSignoffRequest.
+ * Use `create(GetSignoffRequestSchema)` to create a new message.
+ */
+export declare const GetSignoffRequestSchema: GenMessage<GetSignoffRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetSignoffResponse
+ */
+export declare type GetSignoffResponse = Message<"nwfl.mensa.v1.GetSignoffResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * The edition's newest request; unset when none was asked for.
+   *
+   * @generated from field: nwfl.mensa.v1.Signoff signoff = 2;
+   */
+  signoff?: Signoff | undefined;
+
+  /**
+   * The older requests, newest first.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.Signoff earlier = 3;
+   */
+  earlier: Signoff[];
+
+  /**
+   * The newest request's sign-off proofs (members, public).
+   *
+   * @generated from field: repeated nwfl.mensa.v1.ProofJob proofs = 4;
+   */
+  proofs: ProofJob[];
+
+  /**
+   * The pieces, as the sign-off proof prints them in the members copy.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.SignoffPiece pieces = 5;
+   */
+  pieces: SignoffPiece[];
+
+  /**
+   * The pair the issue has now, as GetFreezeCheck gives it (empty while it
+   * cannot be built).
+   *
+   * @generated from field: string members_input_sha256 = 6;
+   */
+  membersInputSha256: string;
+
+  /**
+   * @generated from field: string public_input_sha256 = 7;
+   */
+  publicInputSha256: string;
+
+  /**
+   * The Editor or the Admin: may ask, and record that the Member at Large was told.
+   *
+   * @generated from field: bool can_ask = 8;
+   */
+  canAsk: boolean;
+
+  /**
+   * The caller's turn is open now and nothing excludes them.
+   *
+   * @generated from field: bool can_decide = 9;
+   */
+  canDecide: boolean;
+
+  /**
+   * @generated from field: int32 my_tier = 10;
+   */
+  myTier: number;
+
+  /**
+   * Why the caller cannot sign, in a sentence; empty when they can.
+   *
+   * @generated from field: string why_not = 11;
+   */
+  whyNot: string;
+
+  /**
+   * The Member at Large: may record away or stand aside.
+   *
+   * @generated from field: bool can_declare = 12;
+   */
+  canDeclare: boolean;
+
+  /**
+   * For the Editor and the Admin: "the roster has no current term for <office>".
+   *
+   * @generated from field: repeated string roster_notes = 13;
+   */
+  rosterNotes: string[];
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetSignoffResponse.
+ * Use `create(GetSignoffResponseSchema)` to create a new message.
+ */
+export declare const GetSignoffResponseSchema: GenMessage<GetSignoffResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.ListSignoffWaitingRequest
+ */
+export declare type ListSignoffWaitingRequest = Message<"nwfl.mensa.v1.ListSignoffWaitingRequest"> & {
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ListSignoffWaitingRequest.
+ * Use `create(ListSignoffWaitingRequestSchema)` to create a new message.
+ */
+export declare const ListSignoffWaitingRequestSchema: GenMessage<ListSignoffWaitingRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SignoffWaiting
+ */
+export declare type SignoffWaiting = Message<"nwfl.mensa.v1.SignoffWaiting"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * @generated from field: string request_id = 2;
+   */
+  requestId: string;
+
+  /**
+   * @generated from field: int32 tier = 3;
+   */
+  tier: number;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SignoffWaiting.
+ * Use `create(SignoffWaitingSchema)` to create a new message.
+ */
+export declare const SignoffWaitingSchema: GenMessage<SignoffWaiting>;
+
+/**
+ * @generated from message nwfl.mensa.v1.ListSignoffWaitingResponse
+ */
+export declare type ListSignoffWaitingResponse = Message<"nwfl.mensa.v1.ListSignoffWaitingResponse"> & {
+  /**
+   * @generated from field: repeated nwfl.mensa.v1.SignoffWaiting waiting = 1;
+   */
+  waiting: SignoffWaiting[];
+
+  /**
+   * For the Editor and the Admin: "the roster has no current term for <office>".
+   *
+   * @generated from field: repeated string roster_notes = 2;
+   */
+  rosterNotes: string[];
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ListSignoffWaitingResponse.
+ * Use `create(ListSignoffWaitingResponseSchema)` to create a new message.
+ */
+export declare const ListSignoffWaitingResponseSchema: GenMessage<ListSignoffWaitingResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.PublishEditionRequest
+ */
+export declare type PublishEditionRequest = Message<"nwfl.mensa.v1.PublishEditionRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.PublishEditionRequest.
+ * Use `create(PublishEditionRequestSchema)` to create a new message.
+ */
+export declare const PublishEditionRequestSchema: GenMessage<PublishEditionRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.PublishEditionResponse
+ */
+export declare type PublishEditionResponse = Message<"nwfl.mensa.v1.PublishEditionResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.PublishEditionResponse.
+ * Use `create(PublishEditionResponseSchema)` to create a new message.
+ */
+export declare const PublishEditionResponseSchema: GenMessage<PublishEditionResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetPublishCheckRequest
+ */
+export declare type GetPublishCheckRequest = Message<"nwfl.mensa.v1.GetPublishCheckRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetPublishCheckRequest.
+ * Use `create(GetPublishCheckRequestSchema)` to create a new message.
+ */
+export declare const GetPublishCheckRequestSchema: GenMessage<GetPublishCheckRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetPublishCheckResponse
+ */
+export declare type GetPublishCheckResponse = Message<"nwfl.mensa.v1.GetPublishCheckResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * The newest final of each copy (members, public).
+   *
+   * @generated from field: repeated nwfl.mensa.v1.ProofJob finals = 2;
+   */
+  finals: ProofJob[];
+
+  /**
+   * The request the issue was frozen under (no note).
+   *
+   * @generated from field: nwfl.mensa.v1.Signoff signoff = 3;
+   */
+  signoff?: Signoff | undefined;
+
+  /**
+   * @generated from field: bool ready = 4;
+   */
+  ready: boolean;
+
+  /**
+   * Why it cannot be published now, in a sentence; empty when it can.
+   *
+   * @generated from field: string why_not = 5;
+   */
+  whyNot: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetPublishCheckResponse.
+ * Use `create(GetPublishCheckResponseSchema)` to create a new message.
+ */
+export declare const GetPublishCheckResponseSchema: GenMessage<GetPublishCheckResponse>;
+
+/**
  * @generated from enum nwfl.mensa.v1.ContentKind
  */
 export enum ContentKind {
@@ -3533,6 +4195,82 @@ export enum LinkTargetKind {
 export declare const LinkTargetKindSchema: GenEnum<LinkTargetKind>;
 
 /**
+ * NEWS-RENDER R5b-2 (A26): a sign-off request's state.
+ *
+ * @generated from enum nwfl.mensa.v1.SignoffStatus
+ */
+export enum SignoffStatus {
+  /**
+   * @generated from enum value: SIGNOFF_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: SIGNOFF_STATUS_OPEN = 1;
+   */
+  OPEN = 1,
+
+  /**
+   * @generated from enum value: SIGNOFF_STATUS_SIGNED = 2;
+   */
+  SIGNED = 2,
+
+  /**
+   * @generated from enum value: SIGNOFF_STATUS_SENT_BACK = 3;
+   */
+  SENT_BACK = 3,
+
+  /**
+   * A newer request of the edition closed it.
+   *
+   * @generated from enum value: SIGNOFF_STATUS_SUPERSEDED = 4;
+   */
+  SUPERSEDED = 4,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.SignoffStatus.
+ */
+export declare const SignoffStatusSchema: GenEnum<SignoffStatus>;
+
+/**
+ * How the Member at Large was told.
+ *
+ * @generated from enum nwfl.mensa.v1.SignoffHow
+ */
+export enum SignoffHow {
+  /**
+   * @generated from enum value: SIGNOFF_HOW_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: SIGNOFF_HOW_PHONE = 1;
+   */
+  PHONE = 1,
+
+  /**
+   * @generated from enum value: SIGNOFF_HOW_EMAIL = 2;
+   */
+  EMAIL = 2,
+
+  /**
+   * @generated from enum value: SIGNOFF_HOW_MAIL = 3;
+   */
+  MAIL = 3,
+
+  /**
+   * @generated from enum value: SIGNOFF_HOW_IN_PERSON = 4;
+   */
+  IN_PERSON = 4,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.SignoffHow.
+ */
+export declare const SignoffHowSchema: GenEnum<SignoffHow>;
+
+/**
  * Items, the roster and published editions for the site. Reads return what
  * the caller's token may see; the workflow RPCs need an officer token.
  *
@@ -3926,6 +4664,116 @@ export declare const ContentService: GenService<{
     methodKind: "server_streaming";
     input: typeof ReadProofRequestSchema;
     output: typeof ReadProofResponseSchema;
+  },
+  /**
+   * NEWS-RENDER R5b-2 (A26): the Member at Large's sign-off of an OPEN issue,
+   * before the freeze. The Editor or the Admin (who reads the members copy)
+   * asks for it, for the pair of input hashes GetFreezeCheck gives (refused,
+   * ABORTED, unless it is the issue's now); a newer request supersedes the open
+   * one. The sign-off proofs (both copies, no waiting piece) are queued with it.
+   * Audited as signoff_request.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.OpenSignoff
+   */
+  openSignoff: {
+    methodKind: "unary";
+    input: typeof OpenSignoffRequestSchema;
+    output: typeof OpenSignoffResponseSchema;
+  },
+  /**
+   * The Editor or the Admin records that the Member at Large was told (how;
+   * the time is the database's): no later tier's clock runs before it.
+   * Audited as signoff_told.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.RecordSignoffTold
+   */
+  recordSignoffTold: {
+    methodKind: "unary";
+    input: typeof RecordSignoffToldRequestSchema;
+    output: typeof RecordSignoffToldResponseSchema;
+  },
+  /**
+   * The Member at Large alone records "away until <date>" or "I stand aside
+   * for this issue": the President's turn opens at once. Audited as
+   * signoff_away.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.DeclareSignoffAway
+   */
+  declareSignoffAway: {
+    methodKind: "unary";
+    input: typeof DeclareSignoffAwayRequestSchema;
+    output: typeof DeclareSignoffAwayResponseSchema;
+  },
+  /**
+   * Signs off the request, or sends it back with a note, for the pair the
+   * signer read. Refused (ABORTED, "The issue changed while you read it; open
+   * it again") unless the request is the edition's newest, open, and its pair
+   * is the issue's now; refused (FAILED_PRECONDITION or PERMISSION_DENIED)
+   * when the caller's turn is not open, they are excluded, or no group admits
+   * them. Audited as signoff_signed or signoff_sent_back; a refusal as
+   * signoff_refused. The note is never in an audit row, a log or an error.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.SignOffEdition
+   */
+  signOffEdition: {
+    methodKind: "unary";
+    input: typeof SignOffEditionRequestSchema;
+    output: typeof SignOffEditionResponseSchema;
+  },
+  /**
+   * @generated from rpc nwfl.mensa.v1.ContentService.SendBackEdition
+   */
+  sendBackEdition: {
+    methodKind: "unary";
+    input: typeof SendBackEditionRequestSchema;
+    output: typeof SendBackEditionResponseSchema;
+  },
+  /**
+   * The sign page: the edition, its newest request (pair, turns, decision),
+   * the earlier ones, the sign-off proofs, the piece list, and what the caller
+   * may do. The Editor, the Admin and every officer who reads the members
+   * copy.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetSignoff
+   */
+  getSignoff: {
+    methodKind: "unary";
+    input: typeof GetSignoffRequestSchema;
+    output: typeof GetSignoffResponseSchema;
+  },
+  /**
+   * The officer home's line: each issue that waits for the caller's
+   * sign-off now (their turn open, not excluded, the pair the issue's now).
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.ListSignoffWaiting
+   */
+  listSignoffWaiting: {
+    methodKind: "unary";
+    input: typeof ListSignoffWaitingRequestSchema;
+    output: typeof ListSignoffWaitingResponseSchema;
+  },
+  /**
+   * Publish (A26 S7): the Webmaster, or the Admin as backup. A frozen issue,
+   * frozen under a sign-off, both finals stored, gate-passed and current, none
+   * queued. Sets the hosted public PDF and releases the members final to
+   * members. Audited as publish.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.PublishEdition
+   */
+  publishEdition: {
+    methodKind: "unary";
+    input: typeof PublishEditionRequestSchema;
+    output: typeof PublishEditionResponseSchema;
+  },
+  /**
+   * What Publish would check, for its page (the Webmaster or the Admin).
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetPublishCheck
+   */
+  getPublishCheck: {
+    methodKind: "unary";
+    input: typeof GetPublishCheckRequestSchema;
+    output: typeof GetPublishCheckResponseSchema;
   },
   /**
    * Where a link in a PDF copy leads (LINKS L4), for the site's leaving page

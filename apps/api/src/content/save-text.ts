@@ -29,7 +29,9 @@ export type TextField =
   // NEWS-RENDER R2: a business venue's phone.
   | 'venuePhone'
   // NEWS-RENDER R3a: the period of the Treasurer's report or the membership figures.
-  | 'period';
+  | 'period'
+  // NEWS-RENDER R5b-2: a sign-off's send-back note (A26 S4).
+  | 'signoffNote';
 
 const NAMES: Record<TextField, string> = {
   title: 'The title',
@@ -45,10 +47,11 @@ const NAMES: Record<TextField, string> = {
   venueCity: 'The venue city',
   venuePhone: 'The venue phone',
   period: 'The period',
+  signoffNote: 'The note',
 };
 
 /** The fields of several lines: their message names the line. */
-const LINED = new Set<TextField>(['text', 'details', 'description']);
+const LINED = new Set<TextField>(['text', 'details', 'description', 'signoffNote']);
 
 /** `text` with each CRLF and lone CR as LF. */
 export const asLf = (text: string): string => text.replace(/\r\n?/g, '\n');

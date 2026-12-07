@@ -96,7 +96,9 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-1 (0041)', () => {
       `INSERT INTO edition (slug, volume, issue_number, title, kind, period_start, period_end, status) VALUES ($1, 41, $2, 'Made-up issue', 'regular', '2033-02-01', '2033-03-31', 'collecting') RETURNING id`,
       [`2033-${String(n).padStart(2, '0')}`, n],
     );
-    if (status !== 'collecting') await owner.query(`UPDATE edition SET status = $2, frozen_at = now() WHERE id = $1`, [id, status]);
+    if (status !== 'collecting') {
+      await owner.query(`UPDATE edition SET status = $2, frozen_at = now(), published_at = CASE WHEN $2 = 'published' THEN now() END WHERE id = $1`, [id, status]);
+    }
     return id;
   };
   const sha = (value: string): Buffer => createHash('sha256').update(value).digest();
@@ -173,21 +175,28 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-1 (0041)', () => {
           await client.end();
         }
       }
+      // R5b-2: compared as the tree stood with 0041 its newest file (below 0042), so a later file's tables do not count.
       const below = await freshDatabase('nwfl_final0041_below');
+      const at = await freshDatabase('nwfl_final0041_at');
       try {
         expect((await migrate(below, await treeBelow(`${below}-tree`, 41))).code).toBe(0);
+        expect((await migrate(at, await treeBelow(`${at}-tree`, 42))).code).toBe(0);
         const tables = async (client: pg.Client | pg.Pool): Promise<string[]> =>
           (await client.query<{ relname: string }>(`SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' ORDER BY 1`)).rows.map((r) => r.relname);
         const client = new pg.Client({ connectionString: urlFor(MIGRATOR, MIGRATOR_PW, below) });
+        const withIt = new pg.Client({ connectionString: urlFor(MIGRATOR, MIGRATOR_PW, at) });
         await client.connect();
+        await withIt.connect();
         try {
-          expect(await tables(owner)).toEqual(await tables(client));
+          expect(await tables(withIt)).toEqual(await tables(client));
         } finally {
           await client.end();
+          await withIt.end();
         }
       } finally {
-        await dockerExec(['sh', '-c', `rm -rf /tmp/${below}-*`]);
+        await dockerExec(['sh', '-c', `rm -rf /tmp/${below}-* /tmp/${at}-*`]);
         await dropDatabase(below);
+        await dropDatabase(at);
       }
       // The finals' bytes and quotes live in render_payload: RLS enabled and forced, 0037's one policy.
       expect(await one(owner, `SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = 'render_payload'`)).toEqual({ relrowsecurity: true, relforcerowsecurity: true });

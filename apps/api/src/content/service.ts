@@ -42,6 +42,7 @@ import { EDITION_SELECT, type EditionRow, editionHandlers, editionMessages } fro
 import { figureHandlers } from './figures.js';
 import { layoutHandlers } from './layout.js';
 import { proofHandlers } from './proofs.js';
+import { signoffHandlers } from './signoff.js';
 import { workflowHandlers } from './workflow.js';
 import { linkGateHandlers } from './link-gate.js';
 import { fileHandlers } from './files.js';
@@ -275,7 +276,8 @@ export function contentRoutes(deps: ContentDeps): (router: ConnectRouter) => voi
       ...layoutHandlers({ db }),
       ...proofHandlers({ db, logger: deps.logger }),
       ...figureHandlers({ db, logger: deps.logger }),
-      ...fileHandlers({ db }),
+      ...signoffHandlers({ db, logger: deps.logger }),
+      ...fileHandlers({ db, logger: deps.logger }),
       ...linkHandlers({ db }),
       getRoster: async () => ({ offices: await rosterAsOf(db, todayIn(deps.now())) }),
 

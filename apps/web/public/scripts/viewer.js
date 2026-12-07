@@ -82,8 +82,11 @@ export const loading = (n) => `Loading page ${n}`;
 const pageFailed = (n) => `Page ${n} could not be shown. Use Open in another app, or Download.`;
 
 const ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-/** An issue's /documents/<id>.pdf, or (NEWS-RENDER R5a) the Editor's proof, /officer-area/issues/<id>/proof/<job>.pdf: ids only. */
-const FILE = new RegExp(`^(?:/documents/${ID}|/officer-area/issues/${ID}/proof/${ID})\\.pdf$`);
+/**
+ * An issue's /documents/<id>.pdf, or (NEWS-RENDER R5a) the Editor's proof, /officer-area/issues/<id>/proof/<job>.pdf, or
+ * (R5b-2) a sign-off copy, /officer-area/issues/<id>/sign/<job>.pdf: ids only.
+ */
+const FILE = new RegExp(`^(?:/documents/${ID}|/officer-area/issues/${ID}/(?:proof|sign)/${ID})\\.pdf$`);
 const LEAVING = /^\/out\/([a-z2-7]{26})$/;
 /** The only addresses a drawn link may keep: this site's leaving page, or a place in the issue. */
 const KEPT = /^(?:\/out\/[a-z2-7]{26}|#)$/;

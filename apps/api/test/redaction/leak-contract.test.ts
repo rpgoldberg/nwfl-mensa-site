@@ -118,6 +118,11 @@ describe.skipIf(!live)('the redaction leak contract', () => {
       GetTreasurerReport: () => [{ editionId: ids['edition'] }],
       GetMembershipStats: () => [{ editionId: ids['edition'] }],
       GetFreezeCheck: () => [{ editionId: ids['edition'] }],
+      // NEWS-RENDER R5b-2: the sign page (its piece list through the members copy's lens, its note to its readers only),
+      // the officer home's line, and the publish check.
+      GetSignoff: () => [{ editionId: ids['edition'] }],
+      ListSignoffWaiting: () => [{}],
+      GetPublishCheck: () => [{ editionId: ids['edition'] }],
     },
     'nwfl.mensa.v1.MembershipService': {
       GetMyAccount: () => [{}],
@@ -208,6 +213,14 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     'ContentService.BuildProof',
     // NEWS-RENDER R5b-1 fix round 1 (B-3): asks for the finals again; its answer is the finals' jobs, no issue text.
     'ContentService.RemakeFinals',
+    // NEWS-RENDER R5b-2: the sign-off's writes and Publish; their answers are a request (ids, hashes, times, turns, a
+    // decision whose note goes to its readers only) or an edition, no issue text.
+    'ContentService.OpenSignoff',
+    'ContentService.RecordSignoffTold',
+    'ContentService.DeclareSignoffAway',
+    'ContentService.SignOffEdition',
+    'ContentService.SendBackEdition',
+    'ContentService.PublishEdition',
     // NEWS-RENDER R3a: the figure forms; their answer is the figures as entered, which hold no marked text.
     'ContentService.SaveTreasurerReport',
     'ContentService.SaveMembershipStats',

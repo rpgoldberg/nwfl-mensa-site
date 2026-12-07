@@ -4,8 +4,11 @@
 //              runs changes neither the figures it shows nor its hashes.
 //   STANDING   a standing page republished, or added, after the check: the freeze with that check is refused.
 //   PINS       the freeze pins first, then hashes each copy from what it pinned, in the same transaction: a piece
-//              published while the freeze waits at its pins is refused, never pinned unchecked (held, then natural
-//              races); the figure forms still wait on the edition's row lock and are then refused (B2(3)).
+//              is never pinned unchecked (held, then natural races); the figure forms still wait on the edition's row
+//              lock and are then refused (B2(3)). R5b-2 (A26 S4): the freeze takes publication_ledger_lock() before
+//              the edition's row, as the sign-off and Publish do, so a publish (which takes that lock) racing a freeze
+//              held at its pins now waits for the freeze, which pins the checked version, and publishes after it.
+//              Each freeze here is signed off first (A26 S1: the made-up Member at Large signs the checked pair).
 //   STORED     the stored hashes are the check's, and the frozen issue's input hashes to them, standing pages too.
 //   ACCESS     the lone Editor (the editor seat with no member standing) is refused the check and the freeze.
 //   LONG       an issue whose dates cover more than 3 months is refused, saying what to change.
@@ -25,7 +28,7 @@ import { EditionKind } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
 import { createStructuredLogger } from '../../src/platform/logger.js';
 import { CALENDAR_TOO_LONG, issueInputFor, issueInputHashes } from '../../src/render/issue-input.js';
 import { type Api, as, fakeVerifier, insertId, startApi } from '../helpers/api.js';
-import { publishItem } from '../helpers/content.js';
+import { publishItem, signedOff } from '../helpers/content.js';
 import { live, url } from '../helpers/pg.js';
 
 const RUNS = Number(process.env['R3A_RACE_RUNS'] ?? '12');
@@ -90,8 +93,10 @@ describe.skipIf(!live)('FIX-R3a-1: the freeze freezes exactly what the Editor ch
       return error instanceof ConnectError ? Code[error.code] : `THROW ${String(error)}`;
     }
   };
-  const freezeWith = (id: string, check: { membersInputSha256: string; publicInputSha256: string }, who = EDITOR) =>
-    content.freezeEdition({ editionId: id, membersInputSha256: check.membersInputSha256, publicInputSha256: check.publicInputSha256 }, who);
+  const freezeWith = async (id: string, check: { membersInputSha256: string; publicInputSha256: string }, who = EDITOR) => {
+    await signedOff(content, id, check, who);
+    return content.freezeEdition({ editionId: id, membersInputSha256: check.membersInputSha256, publicInputSha256: check.publicInputSha256 }, who);
+  };
   const superClient = async (): Promise<pg.Client> => {
     const target = new URL(url as string);
     target.pathname = `/${dbName}`;
@@ -222,7 +227,7 @@ describe.skipIf(!live)('FIX-R3a-1: the freeze freezes exactly what the Editor ch
   });
 
   describe('PINS (B-2)', () => {
-    it('refuses a freeze held at its pins while a piece is republished: never pinned unchecked', async () => {
+    it('holds a republish behind a freeze held at its pins: the checked version is pinned, never the unchecked one', async () => {
       await clearStanding();
       const id = await edition();
       const art = await article(id, 'Made-up checked version one.');
@@ -236,21 +241,22 @@ describe.skipIf(!live)('FIX-R3a-1: the freeze freezes exactly what the Editor ch
         await holder.query('LOCK TABLE edition_item IN ACCESS EXCLUSIVE MODE');
         const freeze = codeOf(freezeWith(id, check));
         expect(await waitingAt(watcher, 'INSERT INTO edition_item%')).not.toBe('');
-        await v2.publish();
+        // The publish waits on the ledger lock the held freeze took first (R5b-2), so it cannot slip in.
+        const publishing = v2.publish();
+        expect(await waitingAt(watcher, 'UPDATE content_item SET live_version_id%')).not.toBe('');
         await holder.query('COMMIT');
         outcome = await freeze;
+        await publishing;
       } finally {
         await holder.query('ROLLBACK').catch(() => {});
         await holder.end();
         await watcher.end();
       }
-      expect(outcome).toBe('Aborted');
-      expect((await row(id)).status).toBe('planning');
-      expect(await pins(id)).toEqual([]);
-      // A fresh check freezes version two, which it saw.
-      const fresh = await content.getFreezeCheck({ editionId: id }, EDITOR);
-      await freezeWith(id, fresh);
-      expect(await pins(id)).toEqual([{ item_id: art.itemId, version_id: v2.id }]);
+      expect(outcome).toBe('OK');
+      expect((await row(id)).status).toBe('proof');
+      // The version the Editor checked (and the Member at Large signed) is pinned; version two, published after the
+      // freeze, is not.
+      expect(await pins(id)).toEqual([{ item_id: art.itemId, version_id: art.versionId }]);
     });
 
     it(`never pins an unchecked version when a publish races the freeze (${RUNS} natural runs)`, async () => {

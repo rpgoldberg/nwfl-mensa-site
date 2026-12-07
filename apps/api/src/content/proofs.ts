@@ -57,6 +57,8 @@ import { CHUNK_BYTES } from './files.js';
 import { EDITION_SELECT, type EditionRow, requireEditor } from './editions.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** R5b-2 fix round 1: the "now" given to render_job_let_go for a stale sign-off copy: no input hashes to all zeros. */
+const STALE = Buffer.alloc(32);
 type Part = MessageInitShape<typeof ReadProofResponseSchema>;
 
 const invalid = (message: string): ConnectError => new ConnectError(message, Code.InvalidArgument);
@@ -74,13 +76,21 @@ const readsMembersCopy = (caller: Caller): boolean => caller.kind === 'user' && 
 
 /** Who may ask for a job at all: the Editor, the Admin, or an officer (for the members final only, checked on the job). */
 function mayAsk(caller: Caller): void {
-  if (readsMembersCopy(caller)) return;
+  if (readsMembersCopy(caller) || signer(caller)) return;
   requireEditor(caller);
 }
 
-/** Who may read this job: a proof as mayHave says; the members final also an officer who reads the members copy. */
+/** R5b-2 (A26 S6): a signer who reads the members copy: the Member at Large, the President or an officer. */
+const signer = (caller: Caller): boolean =>
+  caller.kind === 'user' && caller.audience !== 'public' && ['nwfl-office-member-at-large', 'nwfl-office-president', 'nwfl-officers'].some((group) => caller.groups.includes(group));
+
+/**
+ * Who may read this job: a proof as mayHave says; the members final also an officer who reads the members copy; a
+ * sign-off proof (R5b-2) also a signer who reads the members copy.
+ */
 function mayRead(caller: Caller, row: ProofRow): void {
   if (row.kind === 'final' && row.audience === 'members' && readsMembersCopy(caller)) return;
+  if (row.kind === 'signoff' && signer(caller)) return;
   mayHave(caller, row.audience);
 }
 
@@ -195,7 +205,13 @@ export function proofHandlers(deps: { db: Db; logger: StructuredLogger; readImag
       // Checked with the bytes in hand, last before they are given. Out of date: a proof's bytes are let go (A23 N-4), and
       // it is withheld (a final until the keeper's new one is made; a proof until it is built again), and says so
       // even once its bytes are gone.
-      const now = row.status === 'done' ? await frozenFingerprintOf(edition, row) : undefined;
+      // R5b-2 fix rounds 1-2 (B-1, N-5, RS-1): a stale sign-off copy is refused to everyone; its bytes go only once its
+      // edition is frozen (render_job_let_go decides), so an open issue's copy reads again once it is current.
+      if (row.kind === 'signoff' && row.status === 'done' && (await isOld(edition, row))) {
+        if (pdf !== undefined) await db.query(`SELECT render_job_let_go($1, $2)`, [row.id, STALE]);
+        throw new ConnectError('this sign-off copy is out of date: the issue changed since it was made', Code.FailedPrecondition);
+      }
+      const now = row.status === 'done' && row.kind !== 'signoff' ? await frozenFingerprintOf(edition, row) : undefined;
       if (now !== undefined) {
         // A23 N-4: an out-of-date proof's bytes go now; a final's never by a read (fix round 1, B-2: the worker's finish).
         if (!final && pdf !== undefined) await db.query(`SELECT render_job_let_go($1, $2)`, [row.id, now]);

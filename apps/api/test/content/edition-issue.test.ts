@@ -15,6 +15,7 @@ import { NewsletterService } from '../../src/gen/nwfl/mensa/v1/newsletter_pb.js'
 import { type Api, as, insertId, linksCheckedOk, startApi } from '../helpers/api.js';
 import { MIGRATOR, MIGRATOR_PW, live, urlFor } from '../helpers/pg.js';
 import { freezeChecked } from '../helpers/content.js';
+import { insertable, markPublished } from '../helpers/published.js';
 
 const EDITOR = as('editor-token');
 const ADMIN = as('admin-token');
@@ -93,8 +94,9 @@ describe.skipIf(!live)('putting an issue together (PR2a)', () => {
       editions[slug] = await insertId(
         api.pool,
         `INSERT INTO edition (slug, title, kind, period_start, period_end, status, volume, issue_number, frozen_at) VALUES ($1, $1, 'regular', $2, ($2::date + 27), $3, 30, 4, now()) RETURNING id`,
-        [slug, `2026-${String(month).padStart(2, '0')}-01`, status],
+        [slug, `2026-${String(month).padStart(2, '0')}-01`, insertable(status)],
       );
+      if (status === 'published') await markPublished(api.pool, editions[slug]);
     }
     const x = editions['2027-02'] as string;
     await piece('placed-report', 'published', { editionId: x, kind: ContentKind.PRESIDENT_REPORT, title: "President's report", markup: `Hello.\n\nThe code is :members[${CANARY}].` });

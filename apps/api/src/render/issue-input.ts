@@ -455,8 +455,9 @@ export async function issueInputFor(
   edition: EditionRow,
   audience: ExportAudience,
   as: ReadAs = 'now',
+  floor?: Date,
 ): Promise<{ view: IssueView; input: IssueRenderInput; pins: Pins; files: Map<string, { object_key: string; mime_type: string }>; imageAction: ImageAction }> {
-  const view = await issueView(db, overlappingCalendar(calendar), edition, audience, as);
+  const view = await issueView(db, overlappingCalendar(calendar), edition, audience, as, floor);
   const imageAction = view.lens.action('image') as ImageAction;
   const places = await placesOf(db, edition, as);
   const figures = audience === 'members' ? await figuresOf(db, edition.id) : undefined;

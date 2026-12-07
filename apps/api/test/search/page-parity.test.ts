@@ -17,6 +17,7 @@ import { ENGINE_VERSION, inputsFor } from '../../src/pdf/store.js';
 import { type Api, OFFICER, insertId, startApi } from '../helpers/api.js';
 import { paragraph, publishItem, text } from '../helpers/content.js';
 import { WORKER, WORKER_PW, live, url, urlFor } from '../helpers/pg.js';
+import { insertable, markPublished } from '../helpers/published.js';
 
 const PUT = `SELECT search_page_put($1, $2, $3, $4, $5::text[], $6::text[]) AS pages`;
 const COPY = { v: 1, served: 'copy' };
@@ -185,8 +186,9 @@ describe.skipIf(!live)('search_page_put succeeds exactly when servableFile gives
       const editionId = await insertId(
         api.pool,
         `INSERT INTO edition (slug, title, kind, period_start, period_end, status) VALUES ($1, 'Parity issue', 'regular', '2040-01-01', '2040-01-31', $2) RETURNING id`,
-        [`${2040 + k}-01`, spec.status],
+        [`${2040 + k}-01`, insertable(spec.status)],
       );
+      if (spec.status === 'published') await markPublished(api.pool, editionId);
       const bytes = Buffer.from(`synthetic parity issue ${k}`);
       const fileId = await insertId(
         api.pool,

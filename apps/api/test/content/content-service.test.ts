@@ -6,7 +6,23 @@ import { ContentKind, ContentService, ItemState, ItemVisibility } from '../../sr
 import { TermStatus } from '../../src/gen/nwfl/mensa/v1/roster_pb.js';
 import { type Api, MEMBER, OFFICER, dump, insertId, startApi } from '../helpers/api.js';
 import { membersSpan, paragraph, publishItem, text } from '../helpers/content.js';
-import { live } from '../helpers/pg.js';
+import pg from 'pg';
+import { live, url } from '../helpers/pg.js';
+import { insertable, markPublished } from '../helpers/published.js';
+
+/** Runs `fn` as the owner of the database `pool` is connected to (the superuser of the throwaway container). */
+async function asOwner<T>(pool: pg.Pool, fn: (client: pg.Client) => Promise<T>): Promise<T> {
+  const db = (await pool.query<{ db: string }>('SELECT current_database() AS db')).rows[0]?.db as string;
+  const target = new URL(url as string);
+  target.pathname = `/${db}`;
+  const client = new pg.Client({ connectionString: target.toString() });
+  await client.connect();
+  try {
+    return await fn(client);
+  } finally {
+    await client.end();
+  }
+}
 
 const HIDDEN = 'pavilion-three-gate';
 
@@ -64,11 +80,13 @@ describe.skipIf(!live)('ContentService reads', () => {
       ['2026-10', 'published', '2026-10-01', 'members'],
       ['2026-12', 'collecting', '2026-12-01', null],
     ] as const) {
-      const edition = await insertId(pool, `INSERT INTO edition (slug, title, kind, period_start, period_end, status, volume, issue_number) VALUES ($1, $1, 'regular', $2, ($2::date + 60), $3, 30, 4) RETURNING id`, [slug, start, status]);
+      const edition = await insertId(pool, `INSERT INTO edition (slug, title, kind, period_start, period_end, status, volume, issue_number) VALUES ($1, $1, 'regular', $2, ($2::date + 60), $3, 30, 4) RETURNING id`, [slug, start, insertable(status)]);
+      if (status === 'published') await markPublished(pool, edition);
       if (fileAudience !== null) {
         const file = await insertId(pool, `INSERT INTO stored_file (edition_id, object_key, filename, mime_type, size_bytes, sha256, audience) VALUES ($1, $2, $2, 'application/pdf', 10, $3, $4) RETURNING id`, [edition, `pdf-${slug}`, Buffer.alloc(32, 2), fileAudience]);
         // Only a public file of the edition can be its hosted PDF (0007); a members file stays unlinked.
-        if (fileAudience === 'public') await pool.query(`UPDATE edition SET public_pdf_file_id = $2 WHERE id = $1`, [edition, file]);
+        // R5b-2 (0042, A29 B-4): the app role may not set it; the seed sets it as the owner, as edition_publish would.
+        if (fileAudience === 'public') await asOwner(pool, (owner) => owner.query(`UPDATE edition SET public_pdf_file_id = $2 WHERE id = $1`, [edition, file]));
         ids[`pdf-${slug}`] = file;
         await pool.query(`INSERT INTO edition_calendar_range (edition_id, starts_on, ends_on) VALUES ($1, $2, ($2::date + 30))`, [edition, start]);
       }

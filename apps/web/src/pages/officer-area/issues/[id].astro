@@ -10,6 +10,9 @@
 //     own page with the site's reader), and the newest proofs with where each stands;
 //   - NEWS-RENDER R5b-1: once frozen, the final PDF of each copy (made by the site at the freeze and again whenever
 //     what a copy may print changes), each with where it stands, opening on its own page in the site's reader;
+//   - NEWS-RENDER R5b-2 (A26): while open, "Sign-off" (the Member at Large's sign-off, which the freeze needs; its
+//     own page); once frozen, "Publish" (its own page, for the Admin here and the Webmaster); once published with
+//     its hosted public PDF withdrawn (a re-render the PDF gate refused), a named warning (N-12);
 // then, while it is open, "Freeze for print" (its own confirm page; opening a page never freezes), and
 // "Download the issue file" for each copy, by a post (download.ts).
 // Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). An id that
@@ -24,6 +27,7 @@ import { runtimeDeps } from '../../../lib/auth/flow';
 import { EDITION_STATUS_WORDS, ISSUE_LINKS, editionLabel, frozenLine, issueGate, readerAudience } from '../../../lib/editor/issue';
 import { FINALS_LINKS, PROOF_LINKS, proofStatusLine, warningWords } from '../../../lib/editor/proof';
 import { REVIEW_LINKS } from '../../../lib/editor/review';
+import { SIGN_LINKS } from '../../../lib/editor/signoff';
 import { KIND_WORDS } from '../../../lib/editor/status';
 
 export const prerender = false;
@@ -145,6 +149,26 @@ const title = edition ? editionLabel(edition) : 'Issue';
             </form>
           )}
         </section>
+      )}
+
+      {open && (
+        <section aria-labelledby="signoff-title">
+          <h2 id="signoff-title">Sign-off</h2>
+          <p>The Member at Large signs off the issue as it is before it is frozen. Ask for it, and see where it stands, on its own page.</p>
+          <p class="btns"><a class="button button--secondary button--wide" href={SIGN_LINKS.page(id)}>Sign-off</a></p>
+        </section>
+      )}
+
+      {!open && issue.edition.status === 'proof' && (
+        <section aria-labelledby="publish-title">
+          <h2 id="publish-title">Publish</h2>
+          <p>The Webmaster, or the Admin, publishes the issue once both final PDFs are ready.</p>
+          <p class="btns"><a class="button button--secondary button--wide" href={SIGN_LINKS.publish(id)}>Publish</a></p>
+        </section>
+      )}
+
+      {issue.edition.status === 'published' && issue.edition.publicPdfFileId === undefined && (
+        <p class="notice" role="note">Hosted copy withdrawn: the public PDF of this published issue was taken off the site because the PDF check refused its new version. It is being corrected; the issue page says so to readers.</p>
       )}
 
       {open && (

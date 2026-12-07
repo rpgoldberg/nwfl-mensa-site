@@ -404,6 +404,51 @@ service ContentService {
   rpc ReadProof(ReadProofRequest) returns (stream ReadProofResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // NEWS-RENDER R5b-2 (A26): the Member at Large's sign-off of an OPEN issue,
+  // before the freeze. The Editor or the Admin (who reads the members copy)
+  // asks for it, for the pair of input hashes GetFreezeCheck gives (refused,
+  // ABORTED, unless it is the issue's now); a newer request supersedes the open
+  // one. The sign-off proofs (both copies, no waiting piece) are queued with it.
+  // Audited as signoff_request.
+  rpc OpenSignoff(OpenSignoffRequest) returns (OpenSignoffResponse);
+  // The Editor or the Admin records that the Member at Large was told (how;
+  // the time is the database's): no later tier's clock runs before it.
+  // Audited as signoff_told.
+  rpc RecordSignoffTold(RecordSignoffToldRequest) returns (RecordSignoffToldResponse);
+  // The Member at Large alone records "away until <date>" or "I stand aside
+  // for this issue": the President's turn opens at once. Audited as
+  // signoff_away.
+  rpc DeclareSignoffAway(DeclareSignoffAwayRequest) returns (DeclareSignoffAwayResponse);
+  // Signs off the request, or sends it back with a note, for the pair the
+  // signer read. Refused (ABORTED, "The issue changed while you read it; open
+  // it again") unless the request is the edition's newest, open, and its pair
+  // is the issue's now; refused (FAILED_PRECONDITION or PERMISSION_DENIED)
+  // when the caller's turn is not open, they are excluded, or no group admits
+  // them. Audited as signoff_signed or signoff_sent_back; a refusal as
+  // signoff_refused. The note is never in an audit row, a log or an error.
+  rpc SignOffEdition(SignOffEditionRequest) returns (SignOffEditionResponse);
+  rpc SendBackEdition(SendBackEditionRequest) returns (SendBackEditionResponse);
+  // The sign page: the edition, its newest request (pair, turns, decision),
+  // the earlier ones, the sign-off proofs, the piece list, and what the caller
+  // may do. The Editor, the Admin and every officer who reads the members
+  // copy.
+  rpc GetSignoff(GetSignoffRequest) returns (GetSignoffResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // The officer home's line: each issue that waits for the caller's
+  // sign-off now (their turn open, not excluded, the pair the issue's now).
+  rpc ListSignoffWaiting(ListSignoffWaitingRequest) returns (ListSignoffWaitingResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Publish (A26 S7): the Webmaster, or the Admin as backup. A frozen issue,
+  // frozen under a sign-off, both finals stored, gate-passed and current, none
+  // queued. Sets the hosted public PDF and releases the members final to
+  // members. Audited as publish.
+  rpc PublishEdition(PublishEditionRequest) returns (PublishEditionResponse);
+  // What Publish would check, for its page (the Webmaster or the Admin).
+  rpc GetPublishCheck(GetPublishCheckRequest) returns (GetPublishCheckResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // Where a link in a PDF copy leads (LINKS L4), for the site's leaving page
   // /out/<id>. A link resolves only when it is in the copy the caller's
   // audience is served now, is active, and its target holds none of the
@@ -1117,4 +1162,190 @@ message GetLinkTargetResponse {
   // Active: when the link was last checked (approved, or re-checked);
   // disabled: when it was turned off.
   google.protobuf.Timestamp status_at = 8;
+}
+
+// NEWS-RENDER R5b-2 (A26): a sign-off request's state.
+enum SignoffStatus {
+  SIGNOFF_STATUS_UNSPECIFIED = 0;
+  SIGNOFF_STATUS_OPEN = 1;
+  SIGNOFF_STATUS_SIGNED = 2;
+  SIGNOFF_STATUS_SENT_BACK = 3;
+  // A newer request of the edition closed it.
+  SIGNOFF_STATUS_SUPERSEDED = 4;
+}
+
+// How the Member at Large was told.
+enum SignoffHow {
+  SIGNOFF_HOW_UNSPECIFIED = 0;
+  SIGNOFF_HOW_PHONE = 1;
+  SIGNOFF_HOW_EMAIL = 2;
+  SIGNOFF_HOW_MAIL = 3;
+  SIGNOFF_HOW_IN_PERSON = 4;
+}
+
+// One signer's turn: 1 the Member at Large, 2 the President, 3 any other officer.
+message SignoffTurn {
+  int32 tier = 1;
+  // Unset while no clock runs (nobody told the Member at Large yet).
+  google.protobuf.Timestamp opens_at = 2;
+  bool open = 3;
+  // An earlier turn sent this pair back: this turn never signs it.
+  bool barred = 4;
+  // holder, vacant, no_answer, declared_away or stood_aside.
+  string reason = 5;
+  // Hours after the Member at Large is told that this turn opens (unless the Member at Large is away), from the one
+  // wait the database keeps (signoff_wait): 0, 72 and 144 today.
+  int32 hours_after_told = 6;
+  // That wait in hours: what "no answer" means.
+  int32 wait_hours = 7;
+}
+
+message SignoffDecision {
+  // signed or sent_back.
+  string decision = 1;
+  int32 tier = 2;
+  string reason = 3;
+  google.protobuf.Timestamp decided_at = 4;
+  // A send-back's note: given only to a caller who reads the members copy and
+  // is the Editor, the Admin or the one who sent it back.
+  string note = 5;
+}
+
+message Signoff {
+  string id = 1;
+  string edition_id = 2;
+  string members_input_sha256 = 3;
+  string public_input_sha256 = 4;
+  SignoffStatus status = 5;
+  google.protobuf.Timestamp requested_at = 6;
+  google.protobuf.Timestamp told_at = 7;
+  SignoffHow told_how = 8;
+  repeated SignoffTurn turns = 9;
+  // Unset while undecided.
+  SignoffDecision decision = 10;
+}
+
+// A piece as the sign-off proof prints it in the members copy: its office and title.
+message SignoffPiece {
+  string office = 1;
+  string title = 2;
+}
+
+message OpenSignoffRequest {
+  string edition_id = 1;
+  string members_input_sha256 = 2;
+  string public_input_sha256 = 3;
+}
+
+message OpenSignoffResponse {
+  Signoff signoff = 1;
+}
+
+message RecordSignoffToldRequest {
+  string request_id = 1;
+  SignoffHow how = 2;
+}
+
+message RecordSignoffToldResponse {
+  Signoff signoff = 1;
+}
+
+message DeclareSignoffAwayRequest {
+  string edition_id = 1;
+  // True: "I stand aside for this issue"; else away until away_until.
+  bool stand_aside = 2;
+  Date away_until = 3;
+}
+
+message DeclareSignoffAwayResponse {}
+
+message SignOffEditionRequest {
+  string request_id = 1;
+  // The pair the signer read, each 64 lowercase hex characters.
+  string members_input_sha256 = 2;
+  string public_input_sha256 = 3;
+}
+
+message SignOffEditionResponse {
+  Signoff signoff = 1;
+}
+
+message SendBackEditionRequest {
+  string request_id = 1;
+  string members_input_sha256 = 2;
+  string public_input_sha256 = 3;
+  // What to change: 1 to 2000 characters, the pieces' save rule.
+  string note = 4;
+}
+
+message SendBackEditionResponse {
+  Signoff signoff = 1;
+}
+
+message GetSignoffRequest {
+  string edition_id = 1;
+}
+
+message GetSignoffResponse {
+  Edition edition = 1;
+  // The edition's newest request; unset when none was asked for.
+  Signoff signoff = 2;
+  // The older requests, newest first.
+  repeated Signoff earlier = 3;
+  // The newest request's sign-off proofs (members, public).
+  repeated ProofJob proofs = 4;
+  // The pieces, as the sign-off proof prints them in the members copy.
+  repeated SignoffPiece pieces = 5;
+  // The pair the issue has now, as GetFreezeCheck gives it (empty while it
+  // cannot be built).
+  string members_input_sha256 = 6;
+  string public_input_sha256 = 7;
+  // The Editor or the Admin: may ask, and record that the Member at Large was told.
+  bool can_ask = 8;
+  // The caller's turn is open now and nothing excludes them.
+  bool can_decide = 9;
+  int32 my_tier = 10;
+  // Why the caller cannot sign, in a sentence; empty when they can.
+  string why_not = 11;
+  // The Member at Large: may record away or stand aside.
+  bool can_declare = 12;
+  // For the Editor and the Admin: "the roster has no current term for <office>".
+  repeated string roster_notes = 13;
+}
+
+message ListSignoffWaitingRequest {}
+
+message SignoffWaiting {
+  Edition edition = 1;
+  string request_id = 2;
+  int32 tier = 3;
+}
+
+message ListSignoffWaitingResponse {
+  repeated SignoffWaiting waiting = 1;
+  // For the Editor and the Admin: "the roster has no current term for <office>".
+  repeated string roster_notes = 2;
+}
+
+message PublishEditionRequest {
+  string edition_id = 1;
+}
+
+message PublishEditionResponse {
+  Edition edition = 1;
+}
+
+message GetPublishCheckRequest {
+  string edition_id = 1;
+}
+
+message GetPublishCheckResponse {
+  Edition edition = 1;
+  // The newest final of each copy (members, public).
+  repeated ProofJob finals = 2;
+  // The request the issue was frozen under (no note).
+  Signoff signoff = 3;
+  bool ready = 4;
+  // Why it cannot be published now, in a sentence; empty when it can.
+  string why_not = 5;
 }

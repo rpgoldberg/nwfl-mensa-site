@@ -93,6 +93,14 @@ export declare type Edition = Message<"nwfl.mensa.v1.Edition"> & {
    * @generated from field: string public_pdf_file_id = 13;
    */
   publicPdfFileId: string;
+
+  /**
+   * NEWS-RENDER R5b-2: the members final Publish released to members (ReadFile
+   * serves it to a reader of the members copy). Empty before Publish.
+   *
+   * @generated from field: string members_pdf_file_id = 14;
+   */
+  membersPdfFileId: string;
 };
 
 /**

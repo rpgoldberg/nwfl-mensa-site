@@ -22,7 +22,7 @@ import { EditionKind } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
 import { createStructuredLogger } from '../../src/platform/logger.js';
 import { buildIssueRender } from '../../src/render/issue-input.js';
 import { type Api, as, startApi } from '../helpers/api.js';
-import { freezeChecked } from '../helpers/content.js';
+import { freezeChecked, signedOff } from '../helpers/content.js';
 import { live } from '../helpers/pg.js';
 
 const ADMIN = as('admin-token');
@@ -259,7 +259,7 @@ describe.skipIf(!live)('the issue figures and the freeze bound to them (NEWS-REN
         await freezer.query('BEGIN');
         // What the freeze does: the edition's row lock, then the status.
         await freezer.query(`SELECT id FROM edition WHERE id = $1 FOR UPDATE`, [ed]);
-        await freezer.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [ed]);
+        await freezer.query(`UPDATE edition SET status = 'proof' WHERE id = $1`, [ed]);
         let settled = false;
         const save = (table === 'treasurer_report' ? content.saveTreasurerReport({ editionId: ed, report: GOOD }, TREASURER) : content.saveMembershipStats({ editionId: ed, stats: STATS }, MEMBERSHIP)).finally(() => {
           settled = true;
@@ -340,6 +340,8 @@ describe.skipIf(!live)('the issue figures and the freeze bound to them (NEWS-REN
       expect((await editionRow(ed)).status).toBe('planning');
       const fresh = await content.getFreezeCheck({ editionId: ed }, EDITOR);
       expect(fresh.treasurer?.endingCents).toBe(735410n);
+      // R5b-2 (A26 S1): the Member at Large signs off the fresh pair first.
+      await signedOff(content, ed, fresh, EDITOR);
       await content.freezeEdition({ editionId: ed, membersInputSha256: fresh.membersInputSha256, publicInputSha256: fresh.publicInputSha256 }, EDITOR);
       const { rows } = await api.pool.query(`SELECT status, frozen_members_input_sha256 AS m, frozen_public_input_sha256 AS p FROM edition WHERE id = $1`, [ed]);
       expect(rows).toEqual([{ status: 'proof', m: Buffer.from(fresh.membersInputSha256, 'hex'), p: Buffer.from(fresh.publicInputSha256, 'hex') }]);

@@ -12,6 +12,7 @@ import { ENGINE_VERSION, inputsFor } from '../../src/pdf/store.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
 import { paragraph, publishItem, text } from '../helpers/content.js';
 import { WORKER, WORKER_PW, live, url, urlFor } from '../helpers/pg.js';
+import { insertable, markPublished } from '../helpers/published.js';
 
 const PUT = `SELECT search_page_put($1, $2, $3, $4, $5::text[], $6::text[]) AS pages`;
 const COPY = { v: 1, served: 'copy' };
@@ -107,8 +108,9 @@ describe.skipIf(!live)('search_page_put: only a file the audience may open, and 
     const editionId = await insertId(
       api.pool,
       `INSERT INTO edition (slug, title, kind, period_start, period_end, status) VALUES ($1, 'November 2026', 'regular', '2026-11-01', '2026-11-30', $2) RETURNING id`,
-      [slug, status],
+      [slug, insertable(status)],
     );
+    if (status === 'published') await markPublished(api.pool, editionId);
     const bytes = Buffer.from(`synthetic issue ${slug}`);
     const fileId = await insertId(
       api.pool,

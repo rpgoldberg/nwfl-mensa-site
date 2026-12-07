@@ -90,5 +90,24 @@ export async function codeOf(run: () => Promise<unknown>): Promise<string> {
 /** NEWS-RENDER R3a (S11): the freeze as the Editor's page makes it: the freeze check, then the freeze with its hashes. */
 export async function freezeChecked(editionId: string, token: string): Promise<void> {
   const check = await content.getFreezeCheck({ editionId }, as(token));
+  await signOffNow(editionId, token);
   await content.freezeEdition({ editionId, membersInputSha256: check.membersInputSha256, publicInputSha256: check.publicInputSha256 }, as(token));
+}
+
+/**
+ * NEWS-RENDER R5b-2 (A26 S1): the freeze needs the Member at Large's sign-off of the issue as it is now. `token` (the
+ * Editor's or the Admin's) asks for it; the made-up Member at Large ('two-seats', e2e/idp.mjs) signs it.
+ */
+export async function signOffNow(editionId: string, token?: string): Promise<void> {
+  const asker = as(token ?? (await tokenFor('editor')));
+  const check = await content.getFreezeCheck({ editionId }, asker);
+  const pair = { membersInputSha256: check.membersInputSha256, publicInputSha256: check.publicInputSha256 };
+  const requestId = (await content.openSignoff({ editionId, ...pair }, asker)).signoff?.id ?? '';
+  // R5b-2 fix round 2 (RS-1): a decision needs both sign-off copies made and kept; the stack's worker makes them.
+  for (let tries = 0; tries < 90; tries++) {
+    const page = await content.getSignoff({ editionId }, asker);
+    if (page.proofs.length === 2 && page.proofs.every((p) => p.kept)) break;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  await content.signOffEdition({ requestId, ...pair }, as(await tokenFor('two-seats')));
 }

@@ -39,6 +39,7 @@ import { keepFinals } from '../render/finals.js';
 import { NO_PICTURE_STORE } from '../render/issue-input.js';
 import { frozenCopies, keepSnapshot } from '../render/proof.js';
 import { latestFinals, latestProofs } from '../render/proof-jobs.js';
+import { pinSignoff } from './signoff.js';
 
 const KIND_NAMES = namesOf(EDITION_KINDS);
 const STATUS_NAMES = namesOf(EDITION_STATUSES);
@@ -73,13 +74,16 @@ export interface EditionRow {
   status: string;
   frozen_at: Date | null;
   public_pdf_file_id: string | null;
+  /** NEWS-RENDER R5b-2: the members final Publish released to members (0042). */
+  members_pdf_file_id?: string | null;
 }
 
 /** The SELECT list for an edition read; the hosted PDF only when that file is public. */
 export const EDITION_SELECT = `SELECT e.id, e.slug, e.volume, e.issue_number, e.title, e.kind, e.period_start::text AS period_start,
      e.period_end::text AS period_end, e.submission_deadline::text AS submission_deadline, e.status, e.frozen_at,
-     CASE WHEN f.audience = 'public' THEN f.id END AS public_pdf_file_id
-   FROM edition e LEFT JOIN stored_file f ON f.id = e.public_pdf_file_id`;
+     CASE WHEN f.audience = 'public' THEN f.id END AS public_pdf_file_id,
+     CASE WHEN m.audience = 'members' THEN m.id END AS members_pdf_file_id
+   FROM edition e LEFT JOIN stored_file f ON f.id = e.public_pdf_file_id LEFT JOIN stored_file m ON m.id = e.members_pdf_file_id`;
 
 type Queryable = Pick<Db, 'query'>;
 
@@ -109,6 +113,7 @@ export async function editionMessages(db: Queryable, rows: EditionRow[]): Promis
       status: EDITION_STATUSES[row.status],
       ...(row.frozen_at !== null ? { frozenAt: timestampFromDate(row.frozen_at) } : {}),
       publicPdfFileId: row.public_pdf_file_id ?? '',
+      membersPdfFileId: row.members_pdf_file_id ?? '',
     }),
   );
 }
@@ -211,6 +216,8 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
       // R3a (S11, D2): the Editor checks the members' figures before the freeze; so does whoever freezes.
       requireMembersReader(caller);
       return tx(async (client) => {
+        // R5b-2 (A26 S4): the ledger lock first, then the edition row, the order the sign-off and Publish take.
+        await client.query(`SELECT publication_ledger_lock()`);
         const edition = await load(client, request.editionId);
         if (!OPEN.has(edition.status)) throw new ConnectError('the edition is already frozen', Code.FailedPrecondition);
         // D4: the printed issue carries both; nothing is pinned without them.
@@ -222,16 +229,22 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         const pinned = await client.query(`INSERT INTO edition_item (edition_id, item_id, version_id, section, position, size) SELECT $1, i.id, i.live_version_id, ${PLACE} ${PINNABLE}`, [
           edition.id,
         ]);
-        await client.query(`UPDATE edition SET status = 'proof', frozen_at = now(), updated_at = now() WHERE id = $1`, [edition.id]);
+        // A38: the app role no longer writes frozen_at; the pin below sets it to this transaction's now(), the time the
+        // copies are built as here (item 13: a re-render is identical).
+        const { rows: clock } = await client.query<{ now: Date }>(`UPDATE edition SET status = 'proof', updated_at = now() WHERE id = $1 RETURNING now() AS now`, [edition.id]);
+        const frozenAt = (clock[0] as { now: Date }).now;
         // S11 (A17): each copy's input is built from what was just pinned, in this transaction and under the edition's
         // row lock (the figure forms wait on it, B2(3)), and must hash to what GetFreezeCheck gave the Editor; else
         // something changed since they checked it, and the transaction is rolled back: nothing is pinned or frozen.
         // Each is built once: the text hashed here is the text the snapshot keeps (R5a, B2(1)), for the frozen edition's
         // proof and R5b's finals to render, not the live tables.
-        const copies = await frozenCopies(client, calendarSource(client, deps.logger), await load(client, edition.id));
+        const copies = await frozenCopies(client, calendarSource(client, deps.logger), { ...(await load(client, edition.id)), frozen_at: frozenAt });
         const same = (sent: string, now: Buffer): boolean => sent === now.toString('hex');
         if (!same(request.membersInputSha256, copies.members.sha256) || !same(request.publicInputSha256, copies.public.sha256)) throw new ConnectError(STALE_FREEZE, Code.Aborted);
-        await client.query(`UPDATE edition SET frozen_members_input_sha256 = $2, frozen_public_input_sha256 = $3 WHERE id = $1`, [edition.id, copies.members.sha256, copies.public.sha256]);
+        // R5b-2 (A26 S1; fix round 1, S-1): the edition's NEWEST sign-off request must be signed for exactly the pair
+        // computed here; edition_freeze_signoff checks it in SQL and pins that request with the frozen pair, once. The A26
+        // S8 floor and Publish read only the pin. The app role writes neither column itself.
+        await pinSignoff(client, edition.id, copies.members.sha256, copies.public.sha256);
         await keepSnapshot(client, edition.id, copies);
         // R5b-1: both finals queued for the worker, each from the snapshot as today's redaction reads it (render/finals.ts).
         const finals = await keepFinals({ db: client, calendar: calendarSource(client, deps.logger), readImage: NO_PICTURE_STORE }, await load(client, edition.id));

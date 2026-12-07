@@ -21,6 +21,7 @@ import { publishItem } from '../helpers/content.js';
 import { WORKER, WORKER_PW, live, url, urlFor } from '../helpers/pg.js';
 import { GATE_CHILD_SOURCE, NODE_FLAGS } from '../helpers/sidecar.js';
 import { pagesPdf } from './synthetic.js';
+import { insertable, markPublished } from '../helpers/published.js';
 
 const STORER = { sub: 'sub-officer', groups: ['nwfl-members', 'nwfl-officers'] };
 /** A member's phone: the public withholds it, members are shown it (0012). */
@@ -466,8 +467,9 @@ describe.skipIf(!live)('the issue-text index job', () => {
       const editionId = await insertId(
         api.pool,
         `INSERT INTO edition (slug, title, kind, period_start, period_end, status) VALUES ($1, 'A synthetic issue', 'regular', '2030-01-01', '2030-01-31', $2) RETURNING id`,
-        [`2030-01-xtra-${n}`, status],
+        [`2030-01-xtra-${n}`, insertable(status)],
       );
+      if (status === 'published') await markPublished(api.pool, editionId);
       const fileId = await insertId(
         api.pool,
         `INSERT INTO stored_file (edition_id, object_key, filename, mime_type, size_bytes, sha256, audience) VALUES ($1, $2, $2, 'application/pdf', $3, $4, 'public') RETURNING id`,
@@ -545,7 +547,7 @@ describe.skipIf(!live)('the issue-text index job', () => {
       await steps(indexSweeper(api.worker, { text: reader, warn }));
       expect(await rows('public', fileId)).toEqual([]);
       await expect(put(fileId, 'public', (await ledger(fileId, 'public'))!.sha)).rejects.toMatchObject({ code: '55000' });
-      await api.pool.query(`UPDATE edition SET status = 'published' WHERE id = $1`, [editionId]);
+      await markPublished(api.pool, editionId);
       expect(await lacking()).toContain(`${fileId} public`);
       await steps(indexSweeper(api.worker, { text: reader, warn }));
       expect(words(await rows('public', fileId))).toContain('Hosted issue: sailing club news');

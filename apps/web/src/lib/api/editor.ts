@@ -57,6 +57,9 @@ import {
   ProofStatus,
   type ReadProofResponse,
   ReviewerAnswer,
+  type Signoff,
+  SignoffHow,
+  SignoffStatus,
   VersionStatus,
 } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { Audience } from '../../gen/nwfl/mensa/v1/common_pb.js';
@@ -322,9 +325,74 @@ export interface EditionSummary {
   volume: number;
   issueNumber: number;
   status: 'planning' | 'collecting' | 'drafting' | 'proof' | 'published';
+  /** NEWS-RENDER R5b-2: once published, the hosted public PDF and the members final (file ids). */
+  publicPdfFileId?: string;
+  membersPdfFileId?: string;
 }
 
 export type IssueAudience = 'members' | 'public';
+
+/** NEWS-RENDER R5b-2 (A26): one signer's turn: 1 the Member at Large, 2 the President, 3 another officer. */
+export interface SignoffTurnView {
+  tier: number;
+  /** Unset while no clock runs (nobody recorded that the Member at Large was told). */
+  opensAt: Date | undefined;
+  open: boolean;
+  /** An earlier turn sent this issue back as it is: this turn never signs it. */
+  barred: boolean;
+  reason: string;
+  /** Hours after "told" that this turn opens, and the wait itself: both from the database (S-8). */
+  hoursAfterTold: number;
+  waitHours: number;
+}
+
+export type SignoffStatusName = 'open' | 'signed' | 'sent_back' | 'superseded';
+export type ToldHow = 'phone' | 'email' | 'mail' | 'in_person';
+
+/** R5b-2: a sign-off request as the pages read it. */
+export interface SignoffView {
+  id: string;
+  editionId: string;
+  hashes: FreezeHashes;
+  status: SignoffStatusName;
+  requestedAt: Date | undefined;
+  toldAt: Date | undefined;
+  toldHow: ToldHow | '';
+  turns: SignoffTurnView[];
+  decision?: { decision: 'signed' | 'sent_back'; tier: number; reason: string; decidedAt: Date | undefined; note: string };
+}
+
+/** R5b-2: the sign page (GetSignoff). */
+export interface SignPage {
+  edition: EditionSummary;
+  signoff?: SignoffView;
+  earlier: SignoffView[];
+  proofs: ProofView[];
+  pieces: { office: string; title: string }[];
+  /** The pair the issue has now (empty while it cannot be built). */
+  hashes: FreezeHashes;
+  canAsk: boolean;
+  canDecide: boolean;
+  myTier: number;
+  whyNot: string;
+  canDeclare: boolean;
+  rosterNotes: string[];
+}
+
+/** R5b-2: the officer home's line (ListSignoffWaiting). */
+export interface SignoffWaitingView {
+  waiting: { edition: EditionSummary; requestId: string; tier: number }[];
+  rosterNotes: string[];
+}
+
+/** R5b-2: what the publish page shows (GetPublishCheck). */
+export interface PublishCheck {
+  edition: EditionSummary;
+  finals: ProofView[];
+  signoff?: SignoffView;
+  ready: boolean;
+  whyNot: string;
+}
 
 /** PR2a: one edition as the Editor puts it together (ContentService.GetEditionIssue). */
 export interface EditionIssue {
@@ -518,6 +586,24 @@ export interface EditorApi {
   saveMembershipStats(as: Reader, editionId: string, stats: MembershipFigures): Promise<IssueFigures<MembershipFigures>>;
   /** R3a: the freeze check (the Editor or the Admin who reads the members' copy). */
   getFreezeCheck(as: Reader, editionId: string): Promise<FreezeCheck>;
+  /** NEWS-RENDER R5b-2 (A26): the sign page. */
+  getSignoff(as: Reader, editionId: string): Promise<SignPage>;
+  /** R5b-2: the Editor or the Admin asks for a sign-off of the pair they see. */
+  openSignoff(as: Reader, editionId: string, hashes: FreezeHashes): Promise<SignoffView>;
+  /** R5b-2: the Editor or the Admin records that the Member at Large was told. */
+  recordSignoffTold(as: Reader, requestId: string, how: ToldHow): Promise<SignoffView>;
+  /** R5b-2: the Member at Large's away (until a day) or stand-aside. */
+  declareSignoffAway(as: Reader, editionId: string, away: { standAside: true } | { until: string }): Promise<void>;
+  /** R5b-2: signs off, for the pair the signer read. */
+  signOffEdition(as: Reader, requestId: string, hashes: FreezeHashes): Promise<SignoffView>;
+  /** R5b-2: sends it back with a note, for the pair the signer read. */
+  sendBackEdition(as: Reader, requestId: string, hashes: FreezeHashes, note: string): Promise<SignoffView>;
+  /** R5b-2: the issues waiting for the reader's sign-off now. */
+  listSignoffWaiting(as: Reader): Promise<SignoffWaitingView>;
+  /** R5b-2: what Publish would check (the Webmaster or the Admin). */
+  getPublishCheck(as: Reader, editionId: string): Promise<PublishCheck>;
+  /** R5b-2: publishes a frozen, signed issue (the Webmaster or the Admin). */
+  publishEdition(as: Reader, editionId: string): Promise<EditionSummary>;
 }
 
 const PROOF_STATUSES = { queued: ProofStatus.QUEUED, done: ProofStatus.DONE, refused: ProofStatus.REFUSED } as const;
@@ -658,7 +744,45 @@ function itemOf(item: ContentItem | undefined): EditorItem {
 
 function editionOf(edition: Edition | undefined): EditionSummary {
   const e = present(edition, 'edition');
-  return { id: e.id, slug: e.slug, title: e.title, volume: e.volume, issueNumber: e.issueNumber, status: nameOf(EDITION_STATUSES, e.status) };
+  return {
+    id: e.id,
+    slug: e.slug,
+    title: e.title,
+    volume: e.volume,
+    issueNumber: e.issueNumber,
+    status: nameOf(EDITION_STATUSES, e.status),
+    ...(e.publicPdfFileId === '' ? {} : { publicPdfFileId: e.publicPdfFileId }),
+    ...(e.membersPdfFileId === '' ? {} : { membersPdfFileId: e.membersPdfFileId }),
+  };
+}
+
+const SIGNOFF_STATUSES: Record<SignoffStatusName, SignoffStatus> = {
+  open: SignoffStatus.OPEN,
+  signed: SignoffStatus.SIGNED,
+  sent_back: SignoffStatus.SENT_BACK,
+  superseded: SignoffStatus.SUPERSEDED,
+};
+const TOLD_HOW: Record<ToldHow, SignoffHow> = { phone: SignoffHow.PHONE, email: SignoffHow.EMAIL, mail: SignoffHow.MAIL, in_person: SignoffHow.IN_PERSON };
+const dateOf = (at: Timestamp | undefined): Date | undefined => (at === undefined ? undefined : timestampDate(at));
+
+/** R5b-2: a sign-off request from the API; a status the site cannot read fails the call. */
+export function signoffOf(signoff: Signoff | undefined): SignoffView {
+  const r = present(signoff, 'signoff');
+  const decision = r.decision;
+  if (decision !== undefined && decision.decision !== 'signed' && decision.decision !== 'sent_back') throw new ConnectError('an answer the site cannot read', Code.DataLoss);
+  return {
+    id: r.id,
+    editionId: r.editionId,
+    hashes: { members: hashOf(r.membersInputSha256), public: hashOf(r.publicInputSha256) },
+    status: nameOf(SIGNOFF_STATUSES, r.status),
+    requestedAt: dateOf(r.requestedAt),
+    toldAt: dateOf(r.toldAt),
+    toldHow: r.toldHow === SignoffHow.UNSPECIFIED ? '' : nameOf(TOLD_HOW, r.toldHow),
+    turns: r.turns.map((t) => ({ tier: t.tier, opensAt: dateOf(t.opensAt), open: t.open, barred: t.barred, reason: t.reason, hoursAfterTold: t.hoursAfterTold, waitHours: t.waitHours })),
+    ...(decision === undefined
+      ? {}
+      : { decision: { decision: decision.decision as 'signed' | 'sent_back', tier: decision.tier, reason: decision.reason, decidedAt: dateOf(decision.decidedAt), note: decision.note } }),
+  };
 }
 
 /** R3a: cents from the API as a number, exact; an amount past 10^12 in size is not one the API stores, and fails the call. */
@@ -1043,6 +1167,70 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
         },
         editionId,
       ),
+    getSignoff: (as, editionId) =>
+      call(
+        'GetSignoff',
+        as,
+        async (o) => {
+          const a = await content.getSignoff({ editionId }, o);
+          return {
+            edition: editionOf(a.edition),
+            ...(a.signoff === undefined ? {} : { signoff: signoffOf(a.signoff) }),
+            earlier: a.earlier.map(signoffOf),
+            proofs: a.proofs.map(proofOf),
+            pieces: a.pieces.map((p) => ({ office: p.office, title: p.title })),
+            hashes: { members: hashOf(a.membersInputSha256), public: hashOf(a.publicInputSha256) },
+            canAsk: a.canAsk,
+            canDecide: a.canDecide,
+            myTier: a.myTier,
+            whyNot: a.whyNot,
+            canDeclare: a.canDeclare,
+            rosterNotes: a.rosterNotes,
+          };
+        },
+        editionId,
+      ),
+    openSignoff: (as, editionId, hashes) =>
+      call('OpenSignoff', as, async (o) => signoffOf((await content.openSignoff({ editionId, membersInputSha256: hashOf(hashes.members), publicInputSha256: hashOf(hashes.public) }, o)).signoff), editionId),
+    recordSignoffTold: (as, requestId, how) => call('RecordSignoffTold', as, async (o) => signoffOf((await content.recordSignoffTold({ requestId, how: TOLD_HOW[how] }, o)).signoff), requestId),
+    declareSignoffAway: (as, editionId, away) =>
+      call(
+        'DeclareSignoffAway',
+        as,
+        async (o) => {
+          if ('standAside' in away) await content.declareSignoffAway({ editionId, standAside: true }, o);
+          else {
+            const [year = 0, month = 0, day = 0] = away.until.split('-').map(Number);
+            await content.declareSignoffAway({ editionId, standAside: false, awayUntil: { year, month, day } }, o);
+          }
+        },
+        editionId,
+      ),
+    signOffEdition: (as, requestId, hashes) =>
+      call('SignOffEdition', as, async (o) => signoffOf((await content.signOffEdition({ requestId, membersInputSha256: hashOf(hashes.members), publicInputSha256: hashOf(hashes.public) }, o)).signoff), requestId),
+    sendBackEdition: (as, requestId, hashes, note) =>
+      call(
+        'SendBackEdition',
+        as,
+        async (o) => signoffOf((await content.sendBackEdition({ requestId, membersInputSha256: hashOf(hashes.members), publicInputSha256: hashOf(hashes.public), note }, o)).signoff),
+        requestId,
+      ),
+    listSignoffWaiting: (as) =>
+      call('ListSignoffWaiting', as, async (o) => {
+        const a = await content.listSignoffWaiting({}, o);
+        return { waiting: a.waiting.map((w) => ({ edition: editionOf(w.edition), requestId: w.requestId, tier: w.tier })), rosterNotes: a.rosterNotes };
+      }),
+    getPublishCheck: (as, editionId) =>
+      call(
+        'GetPublishCheck',
+        as,
+        async (o) => {
+          const a = await content.getPublishCheck({ editionId }, o);
+          return { edition: editionOf(a.edition), finals: a.finals.map(proofOf), ...(a.signoff === undefined ? {} : { signoff: signoffOf(a.signoff) }), ready: a.ready, whyNot: a.whyNot };
+        },
+        editionId,
+      ),
+    publishEdition: (as, editionId) => call('PublishEdition', as, async (o) => editionOf((await content.publishEdition({ editionId }, o)).edition), editionId),
     getFreezeCheck: (as, editionId) =>
       call(
         'GetFreezeCheck',
@@ -1147,6 +1335,15 @@ export function unavailableEditor(): EditorApi {
     getMembershipStats: fail('GetMembershipStats'),
     saveMembershipStats: fail('SaveMembershipStats'),
     getFreezeCheck: fail('GetFreezeCheck'),
+    getSignoff: fail('GetSignoff'),
+    openSignoff: fail('OpenSignoff'),
+    recordSignoffTold: fail('RecordSignoffTold'),
+    declareSignoffAway: fail('DeclareSignoffAway'),
+    signOffEdition: fail('SignOffEdition'),
+    sendBackEdition: fail('SendBackEdition'),
+    listSignoffWaiting: fail('ListSignoffWaiting'),
+    getPublishCheck: fail('GetPublishCheck'),
+    publishEdition: fail('PublishEdition'),
   };
 }
 

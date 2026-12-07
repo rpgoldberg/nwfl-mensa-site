@@ -18,6 +18,9 @@
 // are approved and ready to publish". Read with the person's own token; unread, the link stays and the
 // counts are left out.
 // PR2a: "Put together an issue" for the Newsletter Editor and the Admin alone.
+// NEWS-RENDER R5b-2 (A26 S6): "<issue> waits for your sign-off", linked to its sign page, only for whom the API says
+// may sign it now (their turn open, nothing excluding them); and, for the Editor and the Admin, the roster notes (a
+// seat with no current term). Read with the person's own token; unread, nothing is shown.
 import { officerAreaFor } from '../../../server/account.mjs';
 import OneApproverNote from '../../components/OneApproverNote.astro';
 import PasswordNote from '../../components/PasswordNote.astro';
@@ -30,6 +33,7 @@ import { mayUseEvents } from '../../lib/editor/events';
 import { FIGURES_LINK_TEXT, FIGURE_LINKS, figuresGate } from '../../lib/editor/figures';
 import { ISSUE_LINKS, ISSUE_LINK_TEXT, mayPutIssue } from '../../lib/editor/issue';
 import { REVIEW_LINKS, homeCounts, homeLines, isPublisher } from '../../lib/editor/review';
+import { signGate, waitingLines } from '../../lib/editor/signoff';
 import { EDIT_LINKS, OUR_EVENTS } from '../../lib/editor/writer';
 import { RECORDS_LINK, RECORDS_PATH } from '../../lib/member-records';
 import { signUpsLink } from '../../lib/signup';
@@ -46,6 +50,8 @@ const editor = editorAdmits(session) ? editorApi() : undefined;
 const reviewer = editor ? editorReader(session, runtimeDeps()).reader : undefined;
 if (editor && reviewer) queue = await editor.listWorkingItems(reviewer, { versionStatuses: ['ready', 'cleared'] }).catch(() => undefined);
 const counts = queue === undefined ? undefined : homeCounts(queue);
+const signoff = editor && reviewer && signGate(session) === 'ok' ? await editor.listSignoffWaiting(reviewer).catch(() => undefined) : undefined;
+const waiting = signoff === undefined ? [] : waitingLines(signoff);
 const links = [
   ...(editorAdmits(session) ? [{ href: EDIT_LINKS.list, text: 'Write news' }] : []),
   ...(editorAdmits(session) ? [{ href: REVIEW_LINKS.queue, text: counts === undefined ? 'Approve news' : `Approve news (${counts.toApprove} waiting)` }] : []),
@@ -96,6 +102,13 @@ const lead = session.officer
         <p class="lead">Welcome, {session.name}.{lead && ` ${lead}`}</p>
         {session.officer && <OneApproverNote notes={notes} signIn={signIn} />}
         {session.officer && signIn && <PasswordNote />}
+        {(waiting.length > 0 || (signoff?.rosterNotes.length ?? 0) > 0) && (
+          <section aria-labelledby="signoff-title">
+            <h2 id="signoff-title">Sign-off</h2>
+            {waiting.length > 0 && <ul class="review-counts">{waiting.map((w) => <li><a href={w.href}>{w.text}</a></li>)}</ul>}
+            {signoff?.rosterNotes.map((note) => <p class="notice" role="note">{note}</p>)}
+          </section>
+        )}
         {counts && (
           <ul class="review-counts" aria-label="Waiting for you">
             {homeLines(counts, isPublisher(session.groups)).map((text) => <li>{text}</li>)}

@@ -230,7 +230,7 @@ describe.skipIf(!live)('the finals keeper (NEWS-RENDER R5b-1)', () => {
         await owner.query(`UPDATE edition SET status = 'proof', frozen_at = '1998-03-01' WHERE id = ANY($1::uuid[])`, [made]);
         return made;
       },
-      `UPDATE edition SET status = 'published' WHERE id = $1`,
+      `UPDATE edition SET status = 'published', published_at = now() WHERE id = $1`,
     ],
   ];
   it.each(RACES)('sees %s changed by a transaction that began before a later change and commits after a pass saw it', async (_what, rows, write) => {

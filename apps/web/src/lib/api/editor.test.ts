@@ -24,6 +24,8 @@ import {
   PieceSize,
   ProofStatus,
   ReviewerAnswer,
+  SignoffHow,
+  SignoffStatus,
   VersionStatus,
 } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { EventOccurrenceSchema, EventSeriesSchema, EventService, OccurrenceStatus, VenueKind, VenueSchema } from '../../gen/nwfl/mensa/v1/event_pb.js';
@@ -596,6 +598,15 @@ const CALLS: Record<string, (api: EditorApi) => Promise<unknown>> = {
   GetMembershipStats: (api) => api.getMembershipStats(OFFICER, EDITION_ID),
   SaveMembershipStats: (api) => api.saveMembershipStats(OFFICER, EDITION_ID, { periodLabel: 'p', entered: 0, exited: 0, total: 0 }),
   GetFreezeCheck: (api) => api.getFreezeCheck(OFFICER, EDITION_ID),
+  GetSignoff: (api) => api.getSignoff(OFFICER, EDITION_ID),
+  OpenSignoff: (api) => api.openSignoff(OFFICER, EDITION_ID, { members: HASH_M, public: HASH_P }),
+  RecordSignoffTold: (api) => api.recordSignoffTold(OFFICER, JOB_ID, 'phone'),
+  DeclareSignoffAway: (api) => api.declareSignoffAway(OFFICER, EDITION_ID, { standAside: true }),
+  SignOffEdition: (api) => api.signOffEdition(OFFICER, JOB_ID, { members: HASH_M, public: HASH_P }),
+  SendBackEdition: (api) => api.sendBackEdition(OFFICER, JOB_ID, { members: HASH_M, public: HASH_P }, 'n'),
+  ListSignoffWaiting: (api) => api.listSignoffWaiting(OFFICER),
+  GetPublishCheck: (api) => api.getPublishCheck(OFFICER, EDITION_ID),
+  PublishEdition: (api) => api.publishEdition(OFFICER, EDITION_ID),
 };
 
 /** An API that refuses every call with `code`, its message carrying words that must never reach a log. */
@@ -603,7 +614,7 @@ async function refusingServer(code: Code) {
   const refuse = () => {
     throw new ConnectError('SECRET-MESSAGE for officer.tok-en', code);
   };
-  const content = Object.fromEntries(['createItem', 'saveDraft', 'markReady', 'sendBack', 'approve', 'publish', 'getItemLinks', 'confirmLinks', 'withdraw', 'listWorkingItems', 'getWorkingItem', 'listItemHistory', 'previewWorkingItem', 'listOpenEditions', 'getEditionIssue', 'freezeEdition', 'getEditionLayout', 'saveEditionLayout', 'saveStandingPieces', 'getTreasurerReport', 'saveTreasurerReport', 'getMembershipStats', 'saveMembershipStats', 'getFreezeCheck', 'buildProof', 'getProof'].map((m) => [m, refuse]));
+  const content = Object.fromEntries(['createItem', 'saveDraft', 'markReady', 'sendBack', 'approve', 'publish', 'getItemLinks', 'confirmLinks', 'withdraw', 'listWorkingItems', 'getWorkingItem', 'listItemHistory', 'previewWorkingItem', 'listOpenEditions', 'getEditionIssue', 'freezeEdition', 'getEditionLayout', 'saveEditionLayout', 'saveStandingPieces', 'getTreasurerReport', 'saveTreasurerReport', 'getMembershipStats', 'saveMembershipStats', 'getFreezeCheck', 'buildProof', 'getProof', 'getSignoff', 'openSignoff', 'recordSignoffTold', 'declareSignoffAway', 'signOffEdition', 'sendBackEdition', 'listSignoffWaiting', 'getPublishCheck', 'publishEdition'].map((m) => [m, refuse]));
   const events = Object.fromEntries(['saveOccurrence', 'saveSeries', 'saveVenue'].map((m) => [m, refuse]));
   return grpcServer((router) => {
     router.service(ContentService, content);
@@ -1276,6 +1287,152 @@ describe('grpcEditor: the issue figures and the freeze check (NEWS-RENDER R3a)',
     await expect(api.getTreasurerReport(OFFICER, EDITION_ID)).rejects.toBeInstanceOf(ApiUnavailable);
     await expect(api.getTreasurerReport(OFFICER, EDITION_ID)).rejects.toBeInstanceOf(ApiUnavailable);
     await expect(api.getFreezeCheck(OFFICER, EDITION_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+});
+
+describe('grpcEditor: the sign-off and Publish (NEWS-RENDER R5b-2)', () => {
+  const EDITION = create(EditionSchema, { id: EDITION_ID, slug: '2027-02', title: 'February–March 2027', volume: 31, issueNumber: 1, status: EditionStatus.COLLECTING, kind: EditionKind.REGULAR });
+  const AT = timestampFromDate(new Date('2027-01-05T15:00:00Z'));
+  const REQUEST = {
+    id: JOB_ID,
+    editionId: EDITION_ID,
+    membersInputSha256: HASH_M,
+    publicInputSha256: HASH_P,
+    status: SignoffStatus.SENT_BACK,
+    requestedAt: AT,
+    toldAt: AT,
+    toldHow: SignoffHow.IN_PERSON,
+    turns: [
+      { tier: 1, opensAt: AT, open: true, barred: false, reason: 'holder', hoursAfterTold: 0, waitHours: 72 },
+      { tier: 2, open: false, barred: true, reason: '', hoursAfterTold: 72, waitHours: 72 },
+    ],
+    decision: { decision: 'sent_back', tier: 1, reason: 'holder', decidedAt: AT, note: 'Made-up note' },
+  };
+  const VIEW = {
+    id: JOB_ID,
+    editionId: EDITION_ID,
+    hashes: { members: HASH_M, public: HASH_P },
+    status: 'sent_back',
+    requestedAt: new Date('2027-01-05T15:00:00Z'),
+    toldAt: new Date('2027-01-05T15:00:00Z'),
+    toldHow: 'in_person',
+    turns: [
+      { tier: 1, opensAt: new Date('2027-01-05T15:00:00Z'), open: true, barred: false, reason: 'holder', hoursAfterTold: 0, waitHours: 72 },
+      { tier: 2, opensAt: undefined, open: false, barred: true, reason: '', hoursAfterTold: 72, waitHours: 72 },
+    ],
+    decision: { decision: 'sent_back', tier: 1, reason: 'holder', decidedAt: new Date('2027-01-05T15:00:00Z'), note: 'Made-up note' },
+  };
+
+  it('sends each call with its ids, hashes, how, away and note, and reads each answer into the pages\' shape', async () => {
+    const seen: unknown[] = [];
+    const strip = (x: unknown) => JSON.parse(JSON.stringify(x, (k, v: unknown) => (k === '$typeName' ? undefined : v))) as unknown;
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        getSignoff: (req) => {
+          seen.push(['get', strip(req)]);
+          return {
+            edition: { ...EDITION, publicPdfFileId: ITEM_ID },
+            signoff: REQUEST,
+            earlier: [{ ...REQUEST, status: SignoffStatus.SUPERSEDED, decision: undefined, toldHow: SignoffHow.UNSPECIFIED }],
+            proofs: [],
+            pieces: [{ office: 'Made-up Office', title: 'Made-up Title' }],
+            membersInputSha256: HASH_M,
+            publicInputSha256: 'nope',
+            canAsk: true,
+            canDecide: false,
+            myTier: 0,
+            whyNot: 'Made-up reason',
+            canDeclare: true,
+            rosterNotes: ['Made-up note'],
+          };
+        },
+        openSignoff: (req) => {
+          seen.push(['open', strip(req)]);
+          return { signoff: REQUEST };
+        },
+        recordSignoffTold: (req) => {
+          seen.push(['told', strip(req)]);
+          return { signoff: REQUEST };
+        },
+        declareSignoffAway: (req) => {
+          seen.push(['away', strip(req)]);
+          return {};
+        },
+        signOffEdition: (req) => {
+          seen.push(['sign', strip(req)]);
+          return { signoff: REQUEST };
+        },
+        sendBackEdition: (req) => {
+          seen.push(['back', strip(req)]);
+          return { signoff: REQUEST };
+        },
+        listSignoffWaiting: () => ({ waiting: [{ edition: EDITION, requestId: JOB_ID, tier: 1 }], rosterNotes: ['Made-up roster'] }),
+        getPublishCheck: (req) => {
+          seen.push(['check', strip(req)]);
+          return { edition: EDITION, finals: [], signoff: REQUEST, ready: false, whyNot: 'Made-up why' };
+        },
+        publishEdition: (req) => {
+          seen.push(['publish', strip(req)]);
+          return { edition: { ...EDITION, status: EditionStatus.PUBLISHED, publicPdfFileId: ITEM_ID, membersPdfFileId: JOB_ID } };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    const page = await api.getSignoff(OFFICER, EDITION_ID);
+    expect(page).toEqual({
+      edition: expect.objectContaining({ id: EDITION_ID, publicPdfFileId: ITEM_ID }),
+      signoff: VIEW,
+      earlier: [{ ...VIEW, status: 'superseded', toldHow: '', decision: undefined }].map((view) => Object.fromEntries(Object.entries(view).filter(([key]) => key !== 'decision'))),
+      proofs: [],
+      pieces: [{ office: 'Made-up Office', title: 'Made-up Title' }],
+      hashes: { members: HASH_M, public: '' },
+      canAsk: true,
+      canDecide: false,
+      myTier: 0,
+      whyNot: 'Made-up reason',
+      canDeclare: true,
+      rosterNotes: ['Made-up note'],
+    });
+    expect(page.edition.membersPdfFileId).toBeUndefined();
+    expect(await api.openSignoff(OFFICER, EDITION_ID, { members: HASH_M, public: HASH_P })).toEqual(VIEW);
+    expect(await api.recordSignoffTold(OFFICER, JOB_ID, 'in_person')).toEqual(VIEW);
+    await api.declareSignoffAway(OFFICER, EDITION_ID, { standAside: true });
+    await api.declareSignoffAway(OFFICER, EDITION_ID, { until: '2027-02-14' });
+    expect(await api.signOffEdition(OFFICER, JOB_ID, { members: HASH_M, public: HASH_P })).toEqual(VIEW);
+    expect(await api.sendBackEdition(OFFICER, JOB_ID, { members: HASH_M, public: HASH_P }, 'Made-up note')).toEqual(VIEW);
+    expect(await api.listSignoffWaiting(OFFICER)).toEqual({ waiting: [{ edition: expect.objectContaining({ id: EDITION_ID }), requestId: JOB_ID, tier: 1 }], rosterNotes: ['Made-up roster'] });
+    expect(await api.getPublishCheck(OFFICER, EDITION_ID)).toEqual({ edition: expect.objectContaining({ id: EDITION_ID }), finals: [], signoff: VIEW, ready: false, whyNot: 'Made-up why' });
+    expect(await api.publishEdition(OFFICER, EDITION_ID)).toMatchObject({ status: 'published', publicPdfFileId: ITEM_ID, membersPdfFileId: JOB_ID });
+    expect(seen).toEqual([
+      ['get', { editionId: EDITION_ID }],
+      ['open', { editionId: EDITION_ID, membersInputSha256: HASH_M, publicInputSha256: HASH_P }],
+      ['told', { requestId: JOB_ID, how: SignoffHow.IN_PERSON }],
+      ['away', { editionId: EDITION_ID, standAside: true }],
+      ['away', { editionId: EDITION_ID, standAside: false, awayUntil: { year: 2027, month: 2, day: 14 } }],
+      ['sign', { requestId: JOB_ID, membersInputSha256: HASH_M, publicInputSha256: HASH_P }],
+      ['back', { requestId: JOB_ID, membersInputSha256: HASH_M, publicInputSha256: HASH_P, note: 'Made-up note' }],
+      ['check', { editionId: EDITION_ID }],
+      ['publish', { editionId: EDITION_ID }],
+    ]);
+  });
+
+  it('refuses a request it cannot read (no request, a decision of another kind), and never sends an id that is not one', async () => {
+    let asked = 0;
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        openSignoff: () => {
+          asked += 1;
+          return asked === 1 ? {} : { signoff: { ...REQUEST, decision: { decision: 'withdrawn' } } };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    await expect(api.openSignoff(OFFICER, EDITION_ID, { members: HASH_M, public: HASH_P })).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(api.openSignoff(OFFICER, EDITION_ID, { members: HASH_M, public: HASH_P })).rejects.toBeInstanceOf(ApiUnavailable);
+    for (const call of [() => api.signOffEdition(OFFICER, 'x', { members: HASH_M, public: HASH_P }), () => api.getSignoff(OFFICER, '../x'), () => api.publishEdition(OFFICER, 'x')]) {
+      await expect(call()).rejects.toBeInstanceOf(ApiNotFound);
+    }
+    expect(asked).toBe(2);
   });
 });
 

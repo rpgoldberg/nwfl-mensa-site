@@ -1,0 +1,77 @@
+---
+// NEWS-RENDER R5b-2 (A26 S6): one sign-off proof (the members or the public copy of the issue as it would be
+// frozen, no waiting piece) in the site's reader, for the signers who read the members copy, the Editor and the
+// Admin (ContentService GetProof, with their own token). It says where it stands; while it is being made, "Check
+// again" reloads the page. Private, no-store. Not signed in: sign in first (303). Nobody the sign page admits: 403.
+// An id that is not one, or no such copy: the plain not-found page.
+import PasswordNote from '../../../../../components/PasswordNote.astro';
+import PdfReader from '../../../../../components/PdfReader.astro';
+import Unavailable from '../../../../../components/Unavailable.astro';
+import Base from '../../../../../layouts/Base.astro';
+import { ApiNotFound } from '../../../../../lib/api/client';
+import { NotAllowed, type ProofView, SignInAgain, editorApi } from '../../../../../lib/api/editor';
+import { sessionReader } from '../../../../../lib/api/membership';
+import { markUnavailable, signInFirst } from '../../../../../lib/api/page';
+import { runtimeDeps } from '../../../../../lib/auth/flow';
+import { proofStatusLine, warningWords } from '../../../../../lib/editor/proof';
+import { SIGN_LINKS, signGate } from '../../../../../lib/editor/signoff';
+
+export const prerender = false;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const id = Astro.params.id ?? '';
+const jobId = Astro.params.job ?? '';
+const HERE = SIGN_LINKS.proof(id, jobId);
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(UUID.test(id) && UUID.test(jobId) ? HERE : '/officer-area')}`;
+const session = Astro.locals.session;
+if (!session) return signInFirst(SIGN_IN);
+const gate = signGate(session);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+if (gate === 'ok' && (!UUID.test(id) || !UUID.test(jobId))) return Astro.rewrite('/404');
+
+let problem: 'sign-in' | 'unavailable' | undefined;
+let job: ProofView | undefined;
+if (gate === 'forbidden') Astro.response.status = 403;
+else {
+  const api = editorApi();
+  const { reader } = sessionReader(session, runtimeDeps());
+  if (api === undefined) problem = 'unavailable';
+  else if (reader === undefined) problem = 'sign-in';
+  else {
+    try {
+      job = await api.getProof(reader, id, jobId);
+    } catch (error) {
+      if (error instanceof ApiNotFound) return Astro.rewrite('/404');
+      if (error instanceof NotAllowed) Astro.response.status = 403;
+      else problem = error instanceof SignInAgain ? 'sign-in' : 'unavailable';
+    }
+  }
+}
+if (problem === 'unavailable') markUnavailable(Astro.response);
+const title = job ? `Sign-off copy: the ${job.audience === 'members' ? 'members' : 'public'} copy` : 'Sign-off copy';
+---
+<Base path={HERE} title={title} description="The issue as it would be frozen, read before the Member at Large signs it off.">
+  <h1>{title}</h1>
+  {(gate === 'forbidden' || Astro.response.status === 403) && <p class="lead">This page is for the officers who sign off an issue, the Newsletter Editor and the Admin, reading the members copy.</p>}
+  {problem === 'sign-in' && (
+    <>
+      <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>
+      <PasswordNote />
+    </>
+  )}
+  {problem === 'unavailable' && <Unavailable what="This copy" />}
+  {job && (
+    <>
+      <p class="lead" role="status">{proofStatusLine(job)}</p>
+      {job.status === 'queued' && <p class="btns"><a class="button button--wide" href={HERE}>Check again</a></p>}
+      {job.warnings.length > 0 && (
+        <section aria-labelledby="check-title">
+          <h2 id="check-title">Things to check</h2>
+          {job.warnings.map((w) => <p class="notice" role="note">{warningWords(w)}</p>)}
+        </section>
+      )}
+      {job.status === 'done' && job.kept && <PdfReader pdf={SIGN_LINKS.pdf(id, job.id)} download={SIGN_LINKS.download(id, job.id)} />}
+    </>
+  )}
+  {gate === 'ok' && <div class="btns writer-links"><a class="button button--secondary" href={SIGN_LINKS.page(id)}>Back to the sign-off</a></div>}
+</Base>

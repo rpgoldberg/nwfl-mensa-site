@@ -88,6 +88,12 @@ export const OFFICER: Readonly<Record<string, readonly string[]>> = {
   '/officer-area/issues/[id]/finals': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/finals'],
   '/officer-area/issues/[id]/proof/[job]': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/proof/f0e20000-0000-4000-8000-000000000001'],
   '/officer-area/issues/[id]/proof/[job].pdf': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/proof/f0e20000-0000-4000-8000-000000000001.pdf'],
+  // NEWS-RENDER R5b-2: the sign-off page, a sign-off copy and its PDF (signers who read the members copy, the Editor,
+  // the Admin), and the publish page (the Webmaster, the Admin), each read with the person's own token.
+  '/officer-area/issues/[id]/sign': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/sign'],
+  '/officer-area/issues/[id]/sign/[job]': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/sign/f0e20000-0000-4000-8000-000000000001'],
+  '/officer-area/issues/[id]/sign/[job].pdf': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/sign/f0e20000-0000-4000-8000-000000000001.pdf'],
+  '/officer-area/issues/[id]/publish': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/publish'],
   // NEWS-RENDER R3a: the issue figures' list and its two forms, read with the officer's own token.
   '/officer-area/figures': ['/officer-area/figures'],
   '/officer-area/figures/[id]/treasurer': ['/officer-area/figures/e0e20000-0000-4000-8000-000000000001/treasurer'],
