@@ -9,12 +9,13 @@
 //   - the public issue reads signed out in the site's reader (screenshot); the members final is a member's only;
 //   - a second issue: the Member at Large sends it back, the Editor asks again for the same pair, and a later turn
 //     (an officer, 200 h after "told") is refused for that pair (screenshot of the message);
-//   - the sign page and the publish page are accessible: axe 0 at 360 and 1280 px.
+//   - the sign page and the publish page are accessible: axe 0 at 360 and 1280 px;
+//   - fix round 1 (N-14): send back, sign and publish each work with script off, and each refuses a cross-site POST.
 import { execFile } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
-import { type Page, expect, test } from '@playwright/test';
+import { type Browser, type BrowserContext, type Page, expect, test } from '@playwright/test';
 import { ContentKind, ItemVisibility } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
 import { answerEveryLink, as, content, tokenFor } from './api';
@@ -225,6 +226,77 @@ test('a send-back: asked again for the same issue, a later turn is refused for t
   );
   expect(answer).toMatch(/sent this issue back/);
   await officer.context.close();
+});
+
+/** The signed-in person again in a context with script off (the same session cookie). */
+async function noScript(browser: Browser, login: string): Promise<{ context: BrowserContext; page: Page }> {
+  const signedIn = await person(browser, login);
+  const state = await signedIn.context.storageState();
+  await signedIn.context.close();
+  const context = await browser.newContext({ baseURL: EDITOR_REAL.siteUrl, ignoreHTTPSErrors: true, javaScriptEnabled: false, storageState: state });
+  return { context, page: await context.newPage() };
+}
+const ELSEWHERE = 'https://elsewhere.example';
+
+test('send back, sign and publish each work with script off and refuse a cross-site POST (N-14)', async ({ browser }) => {
+  ids['n'] = await edition('2038-06', 51);
+  await piece('Made-up notes with no script', `${marker('NoScript')} reads the same.`, ids['n']);
+  const e = uuid(ids['n'] ?? '');
+  const ask = async () => {
+    const editor = await person(browser, 'editor');
+    await editor.page.goto(`${ISSUES}/${ids['n']}/sign`);
+    await editor.page.getByRole('button', { name: 'Ask for a sign-off' }).click();
+    await expect(editor.page.getByRole('status').first()).toContainText('The sign-off was asked for.');
+    await editor.context.close();
+  };
+  const open = async () => {
+    const row = await psql(`SELECT id || ' ' || encode(members_input_sha256, 'hex') || ' ' || encode(public_input_sha256, 'hex') FROM signoff_request WHERE edition_id = '${e}' AND status = 'open'`);
+    const [request = '', members_hash = '', public_hash = ''] = row.split(' ');
+    return { request, members_hash, public_hash };
+  };
+  await ask();
+  const mal = await noScript(browser, 'two-seats');
+  const p = mal.page;
+  const signPath = `${ISSUES}/${ids['n']}/sign`;
+
+  // Send back: refused cross-site (nothing decided), then done with script off.
+  const forged = await p.request.post(signPath, { form: { step: 'back', ...(await open()), note: 'Made-up forged note' }, headers: { Origin: ELSEWHERE }, maxRedirects: 0 });
+  expect(forged.status()).toBe(403);
+  expect(await psql(`SELECT count(*) FROM signoff_decision d JOIN signoff_request r ON r.id = d.request_id WHERE r.edition_id = '${e}'`)).toBe('0');
+  await p.goto(signPath);
+  await p.getByRole('textbox', { name: 'What should change (needed to send it back)' }).fill('Made-up: no script, one change.');
+  await p.getByRole('button', { name: 'Send back' }).click();
+  await p.getByRole('button', { name: 'Yes, send it back' }).click();
+  await expect(p.getByRole('status').first()).toHaveText('You sent this issue back with your note. The Editor will change it and ask again.');
+
+  // Sign: asked again; refused cross-site, then signed with script off.
+  await ask();
+  const again = await p.request.post(signPath, { form: { step: 'sign', ...(await open()) }, headers: { Origin: ELSEWHERE }, maxRedirects: 0 });
+  expect(again.status()).toBe(403);
+  expect(await psql(`SELECT status FROM signoff_request WHERE edition_id = '${e}' ORDER BY seq DESC LIMIT 1`)).toBe('open');
+  await p.goto(signPath);
+  await p.getByRole('button', { name: 'Sign off', exact: true }).click();
+  await p.getByRole('button', { name: 'Yes, sign it off' }).click();
+  await expect(p.getByRole('status').first()).toHaveText('You signed off this issue. The Editor can freeze it now.');
+  await mal.context.close();
+
+  const editor = await person(browser, 'editor');
+  await editor.page.goto(`${ISSUES}/${ids['n']}/freeze`);
+  await editor.page.getByRole('button', { name: 'Freeze for print' }).click();
+  await expect(editor.page).toHaveURL(new RegExp(`${ISSUES}/${ids['n']}\\?frozen=`));
+  await editor.context.close();
+
+  // Publish: refused cross-site, then published with script off.
+  const web = await noScript(browser, 'webmaster');
+  const publishPath = `${ISSUES}/${ids['n']}/publish`;
+  await until(web.page, publishPath, () => web.page.getByRole('button', { name: 'Publish this issue' }).isVisible());
+  const crossSite = await web.page.request.post(publishPath, { form: { confirm: 'yes' }, headers: { Origin: ELSEWHERE }, maxRedirects: 0 });
+  expect(crossSite.status()).toBe(403);
+  expect(await psql(`SELECT status FROM edition WHERE id = '${e}'`)).toBe('proof');
+  await web.page.getByRole('button', { name: 'Publish this issue' }).click();
+  await expect(web.page.getByRole('status').first()).toHaveText('Published. The issue is on the site now.');
+  expect(await psql(`SELECT status FROM edition WHERE id = '${e}'`)).toBe('published');
+  await web.context.close();
 });
 
 test('the sign page and the publish page are accessible at 360 and 1280 px', async ({ browser }) => {

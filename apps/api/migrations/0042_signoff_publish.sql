@@ -41,7 +41,9 @@
 --                     the edition queued (S-2); the edition's PINNED request signed for exactly the pair it was
 --                     frozen with; each copy's newest final done, kept (gate-passed: a refused one stores none) and
 --                     the file the API checked current; then it sets both files, 'published', and one 0016 row per
---                     copy. The API checks "not withheld" (the fingerprint, A21.5) under the same two locks first.
+--                     copy. The API checks "not withheld" (the fingerprint, A21.5) under the same two locks first:
+--                     only the TS lens computes it, and SQL keeps no withheld or out-of-date state to refuse on
+--                     (A34, S-2). A file published out of date by direct SQL still reads as not_ready (ReadFile).
 --   render_job        kind gains 'signoff' (the sign-off proof: the check's input, no waiting piece, its input_sha256
 --                     the check's hash).
 --   render_job_finish A final's finish takes publication_ledger_lock() then the edition row (A26 S8), as Publish
