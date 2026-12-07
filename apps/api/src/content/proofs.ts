@@ -74,13 +74,21 @@ const readsMembersCopy = (caller: Caller): boolean => caller.kind === 'user' && 
 
 /** Who may ask for a job at all: the Editor, the Admin, or an officer (for the members final only, checked on the job). */
 function mayAsk(caller: Caller): void {
-  if (readsMembersCopy(caller)) return;
+  if (readsMembersCopy(caller) || signer(caller)) return;
   requireEditor(caller);
 }
 
-/** Who may read this job: a proof as mayHave says; the members final also an officer who reads the members copy. */
+/** R5b-2 (A26 S6): a signer who reads the members copy: the Member at Large, the President or an officer. */
+const signer = (caller: Caller): boolean =>
+  caller.kind === 'user' && caller.audience !== 'public' && ['nwfl-office-member-at-large', 'nwfl-office-president', 'nwfl-officers'].some((group) => caller.groups.includes(group));
+
+/**
+ * Who may read this job: a proof as mayHave says; the members final also an officer who reads the members copy; a
+ * sign-off proof (R5b-2) also a signer who reads the members copy.
+ */
 function mayRead(caller: Caller, row: ProofRow): void {
   if (row.kind === 'final' && row.audience === 'members' && readsMembersCopy(caller)) return;
+  if (row.kind === 'signoff' && signer(caller)) return;
   mayHave(caller, row.audience);
 }
 

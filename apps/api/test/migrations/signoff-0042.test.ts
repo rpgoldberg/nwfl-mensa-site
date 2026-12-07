@@ -120,9 +120,10 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
       [req, ed, sha(`${pair}/members`), sha(`${pair}/public`), decision, note, tier, tier === 1 ? 'holder' : 'no_answer_72h'],
     );
   const close = (req: string, status: string): Promise<pg.QueryResult> => app.query(`UPDATE signoff_request SET status = $2, closed_at = now() WHERE id = $1`, [req, status]);
-  const tiers = async (req: string): Promise<Array<{ tier: number; reason: string | null; barred: boolean; open: boolean; hours: number | null }>> =>
+  type Tier = { tier: number; reason: string | null; barred: boolean; open: boolean; hours: number | null };
+  const tiers = async (req: string): Promise<Tier[]> =>
     (
-      await app.query(
+      await app.query<Tier>(
         `SELECT t.tier, t.reason, t.barred, t.open, round(extract(epoch FROM t.opens_at - r.requested_at) / 3600)::int AS hours
            FROM signoff_tiers($1) t, signoff_request r WHERE r.id = $1 ORDER BY t.tier`,
         [req],
@@ -147,7 +148,7 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
     );
   };
 
-  const claim = (): Promise<{ job_id: string; claim: string } | undefined> => worker.query(`SELECT job_id, claim FROM render_job_claim(60)`).then((r) => r.rows[0]);
+  const claim = (): Promise<{ job_id: string; claim: string } | undefined> => worker.query<{ job_id: string; claim: string }>(`SELECT job_id, claim FROM render_job_claim(60)`).then((r) => r.rows[0]);
   const finish = (job: string, held: string, pdf: Buffer | null, refusal: string | null = null): Promise<boolean> =>
     worker.query<{ done: boolean }>(`SELECT render_job_finish($1, $2, $3, $4, '[]', $5) AS done`, [job, held, pdf, pdf === null ? null : 1, refusal]).then((r) => r.rows[0]?.done === true);
   const queue = async (ed: string, audience: string, input = 'x'): Promise<string> => {
@@ -173,9 +174,10 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
   };
   const hosted = (ed: string): Promise<{ status: string; public_pdf_file_id: string | null; members_pdf_file_id: string | null }> =>
     one(owner, `SELECT status, public_pdf_file_id, members_pdf_file_id FROM edition WHERE id = $1`, [ed]);
-  const ledger = async (file: string): Promise<Array<{ audience: string; served: boolean; open: boolean }>> =>
+  type Row = { audience: string; served: boolean; open: boolean };
+  const ledger = async (file: string): Promise<Row[]> =>
     (
-      await owner.query(
+      await owner.query<Row>(
         `SELECT audience, output_sha256 IS NOT NULL AS served, current_to IS NULL AS open FROM publication_ledger WHERE subject_kind = 'stored_file' AND subject_id = $1 ORDER BY seq`,
         [file],
       )

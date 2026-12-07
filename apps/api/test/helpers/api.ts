@@ -39,6 +39,13 @@ export const PEOPLE: Record<string, VerifiedToken> = {
     scopes: [],
   },
   // People signing up: pending, with the name and email their token carries.
+  // NEWS-RENDER R5b-2 (A26): the Member at Large, the President, and a Member at Large who also holds the Editor's seat.
+  'mal-token': { client: 'site', subject: 'sub-mal', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-member-at-large'], scopes: [] },
+  'president-token': { client: 'site', subject: 'sub-president', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-president'], scopes: [] },
+  'mal-editor-token': { client: 'site', subject: 'sub-mal-editor', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-member-at-large', 'nwfl-office-editor'], scopes: [] },
+  // The Member at Large's seat without the officers group, and the Admin who is also the Member at Large.
+  'admin-mal-token': { client: 'site', subject: 'sub-admin-mal', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-admin', 'nwfl-office-member-at-large'], scopes: [] },
+  'lone-mal-token': { client: 'site', subject: 'sub-lone-mal', groups: ['nwfl-members', 'nwfl-office-member-at-large'], scopes: [] },
   // The Newsletter Editor alone (PR2a): the edition setup, the issue read and the freeze, without the Admin.
   'editor-token': { client: 'site', subject: 'sub-editor', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-editor'], scopes: [] },
   'joiner-token': { client: 'site', subject: 'sub-joiner', groups: ['nwfl-pending'], scopes: [], name: 'Jamie Example', email: 'jamie@example.org' },

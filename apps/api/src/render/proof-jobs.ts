@@ -24,7 +24,7 @@ type Queryable = Pick<Db, 'query'>;
 
 export interface ProofRow {
   id: string;
-  kind: 'proof' | 'final';
+  kind: 'proof' | 'final' | 'signoff';
   edition_id: string;
   audience: ExportAudience;
   status: 'queued' | 'done' | 'refused';

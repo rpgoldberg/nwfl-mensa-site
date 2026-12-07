@@ -11,6 +11,13 @@
 // Two answers besides the bytes: "not ready" (the copy is still being made)
 // and NOT_FOUND "file not found", given alike for a missing file, a withheld
 // one (hidden, refused, another audience's, unpublished) and one over the cap.
+//
+// NEWS-RENDER R5b-2 (A26 S7, S8): a stored FINAL (render_job.file_id) is
+// served only once its edition is published and it is the edition's hosted
+// copy: the public final (public_pdf_file_id) to anyone, the members final
+// (members_pdf_file_id) to a reader of the members copy. Any other final is
+// "file not found". A hosted final today's lens (under its sign-off) would
+// print otherwise is "not ready": it is being made again (A21.5).
 // ============================================================================
 import { Code, ConnectError, type HandlerContext } from '@connectrpc/connect';
 import { type Audience, callerOf } from '../auth/caller.js';
@@ -20,6 +27,10 @@ import type { ReadFileResponseSchema } from '../gen/nwfl/mensa/v1/content_pb.js'
 import { loadLens } from '../redaction/lens.js';
 import { subjectKey } from '../redaction/render.js';
 import { type ReadResult, inputsFor, readPdf } from '../pdf/store.js';
+import { calendarSource } from '../events/service.js';
+import { type StructuredLogger, createStructuredLogger } from '../platform/logger.js';
+import { frozenFingerprint } from '../render/proof.js';
+import { EDITION_SELECT, type EditionRow } from './editions.js';
 import { itemHidden } from './redact.js';
 
 type Query = Pick<Db, 'query'>;
@@ -80,6 +91,7 @@ export async function servedInputs(db: Query, fileId: string, audience: Audience
 
 export interface FileDeps {
   db: Db;
+  logger?: StructuredLogger;
   /** Seams for the unit tests. */
   find?: typeof servableFile;
   read?: (db: Db, fileId: string, audience: string) => Promise<ReadResult>;
@@ -89,6 +101,31 @@ type Part = MessageInitShape<typeof ReadFileResponseSchema>;
 
 const notFound = (): ConnectError => new ConnectError('file not found', Code.NotFound);
 
+type Hosted = { kind: 'none' } | { kind: 'withheld' } | { kind: 'not_ready' } | { kind: 'pdf'; pdf: Buffer; title: string };
+
+/**
+ * R5b-2: what a stored final gives this audience: 'none' when the file is no final; 'withheld' (answered as missing)
+ * unless its edition is published and it is the hosted copy this audience may have; 'not_ready' when it is out of date.
+ */
+export async function hostedFinal(db: Db, fileId: string, audience: Audience, logger?: StructuredLogger): Promise<Hosted> {
+  const row = (
+    await db.query<{ edition_id: string; copy: string; input_sha256: Buffer; pdf: Buffer | null; status: string; hosted_public: boolean; hosted_members: boolean }>(
+      `SELECT e.id AS edition_id, j.audience AS copy, j.input_sha256, p.pdf, e.status,
+              e.public_pdf_file_id IS NOT DISTINCT FROM f.id AS hosted_public, e.members_pdf_file_id IS NOT DISTINCT FROM f.id AS hosted_members
+         FROM stored_file f JOIN render_job j ON j.file_id = f.id JOIN render_payload p ON p.job_id = j.id JOIN edition e ON e.id = f.edition_id
+        WHERE f.id = $1 AND j.kind = 'final'`,
+      [fileId],
+    )
+  ).rows[0];
+  if (row === undefined) return { kind: 'none' };
+  const mayHave = row.copy === 'public' ? row.hosted_public : row.hosted_members && audience !== 'public';
+  if (row.status !== 'published' || !mayHave || row.pdf === null) return { kind: 'withheld' };
+  const edition = (await db.query<EditionRow>(`${EDITION_SELECT} WHERE e.id = $1`, [row.edition_id])).rows[0] as EditionRow;
+  const calendar = calendarSource(db, logger ?? createStructuredLogger({ sink: () => {} }));
+  if (!row.input_sha256.equals(await frozenFingerprint(db, calendar, edition, row.copy as 'members' | 'public'))) return { kind: 'not_ready' };
+  return { kind: 'pdf', pdf: row.pdf, title: edition.title };
+}
+
 export function fileHandlers(deps: FileDeps): { readFile: (request: { fileId: string }, ctx: HandlerContext) => AsyncGenerator<Part> } {
   const find = deps.find ?? servableFile;
   const read = deps.read ?? readPdf;
@@ -96,6 +133,16 @@ export function fileHandlers(deps: FileDeps): { readFile: (request: { fileId: st
     async *readFile(request, ctx): AsyncGenerator<Part> {
       const audience = callerOf(ctx.values).audience;
       if (!UUID.test(request.fileId)) throw notFound();
+      const hosted = await hostedFinal(deps.db, request.fileId, audience, deps.logger);
+      if (hosted.kind === 'withheld') throw notFound();
+      if (hosted.kind === 'not_ready') {
+        yield { part: { case: 'notReady', value: {} } };
+        return;
+      }
+      if (hosted.kind === 'pdf') {
+        yield* stream(hosted.pdf, fileName(hosted.title, request.fileId), ctx);
+        return;
+      }
       const file = await find(deps.db, request.fileId, audience);
       if (file === null) throw notFound();
       const result = await read(deps.db, request.fileId, audience);
@@ -103,13 +150,20 @@ export function fileHandlers(deps: FileDeps): { readFile: (request: { fileId: st
         yield { part: { case: 'notReady', value: {} } };
         return;
       }
-      if (result.kind !== 'pdf' || result.pdf.length > MAX_SERVED_BYTES) throw notFound();
-      yield { part: { case: 'head', value: { filename: fileName(file.title, request.fileId), mimeType: 'application/pdf', sizeBytes: BigInt(result.pdf.length) } } };
-      for (let at = 0; at < result.pdf.length; at += CHUNK_BYTES) {
-        // A cancelled call, or the server's drain deadline, stops the stream between chunks.
-        ctx.signal.throwIfAborted();
-        yield { part: { case: 'chunk', value: result.pdf.subarray(at, at + CHUNK_BYTES) } };
-      }
+      if (result.kind !== 'pdf') throw notFound();
+      yield* stream(result.pdf, fileName(file.title, request.fileId), ctx);
     },
   };
+}
+
+/** The head, then the chunks; a file over the cap is not served. */
+// eslint-disable-next-line @typescript-eslint/require-await -- a generator the handlers delegate to (yield*).
+async function* stream(pdf: Buffer | Uint8Array, filename: string, ctx: HandlerContext): AsyncGenerator<Part> {
+  if (pdf.length > MAX_SERVED_BYTES) throw notFound();
+  yield { part: { case: 'head', value: { filename, mimeType: 'application/pdf', sizeBytes: BigInt(pdf.length) } } };
+  for (let at = 0; at < pdf.length; at += CHUNK_BYTES) {
+    // A cancelled call, or the server's drain deadline, stops the stream between chunks.
+    ctx.signal.throwIfAborted();
+    yield { part: { case: 'chunk', value: pdf.subarray(at, at + CHUNK_BYTES) } };
+  }
 }

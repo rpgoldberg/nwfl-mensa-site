@@ -39,6 +39,7 @@ import { keepFinals } from '../render/finals.js';
 import { NO_PICTURE_STORE } from '../render/issue-input.js';
 import { frozenCopies, keepSnapshot } from '../render/proof.js';
 import { latestFinals, latestProofs } from '../render/proof-jobs.js';
+import { NOT_SIGNED, signedFor } from './signoff.js';
 
 const KIND_NAMES = namesOf(EDITION_KINDS);
 const STATUS_NAMES = namesOf(EDITION_STATUSES);
@@ -73,13 +74,16 @@ export interface EditionRow {
   status: string;
   frozen_at: Date | null;
   public_pdf_file_id: string | null;
+  /** NEWS-RENDER R5b-2: the members final Publish released to members (0042). */
+  members_pdf_file_id?: string | null;
 }
 
 /** The SELECT list for an edition read; the hosted PDF only when that file is public. */
 export const EDITION_SELECT = `SELECT e.id, e.slug, e.volume, e.issue_number, e.title, e.kind, e.period_start::text AS period_start,
      e.period_end::text AS period_end, e.submission_deadline::text AS submission_deadline, e.status, e.frozen_at,
-     CASE WHEN f.audience = 'public' THEN f.id END AS public_pdf_file_id
-   FROM edition e LEFT JOIN stored_file f ON f.id = e.public_pdf_file_id`;
+     CASE WHEN f.audience = 'public' THEN f.id END AS public_pdf_file_id,
+     CASE WHEN m.audience = 'members' THEN m.id END AS members_pdf_file_id
+   FROM edition e LEFT JOIN stored_file f ON f.id = e.public_pdf_file_id LEFT JOIN stored_file m ON m.id = e.members_pdf_file_id`;
 
 type Queryable = Pick<Db, 'query'>;
 
@@ -109,6 +113,7 @@ export async function editionMessages(db: Queryable, rows: EditionRow[]): Promis
       status: EDITION_STATUSES[row.status],
       ...(row.frozen_at !== null ? { frozenAt: timestampFromDate(row.frozen_at) } : {}),
       publicPdfFileId: row.public_pdf_file_id ?? '',
+      membersPdfFileId: row.members_pdf_file_id ?? '',
     }),
   );
 }
@@ -211,6 +216,8 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
       // R3a (S11, D2): the Editor checks the members' figures before the freeze; so does whoever freezes.
       requireMembersReader(caller);
       return tx(async (client) => {
+        // R5b-2 (A26 S4): the ledger lock first, then the edition row, the order the sign-off and Publish take.
+        await client.query(`SELECT publication_ledger_lock()`);
         const edition = await load(client, request.editionId);
         if (!OPEN.has(edition.status)) throw new ConnectError('the edition is already frozen', Code.FailedPrecondition);
         // D4: the printed issue carries both; nothing is pinned without them.
@@ -231,6 +238,8 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         const copies = await frozenCopies(client, calendarSource(client, deps.logger), await load(client, edition.id));
         const same = (sent: string, now: Buffer): boolean => sent === now.toString('hex');
         if (!same(request.membersInputSha256, copies.members.sha256) || !same(request.publicInputSha256, copies.public.sha256)) throw new ConnectError(STALE_FREEZE, Code.Aborted);
+        // R5b-2 (A26 S1): the edition's NEWEST sign-off request is signed for exactly the pair computed here.
+        if (!(await signedFor(client, edition.id, { members: copies.members.sha256, public: copies.public.sha256 }))) throw new ConnectError(NOT_SIGNED, Code.FailedPrecondition);
         await client.query(`UPDATE edition SET frozen_members_input_sha256 = $2, frozen_public_input_sha256 = $3 WHERE id = $1`, [edition.id, copies.members.sha256, copies.public.sha256]);
         await keepSnapshot(client, edition.id, copies);
         // R5b-1: both finals queued for the worker, each from the snapshot as today's redaction reads it (render/finals.ts).
