@@ -125,7 +125,8 @@ describe.skipIf(!live)('schema after NEWS-RENDER R3a (0039)', () => {
     await owner.connect();
     frozen = await edition();
     await app.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [frozen]);
-    const up = await migrate(upgraded);
+    // Up to 0041: 0042 refuses to apply over a site-frozen edition with no sign-off (A35 S-10; signoff-0042's GUARD).
+    const up = await migrate(upgraded, await treeBelow(`${upgraded}-to41`, 42));
     if (up.code !== 0) throw new Error(`migrate 0038 -> 0039 failed: ${up.stderr}`);
   }, 120_000);
 

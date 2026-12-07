@@ -120,7 +120,8 @@ describe.skipIf(!live)('schema after NEWS-RENDER R2 (0038)', () => {
     const before = [await piece(frozen), await piece(frozen)];
     await app.query(`INSERT INTO edition_item (edition_id, item_id, version_id) SELECT $1, i.id, i.live_version_id FROM content_item i WHERE i.id = ANY($2)`, [frozen, before]);
     await app.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [frozen]);
-    const up = await migrate(upgraded);
+    // Up to 0041: 0042 refuses to apply over a site-frozen edition with no sign-off (A35 S-10; signoff-0042's GUARD).
+    const up = await migrate(upgraded, await treeBelow(`${upgraded}-to41`, 42));
     if (up.code !== 0) throw new Error(`migrate 0037 -> 0038 failed: ${up.stderr}`);
     open = await edition();
   }, 120_000);
