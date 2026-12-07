@@ -15,7 +15,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { type Page, expect, test } from '@playwright/test';
 import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
 import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
-import { as, content, freezeChecked, tokenFor } from './api';
+import { as, content, freezeChecked, signOffNow, tokenFor } from './api';
 import { person } from './helpers';
 import { EDITOR_REAL } from './servers';
 
@@ -216,6 +216,8 @@ test('the freeze shows both tables, refuses a stale page (S11), then freezes; th
   await expect(p.getByRole('table', { name: /Treasurer's report/ }).getByRole('row', { name: /Ending balance/ })).toContainText('$7,354.10');
   expect((await content.getEditionIssue({ editionId: e, audience: Audience.MEMBERS }, as(await tokenFor('editor')))).edition?.status).toBe(EditionStatus.COLLECTING);
 
+  // R5b-2 (A26 S1): the Member at Large signs off the issue as it now is, before it is frozen.
+  await signOffNow(e);
   await p.getByRole('button', { name: 'Freeze for print' }).click();
   await expect(p).toHaveURL(new RegExp(`${ISSUES}/${e}\\?frozen=`));
   await editor.context.close();

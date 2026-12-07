@@ -16,7 +16,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { type Page, expect, test } from '@playwright/test';
 import { ContentKind, ItemVisibility, LayoutSection, PieceSize } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
-import { as, content, freezeChecked, tokenFor } from './api';
+import { as, content, freezeChecked, signOffNow, tokenFor } from './api';
 import { marker, person } from './helpers';
 import { EDITOR_REAL } from './servers';
 
@@ -213,6 +213,8 @@ test('the freeze copies the layout into the pins; the page is then read only, an
   const e = ids['e'] as string;
   const editor = await person(browser, 'editor');
   const p = editor.page;
+  // R5b-2 (A26 S1): the Member at Large signs off the issue as it is, before it is frozen.
+  await signOffNow(e);
   await p.goto(`${ISSUES}/${e}/freeze`);
   await p.getByRole('button', { name: 'Freeze for print' }).click();
   await expect(p).toHaveURL(new RegExp(`${ISSUES}/${e}\\?frozen=4$`));

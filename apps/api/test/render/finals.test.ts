@@ -37,6 +37,7 @@ import { ContentService, ProofStatus } from '../../src/gen/nwfl/mensa/v1/content
 import { createStructuredLogger } from '../../src/platform/logger.js';
 import { probeFolded } from '../../src/redaction/render.js';
 import { keepFinals, printedTexts } from '../../src/render/finals.js';
+import { NOT_SIGNED } from '../../src/content/signoff.js';
 import type { IssueRenderInput } from '../../src/render/issue-input.js';
 import { proofOf } from '../../src/render/proof.js';
 import { drainRenderJobs } from '../../src/render/render-job.js';
@@ -247,7 +248,15 @@ describe.skipIf(!live)('the stored final PDFs (NEWS-RENDER R5b-1)', () => {
         () => undefined,
         (error: unknown) => ConnectError.from(error),
       );
-      expect([refused?.code, refused?.rawMessage]).toEqual([Code.FailedPrecondition, 'the issue is too large to print: nothing was frozen']);
+      // R5b-2 (A26 S1): an issue too large to render cannot be signed off (its sign-off proof is refused), so the freeze
+      // is refused before it builds anything.
+      const pair = await content().getFreezeCheck({ editionId: id }, EDITOR);
+      const asked = await content().openSignoff({ editionId: id, membersInputSha256: pair.membersInputSha256, publicInputSha256: pair.publicInputSha256 }, EDITOR).then(
+        () => undefined,
+        (error: unknown) => ConnectError.from(error),
+      );
+      expect([asked?.code, asked?.rawMessage]).toEqual([Code.FailedPrecondition, 'the issue is too large to build a sign-off proof of']);
+      expect([refused?.code, refused?.rawMessage]).toEqual([Code.FailedPrecondition, NOT_SIGNED]);
       expect((await owner.query(`SELECT 1 FROM edition_snapshot WHERE edition_id = $1`, [id])).rowCount).toBe(0);
       expect([(await row(id)).status, await finals(id)]).toEqual(['collecting', []]);
     }, 120_000);
@@ -260,6 +269,30 @@ describe.skipIf(!live)('the stored final PDFs (NEWS-RENDER R5b-1)', () => {
       while ((await finals(id)).length < 4 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
       await keeper.stop();
       expect((await finals(id)).length).toBe(4);
+    });
+  });
+
+  describe('A26 S8: after the sign-off, a final never shows more than at it', () => {
+    it('a lifted mark leaves both finals as they are: nothing withheld, nothing queued', async () => {
+      const id = await edition();
+      const p = await piece(id, 'Grebe Letter', words('Write to Plover Row for the tickets.'));
+      const lifted = await mark('content_item_id', p.itemId, 'body', 'Plover Row');
+      await freezeChecked(content(), id, EDITOR);
+      await work();
+      const before = await finals(id);
+      await lift(lifted);
+      expect(await keep(id)).toBe(0);
+      expect((await finals(id)).map((f) => [f.id, f.status, f.kept])).toEqual(before.map((f) => [f.id, f.status, f.kept]));
+      for (const f of before) expect((await content().getProof({ editionId: id, jobId: f.id }, EDITOR)).job?.outOfDate).toBe(false);
+    });
+
+    it('a mark made after the sign-off still withholds: the affected final is withheld and queued again', async () => {
+      const id = await edition();
+      const p = await piece(id, 'Shag Letter', words('Write to Murre Row for the tickets.'));
+      await freezeChecked(content(), id, EDITOR);
+      await work();
+      await mark('content_item_id', p.itemId, 'body', 'Murre Row');
+      expect(await keep(id)).toBe(2);
     });
   });
 
@@ -322,6 +355,8 @@ describe.skipIf(!live)('the stored final PDFs (NEWS-RENDER R5b-1)', () => {
       await work();
       const before = await finals(id);
       if (how === 'tighten') await mark('content_item_id', p.itemId, 'body', 'Avocet Row');
+      // R5b-2: A25's loosening, for an issue frozen with no sign-off (before 0042); signed, see A26 S8 below.
+      if (how === 'loosen') await owner.query(`UPDATE signoff_request SET status = 'superseded' WHERE edition_id = $1`, [id]);
       if (how === 'loosen') await lift(lifted as string);
       if (how === 'policy') await owner.query(`UPDATE redaction_policy SET action = 'hide' WHERE audience = 'public' AND category = 'member_address'`);
       try {

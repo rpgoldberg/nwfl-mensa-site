@@ -224,6 +224,50 @@
       }
     ]
   },
+  "ContentService.DeclareSignoffAway": {
+    "input": "nwfl.mensa.v1.DeclareSignoffAwayRequest",
+    "fields": [
+      {
+        "name": "edition_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "stand_aside",
+        "number": 2,
+        "type": "bool",
+        "label": "optional"
+      },
+      {
+        "name": "away_until",
+        "number": 3,
+        "type": "message",
+        "label": "optional",
+        "message": "nwfl.mensa.v1.Date",
+        "fields": [
+          {
+            "name": "year",
+            "number": 1,
+            "type": "int32",
+            "label": "optional"
+          },
+          {
+            "name": "month",
+            "number": 2,
+            "type": "int32",
+            "label": "optional"
+          },
+          {
+            "name": "day",
+            "number": 3,
+            "type": "int32",
+            "label": "optional"
+          }
+        ]
+      }
+    ]
+  },
   "ContentService.FreezeEdition": {
     "input": "nwfl.mensa.v1.FreezeEditionRequest",
     "fields": [
@@ -337,6 +381,17 @@
       }
     ]
   },
+  "ContentService.GetPublishCheck": {
+    "input": "nwfl.mensa.v1.GetPublishCheckRequest",
+    "fields": [
+      {
+        "name": "edition_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
+  },
   "ContentService.GetPublishedItem": {
     "input": "nwfl.mensa.v1.GetPublishedItemRequest",
     "fields": [
@@ -351,6 +406,17 @@
   "ContentService.GetRoster": {
     "input": "nwfl.mensa.v1.GetRosterRequest",
     "fields": []
+  },
+  "ContentService.GetSignoff": {
+    "input": "nwfl.mensa.v1.GetSignoffRequest",
+    "fields": [
+      {
+        "name": "edition_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
   },
   "ContentService.GetTreasurerReport": {
     "input": "nwfl.mensa.v1.GetTreasurerReportRequest",
@@ -436,6 +502,10 @@
       }
     ]
   },
+  "ContentService.ListSignoffWaiting": {
+    "input": "nwfl.mensa.v1.ListSignoffWaitingRequest",
+    "fields": []
+  },
   "ContentService.ListWorkingItems": {
     "input": "nwfl.mensa.v1.ListWorkingItemsRequest",
     "fields": [
@@ -517,6 +587,29 @@
       }
     ]
   },
+  "ContentService.OpenSignoff": {
+    "input": "nwfl.mensa.v1.OpenSignoffRequest",
+    "fields": [
+      {
+        "name": "edition_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "members_input_sha256",
+        "number": 2,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "public_input_sha256",
+        "number": 3,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
+  },
   "ContentService.PreviewWorkingItem": {
     "input": "nwfl.mensa.v1.PreviewWorkingItemRequest",
     "fields": [
@@ -551,6 +644,17 @@
       }
     ]
   },
+  "ContentService.PublishEdition": {
+    "input": "nwfl.mensa.v1.PublishEditionRequest",
+    "fields": [
+      {
+        "name": "edition_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
+  },
   "ContentService.ReadFile": {
     "input": "nwfl.mensa.v1.ReadFileRequest",
     "fields": [
@@ -576,6 +680,24 @@
         "number": 2,
         "type": "string",
         "label": "optional"
+      }
+    ]
+  },
+  "ContentService.RecordSignoffTold": {
+    "input": "nwfl.mensa.v1.RecordSignoffToldRequest",
+    "fields": [
+      {
+        "name": "request_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "how",
+        "number": 2,
+        "type": "enum",
+        "label": "optional",
+        "message": "nwfl.mensa.v1.SignoffHow"
       }
     ]
   },
@@ -888,6 +1010,12 @@
             "number": 13,
             "type": "string",
             "label": "optional"
+          },
+          {
+            "name": "members_pdf_file_id",
+            "number": 14,
+            "type": "string",
+            "label": "optional"
           }
         ]
       }
@@ -1195,6 +1323,58 @@
       },
       {
         "name": "acting_as_office_id",
+        "number": 3,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
+  },
+  "ContentService.SendBackEdition": {
+    "input": "nwfl.mensa.v1.SendBackEditionRequest",
+    "fields": [
+      {
+        "name": "request_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "members_input_sha256",
+        "number": 2,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "public_input_sha256",
+        "number": 3,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "note",
+        "number": 4,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
+  },
+  "ContentService.SignOffEdition": {
+    "input": "nwfl.mensa.v1.SignOffEditionRequest",
+    "fields": [
+      {
+        "name": "request_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "members_input_sha256",
+        "number": 2,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "public_input_sha256",
         "number": 3,
         "type": "string",
         "label": "optional"

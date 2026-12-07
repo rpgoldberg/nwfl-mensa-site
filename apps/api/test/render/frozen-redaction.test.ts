@@ -270,6 +270,10 @@ describe.skipIf(!live)('a frozen copy obeys today’s redaction (NEWS-RENDER R5a
       await freezeChecked(content(), id, EDITOR);
       for (const copy of COPIES) expect((await proof(id, copy)).json, copy).not.toContain('Mill');
       for (const m of marks) await lift(m);
+      // R5b-2 (A26 S8): under its sign-off the frozen copy never shows more than at the sign-off: still withheld.
+      for (const copy of COPIES) expect((await proof(id, copy)).json, `${copy} under its sign-off`).not.toContain('Heron Mill');
+      // A21 as written, for an issue frozen with no sign-off (before 0042): its sign-off is set aside here.
+      await owner.query(`UPDATE signoff_request SET status = 'superseded' WHERE edition_id = $1`, [id]);
       for (const copy of COPIES) {
         const after = await proof(id, copy);
         expect(after.json, copy).toContain('Meet at Heron Mill tonight.');

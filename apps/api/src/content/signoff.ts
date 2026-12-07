@@ -587,6 +587,8 @@ export function signoffHandlers(deps: SignoffDeps): Partial<ServiceImpl<typeof C
       const made = await proofOf({ db, calendar, readImage: NO_PICTURE_STORE }, ed, 'members');
       return made.input.pieces.map((piece) => create(SignoffPieceSchema, { office: '', title: piece.title }));
     }
+    // No volume or issue number yet: nothing can be built, so nothing is listed (the page says to set them).
+    if (ed.volume === null || ed.issue_number === null) return [];
     const { view, input, pins } = await issueInputFor(db, calendar, ed, 'members', 'frozen');
     const officeOf = new Map(view.rows.map((row) => [row.item_id, view.offices.find((office) => office.id === row.office_id)?.title ?? '']));
     return input.pieces.map((piece, i) => create(SignoffPieceSchema, { office: officeOf.get(pins.pieces[i]?.item ?? '') ?? '', title: piece.title }));
