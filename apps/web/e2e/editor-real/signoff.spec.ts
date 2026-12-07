@@ -17,7 +17,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { type Page, expect, test } from '@playwright/test';
 import { ContentKind, ItemVisibility } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
-import { as, content, tokenFor } from './api';
+import { answerEveryLink, as, content, tokenFor } from './api';
 import { marker, person } from './helpers';
 import { EDITOR_REAL } from './servers';
 
@@ -69,6 +69,8 @@ async function piece(title: string, body: string, editionId: string): Promise<vo
   const id = (await content.createItem({ kind: ContentKind.ARTICLE, officeId: treasurerOffice, slug: marker('sign-'), title }, t)).item?.id as string;
   await content.saveDraft({ itemId: id, title, visibility: ItemVisibility.PUBLIC, bodyMarkup: body }, t);
   await content.markReady({ itemId: id, editionId, targets: { website: true, newsletter: true, email: false } }, t);
+  // No link checker runs on this stack: a reviewer answers any link the piece lists (as the other specs do).
+  await answerEveryLink(id);
   const p = as(await tokenFor('officer'));
   const hash = (await content.getWorkingItem({ itemId: id }, p)).item?.working?.contentHash as Uint8Array;
   await content.approve({ itemId: id, contentHash: hash }, p);
@@ -109,7 +111,7 @@ test('the Editor asks for a sign-off and records that the Member at Large was to
   await p.getByRole('button', { name: 'Record it' }).click();
   await expect(p.getByRole('status').first()).toHaveText('Recorded: the Member at Large was told.');
   await expect(p.getByText('The President: may sign from')).toBeVisible();
-  expect(await psql(`SELECT status || ':' || notified_how FROM signoff_request WHERE edition_id = '${uuid(ids['e'])}'`)).toBe('open:phone');
+  expect(await psql(`SELECT status || ':' || notified_how FROM signoff_request WHERE edition_id = '${uuid(ids['e'] ?? '')}'`)).toBe('open:phone');
   await editor.context.close();
 });
 
@@ -137,7 +139,7 @@ test('the Member at Large sees the issue waiting, reads it, and signs it off thr
   await p.screenshot({ path: path.join(shots, 'sign-confirm-360.png'), fullPage: true });
   await p.getByRole('button', { name: 'Yes, sign it off' }).click();
   await expect(p.getByRole('status').first()).toHaveText('You signed off this issue. The Editor can freeze it now.');
-  expect(await psql(`SELECT decision || ':' || tier || ':' || reason FROM signoff_decision d JOIN signoff_request r ON r.id = d.request_id WHERE r.edition_id = '${uuid(ids['e'])}'`)).toBe('signed:1:holder');
+  expect(await psql(`SELECT decision || ':' || tier || ':' || reason FROM signoff_decision d JOIN signoff_request r ON r.id = d.request_id WHERE r.edition_id = '${uuid(ids['e'] ?? '')}'`)).toBe('signed:1:holder');
   await mal.context.close();
 });
 
@@ -158,8 +160,8 @@ test('the Editor freezes it, both finals are stored, and the Webmaster publishes
   const href = (await p.getByRole('link', { name: 'Read the published issue' }).getAttribute('href')) as string;
   expect(href).toMatch(/^\/read\/[0-9a-f-]{36}$/);
   ids['read'] = href;
-  ids['members'] = await psql(`SELECT members_pdf_file_id FROM edition WHERE id = '${uuid(ids['e'])}'`);
-  expect(await psql(`SELECT status FROM edition WHERE id = '${uuid(ids['e'])}'`)).toBe('published');
+  ids['members'] = await psql(`SELECT members_pdf_file_id FROM edition WHERE id = '${uuid(ids['e'] ?? '')}'`);
+  expect(await psql(`SELECT status FROM edition WHERE id = '${uuid(ids['e'] ?? '')}'`)).toBe('published');
   await web.context.close();
 });
 
@@ -202,7 +204,7 @@ test('a send-back: asked again for the same issue, a later turn is refused for t
   await editor.page.getByRole('radio', { name: 'by email' }).check();
   await editor.page.getByRole('button', { name: 'Record it' }).click();
   await editor.context.close();
-  await psql(`UPDATE signoff_request SET requested_at = now() - interval '201 hours', notified_at = now() - interval '200 hours' WHERE edition_id = '${uuid(ids['b'])}' AND status = 'open'`);
+  await psql(`UPDATE signoff_request SET requested_at = now() - interval '201 hours', notified_at = now() - interval '200 hours' WHERE edition_id = '${uuid(ids['b'] ?? '')}' AND status = 'open'`);
 
   const officer = await person(browser, 'webmaster');
   const p = officer.page;
@@ -214,7 +216,7 @@ test('a send-back: asked again for the same issue, a later turn is refused for t
   await expect(p.getByRole('button', { name: 'Sign off', exact: true })).toHaveCount(0);
   await p.screenshot({ path: path.join(shots, 'later-turn-refused-360.png'), fullPage: true });
   // The API refuses it too, whatever the page shows.
-  const requestId = await psql(`SELECT id FROM signoff_request WHERE edition_id = '${uuid(ids['b'])}' AND status = 'open'`);
+  const requestId = await psql(`SELECT id FROM signoff_request WHERE edition_id = '${uuid(ids['b'] ?? '')}' AND status = 'open'`);
   const pair = await psql(`SELECT encode(members_input_sha256, 'hex') || ' ' || encode(public_input_sha256, 'hex') FROM signoff_request WHERE id = '${requestId}'`);
   const [membersInputSha256 = '', publicInputSha256 = ''] = pair.split(' ');
   const answer = await content.signOffEdition({ requestId, membersInputSha256, publicInputSha256 }, as(await tokenFor('webmaster'))).then(
