@@ -95,13 +95,15 @@ export interface FileDeps {
   /** Seams for the unit tests. */
   find?: typeof servableFile;
   read?: (db: Db, fileId: string, audience: string) => Promise<ReadResult>;
+  /** R5b-2: the hosted finals' seam (none in the unit tests that stand in for the store). */
+  hosted?: typeof hostedFinal;
 }
 
 type Part = MessageInitShape<typeof ReadFileResponseSchema>;
 
 const notFound = (): ConnectError => new ConnectError('file not found', Code.NotFound);
 
-type Hosted = { kind: 'none' } | { kind: 'withheld' } | { kind: 'not_ready' } | { kind: 'pdf'; pdf: Buffer; title: string };
+export type Hosted = { kind: 'none' } | { kind: 'withheld' } | { kind: 'not_ready' } | { kind: 'pdf'; pdf: Buffer; title: string };
 
 /**
  * R5b-2: what a stored final gives this audience: 'none' when the file is no final; 'withheld' (answered as missing)
@@ -133,7 +135,7 @@ export function fileHandlers(deps: FileDeps): { readFile: (request: { fileId: st
     async *readFile(request, ctx): AsyncGenerator<Part> {
       const audience = callerOf(ctx.values).audience;
       if (!UUID.test(request.fileId)) throw notFound();
-      const hosted = await hostedFinal(deps.db, request.fileId, audience, deps.logger);
+      const hosted = await (deps.hosted ?? hostedFinal)(deps.db, request.fileId, audience, deps.logger);
       if (hosted.kind === 'withheld') throw notFound();
       if (hosted.kind === 'not_ready') {
         yield { part: { case: 'notReady', value: {} } };

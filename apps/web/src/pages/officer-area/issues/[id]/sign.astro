@@ -1,0 +1,247 @@
+---
+// NEWS-RENDER R5b-2 (A26 S6): the Member at Large's sign-off of an issue, before it is frozen. Opening it changes
+// nothing: it reads the sign page (GetSignoff) with the person's own token: the issue, its pages, both short hashes,
+// the pieces by office and title (as the sign-off proof prints them), the sign-off proofs to read in the site's
+// reader, each signer's turn, and what this person may do. Each step is its own plain form (no script):
+//   - the Editor or the Admin: "Ask for a sign-off" (the issue as it is now) and "Record that the Member at Large was
+//     told" (how);
+//   - the Member at Large: "I stand aside for this issue", or "I am away until <date>";
+//   - a signer whose turn is open: [Sign off] and [Send back] (with a note) are separate forms, and each first shows a
+//     confirm step that names the issue and both short hashes; only that step's own post decides.
+// The API decides every step again. Not signed in: sign in first (303). Nobody the page admits: 403. An id that is
+// not one, or no such issue: the plain not-found page. Private, no-store. Astro's origin check refuses a cross-site post.
+import PasswordNote from '../../../../components/PasswordNote.astro';
+import Unavailable from '../../../../components/Unavailable.astro';
+import Base from '../../../../layouts/Base.astro';
+import { ApiNotFound } from '../../../../lib/api/client';
+import { NotAllowed, type SignPage, SignInAgain, editorApi } from '../../../../lib/api/editor';
+import { sessionReader } from '../../../../lib/api/membership';
+import { markUnavailable, signInFirst } from '../../../../lib/api/page';
+import { runtimeDeps } from '../../../../lib/auth/flow';
+import { ISSUE_LINKS, editionLabel } from '../../../../lib/editor/issue';
+import { proofStatusLine } from '../../../../lib/editor/proof';
+import { NOTE_MAX, SIGN_LINKS, type SignOutcome, TOLD_WORDS, central, doneLine, runSignStep, shortHash, signGate, statusLine, turnLine } from '../../../../lib/editor/signoff';
+import { readForm } from '../../../../lib/form';
+
+export const prerender = false;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A note of 2000 characters, each up to 4 bytes, and the other fields. */
+const FORM_LIMIT = 16 * 1024;
+
+const id = Astro.params.id ?? '';
+const HERE = SIGN_LINKS.page(id);
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+const session = Astro.locals.session;
+if (!session) return signInFirst(SIGN_IN);
+const gate = signGate(session);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+if (gate === 'ok' && !UUID.test(id)) return Astro.rewrite('/404');
+
+let problem: 'sign-in' | 'unavailable' | undefined;
+let outcome: Exclude<SignOutcome, { redirect: string }> | undefined;
+let view: SignPage | undefined;
+if (gate === 'forbidden') Astro.response.status = 403;
+else {
+  const api = editorApi();
+  const { reader } = sessionReader(session, runtimeDeps());
+  if (api === undefined) problem = 'unavailable';
+  else {
+    if (Astro.request.method === 'POST') {
+      const read = await readForm(Astro.request, FORM_LIMIT);
+      if (!read.ok) return new Response(read.status === 413 ? 'Too large.' : 'Send the form.', { status: read.status, headers: read.status === 413 ? { Connection: 'close' } : {} });
+      const done = await runSignStep(api, reader, id, read.field);
+      if ('redirect' in done) return Astro.redirect(done.redirect, 303);
+      outcome = done;
+      Astro.response.status = done.status;
+    }
+    if (reader === undefined) problem = 'sign-in';
+    else if (!outcome?.gone) {
+      try {
+        view = await api.getSignoff(reader, id);
+      } catch (error) {
+        if (error instanceof ApiNotFound && Astro.request.method !== 'POST') return Astro.rewrite('/404');
+        if (error instanceof NotAllowed) Astro.response.status = 403;
+        else problem = error instanceof SignInAgain ? 'sign-in' : error instanceof ApiNotFound ? undefined : 'unavailable';
+      }
+    }
+  }
+}
+if (problem === 'unavailable' || outcome?.unavailable) markUnavailable(Astro.response);
+
+const edition = view?.edition;
+const title = edition ? editionLabel(edition) : 'Sign-off';
+const current = view?.signoff;
+const open = edition !== undefined && edition.status !== 'proof' && edition.status !== 'published';
+const confirm = outcome?.confirm;
+const done = doneLine(Astro.url.searchParams);
+const pages = (view?.proofs ?? []).filter((p) => p.status === 'done').map((p) => p.pages);
+const canAskNow = view !== undefined && view.canAsk && view.hashes.members !== '' && (current === undefined || current.status !== 'open' || current.hashes.members !== view.hashes.members || current.hashes.public !== view.hashes.public);
+---
+<Base path={HERE} title={`Sign-off: ${title}`} description="The Member at Large's sign-off of an issue before it is frozen for print.">
+  <h1>Sign-off: {title}</h1>
+  {(gate === 'forbidden' || Astro.response.status === 403) && !outcome?.notice && <p class="lead">This page is for the officers who sign off an issue, the Newsletter Editor and the Admin, reading the members copy.</p>}
+  {outcome?.gone && <p class="lead">This issue or this request is no longer there. Nothing was changed.</p>}
+  {(problem === 'sign-in' || outcome?.signIn) && (
+    <>
+      <p class="notice" role="alert">Your sign-in has run out. Nothing was changed. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>
+      <PasswordNote />
+    </>
+  )}
+  {problem === 'unavailable' && <Unavailable what="This sign-off" />}
+  {outcome?.notice && <p class="notice" role="alert">{outcome.notice}</p>}
+  {done && !outcome && <p class="notice" role="status">{done}</p>}
+
+  {view && edition && confirm && (
+    <form method="post" action={HERE} class="rule-form" novalidate>
+      <h2>{confirm.step === 'confirm-sign' ? 'Sign off this issue?' : 'Send this issue back?'}</h2>
+      <p class="lead">{title}</p>
+      <dl class="facts">
+        <dt>Members copy</dt><dd><code>{shortHash(confirm.hashes.members)}</code></dd>
+        <dt>Public copy</dt><dd><code>{shortHash(confirm.hashes.public)}</code></dd>
+      </dl>
+      {confirm.step === 'confirm-back' && (
+        <>
+          <p>Your note to the Editor:</p>
+          <blockquote class="note-text">{confirm.note}</blockquote>
+          <input type="hidden" name="note" value={confirm.note} />
+        </>
+      )}
+      <p class="notice notice--rule" role="note">
+        {confirm.step === 'confirm-sign'
+          ? 'You sign off exactly the copies with these two codes. If the issue changes before it is frozen, your sign-off no longer counts and the Editor asks again.'
+          : 'The issue goes back to the Editor with your note. It is not frozen until it is changed and signed off.'}
+      </p>
+      <input type="hidden" name="request" value={confirm.requestId} />
+      <input type="hidden" name="members_hash" value={confirm.hashes.members} />
+      <input type="hidden" name="public_hash" value={confirm.hashes.public} />
+      <input type="hidden" name="step" value={confirm.step === 'confirm-sign' ? 'sign' : 'back'} />
+      <div class="btns">
+        <button class="button button--wide" type="submit">{confirm.step === 'confirm-sign' ? 'Yes, sign it off' : 'Yes, send it back'}</button>
+        <a class="button button--secondary button--wide" href={HERE}>Go back</a>
+      </div>
+    </form>
+  )}
+
+  {view && edition && !confirm && (
+    <>
+      <p class="lead" role="status">{current ? statusLine(current) : 'No sign-off has been asked for yet.'}</p>
+      {view.rosterNotes.map((note) => <p class="notice" role="note">{note}</p>)}
+
+      <section aria-labelledby="issue-title">
+        <h2 id="issue-title">The issue to sign off</h2>
+        <dl class="facts">
+          <dt>Issue</dt><dd>{title}</dd>
+          {pages.length > 0 && <><dt>Pages</dt><dd>{pages[0]} (members copy){pages.length > 1 && `, ${pages[1]} (public copy)`}</dd></>}
+          {current && <><dt>Members copy</dt><dd><code>{shortHash(current.hashes.members)}</code></dd></>}
+          {current && <><dt>Public copy</dt><dd><code>{shortHash(current.hashes.public)}</code></dd></>}
+        </dl>
+        {view.proofs.length > 0 && (
+          <ul class="link-list">
+            {view.proofs.map((p) => (
+              <li>
+                {p.status === 'done' && p.kept
+                  ? <a href={SIGN_LINKS.proof(id, p.id)}>Read the {p.audience === 'members' ? 'members' : 'public'} copy</a>
+                  : <span>{p.audience === 'members' ? 'Members' : 'Public'} copy: {proofStatusLine(p)}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+        {view.proofs.some((p) => p.status === 'queued') && <p class="btns"><a class="button button--secondary button--wide" href={HERE}>Check again</a></p>}
+        {view.pieces.length > 0 && (
+          <>
+            <h3>The pieces in it</h3>
+            <ul>{view.pieces.map((p) => <li>{p.office === '' ? p.title : `${p.office}: ${p.title}`}</li>)}</ul>
+          </>
+        )}
+      </section>
+
+      {current && (
+        <section aria-labelledby="turns-title">
+          <h2 id="turns-title">Who signs, and when</h2>
+          <ul>{current.turns.map((t) => <li>{turnLine(t)}</li>)}</ul>
+          {current.toldAt && current.toldHow !== '' && <p>The Member at Large was told {TOLD_WORDS[current.toldHow]}, {central(current.toldAt)}.</p>}
+          {current.decision?.note && <p>The note: <q>{current.decision.note}</q></p>}
+        </section>
+      )}
+
+      {view.canDecide && current && (
+        <section aria-labelledby="decide-title">
+          <h2 id="decide-title">Your sign-off</h2>
+          <form method="post" action={HERE} class="rule-form" novalidate>
+            <input type="hidden" name="step" value="confirm-sign" />
+            <input type="hidden" name="request" value={current.id} />
+            <input type="hidden" name="members_hash" value={current.hashes.members} />
+            <input type="hidden" name="public_hash" value={current.hashes.public} />
+            <p class="btns"><button class="button button--wide" type="submit">Sign off</button></p>
+          </form>
+          <form method="post" action={HERE} class="rule-form" novalidate>
+            <input type="hidden" name="step" value="confirm-back" />
+            <input type="hidden" name="request" value={current.id} />
+            <input type="hidden" name="members_hash" value={current.hashes.members} />
+            <input type="hidden" name="public_hash" value={current.hashes.public} />
+            <label for="note">What should change (needed to send it back)</label>
+            <textarea id="note" name="note" rows="5" maxlength={NOTE_MAX}></textarea>
+            <p class="btns"><button class="button button--secondary button--wide" type="submit">Send back</button></p>
+          </form>
+        </section>
+      )}
+      {!view.canDecide && view.whyNot !== '' && !view.canAsk && <p class="notice" role="note">{view.whyNot}</p>}
+
+      {view.canDeclare && (
+        <section aria-labelledby="away-title">
+          <h2 id="away-title">If you cannot sign this issue</h2>
+          <p>The President may then sign it at once.</p>
+          <form method="post" action={HERE} class="rule-form" novalidate>
+            <input type="hidden" name="step" value="aside" />
+            <p class="btns"><button class="button button--secondary button--wide" type="submit">I stand aside for this issue</button></p>
+          </form>
+          <form method="post" action={HERE} class="rule-form" novalidate>
+            <input type="hidden" name="step" value="away" />
+            <label for="until">I am away until</label>
+            <input id="until" name="until" type="date" required />
+            <p class="btns"><button class="button button--secondary button--wide" type="submit">Record that I am away</button></p>
+          </form>
+        </section>
+      )}
+
+      {view.canAsk && (
+        <section aria-labelledby="ask-title">
+          <h2 id="ask-title">For the Newsletter Editor</h2>
+          {canAskNow && (
+            <form method="post" action={HERE} class="rule-form" novalidate>
+              <input type="hidden" name="step" value="ask" />
+              <input type="hidden" name="members_hash" value={view.hashes.members} />
+              <input type="hidden" name="public_hash" value={view.hashes.public} />
+              <p>{current?.status === 'open' ? 'The issue changed since the sign-off was asked for.' : 'Ask the Member at Large to sign off the issue as it is now.'}</p>
+              <p class="btns"><button class="button button--wide" type="submit">Ask for a sign-off</button></p>
+            </form>
+          )}
+          {view.hashes.members === '' && <p class="notice" role="note">Set the volume and issue number before asking for a sign-off.</p>}
+          {current?.status === 'open' && current.toldAt === undefined && (
+            <form method="post" action={HERE} class="rule-form" novalidate>
+              <input type="hidden" name="step" value="told" />
+              <input type="hidden" name="request" value={current.id} />
+              <fieldset>
+                <legend>Record that the Member at Large was told</legend>
+                {Object.entries(TOLD_WORDS).map(([value, words], i) => (
+                  <label class="choice"><input type="radio" name="how" value={value} checked={i === 0} /> {words}</label>
+                ))}
+              </fieldset>
+              <p class="btns"><button class="button button--secondary button--wide" type="submit">Record it</button></p>
+            </form>
+          )}
+        </section>
+      )}
+
+      {view.earlier.length > 0 && (
+        <section aria-labelledby="earlier-title">
+          <h2 id="earlier-title">Earlier requests</h2>
+          <ul>{view.earlier.map((r) => <li>{statusLine(r)}{r.decision?.note ? <> The note: <q>{r.decision.note}</q></> : ''}</li>)}</ul>
+        </section>
+      )}
+      {!open && <p class="lead">This issue is frozen for print.</p>}
+    </>
+  )}
+  {gate === 'ok' && <div class="btns writer-links"><a class="button button--secondary" href="/officer-area">Back to the officer area</a>{session.groups.some((g) => g === 'nwfl-admin' || g === 'nwfl-office-editor') && <a class="button button--secondary" href={ISSUE_LINKS.issue(id)}>Back to the issue</a>}</div>}
+</Base>

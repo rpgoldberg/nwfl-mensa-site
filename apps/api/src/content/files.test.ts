@@ -6,7 +6,10 @@ import { rejectAllTokens } from '../auth/caller.js';
 import { apiInterceptors } from '../grpc/interceptors.js';
 import { createStructuredLogger } from '../platform/logger.js';
 import type { ReadResult } from '../pdf/store.js';
-import { CHUNK_BYTES, MAX_SERVED_BYTES, fileHandlers, fileName } from './files.js';
+import { CHUNK_BYTES, type Hosted, MAX_SERVED_BYTES, fileHandlers, fileName } from './files.js';
+
+/** R5b-2: the store stand-in holds no final. */
+const noFinal = (): Promise<Hosted> => Promise.resolve({ kind: 'none' });
 
 const ID = '3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7';
 
@@ -35,6 +38,7 @@ describe('fileHandlers', () => {
         ContentService,
         fileHandlers({
           db: {} as never,
+          hosted: noFinal,
           find: (_db, id) => {
             calls.push(`find ${id}`);
             return Promise.resolve(found);
@@ -86,7 +90,7 @@ describe('fileHandlers', () => {
 describe('fileHandlers when the call is cancelled', () => {
   it('stops between chunks', async () => {
     const pdf = new Uint8Array(CHUNK_BYTES * 3);
-    const handlers = fileHandlers({ db: {} as never, find: () => Promise.resolve({ title: 'T' }), read: () => Promise.resolve({ kind: 'pdf', pdf, original: false }) });
+    const handlers = fileHandlers({ db: {} as never, hosted: noFinal, find: () => Promise.resolve({ title: 'T' }), read: () => Promise.resolve({ kind: 'pdf', pdf, original: false }) });
     const controller = new AbortController();
     const ctx = { signal: controller.signal, values: { get: () => ({ audience: 'public' }) } } as never;
     const seen: string[] = [];
