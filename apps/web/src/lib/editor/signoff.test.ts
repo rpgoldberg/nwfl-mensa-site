@@ -37,13 +37,16 @@ describe('the sign page (NEWS-RENDER R5b-2)', () => {
 
   it('says each turn, the status and a decision in words, times in Central', () => {
     expect(central(AT)).toBe('Tue, Jan 5, 9:00 AM Central');
-    expect(turnLine({ tier: 1, opensAt: AT, open: true, barred: false, reason: 'holder' })).toBe('The Member at Large: may sign now.');
-    expect(turnLine({ tier: 2, opensAt: AT, open: true, barred: false, reason: 'stood_aside' })).toBe('The President: may sign now (the Member at Large stood aside).');
-    expect(turnLine({ tier: 3, opensAt: AT, open: true, barred: false, reason: 'odd' })).toBe('Another officer: may sign now (odd).');
-    expect(turnLine({ tier: 2, opensAt: undefined, open: false, barred: false, reason: '' })).toBe('The President: waits until 72 hours after the Member at Large is told.');
-    expect(turnLine({ tier: 3, opensAt: AT, open: false, barred: false, reason: 'no_answer_72h' })).toBe('Another officer: may sign from Tue, Jan 5, 9:00 AM Central.');
-    expect(turnLine({ tier: 2, opensAt: AT, open: true, barred: true, reason: '' })).toMatch(/cannot sign this issue as it is/);
-    expect(turnLine({ tier: 9, opensAt: undefined, open: false, barred: false, reason: '' })).toMatch(/^Turn 9/);
+    expect(turnLine({ tier: 1, opensAt: AT, open: true, barred: false, reason: 'holder', hoursAfterTold: 0, waitHours: 72 })).toBe('The Member at Large: may sign now.');
+    expect(turnLine({ tier: 2, opensAt: AT, open: true, barred: false, reason: 'stood_aside', hoursAfterTold: 72, waitHours: 72 })).toBe('The President: may sign now (the Member at Large stood aside).');
+    expect(turnLine({ tier: 3, opensAt: AT, open: true, barred: false, reason: 'odd', hoursAfterTold: 144, waitHours: 72 })).toBe('Another officer: may sign now (odd).');
+    expect(turnLine({ tier: 2, opensAt: undefined, open: false, barred: false, reason: '', hoursAfterTold: 72, waitHours: 72 })).toBe('The President: waits until 72 hours after the Member at Large is told.');
+    // S-8: each turn's own hours and the wait come from the database, never a 72 written here.
+    expect(turnLine({ tier: 3, opensAt: undefined, open: false, barred: false, reason: '', hoursAfterTold: 144, waitHours: 72 })).toBe('Another officer: waits until 144 hours after the Member at Large is told.');
+    expect(turnLine({ tier: 3, opensAt: AT, open: true, barred: false, reason: 'no_answer_72h', hoursAfterTold: 96, waitHours: 48 })).toBe('Another officer: may sign now (no answer in 48 hours).');
+    expect(turnLine({ tier: 3, opensAt: AT, open: false, barred: false, reason: 'no_answer_72h', hoursAfterTold: 144, waitHours: 72 })).toBe('Another officer: may sign from Tue, Jan 5, 9:00 AM Central.');
+    expect(turnLine({ tier: 2, opensAt: AT, open: true, barred: true, reason: '', hoursAfterTold: 72, waitHours: 72 })).toMatch(/cannot sign this issue as it is/);
+    expect(turnLine({ tier: 9, opensAt: undefined, open: false, barred: false, reason: '', hoursAfterTold: 0, waitHours: 72 })).toMatch(/^Turn 9/);
     expect(statusLine(request())).toMatch(/not been recorded as told/);
     expect(statusLine(request({ toldAt: AT }))).toBe('Waiting for the sign-off. The Member at Large was told Tue, Jan 5, 9:00 AM Central.');
     expect(statusLine(request({ status: 'superseded' }))).toBe('Replaced by a newer request.');

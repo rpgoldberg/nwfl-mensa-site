@@ -101,8 +101,15 @@ class Refused extends ConnectError {
   }
 }
 const refused = (why: string, message: string, code: Code = Code.FailedPrecondition): Refused => new Refused(message, code, why);
+/**
+ * Whether an error is a Refused. Not `instanceof`: ConnectError's Symbol.hasInstance answers true for every ConnectError,
+ * subclasses included (fix round 1, found by N-9's test).
+ */
+const whyOf = (error: unknown): string | undefined => (error instanceof ConnectError && typeof (error as Partial<Refused>).why === 'string' ? (error as Refused).why : undefined);
 /** The first 12 hex characters: what an audit row and a person read. */
 export const short = (hex: string): string => hex.slice(0, 12);
+/** The audit subject of a refusal whose request id was not an id (N-9): a fixed word, never the caller's text. */
+export const BAD_ID = 'not-an-id';
 
 type Queryable = Pick<Db, 'query'>;
 
@@ -134,6 +141,8 @@ export interface TurnRow {
   reason: string | null;
   barred: boolean;
   open: boolean;
+  after_told: number;
+  wait_hours: number;
 }
 
 const REQUEST = `SELECT id, seq, edition_id, members_input_sha256, public_input_sha256, status, requested_by_sub, requested_at, notified_at, notified_by_sub, notified_how FROM signoff_request`;
@@ -144,7 +153,7 @@ async function requestsOf(db: Queryable, editionId: string): Promise<RequestRow[
 }
 
 export const turnsOf = async (db: Queryable, requestId: string): Promise<TurnRow[]> =>
-  (await db.query<TurnRow>(`SELECT tier, opens_at, reason, barred, open FROM signoff_tiers($1) ORDER BY tier`, [requestId])).rows;
+  (await db.query<TurnRow>(`SELECT tier, opens_at, reason, barred, open, after_told, wait_hours FROM signoff_tiers($1) ORDER BY tier`, [requestId])).rows;
 
 /** The pair the issue has now, as GetFreezeCheck gives it (A17); undefined while it cannot be built. */
 async function pairNow(db: Queryable, logger: StructuredLogger, edition: EditionRow): Promise<{ members: string; public: string } | undefined> {
@@ -187,7 +196,7 @@ export function myTurn(held: number[], turns: readonly TurnRow[]): { tier: numbe
   }
   const first = waiting[0] as TurnRow;
   return first.opens_at === null
-    ? { why: 'not_open', message: `Your turn as ${TIER_NAMES[first.tier]} opens 72 hours after the Member at Large is told; the Editor has not recorded that yet.` }
+    ? { why: 'not_open', message: `Your turn as ${TIER_NAMES[first.tier]} opens ${first.after_told} hours after the Member at Large is told; the Editor has not recorded that yet.` }
     : { why: 'not_open', message: `Your turn as ${TIER_NAMES[first.tier]} opens ${central(first.opens_at)}.` };
 }
 
@@ -201,7 +210,7 @@ function signoffMessage(row: RequestRow, turns: readonly TurnRow[], decision: De
     requestedAt: timestampFromDate(row.requested_at),
     ...(row.notified_at === null ? {} : { toldAt: timestampFromDate(row.notified_at), toldHow: HOW[row.notified_how as string] ?? SignoffHow.UNSPECIFIED }),
     turns: turns.map((turn) =>
-      create(SignoffTurnSchema, { tier: turn.tier, open: turn.open, barred: turn.barred, reason: turn.reason ?? '', ...(turn.opens_at === null ? {} : { opensAt: timestampFromDate(turn.opens_at) }) }),
+      create(SignoffTurnSchema, { tier: turn.tier, open: turn.open, barred: turn.barred, reason: turn.reason ?? '', hoursAfterTold: turn.after_told, waitHours: turn.wait_hours, ...(turn.opens_at === null ? {} : { opensAt: timestampFromDate(turn.opens_at) }) }),
     ),
     ...(decision === undefined
       ? {}
@@ -302,12 +311,24 @@ export function signoffHandlers(deps: SignoffDeps): Partial<ServiceImpl<typeof C
   };
 
   /** SignOff or SendBack (S4). */
-  const decide = async (caller: Caller, request: { requestId: string; membersInputSha256: string; publicInputSha256: string }, decision: 'signed' | 'sent_back', note: string | null) => {
+  const decide = async (
+    caller: Caller,
+    request: { requestId: string; membersInputSha256: string; publicInputSha256: string },
+    decision: 'signed' | 'sent_back',
+    readNote: () => string | null,
+  ) => {
     requireUser(caller);
-    if (!UUID.test(request.requestId)) throw invalid('request_id is not an id');
-    const shown = { members: hexOf(request.membersInputSha256, 'members_input_sha256'), public: hexOf(request.publicInputSha256, 'public_input_sha256') };
-    const audit: { subject: string; tier?: number; reason?: string } = { subject: request.requestId };
+    // Fix round 1 (N-9): every refusal from here on is audited. A bad id is recorded as a fixed word, a bad hash as
+    // nothing, and the note never.
+    const idOk = UUID.test(request.requestId);
+    const hexOr = (value: string): string => (HEX.test(value) ? value : '');
+    const shown = { members: hexOr(request.membersInputSha256), public: hexOr(request.publicInputSha256) };
+    const audit: { subject: string; tier?: number; reason?: string } = { subject: idOk ? request.requestId : BAD_ID };
     try {
+      if (!idOk) throw invalid('request_id is not an id');
+      hexOf(request.membersInputSha256, 'members_input_sha256');
+      hexOf(request.publicInputSha256, 'public_input_sha256');
+      const note = readNote();
       return await tx(async (client) => {
         requireMembersReader(caller);
         await client.query(`SELECT publication_ledger_lock()`);
@@ -341,9 +362,10 @@ export function signoffHandlers(deps: SignoffDeps): Partial<ServiceImpl<typeof C
         return { signoff: await message(client, caller, after) };
       });
     } catch (error) {
-      const why = error instanceof Refused ? error.why : error instanceof ConnectError && error.code === Code.PermissionDenied ? 'members_copy' : 'error';
+      const code = error instanceof ConnectError ? error.code : undefined;
+      const why = whyOf(error) ?? (code === Code.PermissionDenied ? 'members_copy' : code === Code.InvalidArgument ? 'invalid' : 'error');
       await auditRefusal(caller, audit.subject, {
-        request: request.requestId,
+        request: idOk ? request.requestId : BAD_ID,
         members: short(shown.members),
         public: short(shown.public),
         ...(audit.tier === undefined ? {} : { tier: audit.tier, reason: audit.reason }),
@@ -445,11 +467,11 @@ export function signoffHandlers(deps: SignoffDeps): Partial<ServiceImpl<typeof C
       });
     },
 
-    signOffEdition: async (request, ctx) => decide(callerIn(ctx), request, 'signed', null),
+    signOffEdition: async (request, ctx) => decide(callerIn(ctx), request, 'signed', () => null),
 
     sendBackEdition: async (request, ctx) => {
       const caller = callerIn(ctx);
-      return decide(caller, request, 'sent_back', noteOf(request.note));
+      return decide(caller, request, 'sent_back', () => noteOf(request.note));
     },
 
     getSignoff: async (request, ctx) => {
@@ -586,7 +608,7 @@ export function signoffHandlers(deps: SignoffDeps): Partial<ServiceImpl<typeof C
   async function piecesOf(ed: EditionRow) {
     if (isFrozen(ed)) {
       const made = await proofOf({ db, calendar, readImage: NO_PICTURE_STORE }, ed, 'members');
-      return made.input.pieces.map((piece) => create(SignoffPieceSchema, { office: '', title: piece.title }));
+      return made.input.pieces.map((piece, i) => create(SignoffPieceSchema, { office: made.pieceOffices[i] ?? '', title: piece.title }));
     }
     // No volume or issue number yet: nothing can be built, so nothing is listed (the page says to set them).
     if (ed.volume === null || ed.issue_number === null) return [];

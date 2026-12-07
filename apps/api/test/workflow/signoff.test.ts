@@ -18,6 +18,7 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CHANGED, NOT_SIGNED, heldTurns, myTurn, noteOf } from '../../src/content/signoff.js';
+import { MEMBERS_COPY_NEEDED } from '../../src/auth/roles.js';
 import type { Caller } from '../../src/auth/caller.js';
 import { ContentService, ProofStatus, SignoffHow, SignoffStatus } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
@@ -64,16 +65,16 @@ describe('the turn rules, by themselves (A26 S3)', () => {
   it('records the earliest open turn the caller holds (N-5), skips a barred one, and names when a turn opens', () => {
     const at = new Date('2027-01-05T15:00:00Z');
     const turns = [
-      { tier: 1, opens_at: at, reason: 'holder', barred: false, open: true },
-      { tier: 2, opens_at: at, reason: 'no_answer_72h', barred: true, open: true },
-      { tier: 3, opens_at: null, reason: null, barred: false, open: false },
+      { tier: 1, opens_at: at, reason: 'holder', barred: false, open: true, after_told: 0, wait_hours: 72 },
+      { tier: 2, opens_at: at, reason: 'no_answer_72h', barred: true, open: true, after_told: 72, wait_hours: 72 },
+      { tier: 3, opens_at: null, reason: null, barred: false, open: false, after_told: 144, wait_hours: 72 },
     ];
     expect(myTurn([1, 3], turns)).toEqual({ tier: 1, reason: 'holder' });
     expect(myTurn([2], turns)).toMatchObject({ why: 'barred' });
     const told = myTurn([3], turns);
     expect(told).toMatchObject({ why: 'not_open' });
-    expect('message' in told && told.message).toMatch(/after the Member at Large is told/);
-    const later = myTurn([3], [{ tier: 3, opens_at: at, reason: 'no_answer_72h', barred: false, open: false }]);
+    expect('message' in told && told.message).toMatch(/opens 144 hours after the Member at Large is told/);
+    const later = myTurn([3], [{ tier: 3, opens_at: at, reason: 'no_answer_72h', barred: false, open: false, after_told: 144, wait_hours: 72 }]);
     expect('message' in later && later.message).toMatch(/Tue, Jan 5, 9:00 AM Central/);
   });
   it('keeps a note to 1-2000 characters with LF line breaks and no hidden character, naming the field and never the text', () => {
@@ -343,6 +344,95 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
       const r = await open(id);
       await toldAgo(r.requestId, 73);
       expect(await sign(r, PRESIDENT)).toMatchObject({ code: 'ok' });
+    });
+  });
+
+  describe('fix round 1: the guards each have their test', () => {
+    it("records \"told\" once: a second tick is refused and moves neither the teller nor exclusion (b) (S-4, C13)", async () => {
+      const id = await edition();
+      const r = await open(id);
+      await content().recordSignoffTold({ requestId: r.requestId, how: SignoffHow.PHONE }, ADMIN_MAL);
+      expect(await codeOf(() => content().recordSignoffTold({ requestId: r.requestId, how: SignoffHow.EMAIL }, EDITOR))).toEqual({
+        code: Code.FailedPrecondition,
+        message: 'that the Member at Large was told is already recorded',
+      });
+      expect((await owner.query(`SELECT notified_by_sub, notified_how FROM signoff_request WHERE id = $1`, [r.requestId])).rows[0]).toEqual({ notified_by_sub: 'sub-admin-mal', notified_how: 'phone' });
+      expect(await sign(r, ADMIN_MAL)).toMatchObject({ code: Code.PermissionDenied });
+    });
+
+    it('refuses a Member at Large who reads only the public copy: no sign-off, no send-back, no sign-off copy (S-5, C07, C08)', async () => {
+      const LONE_MAL = as('lone-mal-token');
+      const id = await edition();
+      const r = await open(id);
+      await work();
+      expect(await sign(r, LONE_MAL)).toEqual({ code: Code.PermissionDenied, message: MEMBERS_COPY_NEEDED });
+      expect(await sendBack(r, 'Made-up note', LONE_MAL)).toEqual({ code: Code.PermissionDenied, message: MEMBERS_COPY_NEEDED });
+      // Each refusal is audited with its code (a ConnectError is not a Refused: fix round 1).
+      const audited = await owner.query<{ payload: Record<string, unknown> }>(`SELECT payload FROM audit_event WHERE action = 'signoff_refused' AND actor_sub = 'sub-lone-mal' AND subject_id = $1 ORDER BY id`, [r.requestId]);
+      expect(audited.rows.map((row) => row.payload['refusal'])).toEqual(['members_copy', 'members_copy']);
+      const jobs = (await content().getSignoff({ editionId: id }, MAL)).proofs.map((p) => p.id);
+      expect(jobs).toHaveLength(2);
+      for (const jobId of jobs) {
+        expect((await codeOf(() => content().getProof({ editionId: id, jobId }, LONE_MAL))).code).toBe(Code.PermissionDenied);
+        expect(
+          (
+            await codeOf(async () => {
+              for await (const part of content().readProof({ editionId: id, jobId }, LONE_MAL)) expect(part.part.case).toBeDefined();
+            })
+          ).code,
+        ).toBe(Code.PermissionDenied);
+      }
+    });
+
+    it('audits a refusal before the request is read: a bad id, a bad hash, an invalid note, never the note (N-9)', async () => {
+      const id = await edition();
+      const r = await open(id);
+      const CANARY = 'Made-up canary early note';
+      const since = Number((await owner.query<{ n: string }>(`SELECT coalesce(max(id), 0) AS n FROM audit_event`)).rows[0]?.n);
+      await codeOf(() => content().signOffEdition({ requestId: 'made-up junk id', ...r.pair }, MAL));
+      await codeOf(() => content().signOffEdition({ requestId: r.requestId, membersInputSha256: 'nothex', publicInputSha256: r.pair.publicInputSha256 }, MAL));
+      await codeOf(() => content().sendBackEdition({ requestId: r.requestId, ...r.pair, note: `${CANARY}\u202E` }, MAL));
+      await codeOf(() => content().sendBackEdition({ requestId: r.requestId, ...r.pair, note: ' ' }, MAL));
+      const rows = (
+        await owner.query<{ subject_id: string; payload: Record<string, unknown> }>(
+          `SELECT subject_id, payload FROM audit_event WHERE action = 'signoff_refused' AND actor_sub = 'sub-mal' AND id > $1 ORDER BY id`,
+          [since],
+        )
+      ).rows;
+      expect(rows.map((row) => [row.subject_id, row.payload['refusal']])).toEqual([
+        ['not-an-id', 'invalid'],
+        [r.requestId, 'invalid'],
+        [r.requestId, 'invalid'],
+        [r.requestId, 'invalid'],
+      ]);
+      expect(JSON.stringify(rows)).not.toContain('canary');
+      expect(JSON.stringify(rows)).not.toContain('junk');
+    });
+
+    it('says how long each turn waits before "told" from the one wait the database keeps: 72 h, and 144 h for the others (S-8)', async () => {
+      const id = await edition();
+      const r = await open(id);
+      expect((await sign(r, PRESIDENT)).message).toBe('Your turn as the President opens 72 hours after the Member at Large is told; the Editor has not recorded that yet.');
+      expect((await sign(r, OFFICER)).message).toBe('Your turn as another officer opens 144 hours after the Member at Large is told; the Editor has not recorded that yet.');
+      const turns = (await content().getSignoff({ editionId: id }, MAL)).signoff?.turns.map((t) => [t.tier, t.hoursAfterTold]);
+      expect(turns).toEqual([
+        [1, 0],
+        [2, 72],
+        [3, 144],
+      ]);
+      // A vacant President seat: the third turn opens with the second (the roster change also changes the issue, so the
+      // turns are read, not signed).
+      await seat('president', 'vacant');
+      try {
+        const vacant = (await content().getSignoff({ editionId: id }, MAL)).signoff?.turns.map((t) => [t.tier, t.hoursAfterTold, t.waitHours]);
+        expect(vacant).toEqual([
+          [1, 0, 72],
+          [2, 72, 72],
+          [3, 72, 72],
+        ]);
+      } finally {
+        await seat('president', 'active');
+      }
     });
   });
 
@@ -636,6 +726,49 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
       await work();
       expect(await hosted()).toBe(before);
     });
+
+    it('refuses Publish while a final is out of date: a mark made after the sign-off (S-2, C02)', async () => {
+      const id = await edition();
+      const { itemId } = await publishItem(api.pool, { slug: `so-${randomUUID().slice(0, 8)}`, officeId: office, title: 'Dated piece', body: { blocks: [paragraph(text('Meet by Kittiwake Row.'))] }, editionId: id });
+      const r = await open(id);
+      expect(await sign(r)).toMatchObject({ code: 'ok' });
+      expect(await freeze(id, r.pair)).toMatchObject({ code: 'ok' });
+      await work();
+      await owner.query(`INSERT INTO redaction_mark (content_item_id, field, quote, category, created_by_sub) VALUES ($1, 'body', 'Kittiwake Row', 'member_address', 'sub-officer')`, [itemId]);
+      const check = await content().getPublishCheck({ editionId: id }, ADMIN);
+      expect([check.ready, check.whyNot]).toEqual([false, 'The members final PDF is out of date: it is being made again.']);
+      expect(await codeOf(() => content().publishEdition({ editionId: id }, ADMIN))).toEqual({ code: Code.FailedPrecondition, message: 'The members final PDF is out of date: it is being made again.' });
+      expect((await owner.query(`SELECT status FROM edition WHERE id = $1`, [id])).rows[0]).toEqual({ status: 'proof' });
+    });
+
+    it("lists a frozen issue's pieces by office and title as the lens shows them (N-6)", async () => {
+      const id = await edition();
+      const { itemId } = await publishItem(api.pool, { slug: `so-${randomUUID().slice(0, 8)}`, officeId: office, title: 'Notes from Puffin Cove', body: { blocks: [paragraph(text('Body.'))] }, editionId: id });
+      const r = await open(id);
+      expect(await sign(r)).toMatchObject({ code: 'ok' });
+      expect(await freeze(id, r.pair)).toMatchObject({ code: 'ok' });
+      expect((await content().getSignoff({ editionId: id }, MAL)).pieces.map((p) => [p.office, p.title])).toEqual([['Publications Officer', 'Notes from Puffin Cove']]);
+      await owner.query(`INSERT INTO redaction_mark (content_item_id, field, quote, category, created_by_sub) VALUES ($1, 'title', 'Puffin Cove', 'member_address', 'sub-officer')`, [itemId]);
+      expect((await content().getSignoff({ editionId: id }, MAL)).pieces.map((p) => [p.office, p.title])).toEqual([['Publications Officer', 'Notes from [withheld]']]);
+    });
+
+    it('refuses a freeze whose finals are too large to send to the renderer, even signed (N-7)', async () => {
+      const id = await edition();
+      await publishItem(api.pool, { slug: `so-${randomUUID().slice(0, 8)}`, officeId: office, title: 'A Very Long Piece', body: { blocks: Array.from({ length: 50 }, (_, i) => paragraph(text(`${i} ${'z'.repeat(90_000)}`))) }, editionId: id });
+      const pair = await pairOf(id);
+      // Signed past OpenSignoff (whose sign-off copy is refused as too large), as the superuser: only the freeze's own guard is left.
+      const req = randomUUID();
+      await owner.query(
+        `INSERT INTO signoff_request (id, edition_id, members_input_sha256, public_input_sha256, requested_by_sub, status, closed_at) VALUES ($1, $2, $3, $4, 'sub-editor', 'signed', now())`,
+        [req, id, Buffer.from(pair.membersInputSha256, 'hex'), Buffer.from(pair.publicInputSha256, 'hex')],
+      );
+      await owner.query(
+        `INSERT INTO signoff_decision (request_id, edition_id, members_input_sha256, public_input_sha256, decision, signer_sub, tier, reason) SELECT id, edition_id, members_input_sha256, public_input_sha256, 'signed', 'sub-mal', 1, 'holder' FROM signoff_request WHERE id = $1`,
+        [req],
+      );
+      expect(await freeze(id, pair)).toEqual({ code: Code.FailedPrecondition, message: 'the issue is too large to print: nothing was frozen' });
+      expect((await owner.query(`SELECT status, signoff_request_id FROM edition WHERE id = $1`, [id])).rows[0]).toEqual({ status: 'collecting', signoff_request_id: null });
+    }, 120_000);
 
     it('refuses an open issue, and an issue frozen with no sign-off', async () => {
       const id = await edition();

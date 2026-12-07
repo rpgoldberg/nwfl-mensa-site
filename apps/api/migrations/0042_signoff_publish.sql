@@ -180,7 +180,7 @@ CREATE FUNCTION signoff_seat(p_slug text) RETURNS text
 $fn$;
 
 CREATE FUNCTION signoff_tiers(p_request uuid)
-  RETURNS TABLE (tier integer, opens_at timestamptz, reason text, barred boolean, open boolean)
+  RETURNS TABLE (tier integer, opens_at timestamptz, reason text, barred boolean, open boolean, after_told integer, wait_hours integer)
   LANGUAGE plpgsql STABLE SET search_path = pg_catalog, public, pg_temp AS $fn$
 DECLARE
   v_req  signoff_request;
@@ -192,7 +192,12 @@ DECLARE
   v_t3   timestamptz;
   v_r3   text;
   v_bar  integer;
+  -- Fix round 1 (S-8): each turn's hours after "told" (the Member at Large not away), and the wait, for the words.
+  v_hours integer := (extract(epoch FROM signoff_wait()) / 3600)::integer;
+  v_o2   integer := CASE WHEN v_mal = 'vacant' THEN 0 ELSE (extract(epoch FROM signoff_wait()) / 3600)::integer END;
+  v_o3   integer;
 BEGIN
+  v_o3 := v_o2 + CASE WHEN v_pres = 'vacant' THEN 0 ELSE v_hours END;
   SELECT * INTO v_req FROM signoff_request WHERE id = p_request;
   IF NOT FOUND THEN
     RETURN;
@@ -228,8 +233,8 @@ BEGIN
    WHERE d.edition_id = v_req.edition_id AND d.members_input_sha256 = v_req.members_input_sha256
      AND d.public_input_sha256 = v_req.public_input_sha256 AND d.decision = 'sent_back'
      AND NOT (d.tier = 1 AND v_mal = 'vacant') AND NOT (d.tier = 2 AND v_pres = 'vacant');
-  RETURN QUERY SELECT x.tier, x.opens_at, x.reason, coalesce(x.tier > v_bar, false), (x.opens_at IS NOT NULL AND x.opens_at <= now())
-    FROM (VALUES (1, v_req.requested_at, 'holder'), (2, v_t2, v_r2), (3, v_t3, v_r3)) AS x (tier, opens_at, reason);
+  RETURN QUERY SELECT x.tier, x.opens_at, x.reason, coalesce(x.tier > v_bar, false), (x.opens_at IS NOT NULL AND x.opens_at <= now()), x.after_told, v_hours
+    FROM (VALUES (1, v_req.requested_at, 'holder', 0), (2, v_t2, v_r2, v_o2), (3, v_t3, v_r3, v_o3)) AS x (tier, opens_at, reason, after_told);
 END
 $fn$;
 

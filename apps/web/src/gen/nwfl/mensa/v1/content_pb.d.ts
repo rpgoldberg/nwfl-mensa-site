@@ -3088,6 +3088,21 @@ export declare type SignoffTurn = Message<"nwfl.mensa.v1.SignoffTurn"> & {
    * @generated from field: string reason = 5;
    */
   reason: string;
+
+  /**
+   * Hours after the Member at Large is told that this turn opens (unless the Member at Large is away), from the one
+   * wait the database keeps (signoff_wait): 0, 72 and 144 today.
+   *
+   * @generated from field: int32 hours_after_told = 6;
+   */
+  hoursAfterTold: number;
+
+  /**
+   * That wait in hours: what "no answer" means.
+   *
+   * @generated from field: int32 wait_hours = 7;
+   */
+  waitHours: number;
 };
 
 /**

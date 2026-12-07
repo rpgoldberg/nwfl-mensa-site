@@ -1303,8 +1303,8 @@ describe('grpcEditor: the sign-off and Publish (NEWS-RENDER R5b-2)', () => {
     toldAt: AT,
     toldHow: SignoffHow.IN_PERSON,
     turns: [
-      { tier: 1, opensAt: AT, open: true, barred: false, reason: 'holder' },
-      { tier: 2, open: false, barred: true, reason: '' },
+      { tier: 1, opensAt: AT, open: true, barred: false, reason: 'holder', hoursAfterTold: 0, waitHours: 72 },
+      { tier: 2, open: false, barred: true, reason: '', hoursAfterTold: 72, waitHours: 72 },
     ],
     decision: { decision: 'sent_back', tier: 1, reason: 'holder', decidedAt: AT, note: 'Made-up note' },
   };
@@ -1317,8 +1317,8 @@ describe('grpcEditor: the sign-off and Publish (NEWS-RENDER R5b-2)', () => {
     toldAt: new Date('2027-01-05T15:00:00Z'),
     toldHow: 'in_person',
     turns: [
-      { tier: 1, opensAt: new Date('2027-01-05T15:00:00Z'), open: true, barred: false, reason: 'holder' },
-      { tier: 2, opensAt: undefined, open: false, barred: true, reason: '' },
+      { tier: 1, opensAt: new Date('2027-01-05T15:00:00Z'), open: true, barred: false, reason: 'holder', hoursAfterTold: 0, waitHours: 72 },
+      { tier: 2, opensAt: undefined, open: false, barred: true, reason: '', hoursAfterTold: 72, waitHours: 72 },
     ],
     decision: { decision: 'sent_back', tier: 1, reason: 'holder', decidedAt: new Date('2027-01-05T15:00:00Z'), note: 'Made-up note' },
   };

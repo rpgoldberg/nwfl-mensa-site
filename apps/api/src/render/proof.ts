@@ -62,6 +62,8 @@ export interface Proof {
   notes: ProofNote[];
   /** Its fingerprint, kept on its job (A21.5). */
   sha256: Buffer;
+  /** Each printed piece's office title, in input.pieces' order ('' when none): for the sign page's list (R5b-2 N-6). */
+  pieceOffices: string[];
 }
 
 /** The sections every issue has (issue-input.ts SECTION_OF_KIND), each named when the proof has nothing in it. */
@@ -114,23 +116,36 @@ interface ProofInput {
   files: ReadonlyMap<string, PictureFile>;
   imageAction: ImageAction;
   notes: ProofNote[];
+  pieceOffices: string[];
 }
+
+/** Each piece's office title by its pin (the view's roster), '' when it has none. */
+const officesOf = (view: { rows: readonly { item_id: string; office_id: string | null }[]; offices: readonly { id: string; title: string }[] }, pins: readonly Pin[]): string[] => {
+  const title = new Map(view.rows.map((row) => [row.item_id, view.offices.find((office) => office.id === row.office_id)?.title ?? '']));
+  return pins.map((pin) => title.get(pin.item) ?? '');
+};
 
 type PictureFile = { object_key: string; mime_type: string };
 type Box = IssueRenderInput['pieces'][number] | IssueRenderInput['standing'][number];
 
 /** The snapshot's boxes of one kind as they print now: each from its pin (`now`, built through today's lens) in the place the freeze gave it, or left out. */
-function boxesNow<T extends Box>(frozen: { boxes: readonly T[]; pins: readonly Pin[] }, now: { boxes: readonly T[]; pins: readonly Pin[] }): { boxes: T[]; changed: number } {
+function boxesNow<T extends Box>(
+  frozen: { boxes: readonly T[]; pins: readonly Pin[] },
+  now: { boxes: readonly T[]; pins: readonly Pin[] },
+): { boxes: T[]; pins: Pin[]; changed: number } {
   const printed = new Map(now.pins.map((pin, i) => [pinKey(pin), now.boxes[i] as T]));
   const said = (box: T): string => JSON.stringify(['title' in box ? box.title : '', box.tree]);
   let changed = 0;
+  const pins: Pin[] = [];
   const boxes = frozen.boxes.flatMap((box, i) => {
-    const again = printed.get(pinKey(frozen.pins[i] as Pin));
+    const pin = frozen.pins[i] as Pin;
+    const again = printed.get(pinKey(pin));
     if (again === undefined) return [];
     if (said(again) !== said(box)) changed += 1;
+    pins.push(pin);
     return [{ ...again, section: box.section, position: box.position, size: box.size }];
   });
-  return { boxes, changed };
+  return { boxes, pins, changed };
 }
 
 /**
@@ -161,8 +176,8 @@ async function frozenProof(db: BuildDeps['db'], calendar: BuildDeps['calendar'],
   const kept = rows[0]?.input;
   const { standing, pieces, events } = rows[0]?.pins ?? {};
   if (kept === undefined || standing?.length !== kept.standing.length || pieces?.length !== kept.pieces.length || events?.length !== kept.events.length) {
-    const { input, files, imageAction } = await issueInputFor(db, calendar, edition, audience, 'now', floor);
-    return { input, files, imageAction, notes: [{ code: 'no-snapshot', count: 1 }, ...inputNotes(input)] };
+    const { view, input, pins: made, files, imageAction } = await issueInputFor(db, calendar, edition, audience, 'now', floor);
+    return { input, files, imageAction, notes: [{ code: 'no-snapshot', count: 1 }, ...inputNotes(input)], pieceOffices: officesOf(view, made.pieces) };
   }
   // Never the snapshot raw: its boxes are built again from their pins, as the copy reads them now.
   const now = await issueInputFor(db, NO_CALENDAR, edition, audience, 'now', floor);
@@ -178,6 +193,7 @@ async function frozenProof(db: BuildDeps['db'], calendar: BuildDeps['calendar'],
     files: new Map([...now.files].filter(([id]) => owned.has(id))),
     imageAction: now.imageAction,
     notes: [...(dropped > 0 ? [{ code: 'dropped' as const, count: dropped }] : []), ...(changed > 0 ? [{ code: 'redacted-since' as const, count: changed }] : []), ...inputNotes(input)],
+    pieceOffices: officesOf(now.view, printed.pins),
   };
 }
 
@@ -190,13 +206,13 @@ export const frozenFingerprint = async (db: BuildDeps['db'], calendar: BuildDeps
 
 /** An open edition's proof view: what is published, what waits for approval and the pages printed in every issue. */
 async function openProof(db: BuildDeps['db'], calendar: BuildDeps['calendar'], edition: EditionRow, audience: ExportAudience): Promise<ProofInput> {
-  const { view, input, files, imageAction } = await issueInputFor(db, calendar, edition, audience, 'proof');
+  const { view, input, pins, files, imageAction } = await issueInputFor(db, calendar, edition, audience, 'proof');
   const notes: ProofNote[] = [];
   const pending = view.rows.filter((row) => row.source === 'pending').length;
   const standing = view.rows.filter((row) => row.source === 'standing').length;
   if (pending > 0) notes.push({ code: 'pending', count: pending });
   if (standing > 0) notes.push({ code: 'standing-live', count: standing });
-  return { input, files, imageAction, notes: [...notes, ...inputNotes(input)] };
+  return { input, files, imageAction, notes: [...notes, ...inputNotes(input)], pieceOffices: officesOf(view, pins.pieces) };
 }
 
 /**
@@ -212,5 +228,6 @@ export async function proofOf(deps: BuildDeps, edition: EditionRow, audience: Ex
     creationSeconds: Math.floor(at.getTime() / 1000),
     notes: made.notes,
     sha256: fingerprint(made),
+    pieceOffices: made.pieceOffices,
   };
 }

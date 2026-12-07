@@ -341,6 +341,9 @@ export interface SignoffTurnView {
   /** An earlier turn sent this issue back as it is: this turn never signs it. */
   barred: boolean;
   reason: string;
+  /** Hours after "told" that this turn opens, and the wait itself: both from the database (S-8). */
+  hoursAfterTold: number;
+  waitHours: number;
 }
 
 export type SignoffStatusName = 'open' | 'signed' | 'sent_back' | 'superseded';
@@ -775,7 +778,7 @@ export function signoffOf(signoff: Signoff | undefined): SignoffView {
     requestedAt: dateOf(r.requestedAt),
     toldAt: dateOf(r.toldAt),
     toldHow: r.toldHow === SignoffHow.UNSPECIFIED ? '' : nameOf(TOLD_HOW, r.toldHow),
-    turns: r.turns.map((t) => ({ tier: t.tier, opensAt: dateOf(t.opensAt), open: t.open, barred: t.barred, reason: t.reason })),
+    turns: r.turns.map((t) => ({ tier: t.tier, opensAt: dateOf(t.opensAt), open: t.open, barred: t.barred, reason: t.reason, hoursAfterTold: t.hoursAfterTold, waitHours: t.waitHours })),
     ...(decision === undefined
       ? {}
       : { decision: { decision: decision.decision as 'signed' | 'sent_back', tier: decision.tier, reason: decision.reason, decidedAt: dateOf(decision.decidedAt), note: decision.note } }),

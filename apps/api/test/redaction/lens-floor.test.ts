@@ -86,21 +86,26 @@ describe.skipIf(!live)('loadLens with a floor (A26 S8)', () => {
     expect(await shown(p, 'public', signedAt)).toContain(SECRET);
   });
 
-  it('reads a policy cell loosened after the floor at its stricter value', async () => {
-    const before = (await owner.query<{ action: string }>(`SELECT action FROM redaction_policy WHERE audience = 'public' AND category = 'member_name'`)).rows[0]?.action as string;
-    const looser = before === 'show' ? 'redact' : 'show';
+  it('reads a policy cell loosened after the floor at its stricter value (fix round 1, S-3: it really loosens)', async () => {
+    const was = (await owner.query<{ action: string }>(`SELECT action FROM redaction_policy WHERE audience = 'public' AND category = 'member_name'`)).rows[0]?.action as string;
+    const change = (from: string, to: string) =>
+      owner.query(
+        `INSERT INTO redaction_change (audience, category, from_action, to_action, status, proposed_by_sub, approved_by_sub, approved_at, decided_at) VALUES ('public', 'member_name', $1, $2, 'applied', 'sub-officer', 'sub-editor', now(), now())`,
+        [from, to],
+      );
+    const set = (action: string) => owner.query(`UPDATE redaction_policy SET action = $1 WHERE audience = 'public' AND category = 'member_name'`, [action]);
+    // The cell is hide at the sign-off (its strictest), then loosened to show.
+    if (was !== 'hide') await change(was, 'hide');
+    await set('hide');
     const signedAt = await dbNow();
-    await owner.query(
-      `INSERT INTO redaction_change (audience, category, from_action, to_action, status, proposed_by_sub, approved_by_sub, approved_at, decided_at) VALUES ('public', 'member_name', $1, $2, 'applied', 'sub-officer', 'sub-editor', now(), now())`,
-      [before, looser],
-    );
-    await owner.query(`UPDATE redaction_policy SET action = $1 WHERE audience = 'public' AND category = 'member_name'`, [looser]);
+    await change('hide', 'show');
+    await set('show');
     try {
       const pick = (lens: Awaited<ReturnType<typeof loadLens>>): string => lens.action('member_name');
-      expect(pick(await loadLens(api.pool, 'public', {}))).toBe(looser);
-      expect(pick(await loadLens(api.pool, 'public', {}, { floor: signedAt }))).toBe(stricter('member_name', before, looser));
+      expect(pick(await loadLens(api.pool, 'public', {}))).toBe('show');
+      expect(pick(await loadLens(api.pool, 'public', {}, { floor: signedAt }))).toBe('hide');
     } finally {
-      await owner.query(`UPDATE redaction_policy SET action = $1 WHERE audience = 'public' AND category = 'member_name'`, [before]);
+      await set(was);
     }
   });
 });

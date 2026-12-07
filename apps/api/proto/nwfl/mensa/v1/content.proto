@@ -1193,6 +1193,11 @@ message SignoffTurn {
   bool barred = 4;
   // holder, vacant, no_answer_72h, declared_away or stood_aside.
   string reason = 5;
+  // Hours after the Member at Large is told that this turn opens (unless the Member at Large is away), from the one
+  // wait the database keeps (signoff_wait): 0, 72 and 144 today.
+  int32 hours_after_told = 6;
+  // That wait in hours: what "no answer" means.
+  int32 wait_hours = 7;
 }
 
 message SignoffDecision {

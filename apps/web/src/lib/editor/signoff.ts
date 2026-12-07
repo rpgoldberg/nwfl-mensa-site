@@ -62,20 +62,20 @@ export const shortHash = (hex: string): string => hex.slice(0, 12);
 export const central = (at: Date): string =>
   `${at.toLocaleString('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} Central`;
 
-const REASON_WORDS: Record<string, string> = {
-  holder: 'the Member at Large',
-  vacant: 'the seat before it is vacant',
-  no_answer_72h: 'no answer in 72 hours',
-  declared_away: 'the Member at Large is away',
-  stood_aside: 'the Member at Large stood aside',
+const REASON_WORDS: Record<string, (turn: SignoffTurnView) => string> = {
+  holder: () => 'the Member at Large',
+  vacant: () => 'the seat before it is vacant',
+  no_answer_72h: (turn) => `no answer in ${turn.waitHours} hours`,
+  declared_away: () => 'the Member at Large is away',
+  stood_aside: () => 'the Member at Large stood aside',
 };
 
 /** One turn in words. */
 export function turnLine(turn: SignoffTurnView): string {
   const who = TURN_NAMES[turn.tier] ?? `Turn ${turn.tier}`;
   if (turn.barred) return `${who}: cannot sign this issue as it is (an earlier signer sent it back).`;
-  if (turn.open) return `${who}: may sign now${turn.tier === 1 ? '' : ` (${REASON_WORDS[turn.reason] ?? turn.reason})`}.`;
-  if (turn.opensAt === undefined) return `${who}: waits until 72 hours after the Member at Large is told.`;
+  if (turn.open) return `${who}: may sign now${turn.tier === 1 ? '' : ` (${REASON_WORDS[turn.reason]?.(turn) ?? turn.reason})`}.`;
+  if (turn.opensAt === undefined) return `${who}: waits until ${turn.hoursAfterTold} hours after the Member at Large is told.`;
   return `${who}: may sign from ${central(turn.opensAt)}.`;
 }
 
