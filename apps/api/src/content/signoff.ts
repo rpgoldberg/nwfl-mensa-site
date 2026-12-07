@@ -503,19 +503,19 @@ export function signoffHandlers(deps: SignoffDeps): Partial<ServiceImpl<typeof C
       const newest = rows[0];
       const now = OPEN.has(ed.status) ? await pairNow(db, logger, ed) : undefined;
       let canDecide = false;
-      let copies: 'kept' | 'making' | 'missing' = 'missing';
       let myTier = 0;
       let whyNot = '';
       if (newest === undefined) whyNot = 'No sign-off has been asked for yet.';
       else if (newest.status !== 'open') whyNot = 'This sign-off request is closed.';
       else if (now?.members !== newest.members_input_sha256.toString('hex') || now?.public !== newest.public_input_sha256.toString('hex')) {
         whyNot = 'The issue changed after this sign-off was asked for. The Editor asks again for the issue as it is now.';
-      } else if ((copies = await copiesOf(db, ed.id, now)) !== 'kept') {
-        whyNot = copies === 'making' ? COPIES_MAKING : COPIES_MISSING;
       } else {
+        // RS-1 (fix round 2): both sign-off copies of the pair, made and kept, before any turn is read.
+        const copies = await copiesOf(db, ed.id, now);
         const held = heldTurns(caller, newest);
-        const turn = 'why' in held ? held : myTurn(held.turns, await turnsOf(db, newest.id));
-        if ('why' in turn) whyNot = turn.message;
+        const turn = copies !== 'kept' ? undefined : 'why' in held ? held : myTurn(held.turns, await turnsOf(db, newest.id));
+        if (turn === undefined) whyNot = copies === 'making' ? COPIES_MAKING : COPIES_MISSING;
+        else if ('why' in turn) whyNot = turn.message;
         else {
           canDecide = true;
           myTier = turn.tier;
