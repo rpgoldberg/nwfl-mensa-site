@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiNotFound, ApiUnavailable } from '../api/client';
 import { type EditionSummary, type EditorApi, EditorRefused, NotAllowed, SignInAgain, type SignoffView, VersionChanged } from '../api/editor';
-import { CHANGED_TEXT, NOTE_MAX, SIGN_LINKS, central, doneLine, parseSignStep, publishGate, runPublish, runSignStep, shortHash, signGate, statusLine, turnLine, waitingLines } from './signoff';
+import { CHANGED_TEXT, NOTE_MAX, SIGN_LINKS, central, doneLine, parseSignStep, publishGate, runPublish, runSignStep, shortHash, signCopyLine, signGate, statusLine, turnLine, waitingLines } from './signoff';
+import type { ProofView } from '../api/editor';
 
 const ID = 'e0000000-0000-4000-8000-00000000000a';
 const REQ = 'r0000000-0000-4000-8000-00000000000b'.replace('r', 'a');
@@ -24,6 +25,28 @@ const request = (extra: Partial<SignoffView> = {}): SignoffView => ({
 });
 
 describe('the sign page (NEWS-RENDER R5b-2)', () => {
+  it('says a sign-off copy that is not kept must be built again, never "only the newest three" (RS-1)', () => {
+    const copy = (over: Partial<ProofView>): ProofView => ({
+      id: 'j',
+      audience: 'members',
+      status: 'done',
+      pages: 2,
+      sizeBytes: 10,
+      refusal: '',
+      warnings: [],
+      kept: true,
+      outOfDate: false,
+      final: false,
+      replaced: false,
+      createdAt: undefined,
+      finishedAt: undefined,
+      ...over,
+    }) as ProofView;
+    expect(signCopyLine(copy({ kept: false }))).toBe('This sign-off copy is no longer kept. Build the sign-off copies again: the Editor asks for the sign-off again.');
+    expect(signCopyLine(copy({ kept: false }))).not.toMatch(/newest three/);
+    expect(signCopyLine(copy({ status: 'queued' }))).toMatch(/being built/);
+  });
+
   it('admits the signers, the Editor and the Admin to the sign page, and the Webmaster and the Admin to the publish page', () => {
     for (const groups of [['nwfl-office-member-at-large'], ['nwfl-office-president'], ['nwfl-officers'], ['nwfl-office-editor'], ['nwfl-admin']]) expect(signGate({ groups })).toBe('ok');
     expect(signGate({ groups: ['nwfl-members', 'nwfl-webmaster'] })).toBe('forbidden');

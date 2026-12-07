@@ -732,13 +732,13 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
     const letGo = async (job: string, now: string): Promise<boolean> => (await one<{ gone: boolean }>(app, `SELECT render_job_let_go($1, $2) AS gone`, [job, sha(now)])).gone;
     const kept = async (job: string): Promise<boolean> => (await one<{ kept: boolean }>(owner, `SELECT pdf IS NOT NULL AS kept FROM render_payload WHERE job_id = $1`, [job])).kept;
 
-    it('lets go a stale sign-off proof of an open edition, keeps a current one, and lets go any of a frozen one; never a final', async () => {
+    it("keeps an open edition's sign-off proofs, stale or not (RS-1), and lets go any of a frozen one; never a final", async () => {
       const ed = await edition();
       const current = await signoffJob(ed, 'pair now');
       expect(await letGo(current, 'pair now')).toBe(false);
       expect(await kept(current)).toBe(true);
-      expect(await letGo(current, 'pair later')).toBe(true);
-      expect(await kept(current)).toBe(false);
+      expect(await letGo(current, 'pair later')).toBe(false);
+      expect(await kept(current)).toBe(true);
       const frozen = await signoffJob(ed, 'pair frozen');
       await freezeBare(ed);
       expect(await letGo(frozen, 'pair frozen')).toBe(true);

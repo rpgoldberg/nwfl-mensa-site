@@ -17,7 +17,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Code, ConnectError } from '@connectrpc/connect';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { CHANGED, NOT_SIGNED, heldTurns, myTurn, noteOf } from '../../src/content/signoff.js';
+import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
+import { CHANGED, COPIES_MAKING, COPIES_MISSING, NOT_SIGNED, heldTurns, myTurn, noteOf } from '../../src/content/signoff.js';
 import { MEMBERS_COPY_NEEDED } from '../../src/auth/roles.js';
 import type { Caller } from '../../src/auth/caller.js';
 import { ContentService, ProofStatus, SignoffHow, SignoffStatus } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
@@ -111,9 +112,11 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
     const check = await content().getFreezeCheck({ editionId }, who);
     return { membersInputSha256: check.membersInputSha256, publicInputSha256: check.publicInputSha256 };
   };
-  const open = async (editionId: string, who = EDITOR) => {
+  /** Asks for a sign-off; its two copies are made (RS-1: a decision needs both kept) unless `made` is false. */
+  const open = async (editionId: string, who = EDITOR, made = true) => {
     const pair = await pairOf(editionId);
     const signoff = (await content().openSignoff({ editionId, ...pair }, who)).signoff;
+    if (made) await work();
     return { requestId: signoff?.id as string, pair, signoff };
   };
   const sign = (r: { requestId: string; pair: { membersInputSha256: string; publicInputSha256: string } }, who = MAL) => codeOf(() => content().signOffEdition({ requestId: r.requestId, ...r.pair }, who));
@@ -161,7 +164,7 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
       await publishItem(api.pool, { slug: `so-${randomUUID().slice(0, 8)}`, officeId: office, title: 'Made-up piece', body: { blocks: [paragraph(text('Picnic on the seventeenth.'))] }, editionId: id });
       const pair = await pairOf(id);
       expect(await freeze(id, pair)).toEqual({ code: Code.FailedPrecondition, message: NOT_SIGNED });
-      const r = await open(id);
+      const r = await open(id, EDITOR, false);
       expect(r.signoff?.status).toBe(SignoffStatus.OPEN);
       const jobs = (await owner.query<{ audience: string; input: string; status: string }>(`SELECT audience, encode(input_sha256, 'hex') AS input, status FROM render_job WHERE edition_id = $1 AND kind = 'signoff' ORDER BY audience`, [id])).rows;
       expect(jobs).toEqual([
@@ -169,6 +172,7 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
         { audience: 'public', input: pair.publicInputSha256, status: 'queued' },
       ]);
       expect(await freeze(id, pair)).toMatchObject({ code: Code.FailedPrecondition });
+      await work();
       expect(await sign(r)).toEqual({ code: 'ok', message: '' });
       expect(await freeze(id, pair)).toEqual({ code: 'ok', message: '' });
       expect((await owner.query(`SELECT status FROM edition WHERE id = $1`, [id])).rows[0]).toEqual({ status: 'proof' });
@@ -504,6 +508,62 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
     });
   });
 
+  describe('RS-1 (fix round 2): a decision needs both sign-off copies of the issue now, kept', () => {
+    const lift = async (markId: string) => {
+      await owner.query(`INSERT INTO redaction_mark_removal (mark_id, status, proposed_by_sub) VALUES ($1, 'pending', 'sub-officer')`, [markId]);
+      await owner.query(`UPDATE redaction_mark_removal SET status = 'applied', approved_by_sub = 'sub-editor', approved_at = now() WHERE mark_id = $1`, [markId]);
+      await owner.query(`UPDATE redaction_mark SET status = 'removed', removed_at = now() WHERE id = $1`, [markId]);
+    };
+    const read = async (editionId: string, jobId: string, who = MAL) =>
+      codeOf(async () => {
+        for await (const part of content().readProof({ editionId, jobId }, who)) expect(part.part.case).toBeDefined();
+      });
+
+    it("keeps an open issue's copies through a stale read; current again, they read and sign (the challenger's RS-1 sequence)", async () => {
+      const id = await edition();
+      const { itemId } = await publishItem(api.pool, { slug: `so-${randomUUID().slice(0, 8)}`, officeId: office, title: 'Undo piece', body: { blocks: [paragraph(text('Meet at Plover Quay.'))] }, editionId: id });
+      const r = await open(id);
+      const jobs = (await content().getSignoff({ editionId: id }, MAL)).proofs.map((p) => p.id);
+      expect(jobs).toHaveLength(2);
+      const markId = (
+        await owner.query<{ id: string }>(`INSERT INTO redaction_mark (content_item_id, field, quote, category, created_by_sub) VALUES ($1, 'body', 'Plover Quay', 'member_address', 'sub-officer') RETURNING id`, [itemId])
+      ).rows[0]?.id as string;
+      expect((await read(id, jobs[0] as string)).code).toBe(Code.FailedPrecondition);
+      expect((await owner.query(`SELECT count(*)::int AS n FROM render_payload WHERE job_id = ANY($1) AND pdf IS NOT NULL`, [jobs])).rows[0]).toEqual({ n: 2 });
+      await lift(markId);
+      const page = await content().getSignoff({ editionId: id }, MAL);
+      expect(page.proofs.map((p) => [p.kept, p.outOfDate])).toEqual([
+        [true, false],
+        [true, false],
+      ]);
+      expect([page.canDecide, page.whyNot]).toEqual([true, '']);
+      expect((await read(id, jobs[0] as string)).code).toBe('ok');
+      expect(await sign(r)).toMatchObject({ code: 'ok' });
+    });
+
+    it('refuses SignOff and SendBack while a copy is being made or not kept, and says to build the sign-off copies again', async () => {
+      const id = await edition();
+      const r = await open(id, EDITOR, false);
+      expect(await sign(r)).toEqual({ code: Code.FailedPrecondition, message: COPIES_MAKING });
+      const making = await content().getSignoff({ editionId: id }, MAL);
+      expect([making.canDecide, making.whyNot]).toEqual([false, COPIES_MAKING]);
+      await work();
+      const members = (await content().getSignoff({ editionId: id }, MAL)).proofs.find((p) => p.audience === Audience.MEMBERS)?.id as string;
+      await owner.query(`UPDATE render_payload SET pdf = NULL WHERE job_id = $1`, [members]);
+      expect(await sign(r)).toEqual({ code: Code.FailedPrecondition, message: COPIES_MISSING });
+      expect(await sendBack(r, 'Made-up note')).toEqual({ code: Code.FailedPrecondition, message: COPIES_MISSING });
+      const missing = await content().getSignoff({ editionId: id }, MAL);
+      expect([missing.canDecide, missing.whyNot]).toEqual([false, COPIES_MISSING]);
+      expect(COPIES_MISSING).toContain('Build the sign-off copies again');
+      expect(COPIES_MISSING).not.toMatch(/newest three/);
+      const audited = await owner.query<{ payload: Record<string, unknown> }>(`SELECT payload FROM audit_event WHERE action = 'signoff_refused' AND subject_id = $1 ORDER BY id`, [id]);
+      expect(audited.rows.map((row) => row.payload['refusal'])).toEqual(['copies', 'copies', 'copies']);
+      // The Editor asks again: the copies are made again, and the sign-off goes through.
+      const again = await open(id);
+      expect(await sign(again)).toMatchObject({ code: 'ok' });
+    });
+  });
+
   describe('B-1 (fix round 1): a stale sign-off copy is out of date for everyone', () => {
     it('lists, describes and serves a sign-off copy only while it is the issue now (probe P1)', async () => {
       await api.pool.query(
@@ -531,8 +591,8 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
       expect(await listed(EDITOR)).toEqual([]);
       for (const who of [MEMBER_MAL, EDITOR, ADMIN]) expect((await content().getProof({ editionId: id, jobId: members }, who)).job?.outOfDate, JSON.stringify(who)).toBe(true);
       for (const who of [MEMBER_MAL, MAL, EDITOR, ADMIN]) expect((await read(members, who)).code, JSON.stringify(who)).toBe(Code.FailedPrecondition);
-      // Its bytes are let go (N-5).
-      expect((await owner.query(`SELECT pdf IS NULL AS gone FROM render_payload WHERE job_id = $1`, [members])).rows[0]).toEqual({ gone: true });
+      // An open issue's copy keeps its bytes (RS-1: let go only at the freeze), so it reads again once current.
+      expect((await owner.query(`SELECT pdf IS NULL AS gone FROM render_payload WHERE job_id = $1`, [members])).rows[0]).toEqual({ gone: false });
     });
 
     it("takes a frozen issue's sign-off copies as out of date: the finals take over", async () => {

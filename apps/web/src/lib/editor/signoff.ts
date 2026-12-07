@@ -13,6 +13,7 @@ import {
   type EditorApi,
   type FreezeHashes,
   NotAllowed,
+  type ProofView,
   SignInAgain,
   type SignoffTurnView,
   type SignoffView,
@@ -21,6 +22,7 @@ import {
   VersionChanged,
 } from '../api/editor';
 import { editionLabel } from './issue';
+import { proofStatusLine } from './proof';
 
 type Field = (name: string) => string | undefined;
 
@@ -223,4 +225,13 @@ export async function runPublish(api: EditorApi, reader: Reader | undefined, edi
   } catch (error) {
     return refusal(error, 'Nothing was published');
   }
+}
+
+/**
+ * RS-1 (fix round 2): a sign-off copy's line on the sign page. One that is not kept is built again by asking for the
+ * sign-off again (the Editor); never the proof page's "only the newest three" words.
+ */
+export function signCopyLine(copy: ProofView): string {
+  if (copy.status === 'done' && !copy.kept) return 'This sign-off copy is no longer kept. Build the sign-off copies again: the Editor asks for the sign-off again.';
+  return proofStatusLine(copy);
 }

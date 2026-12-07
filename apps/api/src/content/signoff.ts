@@ -108,6 +108,23 @@ const refused = (why: string, message: string, code: Code = Code.FailedPrecondit
 const whyOf = (error: unknown): string | undefined => (error instanceof ConnectError && typeof (error as Partial<Refused>).why === 'string' ? (error as Refused).why : undefined);
 /** The first 12 hex characters: what an audit row and a person read. */
 export const short = (hex: string): string => hex.slice(0, 12);
+/** RS-1 (fix round 2): a decision needs both sign-off copies of the pair, made and kept. */
+export const COPIES_MAKING = 'The sign-off copies are still being made. Check again in a minute.';
+export const COPIES_MISSING = 'The sign-off copies of the issue as it is now are not kept. Build the sign-off copies again: the Editor asks for the sign-off again.';
+
+/** Whether both sign-off copies of `pair` are made and kept: the newest job of each copy with that input. */
+async function copiesOf(db: Pick<Db, 'query'>, editionId: string, pair: { members: string; public: string }): Promise<'kept' | 'making' | 'missing'> {
+  const { rows } = await db.query<{ audience: string; status: string; kept: boolean }>(
+    `SELECT DISTINCT ON (j.audience) j.audience, j.status, p.pdf IS NOT NULL AS kept FROM render_job j JOIN render_payload p ON p.job_id = j.id
+      WHERE j.edition_id = $1 AND j.kind = 'signoff'
+        AND ((j.audience = 'members' AND j.input_sha256 = $2) OR (j.audience = 'public' AND j.input_sha256 = $3))
+      ORDER BY j.audience, j.created_at DESC, j.id DESC`,
+    [editionId, Buffer.from(pair.members, 'hex'), Buffer.from(pair.public, 'hex')],
+  );
+  if (rows.length === 2 && rows.every((row) => row.status === 'done' && row.kept)) return 'kept';
+  return rows.length === 2 && rows.every((row) => row.status === 'queued' || (row.status === 'done' && row.kept)) ? 'making' : 'missing';
+}
+
 /** The audit subject of a refusal whose request id was not an id (N-9): a fixed word, never the caller's text. */
 export const BAD_ID = 'not-an-id';
 
@@ -340,6 +357,8 @@ export function signoffHandlers(deps: SignoffDeps): Partial<ServiceImpl<typeof C
         const now = OPEN.has(ed.status) ? await pairNow(client, logger, ed) : undefined;
         const same = row.members_input_sha256.toString('hex') === shown.members && row.public_input_sha256.toString('hex') === shown.public;
         if (newest.id !== row.id || row.status !== 'open' || !same || now?.members !== shown.members || now?.public !== shown.public) throw refused('changed', CHANGED, Code.Aborted);
+        const copies = await copiesOf(client, row.edition_id, shown);
+        if (copies !== 'kept') throw refused('copies', copies === 'making' ? COPIES_MAKING : COPIES_MISSING);
         const held = heldTurns(caller, row);
         if ('why' in held) throw refused(held.why, held.message, Code.PermissionDenied);
         const turn = myTurn(held.turns, await turnsOf(client, row.id));
@@ -484,12 +503,15 @@ export function signoffHandlers(deps: SignoffDeps): Partial<ServiceImpl<typeof C
       const newest = rows[0];
       const now = OPEN.has(ed.status) ? await pairNow(db, logger, ed) : undefined;
       let canDecide = false;
+      let copies: 'kept' | 'making' | 'missing' = 'missing';
       let myTier = 0;
       let whyNot = '';
       if (newest === undefined) whyNot = 'No sign-off has been asked for yet.';
       else if (newest.status !== 'open') whyNot = 'This sign-off request is closed.';
       else if (now?.members !== newest.members_input_sha256.toString('hex') || now?.public !== newest.public_input_sha256.toString('hex')) {
         whyNot = 'The issue changed after this sign-off was asked for. The Editor asks again for the issue as it is now.';
+      } else if ((copies = await copiesOf(db, ed.id, now)) !== 'kept') {
+        whyNot = copies === 'making' ? COPIES_MAKING : COPIES_MISSING;
       } else {
         const held = heldTurns(caller, newest);
         const turn = 'why' in held ? held : myTurn(held.turns, await turnsOf(db, newest.id));

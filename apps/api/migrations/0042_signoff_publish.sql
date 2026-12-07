@@ -80,8 +80,8 @@
 --     search_path, EXECUTE revoked from PUBLIC, and are granted only where the code needs them: the first two and
 --     render_job_let_go to the app role, render_job_finish as 0040 gave it (nwfl_worker_grants() moves it to the
 --     worker). signoff_tiers, signoff_seat and signoff_wait are invokers.
---   * render_job_let_go (fix round 1, N-5): as 0041's, and a 'signoff' proof's bytes go when its input is not the
---     issue's now, or once its edition is frozen; still never a final's.
+--   * render_job_let_go (fix round 1, N-5; round 2, RS-1): as 0041's, and a 'signoff' proof's bytes go once its edition
+--     is frozen, never before (an open issue's copy may be current again after an undo); still never a final's.
 --   Conclusion: nothing here can raise a value-bearing error on a listed table.
 --
 -- No transaction control here: migrate.sh wraps the file and its ledger row in one psql -1.
@@ -444,8 +444,8 @@ END
 $fn$;
 SELECT nwfl_worker_grants();
 
--- 10. The app role's let-go (0041), and fix round 1 (N-5): a 'signoff' proof's bytes also go when its input is not the
---     issue's now (p_now), or once its edition is frozen (the sign-off is over). Never a final's.
+-- 10. The app role's let-go (0041), and fix rounds 1-2 (N-5, RS-1): a 'signoff' proof's bytes also go once its edition
+--     is frozen (the sign-off is over), never while it is open. Never a final's.
 CREATE OR REPLACE FUNCTION render_job_let_go(p_job uuid, p_now bytea) RETURNS boolean
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $fn$
 BEGIN
@@ -456,7 +456,7 @@ BEGIN
     FROM render_job j JOIN edition e ON e.id = j.edition_id
    WHERE p.job_id = p_job AND j.id = p_job AND j.status = 'done' AND p.pdf IS NOT NULL
      AND ((j.kind = 'proof' AND j.input_sha256 <> p_now AND e.status IN ('proof', 'published'))
-       OR (j.kind = 'signoff' AND (j.input_sha256 <> p_now OR e.status IN ('proof', 'published'))));
+       OR (j.kind = 'signoff' AND e.status IN ('proof', 'published')));
   RETURN FOUND;
 END
 $fn$;

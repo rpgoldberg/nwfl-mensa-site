@@ -6,6 +6,7 @@ import { createGrpcTransport } from '@connectrpc/connect-node';
 import type { DescService } from '@bufbuild/protobuf';
 import type http2 from 'node:http2';
 import pg from 'pg';
+import { registerDatabase } from './signoff-copies.js';
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import type { OfficerVerify } from '../../src/auth/config.js';
 import { dbStanding } from '../../src/auth/standing.js';
@@ -145,6 +146,7 @@ export async function startApi(prefix: string, options: {
   if (options.officerVerify === true && chapterGroup === null) throw new Error('switched on needs a chapter group, as the API does');
   const mode: OfficerVerify | null = options.officerVerify === true ? { chapterGroup: chapterGroup as string } : null;
   const db = await freshDatabase(prefix);
+  registerDatabase(db);
   const run = await migrate(db);
   if (run.code !== 0) throw new Error(`migrate failed: ${run.stderr}`);
   const pool = testPool({ connectionString: urlFor(APP, APP_PW, db), max: 4 });

@@ -205,8 +205,8 @@ export function proofHandlers(deps: { db: Db; logger: StructuredLogger; readImag
       // Checked with the bytes in hand, last before they are given. Out of date: a proof's bytes are let go (A23 N-4), and
       // it is withheld (a final until the keeper's new one is made; a proof until it is built again), and says so
       // even once its bytes are gone.
-      // R5b-2 fix round 1 (B-1, N-5): a stale sign-off copy is refused to everyone and its bytes go (render_job_let_go
-      // lets a sign-off copy go whenever its input is not p_now, or its edition is frozen).
+      // R5b-2 fix rounds 1-2 (B-1, N-5, RS-1): a stale sign-off copy is refused to everyone; its bytes go only once its
+      // edition is frozen (render_job_let_go decides), so an open issue's copy reads again once it is current.
       if (row.kind === 'signoff' && row.status === 'done' && (await isOld(edition, row))) {
         if (pdf !== undefined) await db.query(`SELECT render_job_let_go($1, $2)`, [row.id, STALE]);
         throw new ConnectError('this sign-off copy is out of date: the issue changed since it was made', Code.FailedPrecondition);

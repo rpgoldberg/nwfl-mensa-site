@@ -190,7 +190,7 @@ test('a send-back: asked again for the same issue, a later turn is refused for t
   await expect(editor.page.getByRole('status').first()).toContainText('The sign-off was asked for.');
 
   const mal = await person(browser, 'two-seats');
-  await mal.page.goto(`${ISSUES}/${ids['b']}/sign`);
+  await until(mal.page, `${ISSUES}/${ids['b']}/sign`, () => mal.page.getByRole('link', { name: 'Read the members copy' }).isVisible());
   await mal.page.getByRole('textbox', { name: 'What should change (needed to send it back)' }).fill('Made-up: page 2 has the wrong date.');
   await mal.page.getByRole('button', { name: 'Send back' }).click();
   await expect(mal.page.getByRole('heading', { name: 'Send this issue back?' })).toBeVisible();
@@ -247,6 +247,8 @@ test('send back, sign and publish each work with script off and refuse a cross-s
     await editor.page.goto(`${ISSUES}/${ids['n']}/sign`);
     await editor.page.getByRole('button', { name: 'Ask for a sign-off' }).click();
     await expect(editor.page.getByRole('status').first()).toContainText('The sign-off was asked for.');
+    // RS-1: a decision waits for both sign-off copies.
+    await until(editor.page, `${ISSUES}/${ids['n']}/sign`, () => editor.page.getByRole('link', { name: 'Read the members copy' }).isVisible());
     await editor.context.close();
   };
   const open = async () => {

@@ -19,8 +19,7 @@ import { sessionReader } from '../../../../lib/api/membership';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
 import { ISSUE_LINKS, editionLabel } from '../../../../lib/editor/issue';
-import { proofStatusLine } from '../../../../lib/editor/proof';
-import { NOTE_MAX, SIGN_LINKS, type SignOutcome, TOLD_WORDS, central, doneLine, runSignStep, shortHash, signGate, statusLine, turnLine } from '../../../../lib/editor/signoff';
+import { NOTE_MAX, SIGN_LINKS, type SignOutcome, TOLD_WORDS, central, doneLine, runSignStep, shortHash, signCopyLine, signGate, statusLine, turnLine } from '../../../../lib/editor/signoff';
 import { readForm } from '../../../../lib/form';
 
 export const prerender = false;
@@ -142,7 +141,7 @@ const canAskNow = view !== undefined && view.canAsk && view.hashes.members !== '
               <li>
                 {p.status === 'done' && p.kept
                   ? <a href={SIGN_LINKS.proof(id, p.id)}>Read the {p.audience === 'members' ? 'members' : 'public'} copy</a>
-                  : <span>{p.audience === 'members' ? 'Members' : 'Public'} copy: {proofStatusLine(p)}</span>}
+                  : <span>{p.audience === 'members' ? 'Members' : 'Public'} copy: {signCopyLine(p)}</span>}
               </li>
             ))}
           </ul>

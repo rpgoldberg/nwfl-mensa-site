@@ -103,5 +103,11 @@ export async function signOffNow(editionId: string, token?: string): Promise<voi
   const check = await content.getFreezeCheck({ editionId }, asker);
   const pair = { membersInputSha256: check.membersInputSha256, publicInputSha256: check.publicInputSha256 };
   const requestId = (await content.openSignoff({ editionId, ...pair }, asker)).signoff?.id ?? '';
+  // R5b-2 fix round 2 (RS-1): a decision needs both sign-off copies made and kept; the stack's worker makes them.
+  for (let tries = 0; tries < 90; tries++) {
+    const page = await content.getSignoff({ editionId }, asker);
+    if (page.proofs.length === 2 && page.proofs.every((p) => p.kept)) break;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
   await content.signOffEdition({ requestId, ...pair }, as(await tokenFor('two-seats')));
 }

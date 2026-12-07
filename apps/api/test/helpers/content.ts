@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import pg from 'pg';
 import { deriveForApproval } from '../../src/content/tree.js';
 import { url } from './pg.js';
+import { makeSignoffCopies } from './signoff-copies.js';
 import type { CallOptions, Client } from '@connectrpc/connect';
 import type { ContentService, FreezeEditionResponse } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 
@@ -126,5 +127,6 @@ export async function signedOff(
   } catch {
     return;
   }
+  await makeSignoffCopies(editionId);
   await content.signOffEdition({ requestId, ...pair }, { headers: { authorization: 'Bearer mal-token' } });
 }
