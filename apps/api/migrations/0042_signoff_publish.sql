@@ -30,6 +30,11 @@
 --                     The app role LOSES UPDATE on public_pdf_file_id (A29 B-4), on the frozen pair and on the status
 --                     'published' (the CHECK), never had the other new columns, and inserts none of them: only
 --                     edition_freeze_signoff, edition_publish and the worker's finish set them.
+--   set once          (A35 B-2 (2)) the pin and both frozen_*_input_sha256 are set once, by column grants and one
+--                     definer, with no CHECK and no trigger: neither the app role nor the worker holds INSERT or UPDATE
+--                     on them; edition_freeze_signoff writes them only while the pin is NULL and the edition is 'proof'.
+--                     Only the owner (migrations) can write them otherwise.
+--   guard             (A35 S-10, A36) 0042 refuses to apply over an edition frozen through the site (section 0).
 --   row security      (fix round 1, S-1) a RESTRICTIVE policy on signoff_request, signoff_decision and signoff_away:
 --                     no row is written, and no request changed, unless its edition is open. The tables are forced,
 --                     so it binds the app role and the owner alike; the worker has no grant on them.
@@ -82,6 +87,23 @@
 -- No transaction control here: migrate.sh wraps the file and its ledger row in one psql -1.
 
 SET LOCAL lock_timeout = '5s';
+
+-- 0. A35 S-10, A36: an edition frozen through the site's freeze before 0042 has no sign-off, so it could never be
+--    published (and has no floor). 0042 refuses to apply while one exists, naming only the count. The predicate (the
+--    NEWS-ROLL pre-apply check uses the same): frozen_at IS NOT NULL OR frozen_members_input_sha256 IS NOT NULL OR
+--    frozen_public_input_sha256 IS NOT NULL. The issue loader's issues are document items with no edition row, and an
+--    edition published by hand was never frozen: neither counts.
+DO $guard$
+DECLARE
+  v_stranded bigint;
+BEGIN
+  SELECT count(*) INTO v_stranded FROM edition
+   WHERE frozen_at IS NOT NULL OR frozen_members_input_sha256 IS NOT NULL OR frozen_public_input_sha256 IS NOT NULL;
+  IF v_stranded > 0 THEN
+    RAISE EXCEPTION '0042 refuses to apply: % editions were frozen through the site with no sign-off', v_stranded USING ERRCODE = '55000';
+  END IF;
+END
+$guard$;
 
 -- 1. The requests.
 CREATE TABLE signoff_request (

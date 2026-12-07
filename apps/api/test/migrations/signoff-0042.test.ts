@@ -601,6 +601,22 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
       expect(await one(owner, `SELECT signoff_request_id FROM edition WHERE id = $1`, [unsigned])).toEqual({ signoff_request_id: null });
     });
 
+    it('sets the pin and the frozen pair once: neither the app role nor the worker may UPDATE them (A35 B-2 (2))', async () => {
+      const { rows } = await owner.query(
+        `SELECT r.role, c.col, has_column_privilege(r.role, 'edition', c.col, 'UPDATE') AS upd, has_column_privilege(r.role, 'edition', c.col, 'INSERT') AS ins
+           FROM unnest(ARRAY['nwfl', 'nwfl_worker']) r(role), unnest(ARRAY['signoff_request_id', 'frozen_members_input_sha256', 'frozen_public_input_sha256', 'published_at', 'public_pdf_file_id', 'members_pdf_file_id']) c(col)
+          WHERE has_column_privilege(r.role, 'edition', c.col, 'UPDATE') OR has_column_privilege(r.role, 'edition', c.col, 'INSERT')`,
+      );
+      expect(rows).toEqual([]);
+      const { ed } = await frozenSigned();
+      const again = await edition();
+      const req = await request(again);
+      expect(await decide(req, again, 'signed')).toBe('ok');
+      await close(req, 'signed');
+      // The pin of one edition is refused for another (the key names the edition too).
+      expect(await sqlstate(owner, `UPDATE edition SET signoff_request_id = $2 WHERE id = $1`, [ed, req])).toBe('23503');
+    });
+
     it('takes no request, decision or away, and changes no request, for an edition that is not open (probe P12)', async () => {
       const { ed, req } = await frozenSigned();
       const late = await edition();
@@ -625,6 +641,67 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
       await owner.query(`UPDATE edition SET frozen_public_input_sha256 = $2 WHERE id = $1`, [moved.ed, sha('moved')]);
       expect(await publish(moved.ed, moved.members, moved.public)).toBe(NOT_IN_STATE);
     });
+  });
+
+  describe('GUARD (A35 S-10, A36)', () => {
+    const loaderShaped = async (client: pg.Client): Promise<void> => {
+      // The issue loader (MLOGIN S3) stores an issue as a document item with its PDFs on the version; no edition row.
+      const office = (await client.query<{ id: string }>(`INSERT INTO office (slug, title, kind) VALUES ('loader-office', 'Loader office', 'appointed') RETURNING id`)).rows[0]?.id;
+      const item = (await client.query<{ id: string }>(`INSERT INTO content_item (slug, kind, office_id) VALUES ('pensa-mensa-2026-12', 'document', $1) RETURNING id`, [office])).rows[0]?.id;
+      const version = (
+        await client.query<{ id: string }>(
+          `INSERT INTO content_version (item_id, n, title, visibility, created_by_sub, acting_office_id, target_website, target_newsletter, target_email)
+           VALUES ($1, 1, 'December 2026-January 2027', 'public', 'system:issue-loader', $2, true, false, false) RETURNING id`,
+          [item, office],
+        )
+      ).rows[0]?.id;
+      await client.query(
+        `INSERT INTO stored_file (version_id, object_key, filename, mime_type, size_bytes, sha256, audience) VALUES ($1, 'loaded.pdf', 'loaded.pdf', 'application/pdf', 10, sha256('loaded'), 'public')`,
+        [version],
+      );
+      // And an edition published before 0042 by hand (a hosted PDF, never frozen by the site).
+      await client.query(`INSERT INTO edition (slug, title, kind, period_start, period_end, status) VALUES ('2018-03', 'Made-up hosted issue', 'regular', '2018-03-01', '2018-03-31', 'published')`);
+    };
+    const below = async (name: string, seed: (client: pg.Client) => Promise<void>): Promise<{ code: number; stderr: string; db: string }> => {
+      const db = await freshDatabase(name);
+      const first = await migrate(db, await treeBelow(`${db}-below`, 42));
+      if (first.code !== 0) throw new Error(`migrate below 0042 failed: ${first.stderr}`);
+      const client = new pg.Client({ connectionString: urlFor(MIGRATOR, MIGRATOR_PW, db) });
+      await client.connect();
+      try {
+        await seed(client);
+      } finally {
+        await client.end();
+      }
+      return { ...(await migrate(db)), db };
+    };
+
+    it('applies over loader-made issues and an edition published by hand, never frozen by the site', async () => {
+      const run = await below('nwfl_sign0042_loaded', loaderShaped);
+      expect([run.code, run.stderr]).toEqual([0, expect.not.stringContaining('ERROR') as unknown]);
+      await dropDatabase(run.db);
+    }, 180_000);
+
+    it('refuses to apply over an edition frozen through the site without a sign-off, naming only the count', async () => {
+      const run = await below('nwfl_sign0042_stranded', async (client) => {
+        await loaderShaped(client);
+        await client.query(`INSERT INTO edition (slug, title, kind, period_start, period_end, status, frozen_at) VALUES ('2033-11', 'Made-up canary frozen issue', 'regular', '2033-11-01', '2033-11-30', 'proof', now())`);
+        await client.query(
+          `INSERT INTO edition (slug, title, kind, period_start, period_end, status, frozen_public_input_sha256) VALUES ('2033-12', 'Made-up canary hashed issue', 'regular', '2033-12-01', '2033-12-31', 'published', sha256('x'))`,
+        );
+      });
+      expect(run.code).not.toBe(0);
+      expect(run.stderr).toContain('0042 refuses to apply: 2 editions were frozen through the site with no sign-off');
+      expect(run.stderr).not.toMatch(/canary|2033-1|[0-9a-f]{8}-[0-9a-f]{4}-/);
+      const client = new pg.Client({ connectionString: urlFor(MIGRATOR, MIGRATOR_PW, run.db) });
+      await client.connect();
+      try {
+        expect((await client.query(`SELECT count(*)::int AS n FROM schema_migrations WHERE filename LIKE '0042_%'`)).rows).toEqual([{ n: 0 }]);
+      } finally {
+        await client.end();
+      }
+      await dropDatabase(run.db);
+    }, 180_000);
   });
 
   describe('PUBLISHED (N-12, fix round 1)', () => {

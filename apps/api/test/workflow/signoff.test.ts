@@ -682,7 +682,7 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
       expect((await read(proofs[0]?.id as string, as('lone-admin-token'))).code).toBe(Code.PermissionDenied);
     });
 
-    it('keeps the floor through a published issue: a lift changes nothing, and no request can be added to move it (S-1, P12)', async () => {
+    it('keeps the floor through a published issue: a lift changes nothing, and no SQL path of the app role moves it (S-1, B-2: A35)', async () => {
       const id = await edition();
       const { itemId } = await publishItem(api.pool, { slug: `so-${randomUUID().slice(0, 8)}`, officeId: office, title: 'Floor piece', body: { blocks: [paragraph(text('Meet by Shrike Alley.'))] }, editionId: id });
       const markId = (
@@ -709,22 +709,55 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
         return (await finalsOf()) - before;
       };
       expect(await queuedHere()).toBe(0);
-      // Probe P12: one INSERT as the app role. Refused by row security; the floor holds and nothing is queued.
-      const insert = await api.pool
-        .query(`INSERT INTO signoff_request (id, edition_id, members_input_sha256, public_input_sha256, requested_by_sub) VALUES ($1, $2, $3, $4, 'sub-editor')`, [
-          randomUUID(),
-          id,
-          Buffer.from(r.pair.membersInputSha256, 'hex'),
-          Buffer.from(r.pair.publicInputSha256, 'hex'),
-        ])
-        .then(
-          () => 'ok',
+      // A35 B-2: each app-role SQL path that would void or supersede the sign-off. Each is refused (42501), or changes no
+      // row (row security hides the request of an edition that is not open); after each, the pin, the pair and the
+      // floor are as they were, the keeper queues nothing, and the hosted public PDF is the same file.
+      const pinned = (await owner.query<{ signoff_request_id: string }>(`SELECT signoff_request_id FROM edition WHERE id = $1`, [id])).rows[0]?.signoff_request_id as string;
+      const state = async () =>
+        (
+          await owner.query<Record<string, unknown>>(
+            `SELECT e.signoff_request_id, encode(e.frozen_members_input_sha256, 'hex') AS m, encode(e.frozen_public_input_sha256, 'hex') AS p, r.status,
+                    (SELECT count(*) FROM signoff_request x WHERE x.edition_id = e.id)::int AS requests, (SELECT count(*) FROM signoff_decision d WHERE d.edition_id = e.id)::int AS decisions
+               FROM edition e JOIN signoff_request r ON r.id = e.signoff_request_id WHERE e.id = $1`,
+            [id],
+          )
+        ).rows[0];
+      const was = await state();
+      expect(was).toEqual({ signoff_request_id: pinned, m: r.pair.membersInputSha256, p: r.pair.publicInputSha256, status: 'signed', requests: 1, decisions: 1 });
+      const m = Buffer.from(r.pair.membersInputSha256, 'hex');
+      const p = Buffer.from(r.pair.publicInputSha256, 'hex');
+      const asApp = (sql: string, params: unknown[]) =>
+        api.pool.query(sql, params).then(
+          (result) => `rows ${result.rowCount}`,
           (error: { code?: string }) => error.code,
         );
-      expect(insert).toBe('42501');
-      expect(await queuedHere()).toBe(0);
-      await work();
-      expect(await hosted()).toBe(before);
+      const later = randomUUID();
+      const paths: [string, () => Promise<string | undefined>, string][] = [
+        ['a newer request (probe P12)', () => asApp(`INSERT INTO signoff_request (id, edition_id, members_input_sha256, public_input_sha256, requested_by_sub) VALUES ($1, $2, $3, $4, 'sub-editor')`, [randomUUID(), id, m, p]), '42501'],
+        ['the signed request superseded', () => asApp(`UPDATE signoff_request SET status = 'superseded', closed_at = now() WHERE id = $1`, [pinned]), 'rows 0'],
+        ['the signed request reopened', () => asApp(`UPDATE signoff_request SET status = 'open', closed_at = NULL WHERE id = $1`, [pinned]), 'rows 0'],
+        ['the signed request sent back', () => asApp(`UPDATE signoff_request SET status = 'sent_back' WHERE id = $1`, [pinned]), 'rows 0'],
+        ['the frozen public hash moved', () => asApp(`UPDATE edition SET frozen_public_input_sha256 = sha256('moved') WHERE id = $1`, [id]), '42501'],
+        ['the frozen members hash moved', () => asApp(`UPDATE edition SET frozen_members_input_sha256 = sha256('moved') WHERE id = $1`, [id]), '42501'],
+        [
+          'a later request forged signed, with its decision',
+          () =>
+            asApp(
+              `WITH q AS (INSERT INTO signoff_request (id, edition_id, members_input_sha256, public_input_sha256, requested_by_sub, status, closed_at) VALUES ($1, $2, $3, $4, 'sub-editor', 'signed', now()) RETURNING *)
+               INSERT INTO signoff_decision (request_id, edition_id, members_input_sha256, public_input_sha256, decision, signer_sub, tier, reason) SELECT id, edition_id, members_input_sha256, public_input_sha256, 'signed', 'sub-mal', 1, 'holder' FROM q`,
+              [later, id, m, p],
+            ),
+          '42501',
+        ],
+        ['the pin moved', () => asApp(`UPDATE edition SET signoff_request_id = NULL WHERE id = $1`, [id]), '42501'],
+      ];
+      for (const [what, path, refused] of paths) {
+        expect(await path(), what).toBe(refused);
+        expect(await state(), what).toEqual(was);
+        expect(await queuedHere(), what).toBe(0);
+        await work();
+        expect(await hosted(), what).toBe(before);
+      }
     });
 
     it('refuses Publish while a final is out of date: a mark made after the sign-off (S-2, C02)', async () => {
