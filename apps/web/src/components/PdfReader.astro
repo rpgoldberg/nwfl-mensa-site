@@ -2,7 +2,7 @@
 // PDFVIEW, W-LOOK3 and READER2: the site's reader, one frame whose top edge is its bar (public/scripts/viewer.js
 // draws the file with pdf.js's core API). Moved here unchanged from src/pages/read/[id].astro (NEWS-RENDER R5a) so
 // the Editor's proof page shows its proof in the same reader. `pdf` is the same-origin file the script opens
-// (viewer.js accepts only /documents/<id>.pdf and /officer-area/issues/<id>/proof/<job>.pdf); `download` asks
+// (viewer.js accepts only /documents/<id>.pdf and /officer-area/issues/<id>/proof/<job>.pdf, and R5b-2's /sign/<job>.pdf); `download` asks
 // for the same file as an attachment.
 import pdfjsUrl from 'pdfjs-dist/legacy/build/pdf.min.mjs?url';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
