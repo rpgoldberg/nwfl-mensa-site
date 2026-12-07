@@ -356,7 +356,7 @@ describe.skipIf(!live)('the stored final PDFs (NEWS-RENDER R5b-1)', () => {
       const before = await finals(id);
       if (how === 'tighten') await mark('content_item_id', p.itemId, 'body', 'Avocet Row');
       // R5b-2: A25's loosening, for an issue frozen with no sign-off (before 0042); signed, see A26 S8 below.
-      if (how === 'loosen') await owner.query(`UPDATE signoff_request SET status = 'superseded' WHERE edition_id = $1`, [id]);
+      if (how === 'loosen') await owner.query(`UPDATE edition SET signoff_request_id = NULL WHERE id = $1`, [id]);
       if (how === 'loosen') await lift(lifted as string);
       if (how === 'policy') await owner.query(`UPDATE redaction_policy SET action = 'hide' WHERE audience = 'public' AND category = 'member_address'`);
       try {

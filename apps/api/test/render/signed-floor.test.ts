@@ -40,7 +40,7 @@ describe.skipIf(!live)('a frozen copy never shows more than at its sign-off (A26
     await keepSnapshot(api.pool, id, copies);
     return { id, itemId };
   };
-  /** The edition's request for its frozen pair, signed now. */
+  /** The edition's request for its frozen pair, signed now and pinned (as the superuser, past row security). */
   const sign = async (id: string): Promise<Date> => {
     const req = randomUUID();
     await owner.query(
@@ -50,8 +50,9 @@ describe.skipIf(!live)('a frozen copy never shows more than at its sign-off (A26
     );
     return (
       await owner.query<{ at: Date }>(
-        `INSERT INTO signoff_decision (request_id, edition_id, members_input_sha256, public_input_sha256, decision, signer_sub, tier, reason, decided_at)
-         SELECT id, edition_id, members_input_sha256, public_input_sha256, 'signed', 'sub-mal', 1, 'holder', clock_timestamp() FROM signoff_request WHERE id = $1 RETURNING decided_at AS at`,
+        `WITH d AS (INSERT INTO signoff_decision (request_id, edition_id, members_input_sha256, public_input_sha256, decision, signer_sub, tier, reason, decided_at)
+           SELECT id, edition_id, members_input_sha256, public_input_sha256, 'signed', 'sub-mal', 1, 'holder', clock_timestamp() FROM signoff_request WHERE id = $1 RETURNING decided_at, edition_id, request_id)
+         UPDATE edition e SET signoff_request_id = d.request_id FROM d WHERE e.id = d.edition_id RETURNING d.decided_at AS at`,
         [req],
       )
     ).rows[0]?.at as Date;
@@ -109,9 +110,15 @@ describe.skipIf(!live)('a frozen copy never shows more than at its sign-off (A26
     expect(await signedFloor(api.pool, await row(id))).toBeUndefined();
   });
 
-  it('takes the floor only from the newest request, signed for the frozen pair', async () => {
+  it('takes the floor only from the pinned request, signed for the frozen pair; a later request does not move it (S-1)', async () => {
     const { id } = await frozen('Nothing marked here.');
     const at = await sign(id);
+    expect((await signedFloor(api.pool, await row(id)))?.getTime()).toBe(at.getTime());
+    // A newer request (only a superuser can write one now) is not the pin: the floor stays.
+    await owner.query(
+      `INSERT INTO signoff_request (id, edition_id, members_input_sha256, public_input_sha256, requested_by_sub) SELECT $1, id, frozen_members_input_sha256, frozen_public_input_sha256, 'sub-editor' FROM edition WHERE id = $2`,
+      [randomUUID(), id],
+    );
     expect((await signedFloor(api.pool, await row(id)))?.getTime()).toBe(at.getTime());
     await owner.query(`UPDATE edition SET frozen_public_input_sha256 = sha256('other') WHERE id = $1`, [id]);
     expect(await signedFloor(api.pool, await row(id))).toBeUndefined();

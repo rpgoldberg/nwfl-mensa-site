@@ -22,6 +22,9 @@ import type { Caller } from '../../src/auth/caller.js';
 import { ContentService, SignoffHow, SignoffStatus } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
 import { drainRenderJobs } from '../../src/render/render-job.js';
+import { keepAllFinals } from '../../src/content/finals.js';
+import { calendarSource } from '../../src/events/service.js';
+import { createStructuredLogger } from '../../src/platform/logger.js';
 import type { Texter } from '../../src/search/pages.js';
 import { type Api, MEMBER, as, dump, insertId, startApi } from '../helpers/api.js';
 import { paragraph, publishItem, text } from '../helpers/content.js';
@@ -543,6 +546,51 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
       expect((await read(proofs[0]?.id as string, MEMBER)).code).toBe(Code.PermissionDenied);
       expect((await read(proofs[1]?.id as string, as('lone-admin-token'))).code).toBe('ok');
       expect((await read(proofs[0]?.id as string, as('lone-admin-token'))).code).toBe(Code.PermissionDenied);
+    });
+
+    it('keeps the floor through a published issue: a lift changes nothing, and no request can be added to move it (S-1, P12)', async () => {
+      const id = await edition();
+      const { itemId } = await publishItem(api.pool, { slug: `so-${randomUUID().slice(0, 8)}`, officeId: office, title: 'Floor piece', body: { blocks: [paragraph(text('Meet by Shrike Alley.'))] }, editionId: id });
+      const markId = (
+        await owner.query<{ id: string }>(`INSERT INTO redaction_mark (content_item_id, field, quote, category, created_by_sub) VALUES ($1, 'body', 'Shrike Alley', 'member_address', 'sub-officer') RETURNING id`, [itemId])
+      ).rows[0]?.id as string;
+      const r = await open(id);
+      expect(await sign(r)).toMatchObject({ code: 'ok' });
+      expect(await freeze(id, r.pair)).toMatchObject({ code: 'ok' });
+      await work();
+      await content().publishEdition({ editionId: id }, ADMIN);
+      const hosted = async () => (await owner.query<{ public_pdf_file_id: string }>(`SELECT public_pdf_file_id FROM edition WHERE id = $1`, [id])).rows[0]?.public_pdf_file_id;
+      const before = await hosted();
+      // The OpenSignoff guard: a frozen issue is never asked again (mutant C03).
+      expect(await codeOf(() => content().openSignoff({ editionId: id, ...r.pair }, EDITOR))).toEqual({ code: Code.FailedPrecondition, message: 'a frozen issue is not signed off again' });
+      await owner.query(`INSERT INTO redaction_mark_removal (mark_id, status, proposed_by_sub) VALUES ($1, 'pending', 'sub-officer')`, [markId]);
+      await owner.query(`UPDATE redaction_mark_removal SET status = 'applied', approved_by_sub = 'sub-editor', approved_at = now() WHERE mark_id = $1`, [markId]);
+      await owner.query(`UPDATE redaction_mark SET status = 'removed', removed_at = now() WHERE id = $1`, [markId]);
+      const deps = { db: api.pool, calendar: calendarSource(api.pool, createStructuredLogger({ sink: () => {} })), readImage: () => Promise.resolve(undefined) };
+      // The keeper's pass, counted for this edition only (other tests' editions share the database).
+      const finalsOf = async () => Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM render_job WHERE edition_id = $1 AND kind = 'final'`, [id])).rows[0]?.n);
+      const queuedHere = async () => {
+        const before = await finalsOf();
+        await keepAllFinals(deps);
+        return (await finalsOf()) - before;
+      };
+      expect(await queuedHere()).toBe(0);
+      // Probe P12: one INSERT as the app role. Refused by row security; the floor holds and nothing is queued.
+      const insert = await api.pool
+        .query(`INSERT INTO signoff_request (id, edition_id, members_input_sha256, public_input_sha256, requested_by_sub) VALUES ($1, $2, $3, $4, 'sub-editor')`, [
+          randomUUID(),
+          id,
+          Buffer.from(r.pair.membersInputSha256, 'hex'),
+          Buffer.from(r.pair.publicInputSha256, 'hex'),
+        ])
+        .then(
+          () => 'ok',
+          (error: { code?: string }) => error.code,
+        );
+      expect(insert).toBe('42501');
+      expect(await queuedHere()).toBe(0);
+      await work();
+      expect(await hosted()).toBe(before);
     });
 
     it('refuses an open issue, and an issue frozen with no sign-off', async () => {

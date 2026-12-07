@@ -621,8 +621,16 @@ export function signoffHandlers(deps: SignoffDeps): Partial<ServiceImpl<typeof C
 
 }
 
-/** S1: whether the edition's NEWEST request is signed for exactly this pair (FreezeEdition's gate). */
-export async function signedFor(db: Queryable, editionId: string, pair: { members: Buffer; public: Buffer }): Promise<boolean> {
-  const newest = (await requestsOf(db, editionId))[0];
-  return newest?.status === 'signed' && newest.members_input_sha256.equals(pair.members) && newest.public_input_sha256.equals(pair.public);
+/**
+ * S1 (fix round 1, S-1): FreezeEdition's gate and pin, in its transaction: edition_freeze_signoff (0042) refuses unless the
+ * edition's NEWEST request is signed for exactly this pair, then sets the frozen pair and pins that request. A refusal is
+ * NOT_SIGNED; the freeze rolls back.
+ */
+export async function pinSignoff(client: Queryable, editionId: string, members: Buffer, pub: Buffer): Promise<void> {
+  try {
+    await client.query(`SELECT edition_freeze_signoff($1, $2, $3)`, [editionId, members, pub]);
+  } catch (error) {
+    if ((error as { code?: string }).code === '55000') throw new ConnectError(NOT_SIGNED, Code.FailedPrecondition);
+    throw error;
+  }
 }

@@ -23,11 +23,22 @@
 --                     pair back, in any request of the edition, bars every later tier unless its seat is vacant.
 --   edition           members_pdf_file_id: the members final released to members by Publish (a members file of
 --                     THAT edition, by a composite key as 0007's public one); members_pdf_audience its constant.
---                     The app role LOSES UPDATE on public_pdf_file_id (A29 B-4) and never had members_pdf_file_id:
---                     only edition_publish and the worker's finish set them.
+--                     signoff_request_id (fix round 1, S-1): the signed request the edition was frozen under, pinned
+--                     by edition_freeze_signoff in the freeze's own transaction, once; the A26 S8 floor and Publish
+--                     read only it, never "the newest request". published_at (N-12): set by edition_publish alone; a
+--                     CHECK makes 'published' need it (NOT VALID: rows published before 0042 are left as they are).
+--                     The app role LOSES UPDATE on public_pdf_file_id (A29 B-4), on the frozen pair and on the status
+--                     'published' (the CHECK), never had the other new columns, and inserts none of them: only
+--                     edition_freeze_signoff, edition_publish and the worker's finish set them.
+--   row security      (fix round 1, S-1) a RESTRICTIVE policy on signoff_request, signoff_decision and signoff_away:
+--                     no row is written, and no request changed, unless its edition is open. The tables are forced,
+--                     so it binds the app role and the owner alike; the worker has no grant on them.
+--   edition_freeze_signoff()  The freeze's step, SECURITY DEFINER: the edition 'proof' and not yet pinned, its newest
+--                     request signed (a 'signed' decision) for exactly the pair given; it sets the frozen pair and the
+--                     pin. Anything else is refused (55000) and the freeze rolls back.
 --   edition_publish() Publish (A26 S7), SECURITY DEFINER: the Webmaster's or the Admin's groups (a trust, as 0016's
 --                     original read), publication_ledger_lock() then the edition row; status 'proof'; no final of
---                     the edition queued (S-2); the edition's newest request signed for exactly the pair it was
+--                     the edition queued (S-2); the edition's PINNED request signed for exactly the pair it was
 --                     frozen with; each copy's newest final done, kept (gate-passed: a refused one stores none) and
 --                     the file the API checked current; then it sets both files, 'published', and one 0016 row per
 --                     copy. The API checks "not withheld" (the fingerprint, A21.5) under the same two locks first.
@@ -42,12 +53,15 @@
 -- F3 (PLAN H; required until LGN4-GUARD merges):
 --   * Foreign keys: signoff_request.edition_id, signoff_away.edition_id -> edition (id); signoff_decision (request_id,
 --     edition_id, members_input_sha256, public_input_sha256) -> signoff_request (the same four, UNIQUE there);
---     edition (members_pdf_file_id, id, members_pdf_audience) -> stored_file (id, edition_id, audience). Every one
---     NO ACTION (ON DELETE and ON UPDATE): no code runs inside a key action. Their checks run with row security off; the
---     three new tables are LISTED (below), so their errors carry no DETAIL; edition's DETAIL holds uuids and a fixed
---     word only.
+--     edition (members_pdf_file_id, id, members_pdf_audience) -> stored_file (id, edition_id, audience); edition
+--     (signoff_request_id, id) -> signoff_request (id, edition_id). Every one NO ACTION (ON DELETE and ON UPDATE): no
+--     code runs inside a key action. Their checks run with row security off. On the three new tables (LISTED, below)
+--     a key error's DETAIL reads "Key is not present in table ..." with no value in it, for the app role and the
+--     owner; edition's DETAIL holds uuids and a fixed word only.
 --   * No trigger, no rule and no domain is added. The CHECKs are table CHECKs (hash lengths, fixed words, the note's
---     length and that only a send-back has one, a tier and its reason, whole notified fields), added in place.
+--     length and that only a send-back has one, a tier and its reason, whole notified fields, published needs
+--     published_at), added in place. The RESTRICTIVE policies read edition.status only; a refusal is "new row violates
+--     row-level security policy" with no value.
 --   * Non-constant defaults: requested_at, declared_at and decided_at DEFAULT now(), and signoff_request.seq an
 --     identity; each runs in its inserting statement, never inside a key action, and cannot raise a value-bearing
 --     error. members_pdf_audience is a constant generated column, as 0007's public one.
@@ -55,9 +69,12 @@
 --     id or text, so all three are LISTED: RLS ENABLE and FORCE with 0037's one policy (lgn4_grants_only), and a
 --     failing CHECK or key reaches the app role and the owner with no DETAIL (test/migrations/signoff-0042.test.ts).
 --   * edition stays NOT_LISTED (its new column is a uuid; its CHECKs and key carry ids and fixed words).
---   * The definers (edition_publish, render_job_finish) have a fixed search_path, EXECUTE revoked from PUBLIC, and
---     are granted only where the code needs them: edition_publish to the app role, render_job_finish as 0040 gave
---     it (nwfl_worker_grants() moves it to the worker). signoff_tiers, signoff_seat and signoff_wait are invokers.
+--   * The definers (edition_freeze_signoff, edition_publish, render_job_finish, render_job_let_go) have a fixed
+--     search_path, EXECUTE revoked from PUBLIC, and are granted only where the code needs them: the first two and
+--     render_job_let_go to the app role, render_job_finish as 0040 gave it (nwfl_worker_grants() moves it to the
+--     worker). signoff_tiers, signoff_seat and signoff_wait are invokers.
+--   * render_job_let_go (fix round 1, N-5): as 0041's, and a 'signoff' proof's bytes go when its input is not the
+--     issue's now, or once its edition is frozen; still never a final's.
 --   Conclusion: nothing here can raise a value-bearing error on a listed table.
 --
 -- No transaction control here: migrate.sh wraps the file and its ledger row in one psql -1.
@@ -135,6 +152,18 @@ ALTER TABLE signoff_decision ENABLE ROW LEVEL SECURITY;
 ALTER TABLE signoff_decision FORCE ROW LEVEL SECURITY;
 CREATE POLICY lgn4_grants_only ON signoff_decision AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true);
 
+-- Fix round 1 (S-1): a sign-off is asked, decided and declared, and a request changed, only while its edition is open,
+-- so nothing can supersede or add to the sign-off a frozen edition was pinned under. Reads are not restricted.
+CREATE POLICY signoff_open_edition ON signoff_request AS RESTRICTIVE FOR INSERT TO PUBLIC
+  WITH CHECK (EXISTS (SELECT 1 FROM edition e WHERE e.id = edition_id AND e.status IN ('planning', 'collecting', 'drafting')));
+CREATE POLICY signoff_open_edition_change ON signoff_request AS RESTRICTIVE FOR UPDATE TO PUBLIC
+  USING (EXISTS (SELECT 1 FROM edition e WHERE e.id = edition_id AND e.status IN ('planning', 'collecting', 'drafting')))
+  WITH CHECK (EXISTS (SELECT 1 FROM edition e WHERE e.id = edition_id AND e.status IN ('planning', 'collecting', 'drafting')));
+CREATE POLICY signoff_open_edition ON signoff_decision AS RESTRICTIVE FOR INSERT TO PUBLIC
+  WITH CHECK (EXISTS (SELECT 1 FROM edition e WHERE e.id = edition_id AND e.status IN ('planning', 'collecting', 'drafting')));
+CREATE POLICY signoff_open_edition ON signoff_away AS RESTRICTIVE FOR INSERT TO PUBLIC
+  WITH CHECK (EXISTS (SELECT 1 FROM edition e WHERE e.id = edition_id AND e.status IN ('planning', 'collecting', 'drafting')));
+
 -- 4. The tiers, from the DB clock (N-7). The 72 hours live here and nowhere else.
 CREATE FUNCTION signoff_wait() RETURNS interval
   LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, public, pg_temp AS $fn$ SELECT interval '72 hours' $fn$;
@@ -208,20 +237,54 @@ REVOKE EXECUTE ON FUNCTION signoff_wait(), signoff_seat(text), signoff_tiers(uui
 GRANT EXECUTE ON FUNCTION signoff_wait(), signoff_seat(text), signoff_tiers(uuid) TO nwfl;
 
 -- 5. The members final released to members, and who may point an edition at its files.
+ALTER TABLE signoff_request ADD CONSTRAINT signoff_request_id_edition UNIQUE (id, edition_id);
 ALTER TABLE edition
   ADD COLUMN members_pdf_file_id uuid,
   ADD COLUMN members_pdf_audience text GENERATED ALWAYS AS ('members') STORED,
+  ADD COLUMN signoff_request_id uuid,
+  ADD COLUMN published_at timestamptz,
   ADD CONSTRAINT edition_members_pdf_is_members_of_edition
-    FOREIGN KEY (members_pdf_file_id, id, members_pdf_audience) REFERENCES stored_file (id, edition_id, audience);
-REVOKE UPDATE ON edition FROM nwfl;
-GRANT UPDATE (slug, volume, issue_number, title, kind, period_start, period_end, submission_deadline, status, frozen_at, updated_at,
-              frozen_members_input_sha256, frozen_public_input_sha256) ON edition TO nwfl;
+    FOREIGN KEY (members_pdf_file_id, id, members_pdf_audience) REFERENCES stored_file (id, edition_id, audience),
+  ADD CONSTRAINT edition_signoff_of_edition FOREIGN KEY (signoff_request_id, id) REFERENCES signoff_request (id, edition_id);
+-- N-12: 'published' only through edition_publish. NOT VALID: an edition published before 0042 is left as it is.
+ALTER TABLE edition ADD CONSTRAINT edition_published_by_publish CHECK (status <> 'published' OR published_at IS NOT NULL) NOT VALID;
+REVOKE INSERT, UPDATE ON edition FROM nwfl;
+GRANT INSERT (slug, volume, issue_number, title, kind, period_start, period_end, submission_deadline, status) ON edition TO nwfl;
+GRANT UPDATE (slug, volume, issue_number, title, kind, period_start, period_end, submission_deadline, status, frozen_at, updated_at) ON edition TO nwfl;
 
 -- 6. The sign-off proof: a render job of its own kind.
 ALTER TABLE render_job DROP CONSTRAINT render_job_kind;
 ALTER TABLE render_job ADD CONSTRAINT render_job_kind CHECK (kind IN ('proof', 'final', 'signoff'));
 
--- 7. Publish.
+-- 7. The freeze's pin (fix round 1, S-1): in the freeze's own transaction, after it set the status 'proof'. The edition
+--    must be frozen and not yet pinned, and its newest request signed for exactly this pair; then the frozen pair and the
+--    pin are set together. The app role writes neither column itself.
+CREATE FUNCTION edition_freeze_signoff(p_edition uuid, p_members bytea, p_public bytea) RETURNS uuid
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $fn$
+DECLARE
+  v_ed  edition;
+  v_req signoff_request;
+BEGIN
+  SELECT * INTO v_ed FROM edition WHERE id = p_edition FOR UPDATE;
+  IF NOT FOUND OR v_ed.status <> 'proof' OR v_ed.signoff_request_id IS NOT NULL THEN
+    RAISE EXCEPTION 'only an edition being frozen is pinned to its sign-off, once' USING ERRCODE = '55000';
+  END IF;
+  SELECT * INTO v_req FROM signoff_request WHERE edition_id = p_edition ORDER BY seq DESC LIMIT 1;
+  IF NOT FOUND OR v_req.status <> 'signed'
+     OR NOT EXISTS (SELECT 1 FROM signoff_decision d WHERE d.request_id = v_req.id AND d.decision = 'signed')
+     OR v_req.members_input_sha256 IS DISTINCT FROM p_members OR v_req.public_input_sha256 IS DISTINCT FROM p_public THEN
+    RAISE EXCEPTION 'the issue is not signed off as it is frozen' USING ERRCODE = '55000';
+  END IF;
+  UPDATE edition SET frozen_members_input_sha256 = p_members, frozen_public_input_sha256 = p_public, signoff_request_id = v_req.id
+   WHERE id = p_edition;
+  RETURN v_req.id;
+END
+$fn$;
+
+REVOKE EXECUTE ON FUNCTION edition_freeze_signoff(uuid, bytea, bytea) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION edition_freeze_signoff(uuid, bytea, bytea) TO nwfl;
+
+-- 8. Publish.
 CREATE FUNCTION edition_publish(p_edition uuid, p_members_file uuid, p_public_file uuid, p_groups text[]) RETURNS uuid
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $fn$
 DECLARE
@@ -242,7 +305,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM render_job WHERE edition_id = p_edition AND kind = 'final' AND status = 'queued') THEN
     RAISE EXCEPTION 'a final PDF of the issue is still being made' USING ERRCODE = '55000';
   END IF;
-  SELECT * INTO v_req FROM signoff_request WHERE edition_id = p_edition ORDER BY seq DESC LIMIT 1;
+  SELECT * INTO v_req FROM signoff_request WHERE id = v_ed.signoff_request_id AND edition_id = p_edition;
   IF NOT FOUND OR v_req.status <> 'signed'
      OR NOT EXISTS (SELECT 1 FROM signoff_decision d WHERE d.request_id = v_req.id AND d.decision = 'signed')
      OR v_req.members_input_sha256 IS DISTINCT FROM v_ed.frozen_members_input_sha256
@@ -259,7 +322,8 @@ BEGIN
     PERFORM publication_ledger_record('stored_file', v_file, v_copy, v_job.sha256,
       jsonb_build_object('served', 'final', 'edition', p_edition, 'job', v_job.id, 'input_sha256', encode(v_job.input_sha256, 'hex'), 'request', v_req.id), 0);
   END LOOP;
-  UPDATE edition SET status = 'published', public_pdf_file_id = p_public_file, members_pdf_file_id = p_members_file, updated_at = now()
+  UPDATE edition SET status = 'published', public_pdf_file_id = p_public_file, members_pdf_file_id = p_members_file, published_at = now(),
+                     updated_at = now()
    WHERE id = p_edition;
   RETURN v_req.id;
 END
@@ -268,7 +332,7 @@ $fn$;
 REVOKE EXECUTE ON FUNCTION edition_publish(uuid, uuid, uuid, text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION edition_publish(uuid, uuid, uuid, text[]) TO nwfl;
 
--- 8. The finish, as 0041's; a final's takes the ledger lock and then its edition's row first (A26 S8), and a final of a
+-- 9. The finish, as 0041's; a final's takes the ledger lock and then its edition's row first (A26 S8), and a final of a
 --    PUBLISHED edition re-points (or, refused by the gate, withdraws) that copy's hosted file, with its 0016 rows.
 CREATE OR REPLACE FUNCTION render_job_finish(p_job uuid, p_claim uuid, p_pdf bytea, p_pages integer, p_warnings jsonb, p_refusal text) RETURNS boolean
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $fn$
@@ -346,3 +410,20 @@ BEGIN
 END
 $fn$;
 SELECT nwfl_worker_grants();
+
+-- 10. The app role's let-go (0041), and fix round 1 (N-5): a 'signoff' proof's bytes also go when its input is not the
+--     issue's now (p_now), or once its edition is frozen (the sign-off is over). Never a final's.
+CREATE OR REPLACE FUNCTION render_job_let_go(p_job uuid, p_now bytea) RETURNS boolean
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $fn$
+BEGIN
+  IF p_now IS NULL OR octet_length(p_now) <> 32 THEN
+    RAISE EXCEPTION 'an input hash is 32 bytes' USING ERRCODE = '22023';
+  END IF;
+  UPDATE render_payload p SET pdf = NULL
+    FROM render_job j JOIN edition e ON e.id = j.edition_id
+   WHERE p.job_id = p_job AND j.id = p_job AND j.status = 'done' AND p.pdf IS NOT NULL
+     AND ((j.kind = 'proof' AND j.input_sha256 <> p_now AND e.status IN ('proof', 'published'))
+       OR (j.kind = 'signoff' AND (j.input_sha256 <> p_now OR e.status IN ('proof', 'published'))));
+  RETURN FOUND;
+END
+$fn$;

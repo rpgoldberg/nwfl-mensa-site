@@ -39,7 +39,7 @@ import { keepFinals } from '../render/finals.js';
 import { NO_PICTURE_STORE } from '../render/issue-input.js';
 import { frozenCopies, keepSnapshot } from '../render/proof.js';
 import { latestFinals, latestProofs } from '../render/proof-jobs.js';
-import { NOT_SIGNED, signedFor } from './signoff.js';
+import { pinSignoff } from './signoff.js';
 
 const KIND_NAMES = namesOf(EDITION_KINDS);
 const STATUS_NAMES = namesOf(EDITION_STATUSES);
@@ -238,9 +238,10 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         const copies = await frozenCopies(client, calendarSource(client, deps.logger), await load(client, edition.id));
         const same = (sent: string, now: Buffer): boolean => sent === now.toString('hex');
         if (!same(request.membersInputSha256, copies.members.sha256) || !same(request.publicInputSha256, copies.public.sha256)) throw new ConnectError(STALE_FREEZE, Code.Aborted);
-        // R5b-2 (A26 S1): the edition's NEWEST sign-off request is signed for exactly the pair computed here.
-        if (!(await signedFor(client, edition.id, { members: copies.members.sha256, public: copies.public.sha256 }))) throw new ConnectError(NOT_SIGNED, Code.FailedPrecondition);
-        await client.query(`UPDATE edition SET frozen_members_input_sha256 = $2, frozen_public_input_sha256 = $3 WHERE id = $1`, [edition.id, copies.members.sha256, copies.public.sha256]);
+        // R5b-2 (A26 S1; fix round 1, S-1): the edition's NEWEST sign-off request must be signed for exactly the pair
+        // computed here; edition_freeze_signoff checks it in SQL and pins that request with the frozen pair, once. The A26
+        // S8 floor and Publish read only the pin. The app role writes neither column itself.
+        await pinSignoff(client, edition.id, copies.members.sha256, copies.public.sha256);
         await keepSnapshot(client, edition.id, copies);
         // R5b-1: both finals queued for the worker, each from the snapshot as today's redaction reads it (render/finals.ts).
         const finals = await keepFinals({ db: client, calendar: calendarSource(client, deps.logger), readImage: NO_PICTURE_STORE }, await load(client, edition.id));

@@ -14,6 +14,12 @@
 //               done and kept finals; sets both files and 0016 rows.
 //   FINISH      after Publish a newer final re-points its copy's file (0016 rows); a gate refusal withdraws it; a
 //               stale final finishing late changes nothing; before Publish nothing is pointed.
+//   PIN (S-1)   fix round 1: the freeze pins the signed request on the edition (edition_freeze_signoff, once); the app
+//               role can neither unpin it nor rewrite the frozen pair; no request, decision or away is written, and no
+//               request changed, for an edition that is not open (row security, for every role but a superuser).
+//   PUBLISHED   fix round 1 (N-12): an edition reaches 'published' only through edition_publish (published_at); the app
+//               role cannot insert the file columns.
+//   LET GO      fix round 1 (N-5): a sign-off proof's bytes go once it is stale, or once its edition is frozen.
 // Every subject and value here is made up.
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -183,11 +189,25 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
       )
     ).rows;
   /** A frozen edition signed for its pair, with both finals stored. */
-  const ready = async (): Promise<{ ed: string; members: string; public: string; req: string }> => {
-    const ed = await edition('proof');
-    const req = await request(ed);
-    expect(await decide(req, ed, 'signed')).toBe('ok');
+  /** Freezes an open edition as the API's freeze does: status, then the pin of its signed request with the frozen pair. */
+  const freezePinned = (ed: string, pair = 'p'): Promise<string> =>
+    app
+      .query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [ed])
+      .then(() => sqlstate(app, `SELECT edition_freeze_signoff($1, $2, $3)`, [ed, sha(`${pair}/members`), sha(`${pair}/public`)]));
+  /** Freezes an open edition with no pin (an edition frozen before 0042, or a freeze the pin refused): as the owner. */
+  const freezeBare = (ed: string, pair = 'p'): Promise<pg.QueryResult> =>
+    owner.query(`UPDATE edition SET status = 'proof', frozen_at = now(), frozen_members_input_sha256 = $2, frozen_public_input_sha256 = $3 WHERE id = $1`, [ed, sha(`${pair}/members`), sha(`${pair}/public`)]);
+  /** A frozen edition signed for its pair while open, pinned. */
+  const frozenSigned = async (pair = 'p'): Promise<{ ed: string; req: string }> => {
+    const ed = await edition();
+    const req = await request(ed, pair);
+    expect(await decide(req, ed, 'signed', 1, pair)).toBe('ok');
     await close(req, 'signed');
+    expect(await freezePinned(ed, pair)).toBe('ok');
+    return { ed, req };
+  };
+  const ready = async (): Promise<{ ed: string; members: string; public: string; req: string }> => {
+    const { ed, req } = await frozenSigned();
     return { ed, req, members: await final(ed, 'members'), public: await final(ed, 'public') };
   };
   const publish = (ed: string, members: string | null, pub: string | null, groups = WEBMASTER, as: pg.Pool | pg.Client = app): Promise<string> =>
@@ -481,10 +501,7 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
     });
 
     it('refuses while an older final of the edition is still queued, even with a newer one of its copy stored (S-2)', async () => {
-      const ed = await edition('proof');
-      const req = await request(ed);
-      expect(await decide(req, ed, 'signed')).toBe('ok');
-      await close(req, 'signed');
+      const { ed } = await frozenSigned();
       const older = await queue(ed, 'public', 'older, still being made');
       await claimJob(older);
       const members = await final(ed, 'members');
@@ -507,21 +524,30 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
       await queue(queued.ed, 'public', 'later');
       expect(await publish(queued.ed, queued.members, queued.public)).toBe(NOT_IN_STATE);
 
-      const sent = await edition('proof');
+      const sent = await edition();
       const req = await request(sent);
       expect(await decide(req, sent, 'sent_back', 1, 'p', 'Made-up no')).toBe('ok');
       await close(req, 'sent_back');
+      expect(await freezePinned(sent)).toBe(NOT_IN_STATE);
+      await freezeBare(sent);
       expect(await publish(sent, await final(sent, 'members'), await final(sent, 'public'))).toBe(NOT_IN_STATE);
 
-      const superseded = await ready();
-      await close(superseded.req, 'superseded');
-      await request(superseded.ed, 'p', 'made-up-admin');
-      expect(await publish(superseded.ed, superseded.members, superseded.public)).toBe(NOT_IN_STATE);
+      // A signed request superseded by a newer one (asked again while open) is never pinned.
+      const superseded = await edition();
+      const first = await request(superseded);
+      expect(await decide(first, superseded, 'signed')).toBe('ok');
+      await close(first, 'superseded');
+      await request(superseded, 'p', 'made-up-admin');
+      expect(await freezePinned(superseded)).toBe(NOT_IN_STATE);
+      await freezeBare(superseded);
+      expect(await publish(superseded, await final(superseded, 'members'), await final(superseded, 'public'))).toBe(NOT_IN_STATE);
 
-      const otherPair = await edition('proof', 'frozen pair');
+      const otherPair = await edition();
       const signed = await request(otherPair, 'signed pair');
       expect(await decide(signed, otherPair, 'signed', 1, 'signed pair')).toBe('ok');
       await close(signed, 'signed');
+      expect(await freezePinned(otherPair, 'frozen pair')).toBe(NOT_IN_STATE);
+      await freezeBare(otherPair, 'frozen pair');
       expect(await publish(otherPair, await final(otherPair, 'members'), await final(otherPair, 'public'))).toBe(NOT_IN_STATE);
 
       const notReady = await ready();
@@ -530,7 +556,97 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
       const refused = await queue(notReady.ed, 'public', 'refused');
       expect(await finish(refused, await claimJob(refused), null, 'gate')).toBe(true);
       expect(await publish(notReady.ed, notReady.members, notReady.public)).toBe(NOT_IN_STATE);
-      for (const ed of [open, queued.ed, sent, superseded.ed, otherPair, notReady.ed]) expect((await hosted(ed)).public_pdf_file_id).toBeNull();
+      for (const ed of [open, queued.ed, sent, superseded, otherPair, notReady.ed]) expect((await hosted(ed)).public_pdf_file_id).toBeNull();
+    });
+  });
+
+  describe('PIN (S-1, fix round 1)', () => {
+    it('pins the signed request at the freeze, once; the app role can neither unpin nor re-point it, nor rewrite the frozen pair', async () => {
+      const { ed, req } = await frozenSigned();
+      expect(await one(owner, `SELECT signoff_request_id, frozen_members_input_sha256 = $2 AS m FROM edition WHERE id = $1`, [ed, sha('p/members')])).toEqual({ signoff_request_id: req, m: true });
+      expect(await sqlstate(app, `UPDATE edition SET signoff_request_id = NULL WHERE id = $1`, [ed])).toBe(NOT_PERMITTED);
+      expect(await sqlstate(app, `UPDATE edition SET frozen_members_input_sha256 = $2 WHERE id = $1`, [ed, sha('other')])).toBe(NOT_PERMITTED);
+      expect(await sqlstate(app, `UPDATE edition SET frozen_public_input_sha256 = $2 WHERE id = $1`, [ed, sha('other')])).toBe(NOT_PERMITTED);
+      expect(await sqlstate(app, `SELECT edition_freeze_signoff($1, $2, $3)`, [ed, sha('p/members'), sha('p/public')])).toBe(NOT_IN_STATE);
+      expect(await sqlstate(worker, `SELECT edition_freeze_signoff($1, $2, $3)`, [ed, sha('p/members'), sha('p/public')])).toBe(NOT_PERMITTED);
+      const { rows } = await owner.query(
+        `SELECT has_function_privilege('public', 'edition_freeze_signoff(uuid, bytea, bytea)', 'EXECUTE') AS public, (SELECT prosecdef FROM pg_proc WHERE proname = 'edition_freeze_signoff') AS definer`,
+      );
+      expect(rows[0]).toEqual({ public: false, definer: true });
+    });
+
+    it('pins nothing on an open edition, an unsigned one, or a pair other than the one signed', async () => {
+      const open = await edition();
+      expect(await sqlstate(app, `SELECT edition_freeze_signoff($1, $2, $3)`, [open, sha('p/members'), sha('p/public')])).toBe(NOT_IN_STATE);
+      const unsigned = await edition();
+      await request(unsigned);
+      expect(await freezePinned(unsigned)).toBe(NOT_IN_STATE);
+      expect(await one(owner, `SELECT signoff_request_id FROM edition WHERE id = $1`, [unsigned])).toEqual({ signoff_request_id: null });
+    });
+
+    it('takes no request, decision or away, and changes no request, for an edition that is not open (probe P12)', async () => {
+      const { ed, req } = await frozenSigned();
+      const late = await edition();
+      const waiting = await request(late);
+      await freezeBare(late);
+      expect(await sqlstate(app, `INSERT INTO signoff_request (id, edition_id, members_input_sha256, public_input_sha256, requested_by_sub) VALUES ($1, $2, $3, $4, 'made-up')`, [randomUUID(), ed, sha('p/members'), sha('p/public')])).toBe(NOT_PERMITTED);
+      expect(await decide(waiting, late, 'signed')).toBe(NOT_PERMITTED);
+      expect(await sqlstate(app, `INSERT INTO signoff_away (id, edition_id, kind, declared_by_sub) VALUES ($1, $2, 'stood_aside', 'made-up')`, [randomUUID(), ed])).toBe(NOT_PERMITTED);
+      const changed = await app.query(`UPDATE signoff_request SET status = 'superseded', closed_at = now() WHERE id = $1`, [req]);
+      expect(changed.rowCount).toBe(0);
+      expect(await one(owner, `SELECT status FROM signoff_request WHERE id = $1`, [req])).toEqual({ status: 'signed' });
+      // The owner too: the tables are forced.
+      expect(await sqlstate(owner, `INSERT INTO signoff_request (id, edition_id, members_input_sha256, public_input_sha256, requested_by_sub) VALUES ($1, $2, $3, $4, 'made-up')`, [randomUUID(), ed, sha('p/members'), sha('p/public')])).toBe(NOT_PERMITTED);
+    });
+
+    it('publishes under the pinned request only: unpinned, the publish is refused', async () => {
+      const r = await ready();
+      await owner.query(`UPDATE edition SET signoff_request_id = NULL WHERE id = $1`, [r.ed]);
+      expect(await publish(r.ed, r.members, r.public)).toBe(NOT_IN_STATE);
+    });
+  });
+
+  describe('PUBLISHED (N-12, fix round 1)', () => {
+    it('reaches published only through edition_publish; the app role cannot insert the file columns', async () => {
+      expect(
+        await sqlstate(app, `INSERT INTO edition (slug, title, kind, period_start, period_end, status) VALUES ('2034-99', 'Made-up', 'regular', '2034-01-01', '2034-01-31', 'published')`),
+      ).toBe(CHECK_VIOLATION);
+      const ed = await edition();
+      expect(await sqlstate(app, `UPDATE edition SET status = 'published' WHERE id = $1`, [ed])).toBe(CHECK_VIOLATION);
+      expect(await sqlstate(app, `UPDATE edition SET published_at = now() WHERE id = $1`, [ed])).toBe(NOT_PERMITTED);
+      for (const column of ['public_pdf_file_id', 'members_pdf_file_id', 'published_at', 'signoff_request_id', 'frozen_members_input_sha256']) {
+        expect(await sqlstate(app, `INSERT INTO edition (slug, title, kind, period_start, period_end, ${column}) VALUES ('2034-98', 'Made-up', 'regular', '2034-01-01', '2034-01-31', NULL)`), column).toBe(NOT_PERMITTED);
+      }
+      const r = await ready();
+      expect(await publish(r.ed, r.members, r.public)).toBe('ok');
+      expect(await one(owner, `SELECT status, published_at IS NOT NULL AS dated FROM edition WHERE id = $1`, [r.ed])).toEqual({ status: 'published', dated: true });
+    });
+  });
+
+  describe('LET GO (N-5, fix round 1)', () => {
+    const signoffJob = async (ed: string, input: string): Promise<string> => {
+      const id = randomUUID();
+      await app.query(`INSERT INTO render_job (id, edition_id, kind, audience, input_sha256) VALUES ($1, $2, 'signoff', 'members', $3)`, [id, ed, sha(input)]);
+      await app.query(`INSERT INTO render_payload (job_id, input, creation_seconds) VALUES ($1, '{}', 1)`, [id]);
+      expect(await finish(id, await claimJob(id), Buffer.from('%PDF-1.7 signoff'))).toBe(true);
+      return id;
+    };
+    const letGo = async (job: string, now: string): Promise<boolean> => (await one<{ gone: boolean }>(app, `SELECT render_job_let_go($1, $2) AS gone`, [job, sha(now)])).gone;
+    const kept = async (job: string): Promise<boolean> => (await one<{ kept: boolean }>(owner, `SELECT pdf IS NOT NULL AS kept FROM render_payload WHERE job_id = $1`, [job])).kept;
+
+    it('lets go a stale sign-off proof of an open edition, keeps a current one, and lets go any of a frozen one; never a final', async () => {
+      const ed = await edition();
+      const current = await signoffJob(ed, 'pair now');
+      expect(await letGo(current, 'pair now')).toBe(false);
+      expect(await kept(current)).toBe(true);
+      expect(await letGo(current, 'pair later')).toBe(true);
+      expect(await kept(current)).toBe(false);
+      const frozen = await signoffJob(ed, 'pair frozen');
+      await freezeBare(ed);
+      expect(await letGo(frozen, 'pair frozen')).toBe(true);
+      const r = await ready();
+      const finalJob = (await one<{ id: string }>(owner, `SELECT id FROM render_job WHERE file_id = $1`, [r.public])).id;
+      expect(await letGo(finalJob, 'anything')).toBe(false);
     });
   });
 
