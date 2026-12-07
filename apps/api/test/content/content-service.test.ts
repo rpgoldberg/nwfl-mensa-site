@@ -8,6 +8,7 @@ import { type Api, MEMBER, OFFICER, dump, insertId, startApi } from '../helpers/
 import { membersSpan, paragraph, publishItem, text } from '../helpers/content.js';
 import pg from 'pg';
 import { live, url } from '../helpers/pg.js';
+import { insertable, markPublished } from '../helpers/published.js';
 
 /** Runs `fn` as the owner of the database `pool` is connected to (the superuser of the throwaway container). */
 async function asOwner<T>(pool: pg.Pool, fn: (client: pg.Client) => Promise<T>): Promise<T> {
@@ -79,7 +80,8 @@ describe.skipIf(!live)('ContentService reads', () => {
       ['2026-10', 'published', '2026-10-01', 'members'],
       ['2026-12', 'collecting', '2026-12-01', null],
     ] as const) {
-      const edition = await insertId(pool, `INSERT INTO edition (slug, title, kind, period_start, period_end, status, volume, issue_number) VALUES ($1, $1, 'regular', $2, ($2::date + 60), $3, 30, 4) RETURNING id`, [slug, start, status]);
+      const edition = await insertId(pool, `INSERT INTO edition (slug, title, kind, period_start, period_end, status, volume, issue_number) VALUES ($1, $1, 'regular', $2, ($2::date + 60), $3, 30, 4) RETURNING id`, [slug, start, insertable(status)]);
+      if (status === 'published') await markPublished(pool, edition);
       if (fileAudience !== null) {
         const file = await insertId(pool, `INSERT INTO stored_file (edition_id, object_key, filename, mime_type, size_bytes, sha256, audience) VALUES ($1, $2, $2, 'application/pdf', 10, $3, $4) RETURNING id`, [edition, `pdf-${slug}`, Buffer.alloc(32, 2), fileAudience]);
         // Only a public file of the edition can be its hosted PDF (0007); a members file stays unlinked.

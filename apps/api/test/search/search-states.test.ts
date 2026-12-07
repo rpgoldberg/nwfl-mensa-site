@@ -20,6 +20,7 @@ import { type Api, MEMBER, OFFICER, as, insertId, startApi } from '../helpers/ap
 import { paragraph, publishItem, text } from '../helpers/content.js';
 import { live, url, urlFor } from '../helpers/pg.js';
 import { pagesPdf } from './synthetic.js';
+import { insertable, markPublished } from '../helpers/published.js';
 
 const PUB = as('pub-token');
 const WEBMASTER = as('webmaster-token');
@@ -110,7 +111,8 @@ describe.skipIf(!live)('SearchService.Search: items that are not served', () => 
     await attach('redraft', await working(redraft.itemId));
     await plant('redraft', redraft.itemId, await working(redraft.itemId));
     for (const [slug, status, word] of [['2026-02', 'published', 'editionoutword'], ['2026-03', 'proof', 'editionproofword']] as const) {
-      const edition = await insertId(api.pool, `INSERT INTO edition (slug, title, kind, period_start, period_end, status) VALUES ($1, $1, 'regular', $2, $3, $4) RETURNING id`, [slug, `${slug}-01`, `${slug}-28`, status]);
+      const edition = await insertId(api.pool, `INSERT INTO edition (slug, title, kind, period_start, period_end, status) VALUES ($1, $1, 'regular', $2, $3, $4) RETURNING id`, [slug, `${slug}-01`, `${slug}-28`, insertable(status)]);
+      if (status === 'published') await markPublished(api.pool, edition);
       const fileId = (
         await owner.query<{ id: string }>(
           `INSERT INTO stored_file (edition_id, object_key, filename, mime_type, size_bytes, sha256, audience) VALUES ($1, $2, $2, 'application/pdf', 10, sha256(convert_to($2, 'UTF8')), 'public') RETURNING id`,

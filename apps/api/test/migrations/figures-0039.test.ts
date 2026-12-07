@@ -362,10 +362,11 @@ describe.skipIf(!live)('schema after NEWS-RENDER R3a (0039)', () => {
     });
 
     it('stores an edition\'s input hashes as 32 bytes, or none', async () => {
+      // Written as the owner: since 0042 (R5b-2 fix round 1, S-1) only edition_freeze_signoff sets the pair.
       const ed = await edition();
-      expect(await sqlstate(app, `UPDATE edition SET frozen_members_input_sha256 = $2, frozen_public_input_sha256 = $3 WHERE id = $1`, [ed, Buffer.alloc(32, 1), Buffer.alloc(32, 2)])).toBe('ok');
-      expect(await sqlstate(app, `UPDATE edition SET frozen_members_input_sha256 = $2 WHERE id = $1`, [ed, Buffer.alloc(31)])).toBe(CHECK_VIOLATION);
-      expect(await sqlstate(app, `UPDATE edition SET frozen_public_input_sha256 = $2 WHERE id = $1`, [ed, Buffer.alloc(33)])).toBe(CHECK_VIOLATION);
+      expect(await sqlstate(owner, `UPDATE edition SET frozen_members_input_sha256 = $2, frozen_public_input_sha256 = $3 WHERE id = $1`, [ed, Buffer.alloc(32, 1), Buffer.alloc(32, 2)])).toBe('ok');
+      expect(await sqlstate(owner, `UPDATE edition SET frozen_members_input_sha256 = $2 WHERE id = $1`, [ed, Buffer.alloc(31)])).toBe(CHECK_VIOLATION);
+      expect(await sqlstate(owner, `UPDATE edition SET frozen_public_input_sha256 = $2 WHERE id = $1`, [ed, Buffer.alloc(33)])).toBe(CHECK_VIOLATION);
     });
 
     it('audits on the new subjects (N4), and still refuses an unknown one', async () => {

@@ -96,7 +96,9 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-1 (0041)', () => {
       `INSERT INTO edition (slug, volume, issue_number, title, kind, period_start, period_end, status) VALUES ($1, 41, $2, 'Made-up issue', 'regular', '2033-02-01', '2033-03-31', 'collecting') RETURNING id`,
       [`2033-${String(n).padStart(2, '0')}`, n],
     );
-    if (status !== 'collecting') await owner.query(`UPDATE edition SET status = $2, frozen_at = now() WHERE id = $1`, [id, status]);
+    if (status !== 'collecting') {
+      await owner.query(`UPDATE edition SET status = $2, frozen_at = now(), published_at = CASE WHEN $2 = 'published' THEN now() END WHERE id = $1`, [id, status]);
+    }
     return id;
   };
   const sha = (value: string): Buffer => createHash('sha256').update(value).digest();

@@ -26,7 +26,7 @@
 --                     signoff_request_id (fix round 1, S-1): the signed request the edition was frozen under, pinned
 --                     by edition_freeze_signoff in the freeze's own transaction, once; the A26 S8 floor and Publish
 --                     read only it, never "the newest request". published_at (N-12): set by edition_publish alone; a
---                     CHECK makes 'published' need it (NOT VALID: rows published before 0042 are left as they are).
+--                     CHECK makes 'published' need it (an edition published before 0042 is given its updated_at).
 --                     The app role LOSES UPDATE on public_pdf_file_id (A29 B-4), on the frozen pair and on the status
 --                     'published' (the CHECK), never had the other new columns, and inserts none of them: only
 --                     edition_freeze_signoff, edition_publish and the worker's finish set them.
@@ -253,10 +253,14 @@ ALTER TABLE edition
   ADD CONSTRAINT edition_members_pdf_is_members_of_edition
     FOREIGN KEY (members_pdf_file_id, id, members_pdf_audience) REFERENCES stored_file (id, edition_id, audience),
   ADD CONSTRAINT edition_signoff_of_edition FOREIGN KEY (signoff_request_id, id) REFERENCES signoff_request (id, edition_id);
--- N-12: 'published' only through edition_publish. NOT VALID: an edition published before 0042 is left as it is.
-ALTER TABLE edition ADD CONSTRAINT edition_published_by_publish CHECK (status <> 'published' OR published_at IS NOT NULL) NOT VALID;
+-- N-12: 'published' only through edition_publish. An edition published before 0042 is dated by its updated_at first (a
+-- write of published_at alone: neither edition trigger fires, as both are UPDATE OF status), so the CHECK holds for
+-- every row and no later write of such a row is refused.
+UPDATE edition SET published_at = updated_at WHERE status = 'published';
+ALTER TABLE edition ADD CONSTRAINT edition_published_by_publish CHECK (status <> 'published' OR published_at IS NOT NULL);
 REVOKE INSERT, UPDATE ON edition FROM nwfl;
-GRANT INSERT (slug, volume, issue_number, title, kind, period_start, period_end, submission_deadline, status) ON edition TO nwfl;
+GRANT INSERT (id, slug, volume, issue_number, title, kind, period_start, period_end, submission_deadline, status, frozen_at, created_at, updated_at)
+  ON edition TO nwfl;
 GRANT UPDATE (slug, volume, issue_number, title, kind, period_start, period_end, submission_deadline, status, frozen_at, updated_at) ON edition TO nwfl;
 
 -- 6. The sign-off proof: a render job of its own kind.

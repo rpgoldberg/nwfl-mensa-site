@@ -220,6 +220,16 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
     upgraded = await freshDatabase('nwfl_sign0042_up');
     const before = await migrate(upgraded, await treeBelow(`${upgraded}-below`, 42));
     if (before.code !== 0) throw new Error(`migrate below 0042 failed: ${before.stderr}`);
+    // An edition published before 0042 (N-12): it is dated by its updated_at, so the CHECK holds and it can still be written.
+    const below = new pg.Client({ connectionString: urlFor(MIGRATOR, MIGRATOR_PW, upgraded) });
+    await below.connect();
+    try {
+      await below.query(
+        `INSERT INTO edition (slug, title, kind, period_start, period_end, status, updated_at) VALUES ('2019-05', 'Made-up old issue', 'regular', '2019-05-01', '2019-05-31', 'published', '2019-06-02T15:00:00Z')`,
+      );
+    } finally {
+      await below.end();
+    }
     const up = await migrate(upgraded);
     if (up.code !== 0) throw new Error(`migrate to 0042 failed: ${up.stderr}`);
     app = new pg.Pool({ connectionString: urlFor(APP, APP_PW, upgraded), max: 4 });
@@ -262,6 +272,13 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
         { relname: 'signoff_request', relrowsecurity: true, relforcerowsecurity: true },
       ]);
     }, 180_000);
+
+    it('dates an edition published before 0042 by its updated_at; it stays writable (N-12)', async () => {
+      expect(await one(owner, `SELECT published_at = '2019-06-02T15:00:00Z'::timestamptz AS dated FROM edition WHERE slug = '2019-05'`)).toEqual({ dated: true });
+      expect(await sqlstate(app, `UPDATE edition SET title = 'Made-up old issue, renamed' WHERE slug = '2019-05'`)).toBe('ok');
+      const { rows } = await owner.query(`SELECT convalidated FROM pg_constraint WHERE conname = 'edition_published_by_publish'`);
+      expect(rows).toEqual([{ convalidated: true }]);
+    });
 
     it('gives a failing CHECK on the note no DETAIL, for the app role and the owner', async () => {
       const ed = await edition();

@@ -24,6 +24,7 @@ import { type Api, MEMBER, OFFICER, as, dump, insertId, startApi } from '../help
 import { paragraph, publishItem, text } from '../helpers/content.js';
 import { live, url, urlFor } from '../helpers/pg.js';
 import { pagesPdf } from './synthetic.js';
+import { insertable, markPublished } from '../helpers/published.js';
 
 const PUB = as('pub-token');
 const WEBMASTER = as('webmaster-token');
@@ -544,7 +545,8 @@ describe.skipIf(!live)('SearchService.Search', () => {
       // public is served now is the one the ledger's row names (P1d), which a planted ledger row with no original cannot say.
       const edition = async (slug: string, title: string, status: string, word: string): Promise<string> => {
         const bytes = await pagesPdf([['Cover of the issue'], ['Contents of the issue'], [`The ${word} trophy goes to the trivia team`]]);
-        const id = await insertId(api.pool, `INSERT INTO edition (slug, title, kind, period_start, period_end, status) VALUES ($1, $2, 'regular', $3, $4, $5) RETURNING id`, [slug, title, `${slug}-01`, `${slug}-28`, status]);
+        const id = await insertId(api.pool, `INSERT INTO edition (slug, title, kind, period_start, period_end, status) VALUES ($1, $2, 'regular', $3, $4, $5) RETURNING id`, [slug, title, `${slug}-01`, `${slug}-28`, insertable(status)]);
+        if (status === 'published') await markPublished(api.pool, id);
         const fileId = (
           await owner.query<{ id: string }>(
             `INSERT INTO stored_file (edition_id, object_key, filename, mime_type, size_bytes, sha256, audience) VALUES ($1, $2, $2, 'application/pdf', $3, $4, 'public') RETURNING id`,

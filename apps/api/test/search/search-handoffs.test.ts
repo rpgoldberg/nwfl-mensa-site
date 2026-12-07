@@ -433,7 +433,7 @@ describe.skipIf(!live)('SearchService.Search: the write side\'s handoffs, closed
       const made = await publish('stale-skiff', 'Skiff notes', 'The skiff crews meet at the slipway.');
       const edition = (await owner.query<{ id: string }>(`INSERT INTO edition (slug, title, kind, period_start, period_end, status) VALUES ('2026-07', 'Pensa Mensa, July 2026', 'regular', '2026-07-01', '2026-07-28', 'drafting') RETURNING id`)).rows[0]!.id;
       await owner.query(`INSERT INTO edition_item (edition_id, item_id, version_id) VALUES ($1, $2, $3)`, [edition, made.itemId, made.versionId]);
-      await owner.query(`UPDATE edition SET status = 'published' WHERE id = $1`, [edition]);
+      await owner.query(`UPDATE edition SET status = 'published', published_at = now() WHERE id = $1`, [edition]);
       const bytes = await pagesPdf([['The skiff crews meet at the slipway by the oarlock shed']]);
       const fileId = (await owner.query<{ id: string }>(
         `INSERT INTO stored_file (edition_id, object_key, filename, mime_type, size_bytes, sha256, audience) VALUES ($1, 'stale-2026-07.pdf', 'stale-2026-07.pdf', 'application/pdf', $2, $3, 'public') RETURNING id`,

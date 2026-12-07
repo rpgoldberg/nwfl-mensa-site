@@ -13,6 +13,7 @@ import { paragraph, publishItem, text } from '../helpers/content.js';
 import { live } from '../helpers/pg.js';
 import { extractAll } from '../pdf/extract.js';
 import { linesPdf } from '../pdf/fixtures.js';
+import { insertable, markPublished } from '../helpers/published.js';
 
 const PHONE = '850-555-0147';
 const NAME = 'Quillon Brask';
@@ -113,8 +114,9 @@ describe.skipIf(!live)('ContentService.ReadFile', () => {
     const edition = async (slug: string, status: string) => {
       const id = await insertId(api.pool, `INSERT INTO edition (slug, title, kind, period_start, period_end, status) VALUES ($1, 'November 2026', 'regular', '2026-11-01', '2026-11-30', $2) RETURNING id`, [
         slug,
-        status,
+        insertable(status),
       ]);
+      if (status === 'published') await markPublished(api.pool, id);
       const bytes = await linesPdf([`The ${slug} issue`]);
       const file = await insertId(
         api.pool,
