@@ -599,10 +599,14 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
       expect(await sqlstate(owner, `INSERT INTO signoff_request (id, edition_id, members_input_sha256, public_input_sha256, requested_by_sub) VALUES ($1, $2, $3, $4, 'made-up')`, [randomUUID(), ed, sha('p/members'), sha('p/public')])).toBe(NOT_PERMITTED);
     });
 
-    it('publishes under the pinned request only: unpinned, the publish is refused', async () => {
+    it('publishes under the pinned request only: unpinned, or pinned to a pair other than the frozen one, it is refused', async () => {
       const r = await ready();
       await owner.query(`UPDATE edition SET signoff_request_id = NULL WHERE id = $1`, [r.ed]);
       expect(await publish(r.ed, r.members, r.public)).toBe(NOT_IN_STATE);
+      // Only a superuser can move the frozen pair under a pin; Publish still compares them (C05).
+      const moved = await ready();
+      await owner.query(`UPDATE edition SET frozen_public_input_sha256 = $2 WHERE id = $1`, [moved.ed, sha('moved')]);
+      expect(await publish(moved.ed, moved.members, moved.public)).toBe(NOT_IN_STATE);
     });
   });
 
