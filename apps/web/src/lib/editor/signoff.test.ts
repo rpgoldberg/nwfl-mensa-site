@@ -44,7 +44,15 @@ describe('the sign page (NEWS-RENDER R5b-2)', () => {
     }) as ProofView;
     expect(signCopyLine(copy({ kept: false }))).toBe('This sign-off copy is no longer kept. Build the sign-off copies again: the Editor asks for the sign-off again.');
     expect(signCopyLine(copy({ kept: false }))).not.toMatch(/newest three/);
-    expect(signCopyLine(copy({ status: 'queued' }))).toMatch(/being built/);
+    // N-1 (recheck 2): a sign-off copy has its own words in every state; never "proof", never "try again" to the signer.
+    expect(signCopyLine(copy({ status: 'queued' }))).toBe('The sign-off copy is being made.');
+    expect(signCopyLine(copy({ status: 'refused', refusal: 'typst' }))).toBe('The sign-off copy could not be made. The Editor asks for the sign-off again to build it.');
+    expect(signCopyLine(copy({ outOfDate: true }))).toBe('The sign-off copy is out of date: the issue changed since it was made.');
+    expect(signCopyLine(copy({}))).toBe('The sign-off copy is ready: 2 pages.');
+    expect(signCopyLine(copy({ pages: 1 }))).toBe('The sign-off copy is ready: 1 page.');
+    for (const state of [{ status: 'queued' }, { status: 'refused', refusal: 'typst' }, { outOfDate: true }, {}, { kept: false }] as Partial<ProofView>[]) {
+      expect(signCopyLine(copy(state))).not.toMatch(/proof|try again/i);
+    }
   });
 
   it('admits the signers, the Editor and the Admin to the sign page, and the Webmaster and the Admin to the publish page', () => {

@@ -22,7 +22,6 @@ import {
   VersionChanged,
 } from '../api/editor';
 import { editionLabel } from './issue';
-import { proofStatusLine } from './proof';
 
 type Field = (name: string) => string | undefined;
 
@@ -228,10 +227,13 @@ export async function runPublish(api: EditorApi, reader: Reader | undefined, edi
 }
 
 /**
- * RS-1 (fix round 2): a sign-off copy's line on the sign page. One that is not kept is built again by asking for the
- * sign-off again (the Editor); never the proof page's "only the newest three" words.
+ * RS-1 (fix round 2), N-1 (recheck 2): a sign-off copy's line on the sign page, in its own words in every state. The
+ * signer cannot build or retry a copy: the Editor asks for the sign-off again. Never the proof page's words.
  */
 export function signCopyLine(copy: ProofView): string {
-  if (copy.status === 'done' && !copy.kept) return 'This sign-off copy is no longer kept. Build the sign-off copies again: the Editor asks for the sign-off again.';
-  return proofStatusLine(copy);
+  if (copy.status === 'queued') return 'The sign-off copy is being made.';
+  if (copy.status === 'refused') return 'The sign-off copy could not be made. The Editor asks for the sign-off again to build it.';
+  if (copy.outOfDate) return 'The sign-off copy is out of date: the issue changed since it was made.';
+  if (!copy.kept) return 'This sign-off copy is no longer kept. Build the sign-off copies again: the Editor asks for the sign-off again.';
+  return `The sign-off copy is ready: ${copy.pages === 1 ? '1 page' : `${copy.pages} pages`}.`;
 }
