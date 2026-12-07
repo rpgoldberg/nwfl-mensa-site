@@ -455,7 +455,7 @@ describe.skipIf(!live)('the Editor\'s layout of an issue (NEWS-RENDER R2)', () =
       const officers = await page(ItemVisibility.OFFICERS, 'FIXOFFICERSTHREE officers-only words.');
       // Pinned by hand while open, then frozen (the freeze itself would not pin it: layer 1).
       await api.pool.query(`INSERT INTO edition_item (edition_id, item_id, version_id, section, position, size) SELECT $1, id, live_version_id, 'back', 1, 'normal' FROM content_item WHERE id = $2`, [ed, officers]);
-      await api.pool.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [ed]);
+      await api.pool.query(`UPDATE edition SET status = 'proof' WHERE id = $1`, [ed]);
       await republish(officers, 'Made-up widened page', 'FIXMEMBERSNOW now for members.', ItemVisibility.MEMBERS);
       for (const audience of [Audience.MEMBERS, Audience.PUBLIC]) {
         const issue = await content.getEditionIssue({ editionId: ed, audience }, EDITOR);
@@ -531,7 +531,7 @@ describe.skipIf(!live)('the Editor\'s layout of an issue (NEWS-RENDER R2)', () =
         save.catch(() => undefined);
         await new Promise((resolve) => setTimeout(resolve, 400));
         expect(settled, 'the save went ahead of the edition row lock').toBe(false);
-        await holder.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [ed]);
+        await holder.query(`UPDATE edition SET status = 'proof' WHERE id = $1`, [ed]);
         await holder.query('COMMIT');
         await expect(save).rejects.toMatchObject({ code: Code.FailedPrecondition });
       } finally {
@@ -585,7 +585,7 @@ describe.skipIf(!live)('the Editor\'s layout of an issue (NEWS-RENDER R2)', () =
         `INSERT INTO edition_item (edition_id, item_id, version_id, section, position, size) SELECT $1, id, live_version_id, 'cover', 1, 'normal' FROM content_item WHERE id = ANY($2)`,
         [ed, [a, b]],
       );
-      await api.pool.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [ed]);
+      await api.pool.query(`UPDATE edition SET status = 'proof' WHERE id = $1`, [ed]);
       expect((await content.getEditionLayout({ editionId: ed }, EDITOR)).pieces.map((p) => p.item?.id)).toEqual([a, b].sort());
     });
 

@@ -123,7 +123,7 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
     sqlstate(
       app,
       `INSERT INTO signoff_decision (request_id, edition_id, members_input_sha256, public_input_sha256, decision, note, signer_sub, tier, reason) VALUES ($1, $2, $3, $4, $5, $6, 'made-up-signer', $7, $8)`,
-      [req, ed, sha(`${pair}/members`), sha(`${pair}/public`), decision, note, tier, tier === 1 ? 'holder' : 'no_answer_72h'],
+      [req, ed, sha(`${pair}/members`), sha(`${pair}/public`), decision, note, tier, tier === 1 ? 'holder' : 'no_answer'],
     );
   const close = (req: string, status: string): Promise<pg.QueryResult> => app.query(`UPDATE signoff_request SET status = $2, closed_at = now() WHERE id = $1`, [req, status]);
   type Tier = { tier: number; reason: string | null; barred: boolean; open: boolean; hours: number | null };
@@ -192,7 +192,7 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
   /** Freezes an open edition as the API's freeze does: status, then the pin of its signed request with the frozen pair. */
   const freezePinned = (ed: string, pair = 'p'): Promise<string> =>
     app
-      .query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [ed])
+      .query(`UPDATE edition SET status = 'proof' WHERE id = $1`, [ed])
       .then(() => sqlstate(app, `SELECT edition_freeze_signoff($1, $2, $3)`, [ed, sha(`${pair}/members`), sha(`${pair}/public`)]));
   /** Freezes an open edition with no pin (an edition frozen before 0042, or a freeze the pin refused): as the owner. */
   const freezeBare = (ed: string, pair = 'p'): Promise<pg.QueryResult> =>
@@ -408,8 +408,8 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
       await told(req, 73);
       expect((await tiers(req)).map((t) => [t.tier, t.open, t.reason])).toEqual([
         [1, true, 'holder'],
-        [2, true, 'no_answer_72h'],
-        [3, false, 'no_answer_72h'],
+        [2, true, 'no_answer'],
+        [3, false, 'no_answer'],
       ]);
       await told(req, 145);
       expect((await tiers(req)).map((t) => t.open)).toEqual([true, true, true]);
@@ -423,7 +423,7 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
       expect((await tiers(req)).map((t) => [t.tier, t.open, t.reason])).toEqual([
         [1, true, 'holder'],
         [2, true, 'vacant'],
-        [3, false, 'no_answer_72h'],
+        [3, false, 'no_answer'],
       ]);
     });
 
@@ -440,7 +440,7 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
       await told(req, 73);
       expect((await tiers(req)).map((t) => [t.tier, t.open, t.reason])).toEqual([
         [1, true, 'holder'],
-        [2, true, 'no_answer_72h'],
+        [2, true, 'no_answer'],
         [3, true, 'vacant'],
       ]);
     });
@@ -458,7 +458,7 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
         await setup();
         const req = await request(await edition());
         await told(req, 1);
-        expect((await tiers(req))[1], String(setup)).toMatchObject({ open: false, reason: 'no_answer_72h' });
+        expect((await tiers(req))[1], String(setup)).toMatchObject({ open: false, reason: 'no_answer' });
         await owner.query(`UPDATE office SET active = true WHERE slug = 'member-at-large'`);
       }
       await seat('member-at-large');
@@ -608,7 +608,12 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
           WHERE has_column_privilege(r.role, 'edition', c.col, 'UPDATE') OR has_column_privilege(r.role, 'edition', c.col, 'INSERT')`,
       );
       expect(rows).toEqual([]);
+      // A38: frozen_at too: only the freeze's pin sets it (with the pin, in the freeze's transaction).
+      const frozenAt = await owner.query(`SELECT has_column_privilege('nwfl', 'edition', 'frozen_at', 'UPDATE') AS app, has_column_privilege('nwfl_worker', 'edition', 'frozen_at', 'UPDATE') AS worker`);
+      expect(frozenAt.rows[0]).toEqual({ app: false, worker: false });
       const { ed } = await frozenSigned();
+      expect(await one(owner, `SELECT frozen_at IS NOT NULL AS dated FROM edition WHERE id = $1`, [ed])).toEqual({ dated: true });
+      expect(await sqlstate(app, `UPDATE edition SET frozen_at = now() WHERE id = $1`, [ed])).toBe(NOT_PERMITTED);
       const again = await edition();
       const req = await request(again);
       expect(await decide(req, again, 'signed')).toBe('ok');
@@ -636,7 +641,8 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
       const r = await ready();
       await owner.query(`UPDATE edition SET signoff_request_id = NULL WHERE id = $1`, [r.ed]);
       expect(await publish(r.ed, r.members, r.public)).toBe(NOT_IN_STATE);
-      // Only a superuser can move the frozen pair under a pin; Publish still compares them (C05).
+      // Only the owner (nwfl_migrator, A35's owner exception: migrations) can move the frozen pair under a pin; Publish
+      // still compares them (C05).
       const moved = await ready();
       await owner.query(`UPDATE edition SET frozen_public_input_sha256 = $2 WHERE id = $1`, [moved.ed, sha('moved')]);
       expect(await publish(moved.ed, moved.members, moved.public)).toBe(NOT_IN_STATE);

@@ -67,7 +67,7 @@ describe('the turn rules, by themselves (A26 S3)', () => {
     const at = new Date('2027-01-05T15:00:00Z');
     const turns = [
       { tier: 1, opens_at: at, reason: 'holder', barred: false, open: true, after_told: 0, wait_hours: 72 },
-      { tier: 2, opens_at: at, reason: 'no_answer_72h', barred: true, open: true, after_told: 72, wait_hours: 72 },
+      { tier: 2, opens_at: at, reason: 'no_answer', barred: true, open: true, after_told: 72, wait_hours: 72 },
       { tier: 3, opens_at: null, reason: null, barred: false, open: false, after_told: 144, wait_hours: 72 },
     ];
     expect(myTurn([1, 3], turns)).toEqual({ tier: 1, reason: 'holder' });
@@ -75,7 +75,7 @@ describe('the turn rules, by themselves (A26 S3)', () => {
     const told = myTurn([3], turns);
     expect(told).toMatchObject({ why: 'not_open' });
     expect('message' in told && told.message).toMatch(/opens 144 hours after the Member at Large is told/);
-    const later = myTurn([3], [{ tier: 3, opens_at: at, reason: 'no_answer_72h', barred: false, open: false, after_told: 144, wait_hours: 72 }]);
+    const later = myTurn([3], [{ tier: 3, opens_at: at, reason: 'no_answer', barred: false, open: false, after_told: 144, wait_hours: 72 }]);
     expect('message' in later && later.message).toMatch(/Tue, Jan 5, 9:00 AM Central/);
   });
   it('keeps a note to 1-2000 characters with LF line breaks and no hidden character, naming the field and never the text', () => {
@@ -274,7 +274,7 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
       await owner.query(`UPDATE signoff_request SET notified_at = now() - interval '73 hours' WHERE id = $1`, [r.requestId]);
       expect(await sign(r, OFFICER)).toMatchObject({ code: Code.FailedPrecondition });
       expect(await sign(r, PRESIDENT)).toMatchObject({ code: 'ok' });
-      expect((await owner.query(`SELECT tier, reason, signer_sub FROM signoff_decision WHERE request_id = $1`, [r.requestId])).rows[0]).toEqual({ tier: 2, reason: 'no_answer_72h', signer_sub: 'sub-president' });
+      expect((await owner.query(`SELECT tier, reason, signer_sub FROM signoff_decision WHERE request_id = $1`, [r.requestId])).rows[0]).toEqual({ tier: 2, reason: 'no_answer', signer_sub: 'sub-president' });
 
       const id2 = await edition();
       const r2 = await open(id2);

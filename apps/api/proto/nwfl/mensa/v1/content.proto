@@ -1191,7 +1191,7 @@ message SignoffTurn {
   bool open = 3;
   // An earlier turn sent this pair back: this turn never signs it.
   bool barred = 4;
-  // holder, vacant, no_answer_72h, declared_away or stood_aside.
+  // holder, vacant, no_answer, declared_away or stood_aside.
   string reason = 5;
   // Hours after the Member at Large is told that this turn opens (unless the Member at Large is away), from the one
   // wait the database keeps (signoff_wait): 0, 72 and 144 today.

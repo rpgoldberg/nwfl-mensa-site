@@ -259,7 +259,7 @@ describe.skipIf(!live)('the issue figures and the freeze bound to them (NEWS-REN
         await freezer.query('BEGIN');
         // What the freeze does: the edition's row lock, then the status.
         await freezer.query(`SELECT id FROM edition WHERE id = $1 FOR UPDATE`, [ed]);
-        await freezer.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [ed]);
+        await freezer.query(`UPDATE edition SET status = 'proof' WHERE id = $1`, [ed]);
         let settled = false;
         const save = (table === 'treasurer_report' ? content.saveTreasurerReport({ editionId: ed, report: GOOD }, TREASURER) : content.saveMembershipStats({ editionId: ed, stats: STATS }, MEMBERSHIP)).finally(() => {
           settled = true;

@@ -3195,7 +3195,7 @@ export type SignoffTurn = Message<"nwfl.mensa.v1.SignoffTurn"> & {
   barred: boolean;
 
   /**
-   * holder, vacant, no_answer_72h, declared_away or stood_aside.
+   * holder, vacant, no_answer, declared_away or stood_aside.
    *
    * @generated from field: string reason = 5;
    */

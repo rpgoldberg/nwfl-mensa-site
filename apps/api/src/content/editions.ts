@@ -229,13 +229,16 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         const pinned = await client.query(`INSERT INTO edition_item (edition_id, item_id, version_id, section, position, size) SELECT $1, i.id, i.live_version_id, ${PLACE} ${PINNABLE}`, [
           edition.id,
         ]);
-        await client.query(`UPDATE edition SET status = 'proof', frozen_at = now(), updated_at = now() WHERE id = $1`, [edition.id]);
+        // A38: the app role no longer writes frozen_at; the pin below sets it to this transaction's now(), the time the
+        // copies are built as here (item 13: a re-render is identical).
+        const { rows: clock } = await client.query<{ now: Date }>(`UPDATE edition SET status = 'proof', updated_at = now() WHERE id = $1 RETURNING now() AS now`, [edition.id]);
+        const frozenAt = (clock[0] as { now: Date }).now;
         // S11 (A17): each copy's input is built from what was just pinned, in this transaction and under the edition's
         // row lock (the figure forms wait on it, B2(3)), and must hash to what GetFreezeCheck gave the Editor; else
         // something changed since they checked it, and the transaction is rolled back: nothing is pinned or frozen.
         // Each is built once: the text hashed here is the text the snapshot keeps (R5a, B2(1)), for the frozen edition's
         // proof and R5b's finals to render, not the live tables.
-        const copies = await frozenCopies(client, calendarSource(client, deps.logger), await load(client, edition.id));
+        const copies = await frozenCopies(client, calendarSource(client, deps.logger), { ...(await load(client, edition.id)), frozen_at: frozenAt });
         const same = (sent: string, now: Buffer): boolean => sent === now.toString('hex');
         if (!same(request.membersInputSha256, copies.members.sha256) || !same(request.publicInputSha256, copies.public.sha256)) throw new ConnectError(STALE_FREEZE, Code.Aborted);
         // R5b-2 (A26 S1; fix round 1, S-1): the edition's NEWEST sign-off request must be signed for exactly the pair

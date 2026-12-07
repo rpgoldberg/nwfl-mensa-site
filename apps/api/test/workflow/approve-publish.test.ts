@@ -245,7 +245,7 @@ describe.skipIf(!live)('EDITOR A1: approve, then publish', () => {
       );
       const { itemId, hash } = await readyItem(PUB, 'publications', { editionId, targets: { website: true, newsletter: true, email: false } });
       await content.approve({ itemId, contentHash: hash }, TREASURER);
-      await api.pool.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [editionId]);
+      await api.pool.query(`UPDATE edition SET status = 'proof' WHERE id = $1`, [editionId]);
       await expect(content.publish({ itemId, contentHash: hash }, WEBMASTER)).rejects.toMatchObject({
         code: Code.FailedPrecondition,
         rawMessage: 'June-July 2027 is already frozen for print: send it back to pick an open edition',

@@ -66,15 +66,15 @@ describe('the sign page (NEWS-RENDER R5b-2)', () => {
     expect(turnLine({ tier: 2, opensAt: undefined, open: false, barred: false, reason: '', hoursAfterTold: 72, waitHours: 72 })).toBe('The President: waits until 72 hours after the Member at Large is told.');
     // S-8: each turn's own hours and the wait come from the database, never a 72 written here.
     expect(turnLine({ tier: 3, opensAt: undefined, open: false, barred: false, reason: '', hoursAfterTold: 144, waitHours: 72 })).toBe('Another officer: waits until 144 hours after the Member at Large is told.');
-    expect(turnLine({ tier: 3, opensAt: AT, open: true, barred: false, reason: 'no_answer_72h', hoursAfterTold: 96, waitHours: 48 })).toBe('Another officer: may sign now (no answer in 48 hours).');
-    expect(turnLine({ tier: 3, opensAt: AT, open: false, barred: false, reason: 'no_answer_72h', hoursAfterTold: 144, waitHours: 72 })).toBe('Another officer: may sign from Tue, Jan 5, 9:00 AM Central.');
+    expect(turnLine({ tier: 3, opensAt: AT, open: true, barred: false, reason: 'no_answer', hoursAfterTold: 96, waitHours: 48 })).toBe('Another officer: may sign now (no answer in 48 hours).');
+    expect(turnLine({ tier: 3, opensAt: AT, open: false, barred: false, reason: 'no_answer', hoursAfterTold: 144, waitHours: 72 })).toBe('Another officer: may sign from Tue, Jan 5, 9:00 AM Central.');
     expect(turnLine({ tier: 2, opensAt: AT, open: true, barred: true, reason: '', hoursAfterTold: 72, waitHours: 72 })).toMatch(/cannot sign this issue as it is/);
     expect(turnLine({ tier: 9, opensAt: undefined, open: false, barred: false, reason: '', hoursAfterTold: 0, waitHours: 72 })).toMatch(/^Turn 9/);
     expect(statusLine(request())).toMatch(/not been recorded as told/);
     expect(statusLine(request({ toldAt: AT }))).toBe('Waiting for the sign-off. The Member at Large was told Tue, Jan 5, 9:00 AM Central.');
     expect(statusLine(request({ status: 'superseded' }))).toBe('Replaced by a newer request.');
     expect(statusLine(request({ decision: { decision: 'signed', tier: 1, reason: 'holder', decidedAt: AT, note: '' } }))).toBe('Signed off by the Member at Large, Tue, Jan 5, 9:00 AM Central.');
-    expect(statusLine(request({ decision: { decision: 'sent_back', tier: 3, reason: 'no_answer_72h', decidedAt: undefined, note: 'x' } }))).toBe('Sent back by another officer.');
+    expect(statusLine(request({ decision: { decision: 'sent_back', tier: 3, reason: 'no_answer', decidedAt: undefined, note: 'x' } }))).toBe('Sent back by another officer.');
     expect(statusLine(request({ decision: { decision: 'signed', tier: 7, reason: '', decidedAt: undefined, note: '' } }))).toBe('Signed off by A signer.');
     expect(shortHash(M)).toBe('a1a1a1a1a1a1');
   });

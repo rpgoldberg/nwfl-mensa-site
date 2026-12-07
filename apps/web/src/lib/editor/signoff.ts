@@ -67,7 +67,7 @@ export const central = (at: Date): string =>
 const REASON_WORDS: Record<string, (turn: SignoffTurnView) => string> = {
   holder: () => 'the Member at Large',
   vacant: () => 'the seat before it is vacant',
-  no_answer_72h: (turn) => `no answer in ${turn.waitHours} hours`,
+  no_answer: (turn) => `no answer in ${turn.waitHours} hours`,
   declared_away: () => 'the Member at Large is away',
   stood_aside: () => 'the Member at Large stood aside',
 };

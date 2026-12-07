@@ -39,8 +39,9 @@
 --                     no row is written, and no request changed, unless its edition is open. The tables are forced,
 --                     so it binds the app role and the owner alike; the worker has no grant on them.
 --   edition_freeze_signoff()  The freeze's step, SECURITY DEFINER: the edition 'proof' and not yet pinned, its newest
---                     request signed (a 'signed' decision) for exactly the pair given; it sets the frozen pair and the
---                     pin. Anything else is refused (55000) and the freeze rolls back.
+--                     request signed (a 'signed' decision) for exactly the pair given; it sets the frozen pair, the
+--                     pin and frozen_at (A38: the app role no longer updates frozen_at). Anything else is refused
+--                     (55000) and the freeze rolls back.
 --   edition_publish() Publish (A26 S7), SECURITY DEFINER: the Webmaster's or the Admin's groups (a trust, as 0016's
 --                     original read), publication_ledger_lock() then the edition row; status 'proof'; no final of
 --                     the edition queued (S-2); the edition's PINNED request signed for exactly the pair it was
@@ -75,7 +76,9 @@
 --   * signoff_request (subjects), signoff_away (a subject) and signoff_decision (the note, a subject) hold a person's
 --     id or text, so all three are LISTED: RLS ENABLE and FORCE with 0037's one policy (lgn4_grants_only), and a
 --     failing CHECK or key reaches the app role and the owner with no DETAIL (test/migrations/signoff-0042.test.ts).
---   * edition stays NOT_LISTED (its new column is a uuid; its CHECKs and key carry ids and fixed words).
+--   * edition stays NOT_LISTED: it holds only public fields (an issue's slug, title, dates, status and ids). Its new
+--     keys' DETAIL carries uuids and a fixed word; its new CHECK (edition_published_by_publish) carries the failing
+--     row, title included, as any CHECK on an unlisted table does: public fields only.
 --   * The definers (edition_freeze_signoff, edition_publish, render_job_finish, render_job_let_go) have a fixed
 --     search_path, EXECUTE revoked from PUBLIC, and are granted only where the code needs them: the first two and
 --     render_job_let_go to the app role, render_job_finish as 0040 gave it (nwfl_worker_grants() moves it to the
@@ -149,7 +152,7 @@ CREATE TABLE signoff_decision (
   signer_sub           text        NOT NULL CONSTRAINT signoff_decision_by CHECK (char_length(signer_sub) BETWEEN 1 AND 255),
   tier                 smallint    NOT NULL CONSTRAINT signoff_decision_tier CHECK (tier BETWEEN 1 AND 3),
   reason               text        NOT NULL CONSTRAINT signoff_decision_reason
-                                   CHECK (reason IN ('holder', 'vacant', 'no_answer_72h', 'declared_away', 'stood_aside')),
+                                   CHECK (reason IN ('holder', 'vacant', 'no_answer', 'declared_away', 'stood_aside')),
   decided_at           timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT signoff_decision_note CHECK ((decision = 'signed' AND note IS NULL) OR (decision = 'sent_back' AND note IS NOT NULL AND char_length(note) BETWEEN 1 AND 2000)),
   CONSTRAINT signoff_decision_tier_reason CHECK ((tier = 1) = (reason = 'holder')),
@@ -241,7 +244,7 @@ BEGIN
     v_r2 := 'vacant';
   ELSE
     v_t2 := v_req.notified_at + signoff_wait();
-    v_r2 := 'no_answer_72h';
+    v_r2 := 'no_answer';
   END IF;
   IF v_t2 IS NOT NULL THEN
     IF v_pres = 'vacant' THEN
@@ -249,7 +252,7 @@ BEGIN
       v_r3 := 'vacant';
     ELSE
       v_t3 := v_t2 + signoff_wait();
-      v_r3 := 'no_answer_72h';
+      v_r3 := 'no_answer';
     END IF;
   END IF;
   -- B2: the earliest tier that sent this pair back, in any request of the edition, whose seat is not vacant today.
@@ -283,7 +286,8 @@ ALTER TABLE edition ADD CONSTRAINT edition_published_by_publish CHECK (status <>
 REVOKE INSERT, UPDATE ON edition FROM nwfl;
 GRANT INSERT (id, slug, volume, issue_number, title, kind, period_start, period_end, submission_deadline, status, frozen_at, created_at, updated_at)
   ON edition TO nwfl;
-GRANT UPDATE (slug, volume, issue_number, title, kind, period_start, period_end, submission_deadline, status, frozen_at, updated_at) ON edition TO nwfl;
+-- A38: frozen_at too is set only by the freeze's pin (edition_freeze_signoff), in the freeze's transaction.
+GRANT UPDATE (slug, volume, issue_number, title, kind, period_start, period_end, submission_deadline, status, updated_at) ON edition TO nwfl;
 
 -- 6. The sign-off proof: a render job of its own kind.
 ALTER TABLE render_job DROP CONSTRAINT render_job_kind;
@@ -308,7 +312,7 @@ BEGIN
      OR v_req.members_input_sha256 IS DISTINCT FROM p_members OR v_req.public_input_sha256 IS DISTINCT FROM p_public THEN
     RAISE EXCEPTION 'the issue is not signed off as it is frozen' USING ERRCODE = '55000';
   END IF;
-  UPDATE edition SET frozen_members_input_sha256 = p_members, frozen_public_input_sha256 = p_public, signoff_request_id = v_req.id
+  UPDATE edition SET frozen_members_input_sha256 = p_members, frozen_public_input_sha256 = p_public, signoff_request_id = v_req.id, frozen_at = now()
    WHERE id = p_edition;
   RETURN v_req.id;
 END

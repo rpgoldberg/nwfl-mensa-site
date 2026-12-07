@@ -98,8 +98,8 @@ describe.skipIf(!live)('schema after API-FIX3', () => {
       const id = await edition('2027-01');
       expect(await failure(app, `UPDATE edition SET status = 'collecting' WHERE id = $1`, [id])).toBe('ok');
       expect(await failure(app, `UPDATE edition SET status = 'planning' WHERE id = $1`, [id])).toMatch(/only moves forward/);
-      expect(await failure(app, `UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [id])).toBe('ok');
-      expect(await failure(app, `UPDATE edition SET status = 'planning', frozen_at = NULL WHERE id = $1`, [id])).toMatch(/only moves forward/);
+      expect(await failure(app, `UPDATE edition SET status = 'proof' WHERE id = $1`, [id])).toBe('ok');
+      expect(await failure(app, `UPDATE edition SET status = 'planning' WHERE id = $1`, [id])).toMatch(/only moves forward/);
       expect(await failure(app, `UPDATE edition SET status = 'drafting' WHERE id = $1`, [id])).toMatch(/only moves forward/);
     });
 
@@ -109,7 +109,7 @@ describe.skipIf(!live)('schema after API-FIX3', () => {
       await approve(v1);
       const id = await edition('2027-02');
       expect(await failure(app, `INSERT INTO edition_item (edition_id, item_id, version_id) VALUES ($1, $2, $3)`, [id, itemId, v1])).toBe('ok');
-      await app.query(`UPDATE edition SET status = 'proof', frozen_at = now() WHERE id = $1`, [id]);
+      await app.query(`UPDATE edition SET status = 'proof' WHERE id = $1`, [id]);
       const other = await newItem();
       const ov = await newVersion(other);
       await approve(ov);
