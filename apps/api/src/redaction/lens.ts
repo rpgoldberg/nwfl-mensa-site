@@ -15,7 +15,7 @@
 // ============================================================================
 import { normalizeTree } from '../content/tree.js';
 import type { Db } from '../db/pool.js';
-import { CATEGORIES, TENANT, cellKey } from './policy.js';
+import { CATEGORIES, type Category, TENANT, actionsFor, cellKey } from './policy.js';
 import { type Lens, type MarkRow, lensFor, quoteMatches, subjectKey, treeText } from './render.js';
 
 export interface Subjects {
@@ -99,6 +99,23 @@ export const markActive = (asOf: Date | undefined, n: number): string =>
   asOf === undefined ? `status = 'active'` : `created_at <= $${n} AND (removed_at IS NULL OR removed_at > $${n})`;
 
 /**
+ * NEWS-RENDER R5b-2 (A26 S8): a mark active now OR at `$n` (the sign-off's decided_at): the lens that never shows more
+ * than at the sign-off. A mark is made once and removed once (0014), so "at T" is exact from the kept history (0016).
+ */
+const markActiveFloor = (n: number): string => `(status = 'active' OR (created_at <= $${n} AND (removed_at IS NULL OR removed_at > $${n})))`;
+
+/** Of two actions for one category, the stricter; an unknown or missing one reads as hide, the strictest (fail closed). */
+export function stricter(category: string, a: string | undefined, b: string | undefined): string {
+  const order: readonly string[] = (CATEGORIES as readonly string[]).includes(category) ? actionsFor(category as Category) : [];
+  const rank = (value: string | undefined): number => {
+    const at = value === undefined ? -1 : order.indexOf(value);
+    return at === -1 ? Number.MAX_SAFE_INTEGER : at;
+  };
+  if (rank(a) === Number.MAX_SAFE_INTEGER || rank(b) === Number.MAX_SAFE_INTEGER) return 'hide';
+  return rank(a) >= rank(b) ? (a as string) : (b as string);
+}
+
+/**
  * One audience's policy cells: now, or as they stood at `asOf`, from the kept change history (0012,
  * 0013): the last change applied by then, else the first applied after it (its from_action), else
  * the cell as it is. A cell with neither is missing, which reads as hide.
@@ -121,24 +138,36 @@ export async function policyCells(db: Query, audience: string, asOf?: Date): Pro
   return rows.flatMap((row) => (row.action === null ? [] : [{ category: row.category, action: row.action }]));
 }
 
+/** One audience's cells, each the stricter of its value now and at `floor` (A26 S8). */
+async function floorCells(db: Query, audience: string, floor: Date): Promise<Array<{ category: string; action: string }>> {
+  const now = await policyCells(db, audience);
+  const then = await policyCells(db, audience, floor);
+  const at = (rows: ReadonlyArray<{ category: string; action: string }>, category: string): string | undefined => rows.find((row) => row.category === category)?.action;
+  return CATEGORIES.map((category) => ({ category, action: stricter(category, at(now, category), at(then, category)) }));
+}
+
 /**
  * `uniform`: run the same queries whether or not there is anything to find, so a read that answers
  * "not found" for an item it withholds takes the same steps as one for an item that does not exist.
+ * `floor` (NEWS-RENDER R5b-2, A26 S8): never show more than at that time: today's marks plus every mark active
+ * then, and each policy cell the stricter of its value then and now.
  */
-export async function loadLens(db: Query, audience: string, subjects: Subjects, options: { uniform?: boolean; asOf?: Date } = {}): Promise<Lens> {
+export async function loadLens(db: Query, audience: string, subjects: Subjects, options: { uniform?: boolean; asOf?: Date; floor?: Date } = {}): Promise<Lens> {
   const uniform = options.uniform === true;
   const items = [...(subjects.items ?? [])];
   const series = [...(subjects.series ?? [])];
   const occurrences = [...(subjects.occurrences ?? [])];
+  const at = options.floor ?? options.asOf;
+  const active = options.floor === undefined ? markActive(options.asOf, 5) : markActiveFloor(5);
   const [cells, marks] = await Promise.all([
-    policyCells(db, audience, options.asOf),
+    options.floor === undefined ? policyCells(db, audience, options.asOf) : floorCells(db, audience, options.floor),
     items.length + series.length + occurrences.length === 0 && !uniform
       ? Promise.resolve({ rows: [] as Row[] })
       : db.query<Row>(
           `SELECT id, content_item_id, series_id, occurrence_id, field, quote, category FROM redaction_mark
-           WHERE tenant_id = $1 AND ${markActive(options.asOf, 5)}
+           WHERE tenant_id = $1 AND ${active}
              AND (content_item_id = ANY($2::uuid[]) OR series_id = ANY($3::uuid[]) OR occurrence_id = ANY($4::uuid[]))`,
-          [TENANT, items, series, occurrences, ...(options.asOf === undefined ? [] : [options.asOf])],
+          [TENANT, items, series, occurrences, ...(at === undefined ? [] : [at])],
         ),
   ]);
   const policy = new Map(cells.map((row) => [cellKey(audience, row.category), row.action]));

@@ -56,8 +56,8 @@ export interface PinnedRow {
 }
 
 /** The lens for an edition's items, for one audience. */
-export const lensOf = (db: Queryable, audience: string, rows: readonly PinnedRow[]): Promise<Lens> =>
-  loadLens(db, audience, { items: rows.map((row) => row.item_id), versions: rows.map((row) => row.version_id) });
+export const lensOf = (db: Queryable, audience: string, rows: readonly PinnedRow[], floor?: Date): Promise<Lens> =>
+  loadLens(db, audience, { items: rows.map((row) => row.item_id), versions: rows.map((row) => row.version_id) }, floor === undefined ? {} : { floor });
 
 export const hiddenFrom = (lens: Lens, row: PinnedRow): boolean => itemHidden({ id: row.item_id, on_behalf_of: row.on_behalf_of }, row.version_id, lens);
 
@@ -230,13 +230,16 @@ export const itemTree = (row: PinnedRow, audience: ExportAudience, lens: Lens): 
  */
 export type ReadAs = 'now' | 'frozen' | 'proof';
 
-/** The edition as `audience` sees it. Not audited here: each caller records its read first. */
-export async function issueView(db: Queryable, calendar: CalendarReader, edition: EditionRow, audience: ExportAudience, as: ReadAs = 'now'): Promise<IssueView> {
+/**
+ * The edition as `audience` sees it. Not audited here: each caller records its read first. `floor` (NEWS-RENDER R5b-2,
+ * A26 S8): the pieces' lens never shows more than at that time (a frozen issue's sign-off).
+ */
+export async function issueView(db: Queryable, calendar: CalendarReader, edition: EditionRow, audience: ExportAudience, as: ReadAs = 'now', floor?: Date): Promise<IssueView> {
   const grid = await gridRange(db, edition);
   const pieces = as === 'proof' && !FROZEN.has(edition.status) ? proofItems(db, edition) : editionItems(db, edition, as === 'frozen');
   const [items, offices, entries] = await Promise.all([pieces, rosterAsOf(db, `${grid.from.slice(0, 7)}-01`), calendar.calendar(grid.from, grid.to)]);
   // The export audience's lens: every item and event is built from its view, never the stored text.
-  const lens = await lensOf(db, audience, items);
+  const lens = await lensOf(db, audience, items, floor);
   const events = await calendarLens(db, audience, entries);
   const rows = inPrintOrder(
     items.filter((row) => readable(row, audience)).filter((row) => !hiddenFrom(lens, row)),

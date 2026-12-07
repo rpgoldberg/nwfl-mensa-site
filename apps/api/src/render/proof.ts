@@ -133,17 +133,38 @@ function boxesNow<T extends Box>(frozen: { boxes: readonly T[]; pins: readonly P
   return { boxes, changed };
 }
 
-/** A frozen edition's copy as today's redaction allows it (A18, A21): from its snapshot, else from its pins. */
+/**
+ * NEWS-RENDER R5b-2 (A26 S8): when a frozen edition's sign-off was decided, so its copies never show more than then: the
+ * decided_at of its NEWEST request when that is signed for exactly the pair it was frozen with. Undefined for an open
+ * edition or one frozen without such a sign-off (A21 as before: today's lens).
+ */
+export async function signedFloor(db: BuildDeps['db'], edition: Pick<EditionRow, 'id' | 'status'>): Promise<Date | undefined> {
+  if (!isFrozen(edition)) return undefined;
+  const { rows } = await db.query<{ decided_at: Date }>(
+    `SELECT d.decided_at FROM (SELECT * FROM signoff_request WHERE edition_id = $1 ORDER BY seq DESC LIMIT 1) r
+       JOIN edition e ON e.id = r.edition_id
+       JOIN signoff_decision d ON d.request_id = r.id AND d.decision = 'signed'
+      WHERE r.status = 'signed' AND r.members_input_sha256 = e.frozen_members_input_sha256 AND r.public_input_sha256 = e.frozen_public_input_sha256`,
+    [edition.id],
+  );
+  return rows[0]?.decided_at;
+}
+
+/**
+ * A frozen edition's copy as today's redaction allows it (A18, A21): from its snapshot, else from its pins. Under a
+ * sign-off (A26 S8), through the lens that never shows more than at its decided_at.
+ */
 async function frozenProof(db: BuildDeps['db'], calendar: BuildDeps['calendar'], edition: EditionRow, audience: ExportAudience): Promise<ProofInput> {
+  const floor = await signedFloor(db, edition);
   const { rows } = await db.query<{ input: IssueRenderInput; pins: Partial<Pins> }>(`SELECT input, pins FROM edition_snapshot WHERE edition_id = $1 AND audience = $2`, [edition.id, audience]);
   const kept = rows[0]?.input;
   const { standing, pieces, events } = rows[0]?.pins ?? {};
   if (kept === undefined || standing?.length !== kept.standing.length || pieces?.length !== kept.pieces.length || events?.length !== kept.events.length) {
-    const { input, files, imageAction } = await issueInputFor(db, calendar, edition, audience);
+    const { input, files, imageAction } = await issueInputFor(db, calendar, edition, audience, 'now', floor);
     return { input, files, imageAction, notes: [{ code: 'no-snapshot', count: 1 }, ...inputNotes(input)] };
   }
   // Never the snapshot raw: its boxes are built again from their pins, as the copy reads them now.
-  const now = await issueInputFor(db, NO_CALENDAR, edition, audience);
+  const now = await issueInputFor(db, NO_CALENDAR, edition, audience, 'now', floor);
   const pages = boxesNow({ boxes: kept.standing, pins: standing }, { boxes: now.input.standing, pins: now.pins.standing });
   const printed = boxesNow({ boxes: kept.pieces, pins: pieces }, { boxes: now.input.pieces, pins: now.pins.pieces });
   const input = { ...kept, standing: pages.boxes, pieces: printed.boxes, events: await keptEvents(db, audience, kept.events, events) };
