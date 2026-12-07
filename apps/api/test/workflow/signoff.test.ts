@@ -19,7 +19,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CHANGED, NOT_SIGNED, heldTurns, myTurn, noteOf } from '../../src/content/signoff.js';
 import type { Caller } from '../../src/auth/caller.js';
-import { ContentService, SignoffHow, SignoffStatus } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
+import { ContentService, ProofStatus, SignoffHow, SignoffStatus } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
 import { drainRenderJobs } from '../../src/render/render-job.js';
 import { keepAllFinals } from '../../src/content/finals.js';
@@ -411,6 +411,50 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
       expect((await owner.query(`SELECT count(*)::int AS n FROM signoff_decision WHERE request_id = $1`, [r.requestId])).rows[0]).toEqual({ n: 0 });
       expect(dump(api.logs)).toContain('signoff_refused_audit_failed');
       expect(await sign(r)).toMatchObject({ code: 'ok' });
+    });
+  });
+
+  describe('B-1 (fix round 1): a stale sign-off copy is out of date for everyone', () => {
+    it('lists, describes and serves a sign-off copy only while it is the issue now (probe P1)', async () => {
+      await api.pool.query(
+        `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ('sub-member-mal', 'member', 'signup', 'sub-approver', now(), '2026-10-01') ON CONFLICT DO NOTHING`,
+      );
+      const MEMBER_MAL = as('member-mal-token');
+      const id = await edition();
+      const { itemId } = await publishItem(api.pool, { slug: `so-${randomUUID().slice(0, 8)}`, officeId: office, title: 'Stale copy', body: { blocks: [paragraph(text('Meet at Gannet Lane 42.'))] }, editionId: id });
+      await open(id);
+      await work();
+      const listed = async (who = MEMBER_MAL) => (await content().getSignoff({ editionId: id }, who)).proofs;
+      const proofs = await listed();
+      expect(proofs.map((p) => [p.status, p.kept])).toEqual([
+        [ProofStatus.DONE, true],
+        [ProofStatus.DONE, true],
+      ]);
+      const read = async (jobId: string, who: ReturnType<typeof as>) =>
+        codeOf(async () => {
+          for await (const part of content().readProof({ editionId: id, jobId }, who)) expect(part.part.case).toBeDefined();
+        });
+      const members = proofs[0]?.id as string;
+      expect((await read(members, MEMBER_MAL)).code).toBe('ok');
+      await owner.query(`INSERT INTO redaction_mark (content_item_id, field, quote, category, created_by_sub) VALUES ($1, 'body', 'Gannet Lane', 'member_address', 'sub-officer')`, [itemId]);
+      expect(await listed()).toEqual([]);
+      expect(await listed(EDITOR)).toEqual([]);
+      for (const who of [MEMBER_MAL, EDITOR, ADMIN]) expect((await content().getProof({ editionId: id, jobId: members }, who)).job?.outOfDate, JSON.stringify(who)).toBe(true);
+      for (const who of [MEMBER_MAL, MAL, EDITOR, ADMIN]) expect((await read(members, who)).code, JSON.stringify(who)).toBe(Code.FailedPrecondition);
+      // Its bytes are let go (N-5).
+      expect((await owner.query(`SELECT pdf IS NULL AS gone FROM render_payload WHERE job_id = $1`, [members])).rows[0]).toEqual({ gone: true });
+    });
+
+    it("takes a frozen issue's sign-off copies as out of date: the finals take over", async () => {
+      const id = await edition();
+      const r = await open(id);
+      await work();
+      const jobs = (await content().getSignoff({ editionId: id }, MAL)).proofs.map((p) => p.id);
+      expect(jobs).toHaveLength(2);
+      expect(await sign(r)).toMatchObject({ code: 'ok' });
+      expect(await freeze(id, r.pair)).toMatchObject({ code: 'ok' });
+      expect((await content().getSignoff({ editionId: id }, MAL)).proofs).toEqual([]);
+      expect((await content().getProof({ editionId: id, jobId: jobs[0] as string }, MAL)).job?.outOfDate).toBe(true);
     });
   });
 

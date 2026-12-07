@@ -57,6 +57,8 @@ import { CHUNK_BYTES } from './files.js';
 import { EDITION_SELECT, type EditionRow, requireEditor } from './editions.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** R5b-2 fix round 1: the "now" given to render_job_let_go for a stale sign-off copy: no input hashes to all zeros. */
+const STALE = Buffer.alloc(32);
 type Part = MessageInitShape<typeof ReadProofResponseSchema>;
 
 const invalid = (message: string): ConnectError => new ConnectError(message, Code.InvalidArgument);
@@ -203,7 +205,13 @@ export function proofHandlers(deps: { db: Db; logger: StructuredLogger; readImag
       // Checked with the bytes in hand, last before they are given. Out of date: a proof's bytes are let go (A23 N-4), and
       // it is withheld (a final until the keeper's new one is made; a proof until it is built again), and says so
       // even once its bytes are gone.
-      const now = row.status === 'done' ? await frozenFingerprintOf(edition, row) : undefined;
+      // R5b-2 fix round 1 (B-1, N-5): a stale sign-off copy is refused to everyone and its bytes go (render_job_let_go
+      // lets a sign-off copy go whenever its input is not p_now, or its edition is frozen).
+      if (row.kind === 'signoff' && row.status === 'done' && (await isOld(edition, row))) {
+        if (pdf !== undefined) await db.query(`SELECT render_job_let_go($1, $2)`, [row.id, STALE]);
+        throw new ConnectError('this sign-off copy is out of date: the issue changed since it was made', Code.FailedPrecondition);
+      }
+      const now = row.status === 'done' && row.kind !== 'signoff' ? await frozenFingerprintOf(edition, row) : undefined;
       if (now !== undefined) {
         // A23 N-4: an out-of-date proof's bytes go now; a final's never by a read (fix round 1, B-2: the worker's finish).
         if (!final && pdf !== undefined) await db.query(`SELECT render_job_let_go($1, $2)`, [row.id, now]);

@@ -18,6 +18,7 @@ import { type ProofJob, ProofJobSchema, ProofStatus, ProofWarningSchema } from '
 import type { ExportAudience } from '../newsletter/content-json.js';
 import type { CalendarReader } from '../newsletter/export.js';
 import { MAX_FINAL_TRIES, triesOf } from './finals.js';
+import { issueInputHashes } from './issue-input.js';
 import { frozenFingerprint, isFrozen } from './proof.js';
 
 type Queryable = Pick<Db, 'query'>;
@@ -46,9 +47,16 @@ const STATUS = { queued: ProofStatus.QUEUED, done: ProofStatus.DONE, refused: Pr
 /** Whether each of these proofs or finals of `edition`, once made, is not what its frozen copy prints now; none is while the edition is open. */
 export async function outOfDate(db: Queryable, calendar: CalendarReader, edition: EditionRow, rows: readonly ProofRow[]): Promise<ReadonlySet<string>> {
   const old = new Set<string>();
+  // R5b-2 fix round 1 (B-1): a sign-off copy is out of date once its edition is frozen (the finals take over), or while
+  // open once its input is not the issue's pair now: whatever a mark, a policy or an edit changed since it was made.
+  const signoffs = rows.filter((row) => row.kind === 'signoff' && row.status === 'done');
+  if (signoffs.length > 0) {
+    const pair = isFrozen(edition) ? undefined : await issueInputHashes(db, calendar, edition, 'frozen');
+    for (const row of signoffs) if (pair === undefined || !row.input_sha256.equals(pair[row.audience])) old.add(row.id);
+  }
   if (!isFrozen(edition)) return old;
   // Every one made: one whose bytes were let go for being out of date (A23 N-4) still says why.
-  const finished = rows.filter((row) => row.status === 'done');
+  const finished = rows.filter((row) => row.status === 'done' && row.kind !== 'signoff');
   for (const audience of new Set(finished.map((row) => row.audience))) {
     const now = await frozenFingerprint(db, calendar, edition, audience);
     for (const row of finished) if (row.audience === audience && !row.input_sha256.equals(now)) old.add(row.id);

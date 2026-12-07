@@ -478,9 +478,10 @@ export function signoffHandlers(deps: SignoffDeps): Partial<ServiceImpl<typeof C
         }
       }
       const proofs: ProofJob[] = [];
-      if (newest !== undefined) {
+      // Fix round 1 (B-1): only the copies of the issue as it is now, while it is open.
+      if (newest !== undefined && now !== undefined) {
         for (const audience of ['members', 'public'] as const) {
-          const sha = audience === 'members' ? newest.members_input_sha256 : newest.public_input_sha256;
+          const sha = Buffer.from(now[audience], 'hex');
           const job = (
             await db.query<ProofRow>(
               `SELECT j.id, j.kind, j.edition_id, j.audience, j.status, j.pages, j.size_bytes, j.refusal, j.input_sha256, j.created_at, j.finished_at, p.warnings, p.pdf IS NOT NULL AS kept
