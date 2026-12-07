@@ -323,7 +323,9 @@ describe.skipIf(!live)('schema after A2-FIX', () => {
             [editionOf, key, HASH, audience],
           )
         ).id;
-      const point = (fileId: string): Promise<string> => sqlstate(app, `UPDATE edition SET public_pdf_file_id = $2 WHERE id = $1`, [mine, fileId]);
+      // R5b-2 (0042, A29 B-4): only edition_publish sets it; the app role is refused, and the key is checked as the owner.
+      const point = (fileId: string): Promise<string> => sqlstate(owner, `UPDATE edition SET public_pdf_file_id = $2 WHERE id = $1`, [mine, fileId]);
+      expect(await sqlstate(app, `UPDATE edition SET public_pdf_file_id = NULL WHERE id = $1`, [mine])).toBe('42501');
       expect(await point(await pdf(mine, 'members', 'e/members'))).toBe(FK_VIOLATION);
       expect(await point(await pdf(theirs, 'public', 'e/theirs'))).toBe(FK_VIOLATION);
       const ok = await pdf(mine, 'public', 'e/public');

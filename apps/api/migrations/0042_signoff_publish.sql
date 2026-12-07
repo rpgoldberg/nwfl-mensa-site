@@ -1,0 +1,348 @@
+-- 0042_signoff_publish.sql: NEWS-RENDER R5b-2 (2026-12-06). The Member at Large's sign-off of an issue before it is
+-- frozen, and Publish (A26, THE SIGN-OFF RULE v2).
+--
+--   signoff_request   One ask for a sign-off of an OPEN edition: the pair it is for (the members and public input
+--                     sha256 GetFreezeCheck gives for the edition as it would be frozen, A17), who asked and when
+--                     (the DB clock), when the Editor or the Admin recorded "the Member at Large was told" (the
+--                     DB clock: no tier clock runs before it), and how it ended: open, signed, sent_back or
+--                     superseded (a newer request of the edition closed it). At most one open per edition; seq
+--                     orders them (the edition's newest request is the one that counts, S-9).
+--   signoff_away      The Member at Large's own "away until <date>" or "I stand aside for this issue", per edition:
+--                     the President's tier opens at once (A26 S3).
+--   signoff_decision  One per request (its key): signed or sent_back, the pair (the request's, by a composite key),
+--                     the signer, the tier and its reason, decided_at (the DB clock). The send-back's note (1 to 2000
+--                     characters) lives ONLY here: never in audit_event, a log line or an error message (S-5).
+--   signoff_wait()    The 72 hours each later tier waits: the ONE place the number lives (A26 S3).
+--   signoff_seat()    A seat as the roster has it today (America/Chicago): 'vacant' only when its office row is
+--                     active, a term covering today is 'vacant' and none covering today is 'active' or 'acting';
+--                     'filled' when one is; 'none' (no term, no such office or an inactive one) is NOT vacant.
+--   signoff_tiers()   When each tier of a request opens, why, and whether a send-back of the same pair bars it
+--                     (A26 S3, B2, B3): the chain T1 at once; T2 at notified_at (the Member at Large's seat vacant),
+--                     else notified_at + 72 h, or at once on the Member at Large's own away or stand-aside; T3 at
+--                     T2's opening (the President's seat vacant), else T2's opening + 72 h. A tier that sent this
+--                     pair back, in any request of the edition, bars every later tier unless its seat is vacant.
+--   edition           members_pdf_file_id: the members final released to members by Publish (a members file of
+--                     THAT edition, by a composite key as 0007's public one); members_pdf_audience its constant.
+--                     The app role LOSES UPDATE on public_pdf_file_id (A29 B-4) and never had members_pdf_file_id:
+--                     only edition_publish and the worker's finish set them.
+--   edition_publish() Publish (A26 S7), SECURITY DEFINER: the Webmaster's or the Admin's groups (a trust, as 0016's
+--                     original read), publication_ledger_lock() then the edition row; status 'proof'; no final of
+--                     the edition queued (S-2); the edition's newest request signed for exactly the pair it was
+--                     frozen with; each copy's newest final done, kept (gate-passed: a refused one stores none) and
+--                     the file the API checked current; then it sets both files, 'published', and one 0016 row per
+--                     copy. The API checks "not withheld" (the fingerprint, A21.5) under the same two locks first.
+--   render_job        kind gains 'signoff' (the sign-off proof: the check's input, no waiting piece, its input_sha256
+--                     the check's hash).
+--   render_job_finish A final's finish takes publication_ledger_lock() then the edition row (A26 S8), as Publish
+--                     does. An edition still 'proof': stored as before. 'published': a done final that is the newest
+--                     of its copy re-points that copy's hosted file and writes 0016 rows (the new file served, the
+--                     old one no longer); a final the PDF gate refused withdraws that copy's hosted file (NULL, an
+--                     0016 row), and the issue page says it is being corrected (N-12).
+--
+-- F3 (PLAN H; required until LGN4-GUARD merges):
+--   * Foreign keys: signoff_request.edition_id, signoff_away.edition_id -> edition (id); signoff_decision (request_id,
+--     edition_id, members_input_sha256, public_input_sha256) -> signoff_request (the same four, UNIQUE there);
+--     edition (members_pdf_file_id, id, members_pdf_audience) -> stored_file (id, edition_id, audience). Every one
+--     NO ACTION (ON DELETE and ON UPDATE): no code runs inside a key action. Their checks run with row security off; the
+--     three new tables are LISTED (below), so their errors carry no DETAIL; edition's DETAIL holds uuids and a fixed
+--     word only.
+--   * No trigger, no rule and no domain is added. The CHECKs are table CHECKs (hash lengths, fixed words, the note's
+--     length and that only a send-back has one, a tier and its reason, whole notified fields), added in place.
+--   * Non-constant defaults: requested_at, declared_at and decided_at DEFAULT now(), and signoff_request.seq an
+--     identity; each runs in its inserting statement, never inside a key action, and cannot raise a value-bearing
+--     error. members_pdf_audience is a constant generated column, as 0007's public one.
+--   * signoff_request (subjects), signoff_away (a subject) and signoff_decision (the note, a subject) hold a person's
+--     id or text, so all three are LISTED: RLS ENABLE and FORCE with 0037's one policy (lgn4_grants_only), and a
+--     failing CHECK or key reaches the app role and the owner with no DETAIL (test/migrations/signoff-0042.test.ts).
+--   * edition stays NOT_LISTED (its new column is a uuid; its CHECKs and key carry ids and fixed words).
+--   * The definers (edition_publish, render_job_finish) have a fixed search_path, EXECUTE revoked from PUBLIC, and
+--     are granted only where the code needs them: edition_publish to the app role, render_job_finish as 0040 gave
+--     it (nwfl_worker_grants() moves it to the worker). signoff_tiers, signoff_seat and signoff_wait are invokers.
+--   Conclusion: nothing here can raise a value-bearing error on a listed table.
+--
+-- No transaction control here: migrate.sh wraps the file and its ledger row in one psql -1.
+
+SET LOCAL lock_timeout = '5s';
+
+-- 1. The requests.
+CREATE TABLE signoff_request (
+  id                   uuid        PRIMARY KEY,
+  seq                  bigint      GENERATED ALWAYS AS IDENTITY CONSTRAINT signoff_request_seq UNIQUE,
+  edition_id           uuid        NOT NULL REFERENCES edition (id),
+  members_input_sha256 bytea       NOT NULL CONSTRAINT signoff_request_members CHECK (octet_length(members_input_sha256) = 32),
+  public_input_sha256  bytea       NOT NULL CONSTRAINT signoff_request_public CHECK (octet_length(public_input_sha256) = 32),
+  status               text        NOT NULL DEFAULT 'open' CONSTRAINT signoff_request_status CHECK (status IN ('open', 'signed', 'sent_back', 'superseded')),
+  requested_by_sub     text        NOT NULL CONSTRAINT signoff_request_by CHECK (char_length(requested_by_sub) BETWEEN 1 AND 255),
+  requested_at         timestamptz NOT NULL DEFAULT now(),
+  notified_at          timestamptz,
+  notified_by_sub      text        CONSTRAINT signoff_request_notified_by CHECK (char_length(notified_by_sub) BETWEEN 1 AND 255),
+  notified_how         text        CONSTRAINT signoff_request_notified_how CHECK (notified_how IN ('phone', 'email', 'mail', 'in_person')),
+  closed_at            timestamptz,
+  CONSTRAINT signoff_request_notified_whole CHECK (num_nulls(notified_at, notified_by_sub, notified_how) IN (0, 3)),
+  CONSTRAINT signoff_request_closed_when_over CHECK ((status = 'open') = (closed_at IS NULL)),
+  CONSTRAINT signoff_request_pair UNIQUE (id, edition_id, members_input_sha256, public_input_sha256)
+);
+CREATE UNIQUE INDEX signoff_request_one_open ON signoff_request (edition_id) WHERE status = 'open';
+CREATE INDEX signoff_request_of_edition ON signoff_request (edition_id, seq);
+
+-- 2. The Member at Large's away or stand-aside, per edition.
+CREATE TABLE signoff_away (
+  id              uuid        PRIMARY KEY,
+  edition_id      uuid        NOT NULL REFERENCES edition (id),
+  kind            text        NOT NULL CONSTRAINT signoff_away_kind CHECK (kind IN ('declared_away', 'stood_aside')),
+  away_until      date,
+  declared_by_sub text        NOT NULL CONSTRAINT signoff_away_by CHECK (char_length(declared_by_sub) BETWEEN 1 AND 255),
+  declared_at     timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT signoff_away_until CHECK ((kind = 'declared_away') = (away_until IS NOT NULL))
+);
+CREATE INDEX signoff_away_of_edition ON signoff_away (edition_id, declared_at);
+
+-- 3. The decisions: one per request.
+CREATE TABLE signoff_decision (
+  request_id           uuid        PRIMARY KEY,
+  edition_id           uuid        NOT NULL,
+  members_input_sha256 bytea       NOT NULL,
+  public_input_sha256  bytea       NOT NULL,
+  decision             text        NOT NULL CONSTRAINT signoff_decision_kind CHECK (decision IN ('signed', 'sent_back')),
+  note                 text,
+  signer_sub           text        NOT NULL CONSTRAINT signoff_decision_by CHECK (char_length(signer_sub) BETWEEN 1 AND 255),
+  tier                 smallint    NOT NULL CONSTRAINT signoff_decision_tier CHECK (tier BETWEEN 1 AND 3),
+  reason               text        NOT NULL CONSTRAINT signoff_decision_reason
+                                   CHECK (reason IN ('holder', 'vacant', 'no_answer_72h', 'declared_away', 'stood_aside')),
+  decided_at           timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT signoff_decision_note CHECK ((decision = 'signed' AND note IS NULL) OR (decision = 'sent_back' AND note IS NOT NULL AND char_length(note) BETWEEN 1 AND 2000)),
+  CONSTRAINT signoff_decision_tier_reason CHECK ((tier = 1) = (reason = 'holder')),
+  CONSTRAINT signoff_decision_of_request FOREIGN KEY (request_id, edition_id, members_input_sha256, public_input_sha256)
+    REFERENCES signoff_request (id, edition_id, members_input_sha256, public_input_sha256)
+);
+CREATE INDEX signoff_decision_of_edition ON signoff_decision (edition_id, members_input_sha256, public_input_sha256);
+
+-- What the app role may do: ask, close and record "told"; record an away; decide once. Nothing is deleted, and a
+-- decision is never changed.
+REVOKE ALL ON signoff_request, signoff_away, signoff_decision FROM nwfl;
+GRANT SELECT, INSERT (id, edition_id, members_input_sha256, public_input_sha256, requested_by_sub) ON signoff_request TO nwfl;
+GRANT UPDATE (status, closed_at, notified_at, notified_by_sub, notified_how) ON signoff_request TO nwfl;
+GRANT SELECT, INSERT (id, edition_id, kind, away_until, declared_by_sub) ON signoff_away TO nwfl;
+GRANT SELECT, INSERT (request_id, edition_id, members_input_sha256, public_input_sha256, decision, note, signer_sub, tier, reason) ON signoff_decision TO nwfl;
+
+ALTER TABLE signoff_request ENABLE ROW LEVEL SECURITY;
+ALTER TABLE signoff_request FORCE ROW LEVEL SECURITY;
+CREATE POLICY lgn4_grants_only ON signoff_request AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true);
+ALTER TABLE signoff_away ENABLE ROW LEVEL SECURITY;
+ALTER TABLE signoff_away FORCE ROW LEVEL SECURITY;
+CREATE POLICY lgn4_grants_only ON signoff_away AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true);
+ALTER TABLE signoff_decision ENABLE ROW LEVEL SECURITY;
+ALTER TABLE signoff_decision FORCE ROW LEVEL SECURITY;
+CREATE POLICY lgn4_grants_only ON signoff_decision AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true);
+
+-- 4. The tiers, from the DB clock (N-7). The 72 hours live here and nowhere else.
+CREATE FUNCTION signoff_wait() RETURNS interval
+  LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, public, pg_temp AS $fn$ SELECT interval '72 hours' $fn$;
+
+CREATE FUNCTION signoff_seat(p_slug text) RETURNS text
+  LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $fn$
+  WITH today AS (SELECT (now() AT TIME ZONE 'America/Chicago')::date AS d),
+  terms AS (
+    SELECT t.status FROM office o JOIN office_term t ON t.office_id = o.id, today
+     WHERE o.slug = p_slug AND o.active AND t.starts_on <= today.d AND (t.ends_on IS NULL OR t.ends_on >= today.d))
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM terms WHERE status IN ('active', 'acting')) THEN 'filled'
+              WHEN EXISTS (SELECT 1 FROM terms WHERE status = 'vacant') THEN 'vacant'
+              ELSE 'none' END
+$fn$;
+
+CREATE FUNCTION signoff_tiers(p_request uuid)
+  RETURNS TABLE (tier integer, opens_at timestamptz, reason text, barred boolean, open boolean)
+  LANGUAGE plpgsql STABLE SET search_path = pg_catalog, public, pg_temp AS $fn$
+DECLARE
+  v_req  signoff_request;
+  v_away signoff_away;
+  v_mal  text := signoff_seat('member-at-large');
+  v_pres text := signoff_seat('president');
+  v_t2   timestamptz;
+  v_r2   text;
+  v_t3   timestamptz;
+  v_r3   text;
+  v_bar  integer;
+BEGIN
+  SELECT * INTO v_req FROM signoff_request WHERE id = p_request;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+  -- The Member at Large's own away (until a day not yet past, Central) or stand-aside for this edition.
+  SELECT * INTO v_away FROM signoff_away a
+   WHERE a.edition_id = v_req.edition_id
+     AND (a.kind = 'stood_aside' OR a.away_until >= (now() AT TIME ZONE 'America/Chicago')::date)
+   ORDER BY a.declared_at DESC, a.id LIMIT 1;
+  IF FOUND THEN
+    v_t2 := greatest(v_req.requested_at, v_away.declared_at);
+    v_r2 := v_away.kind;
+  ELSIF v_req.notified_at IS NULL THEN
+    v_t2 := NULL;
+  ELSIF v_mal = 'vacant' THEN
+    v_t2 := v_req.notified_at;
+    v_r2 := 'vacant';
+  ELSE
+    v_t2 := v_req.notified_at + signoff_wait();
+    v_r2 := 'no_answer_72h';
+  END IF;
+  IF v_t2 IS NOT NULL THEN
+    IF v_pres = 'vacant' THEN
+      v_t3 := v_t2;
+      v_r3 := 'vacant';
+    ELSE
+      v_t3 := v_t2 + signoff_wait();
+      v_r3 := 'no_answer_72h';
+    END IF;
+  END IF;
+  -- B2: the earliest tier that sent this pair back, in any request of the edition, whose seat is not vacant today.
+  SELECT min(d.tier) INTO v_bar FROM signoff_decision d
+   WHERE d.edition_id = v_req.edition_id AND d.members_input_sha256 = v_req.members_input_sha256
+     AND d.public_input_sha256 = v_req.public_input_sha256 AND d.decision = 'sent_back'
+     AND NOT (d.tier = 1 AND v_mal = 'vacant') AND NOT (d.tier = 2 AND v_pres = 'vacant');
+  RETURN QUERY SELECT x.tier, x.opens_at, x.reason, coalesce(x.tier > v_bar, false), (x.opens_at IS NOT NULL AND x.opens_at <= now())
+    FROM (VALUES (1, v_req.requested_at, 'holder'), (2, v_t2, v_r2), (3, v_t3, v_r3)) AS x (tier, opens_at, reason);
+END
+$fn$;
+
+REVOKE EXECUTE ON FUNCTION signoff_wait(), signoff_seat(text), signoff_tiers(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION signoff_wait(), signoff_seat(text), signoff_tiers(uuid) TO nwfl;
+
+-- 5. The members final released to members, and who may point an edition at its files.
+ALTER TABLE edition
+  ADD COLUMN members_pdf_file_id uuid,
+  ADD COLUMN members_pdf_audience text GENERATED ALWAYS AS ('members') STORED,
+  ADD CONSTRAINT edition_members_pdf_is_members_of_edition
+    FOREIGN KEY (members_pdf_file_id, id, members_pdf_audience) REFERENCES stored_file (id, edition_id, audience);
+REVOKE UPDATE ON edition FROM nwfl;
+GRANT UPDATE (slug, volume, issue_number, title, kind, period_start, period_end, submission_deadline, status, frozen_at, updated_at,
+              frozen_members_input_sha256, frozen_public_input_sha256) ON edition TO nwfl;
+
+-- 6. The sign-off proof: a render job of its own kind.
+ALTER TABLE render_job DROP CONSTRAINT render_job_kind;
+ALTER TABLE render_job ADD CONSTRAINT render_job_kind CHECK (kind IN ('proof', 'final', 'signoff'));
+
+-- 7. Publish.
+CREATE FUNCTION edition_publish(p_edition uuid, p_members_file uuid, p_public_file uuid, p_groups text[]) RETURNS uuid
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $fn$
+DECLARE
+  v_ed  edition;
+  v_req signoff_request;
+  v_job render_job;
+  v_copy text;
+  v_file uuid;
+BEGIN
+  IF NOT coalesce('nwfl-admin' = ANY (p_groups) OR 'nwfl-webmaster' = ANY (p_groups), false) THEN
+    RAISE EXCEPTION 'the Webmaster or the Admin publishes an issue' USING ERRCODE = '42501';
+  END IF;
+  PERFORM publication_ledger_lock();
+  SELECT * INTO v_ed FROM edition WHERE id = p_edition FOR UPDATE;
+  IF NOT FOUND OR v_ed.status <> 'proof' THEN
+    RAISE EXCEPTION 'only a frozen issue that is not yet published can be published' USING ERRCODE = '55000';
+  END IF;
+  IF EXISTS (SELECT 1 FROM render_job WHERE edition_id = p_edition AND kind = 'final' AND status = 'queued') THEN
+    RAISE EXCEPTION 'a final PDF of the issue is still being made' USING ERRCODE = '55000';
+  END IF;
+  SELECT * INTO v_req FROM signoff_request WHERE edition_id = p_edition ORDER BY seq DESC LIMIT 1;
+  IF NOT FOUND OR v_req.status <> 'signed'
+     OR NOT EXISTS (SELECT 1 FROM signoff_decision d WHERE d.request_id = v_req.id AND d.decision = 'signed')
+     OR v_req.members_input_sha256 IS DISTINCT FROM v_ed.frozen_members_input_sha256
+     OR v_req.public_input_sha256 IS DISTINCT FROM v_ed.frozen_public_input_sha256 THEN
+    RAISE EXCEPTION 'the issue was not frozen under a sign-off' USING ERRCODE = '55000';
+  END IF;
+  FOREACH v_copy IN ARRAY ARRAY['members', 'public'] LOOP
+    v_file := CASE v_copy WHEN 'members' THEN p_members_file ELSE p_public_file END;
+    SELECT * INTO v_job FROM render_job WHERE edition_id = p_edition AND kind = 'final' AND audience = v_copy ORDER BY created_at DESC, id DESC LIMIT 1;
+    IF NOT FOUND OR v_job.status <> 'done' OR v_job.file_id IS DISTINCT FROM v_file
+       OR NOT EXISTS (SELECT 1 FROM render_payload p WHERE p.job_id = v_job.id AND p.pdf IS NOT NULL) THEN
+      RAISE EXCEPTION 'the % final PDF is not ready', v_copy USING ERRCODE = '55000';
+    END IF;
+    PERFORM publication_ledger_record('stored_file', v_file, v_copy, v_job.sha256,
+      jsonb_build_object('served', 'final', 'edition', p_edition, 'job', v_job.id, 'input_sha256', encode(v_job.input_sha256, 'hex'), 'request', v_req.id), 0);
+  END LOOP;
+  UPDATE edition SET status = 'published', public_pdf_file_id = p_public_file, members_pdf_file_id = p_members_file, updated_at = now()
+   WHERE id = p_edition;
+  RETURN v_req.id;
+END
+$fn$;
+
+REVOKE EXECUTE ON FUNCTION edition_publish(uuid, uuid, uuid, text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION edition_publish(uuid, uuid, uuid, text[]) TO nwfl;
+
+-- 8. The finish, as 0041's; a final's takes the ledger lock and then its edition's row first (A26 S8), and a final of a
+--    PUBLISHED edition re-points (or, refused by the gate, withdraws) that copy's hosted file, with its 0016 rows.
+CREATE OR REPLACE FUNCTION render_job_finish(p_job uuid, p_claim uuid, p_pdf bytea, p_pages integer, p_warnings jsonb, p_refusal text) RETURNS boolean
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $fn$
+DECLARE
+  v_job render_job;
+  v_ed  edition;
+  v_sha bytea;
+  v_file uuid;
+  v_old uuid;
+BEGIN
+  SELECT * INTO v_job FROM render_job WHERE id = p_job AND claim = p_claim AND status = 'queued';
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
+  IF v_job.kind = 'final' THEN
+    PERFORM publication_ledger_lock();
+    SELECT * INTO v_ed FROM edition WHERE id = v_job.edition_id FOR UPDATE;
+  END IF;
+  SELECT * INTO v_job FROM render_job WHERE id = p_job AND claim = p_claim AND status = 'queued' FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
+  IF (p_pdf IS NULL) = (p_refusal IS NULL) OR (p_pdf IS NULL) <> (p_pages IS NULL) THEN
+    RAISE EXCEPTION 'a job ends with a PDF and its pages, or with a refusal' USING ERRCODE = '22023';
+  END IF;
+  IF p_pdf IS NOT NULL THEN
+    v_sha := sha256(p_pdf);
+    IF v_job.kind = 'final' THEN
+      INSERT INTO stored_file (edition_id, object_key, filename, mime_type, size_bytes, sha256, audience, role)
+        SELECT e.id, 'render-final/' || p_job, left(e.slug, 150) || '-' || v_job.audience || '.pdf', 'application/pdf', octet_length(p_pdf), v_sha, v_job.audience, 'primary'
+          FROM edition e WHERE e.id = v_job.edition_id
+        RETURNING id INTO v_file;
+    END IF;
+    UPDATE render_job SET status = 'done', pages = p_pages, size_bytes = octet_length(p_pdf), sha256 = v_sha, file_id = v_file,
+                          claim = NULL, claimed_until = NULL, finished_at = clock_timestamp() WHERE id = p_job;
+  ELSE
+    UPDATE render_job SET status = 'refused', refusal = p_refusal, claim = NULL, claimed_until = NULL, finished_at = clock_timestamp() WHERE id = p_job;
+  END IF;
+  UPDATE render_payload SET pdf = p_pdf, warnings = warnings || coalesce(p_warnings, '[]'::jsonb),
+                            input = '{}'::jsonb, image_ids = '{}', images = '{}', quotes = '{}' WHERE job_id = p_job;
+  INSERT INTO audit_event (actor_kind, action, subject_kind, subject_id, payload)
+    VALUES ('system', 'render', 'edition', v_job.edition_id::text,
+            jsonb_build_object('job', p_job, 'kind', v_job.kind, 'audience', v_job.audience, 'pages', p_pages,
+                               'size_bytes', octet_length(p_pdf), 'sha256', encode(v_sha, 'hex'), 'refusal', p_refusal)
+            || CASE WHEN v_file IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('file', v_file) END);
+  -- A26 S8: a final of a published edition. The newest of its copy (by when it was queued) re-points the hosted file;
+  -- one the gate refused withdraws it. Each change is an 0016 row: the new file served, the old one no longer.
+  IF v_job.kind = 'final' AND v_ed.status = 'published'
+     AND NOT EXISTS (SELECT 1 FROM render_job n WHERE n.edition_id = v_job.edition_id AND n.kind = 'final' AND n.audience = v_job.audience
+                       AND n.status <> 'refused' AND n.id <> v_job.id AND (n.created_at, n.id) > (v_job.created_at, v_job.id))
+     AND (v_file IS NOT NULL OR p_refusal = 'gate') THEN
+    v_old := CASE v_job.audience WHEN 'public' THEN v_ed.public_pdf_file_id ELSE v_ed.members_pdf_file_id END;
+    IF v_job.audience = 'public' THEN
+      UPDATE edition SET public_pdf_file_id = v_file, updated_at = now() WHERE id = v_ed.id;
+    ELSE
+      UPDATE edition SET members_pdf_file_id = v_file, updated_at = now() WHERE id = v_ed.id;
+    END IF;
+    IF v_old IS NOT NULL AND v_old IS DISTINCT FROM v_file THEN
+      PERFORM publication_ledger_record('stored_file', v_old, v_job.audience, NULL,
+        jsonb_build_object('served', 'final', 'edition', v_ed.id, 'replaced_by_job', p_job, 'refusal', p_refusal), 0);
+    END IF;
+    IF v_file IS NOT NULL THEN
+      PERFORM publication_ledger_record('stored_file', v_file, v_job.audience, v_sha,
+        jsonb_build_object('served', 'final', 'edition', v_ed.id, 'job', p_job, 'input_sha256', encode(v_job.input_sha256, 'hex')), 0);
+    END IF;
+  END IF;
+  -- A proof (or a sign-off proof) keeps the newest 3 by when they finished; a final only the newest by when it was QUEUED.
+  UPDATE render_payload p SET pdf = NULL, input = '{}'::jsonb, image_ids = '{}', images = '{}', quotes = '{}'
+    WHERE p.pdf IS NOT NULL AND p.job_id IN (
+      SELECT j.id FROM render_job j
+       WHERE j.edition_id = v_job.edition_id AND j.audience = v_job.audience AND j.kind = v_job.kind AND j.status = 'done'
+       ORDER BY CASE WHEN v_job.kind = 'final' THEN j.created_at ELSE j.finished_at END DESC, j.id DESC
+       OFFSET CASE WHEN v_job.kind = 'final' THEN 1 ELSE 3 END);
+  RETURN true;
+END
+$fn$;
+SELECT nwfl_worker_grants();

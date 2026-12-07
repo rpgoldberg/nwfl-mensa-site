@@ -70,6 +70,9 @@ const FROZEN: Record<Name, unknown[]> = {
     // SOLO-APPROVE (0023): the approval rule's reader and writer; neither touches a PDF.
     { function: 'approval_rule_read(text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     { function: 'approval_rule_set(text,text,text,text,text[],text,text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
+    // NEWS-RENDER R5b-2 (0042): Publish points the edition at its two stored finals (render_job files), with 0016 rows;
+    // it reads no PDF, writes no pdf_original, and runs for the app role only (A26 S7).
+    { function: 'edition_publish(uuid,uuid,uuid,text[])', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     // PROFILE-ERASE (0036): the removal's trigger (it erases the profile and analyses signup_request); no PDF.
     { function: 'member_account_removed_erases_profile()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
     // LINKS L3 (0025): the put records the copy's kept link ids; it still takes bytes only from the worker's claim.
