@@ -232,6 +232,20 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
       expect(await sign(r, MAL)).toMatchObject({ code: 'ok' });
     });
 
+    it('admits no Admin or Webmaster through requireReviewer: members-copy readers with no signer group, at any hour (S-11)', async () => {
+      for (const sub of ['sub-member-admin', 'sub-member-webmaster']) {
+        await api.pool.query(
+          `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ($1, 'member', 'signup', 'sub-approver', now(), '2026-10-01') ON CONFLICT DO NOTHING`,
+          [sub],
+        );
+      }
+      const id = await edition();
+      const r = await open(id);
+      await toldAgo(r.requestId, 500);
+      for (const who of [as('member-admin-token'), as('member-webmaster-token')]) expect(await sign(r, who)).toMatchObject({ code: Code.PermissionDenied, message: expect.stringContaining('Only the Member at Large') as unknown });
+      expect((await content().getSignoff({ editionId: id }, as('member-admin-token'))).canDecide).toBe(false);
+    });
+
     it('refuses the one who asked, and the one who recorded "told", whatever seat they hold', async () => {
       const id = await edition();
       const r = await open(id, ADMIN_MAL);

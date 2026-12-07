@@ -480,6 +480,19 @@ describe.skipIf(!live)('schema after NEWS-RENDER R5b-2 (0042)', () => {
       expect(await publish(r.ed, r.members, r.public)).toBe(NOT_IN_STATE);
     });
 
+    it('refuses while an older final of the edition is still queued, even with a newer one of its copy stored (S-2)', async () => {
+      const ed = await edition('proof');
+      const req = await request(ed);
+      expect(await decide(req, ed, 'signed')).toBe('ok');
+      await close(req, 'signed');
+      const older = await queue(ed, 'public', 'older, still being made');
+      await claimJob(older);
+      const members = await final(ed, 'members');
+      const pub = await final(ed, 'public');
+      expect(await publish(ed, members, pub)).toBe(NOT_IN_STATE);
+      expect((await hosted(ed)).status).toBe('proof');
+    });
+
     it('refuses a caller outside the Webmaster and the Admin, by its groups', async () => {
       const r = await ready();
       expect(await publish(r.ed, r.members, r.public, ['nwfl-members', 'nwfl-officers', 'nwfl-office-editor'])).toBe(NOT_PERMITTED);

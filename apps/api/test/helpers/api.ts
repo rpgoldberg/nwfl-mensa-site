@@ -45,6 +45,9 @@ export const PEOPLE: Record<string, VerifiedToken> = {
   'mal-editor-token': { client: 'site', subject: 'sub-mal-editor', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-member-at-large', 'nwfl-office-editor'], scopes: [] },
   // The Member at Large's seat without the officers group, and the Admin who is also the Member at Large.
   'admin-mal-token': { client: 'site', subject: 'sub-admin-mal', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-admin', 'nwfl-office-member-at-large'], scopes: [] },
+  // A member who is the Admin, or the Webmaster, without the officers group (requireReviewer admits both; A26 S3 does not).
+  'member-admin-token': { client: 'site', subject: 'sub-member-admin', groups: ['nwfl-members', 'nwfl-admin'], scopes: [] },
+  'member-webmaster-token': { client: 'site', subject: 'sub-member-webmaster', groups: ['nwfl-members', 'nwfl-webmaster'], scopes: [] },
   'lone-mal-token': { client: 'site', subject: 'sub-lone-mal', groups: ['nwfl-members', 'nwfl-office-member-at-large'], scopes: [] },
   // The Newsletter Editor alone (PR2a): the edition setup, the issue read and the freeze, without the Admin.
   'editor-token': { client: 'site', subject: 'sub-editor', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-editor'], scopes: [] },
