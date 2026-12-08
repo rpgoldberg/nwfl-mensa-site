@@ -12,9 +12,9 @@ import { NEWSLETTER } from './stand-in';
 
 const RULE = "Members only, please don't forward";
 const current = NEWSLETTER.issues[0]!;
-// The Fold's cover screen (344), common phones (360, 412), the narrowest (320), and wider screens where the cover shows.
-const WIDTHS = [320, 344, 360, 412, 600, 768];
-// Every text size a reader can choose, smallest to largest.
+// The narrowest (320), common phones (344, 360, 412), a Fold cover screen at a high pixel ratio (420-476), and wider screens.
+const WIDTHS = [320, 344, 360, 412, 420, 440, 476, 600, 768];
+// Each width at every text size a reader can choose (SIZES), in the default theme and the soft yellow.
 const THEMES = [undefined, 'contrast-yellow'] as const;
 
 interface Fit { overflow: number; cardRight: number; textRight: number; textLeft: number; cardMiddle: number; cover: boolean; childOut: string[] }
