@@ -829,7 +829,9 @@ main > .cols { max-width: none; }
 
 /* The newsletter's card: a drawn cover beside the issue, the buttons below. */
 .issue { grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: var(--space-4); }
-.issue .btns { grid-column: 1 / -1; }
+/* Every line below the cover and the words spans both columns: in the cover's column a long one (the members rule)
+   grew that column to its width and pushed the words off the card (FOLD-CARD). */
+.issue > :not(.cover, .issue-text) { grid-column: 1 / -1; }
 .issue-text { display: grid; gap: var(--space-1); }
 .issue-text > * { margin: 0; }
 .cover {
@@ -893,7 +895,6 @@ main > .cols { max-width: none; }
 
 /* PDFVIEW: which copy an issue is, atop /read and once above /news's issue list: body text, "sign in" an ordinary underlined link. */
 .copy-notice { margin: 0; flex-basis: 100%; }
-.issue .pdf-files { grid-column: 1 / -1; }
 .copy-notice a { font-weight: 700; text-decoration: underline; }
 .copy-notice--members { font-weight: 700; }
 main > .copy-notice, main > .members-rule { margin: var(--space-4) 0 0; }
