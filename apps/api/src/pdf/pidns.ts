@@ -16,9 +16,10 @@
 //   3. Before every reply the sidecar sends SIGKILL to every other process
 //      in its namespace (kill(-1), which spares PID 1) and re-reads /proc
 //      until it is alone (clearNamespace below). Anything left, or a zombie
-//      (an orphan: the sidecar's own children are reaped before this runs),
-//      is doubt: the sidecar exits 1 without replying, and the kernel kills
-//      everything in the namespace with it.
+//      (an orphan: the sidecar's own children are reaped before this runs;
+//      or, with PPid 0, a process exec'd in from outside, such as Docker's
+//      HEALTHCHECK), is doubt: the sidecar exits 1 without replying, and the
+//      kernel kills everything in the namespace with it.
 //   4. It checks its socket before every reply too (sidecar.ts).
 //
 // The /proc reading here is best-effort on its own (round 2's challenge
@@ -33,6 +34,13 @@ import path from 'node:path';
 
 export type Kill = (pid: number, signal: NodeJS.Signals) => void;
 
+/**
+ * A zombie whose parent is outside the namespace: nothing a job starts can have that parent (its orphans
+ * go to PID 1), so the runtime put it there, an exec, and the sweep killed it (PIDNS-ZOMBIE: Docker's
+ * HEALTHCHECK, when a sidecar runs without --no-healthcheck). Still doubt; the reason says where to look.
+ */
+const EXECD = "a process exec'd into its PID namespace (a zombie whose parent is outside it: an exec probe, a HEALTHCHECK or kubectl exec; a sidecar takes none)";
+
 /** The pids /proc lists (its numbered entries). */
 export function processIds(procRoot = '/proc'): number[] {
   return readdirSync(procRoot)
@@ -41,8 +49,11 @@ export function processIds(procRoot = '/proc'): number[] {
     .sort((a, b) => a - b);
 }
 
-/** A process's state letter (R, S, Z ...) and real uid, from its status; undefined once it is gone. */
-export function statusOf(pid: number, procRoot = '/proc'): { state: string; uid: number } | undefined {
+/**
+ * A process's state letter (R, S, Z ...), real uid and parent pid, from its status; undefined once it is
+ * gone. The parent is 0 when it is outside the namespace (runc's init for an exec), -1 when not given.
+ */
+export function statusOf(pid: number, procRoot = '/proc'): { state: string; uid: number; ppid: number } | undefined {
   let status: string;
   try {
     status = readFileSync(path.join(procRoot, String(pid), 'status'), 'utf8');
@@ -51,7 +62,8 @@ export function statusOf(pid: number, procRoot = '/proc'): { state: string; uid:
   }
   const state = /^State:\s+(\S)/m.exec(status);
   const uid = /^Uid:\s+(\d+)/m.exec(status);
-  return state === null || uid === null ? undefined : { state: state[1] as string, uid: Number(uid[1]) };
+  const ppid = /^PPid:\s+(\d+)/m.exec(status);
+  return state === null || uid === null ? undefined : { state: state[1] as string, uid: Number(uid[1]), ppid: ppid === null ? -1 : Number(ppid[1]) };
 }
 
 /** A process's real uid; undefined once it is gone (or its status has none). */
@@ -90,7 +102,10 @@ export async function clearNamespace(options: ClearOptions): Promise<string | nu
     }
     const others = processIds(options.procRoot).filter((pid) => pid !== options.self);
     const states = others.map((pid) => statusOf(pid, options.procRoot)).filter((status) => status !== undefined);
-    if (states.some((status) => status.state === 'Z')) return 'an orphaned process (a zombie that is not its own child) is in its PID namespace';
+    const zombies = states.filter((status) => status.state === 'Z');
+    // Either way it gives up: only the reason differs. PPid 0 is a process the runtime put in (PIDNS-ZOMBIE).
+    if (zombies.some((status) => status.ppid !== 0)) return 'an orphaned process (a zombie that is not its own child) is in its PID namespace';
+    if (zombies.length > 0) return EXECD;
     if (states.length === 0) return null;
     await new Promise((resolve) => setTimeout(resolve, interval));
   }

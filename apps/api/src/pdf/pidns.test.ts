@@ -23,22 +23,29 @@ function proc(processes: Record<number, string>): string {
   mkdirSync(path.join(root, 'self'));
   return root;
 }
-function setProcess(root: string, pid: number, state: string): void {
+function setProcess(root: string, pid: number, state: string, ppid = 1): void {
   mkdirSync(path.join(root, String(pid)), { recursive: true });
-  writeFileSync(path.join(root, String(pid), 'status'), `Name:\tnode\nState:\t${state} (x)\nPPid:\t1\nUid:\t10002\t10002\t10002\t10002\n`);
+  writeFileSync(path.join(root, String(pid), 'status'), `Name:\tnode\nState:\t${state} (x)\nPPid:\t${ppid}\nUid:\t10002\t10002\t10002\t10002\n`);
 }
 const gone = (root: string, pid: number): void => rmSync(path.join(root, String(pid)), { recursive: true, force: true });
+const ORPHAN = 'an orphaned process (a zombie that is not its own child) is in its PID namespace';
+const EXECD = "a process exec'd into its PID namespace (a zombie whose parent is outside it: an exec probe, a HEALTHCHECK or kubectl exec; a sidecar takes none)";
 const errno = (code: string): NodeJS.ErrnoException => Object.assign(new Error(code), { code });
 
 describe('processIds, statusOf and realUid', () => {
   it('lists only the numbered entries, and reads the state and real uid from status', () => {
     const root = proc({ 1: 'S', 7: 'R', 31: 'Z' });
     expect(processIds(root)).toEqual([1, 7, 31]);
-    expect(statusOf(31, root)).toEqual({ state: 'Z', uid: 10002 });
+    expect(statusOf(31, root)).toEqual({ state: 'Z', uid: 10002, ppid: 1 });
+    setProcess(root, 52, 'Z', 0);
+    expect(statusOf(52, root)).toEqual({ state: 'Z', uid: 10002, ppid: 0 });
     expect(realUid(7, root)).toBe(10002);
     expect(statusOf(99, root)).toBeUndefined();
     writeFileSync(path.join(root, '7', 'status'), 'Name:\tnode\n');
     expect(statusOf(7, root)).toBeUndefined();
+    // No PPid line: its parent is unknown (-1), never taken for one outside the namespace.
+    writeFileSync(path.join(root, '7', 'status'), 'Name:\tnode\nState:\tZ (zombie)\nUid:\t10002\t10002\t10002\t10002\n');
+    expect(statusOf(7, root)).toEqual({ state: 'Z', uid: 10002, ppid: -1 });
   });
 });
 
@@ -97,6 +104,37 @@ describe('clearNamespace: before every reply, everything else in the namespace i
     expect(await clearNamespace({ self: 1, procRoot: refused, kill: eperm })).toBe('the kill before the reply failed (EPERM)');
     const orphan = proc({ 1: 'S', 12: 'Z' });
     expect(await clearNamespace({ self: 1, procRoot: orphan, kill: () => {} })).toMatch(/an orphaned process \(a zombie that is not its own child\)/);
+  });
+
+  // PIDNS-ZOMBIE: what made the render sidecar exit under Docker was runc's init for an exec (the image's
+  // HEALTHCHECK), PPid 0 (its parent is outside the namespace), killed by kill(-1) and not yet reaped by
+  // runc. It still stops the sidecar (N3: nothing is exec'd into a sidecar), but the reason names it.
+  it('names a zombie whose parent is outside the namespace (PPid 0) as a process exec\'d into it, and still gives up', async () => {
+    const entered = proc({ 1: 'S' });
+    setProcess(entered, 52, 'Z', 0);
+    const sent: number[] = [];
+    const reason = await clearNamespace({ self: 1, procRoot: entered, kill: (pid) => void sent.push(pid), intervalMs: 1 });
+    expect(reason).toBe(EXECD);
+    expect(sent).toEqual([-1]);
+  });
+
+  it('keeps the orphan reason when any zombie has a parent inside the namespace, beside one exec\'d into it, or an unknown parent', async () => {
+    const both = proc({ 1: 'S', 12: 'Z' });
+    setProcess(both, 52, 'Z', 0);
+    expect(await clearNamespace({ self: 1, procRoot: both, kill: () => {} })).toBe(ORPHAN);
+    const grandchild = proc({ 1: 'S' });
+    setProcess(grandchild, 13, 'Z', 12);
+    expect(await clearNamespace({ self: 1, procRoot: grandchild, kill: () => {} })).toBe(ORPHAN);
+    const unknown = proc({ 1: 'S' });
+    mkdirSync(path.join(unknown, '9'));
+    writeFileSync(path.join(unknown, '9', 'status'), 'Name:\tsh\nState:\tZ (zombie)\nUid:\t10002\t10002\t10002\t10002\n');
+    expect(await clearNamespace({ self: 1, procRoot: unknown, kill: () => {} })).toBe(ORPHAN);
+  });
+
+  it('never takes a live process exec\'d into it (PPid 0) for clear: it is killed with the rest, or the passes run out', async () => {
+    const stays = proc({ 1: 'S' });
+    setProcess(stays, 52, 'S', 0);
+    expect(await clearNamespace({ self: 1, procRoot: stays, kill: () => {}, passes: 3, intervalMs: 1 })).toBe('processes are still in its PID namespace after 3 passes');
   });
 
   it('never signals anything unless the caller is PID 1: kill(-1) would reach every process of the uid', async () => {
