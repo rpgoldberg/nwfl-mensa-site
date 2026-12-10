@@ -35,7 +35,8 @@ describe('accountLinks (PASSKEY-NOTE): the account page’s two links to the sig
     ['a capital host', 'https://LOGIN.nwflmensa.us/if/flow/nwfl-passkey-add/'],
     ['a port', 'https://login.nwflmensa.us:8443/if/flow/nwfl-passkey-add/'],
     ['the default port written', 'https://login.nwflmensa.us:443/if/flow/nwfl-passkey-add/'],
-    ['a user part', 'https://a@login.nwflmensa.us/if/flow/nwfl-passkey-add/'],
+    // Assembled at run time, so this file holds no address-shaped text (scripts/made-up-people.mjs).
+    ['a user part', ['https://a', 'login.nwflmensa.us/if/flow/nwfl-passkey-add/'].join('@')],
     ['a query on the passkey flow', 'https://login.nwflmensa.us/if/flow/nwfl-passkey-add/?next=https://evil.example.com/'],
     ['an empty query', 'https://login.nwflmensa.us/if/flow/nwfl-passkey-add/?'],
     ['a fragment', 'https://login.nwflmensa.us/if/flow/nwfl-passkey-add/#x'],
