@@ -41,7 +41,9 @@ describe('made-up people only', () => {
       for (const app of ['web', 'api']) mkdirSync(path.join(repo, 'apps', app), { recursive: true });
       // Assembled at run time, so this file holds no such address or number itself.
       const [email, phone] = [['someone', 'gmail.com'].join('@'), ['850', '555', '2368'].join('-')];
-      writeFileSync(path.join(repo, 'apps', 'api', 'seed.json'), JSON.stringify({ email, phone, ok: 'member@example.org 850-555-0142' }));
+      // PASSKEY-NOTE: the group's admin alias on its own domain is allowed; a person's address there is not.
+      const [alias, person] = [['admin', 'nwflmensa.us'].join('@'), ['pat', 'nwflmensa.us'].join('@')];
+      writeFileSync(path.join(repo, 'apps', 'api', 'seed.json'), JSON.stringify({ email, person, phone, ok: `member@example.org 850-555-0142 ${alias}` }));
       execFileSync('git', ['add', '-A'], { cwd: repo });
       const { code, report } = await new Promise<{ code: number; report: { findings: string[] } }>((resolve) =>
         execFile('node', ['../../scripts/made-up-people.mjs', '--json'], { cwd: path.join(repo, 'apps', 'web') }, (error, stdout) =>
@@ -49,7 +51,7 @@ describe('made-up people only', () => {
         ),
       );
       expect(code).toBe(1);
-      expect(report.findings).toEqual([`apps/api/seed.json: ${email}`, `apps/api/seed.json: ${phone}`]);
+      expect(report.findings).toEqual([`apps/api/seed.json: ${email}`, `apps/api/seed.json: ${person}`, `apps/api/seed.json: ${phone}`]);
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }

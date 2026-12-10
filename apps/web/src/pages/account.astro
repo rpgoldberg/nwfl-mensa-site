@@ -26,6 +26,7 @@
 // (src/lib/form.ts). The two forms tell themselves apart by a hidden "form" field. A typed number is
 // never given back in the form after a problem, nor logged (D6).
 import PasswordNote from '../components/PasswordNote.astro';
+import SignInLinks from '../components/SignInLinks.astro';
 import Unavailable from '../components/Unavailable.astro';
 import Base from '../layouts/Base.astro';
 import { MembershipSignInAgain, type MyAccount, type OfficerCheckState, type OfficerToolsState, ProfileRefused, SignupRefused, membershipApi, sessionReader } from '../lib/api/membership';
@@ -63,6 +64,7 @@ import {
   standingText,
 } from '../lib/signup';
 import { page } from '../lib/site';
+import { accountLinks } from '../../server/account-links.mjs';
 
 export const prerender = false;
 
@@ -202,6 +204,8 @@ const recheckErrors = recheckInvalid?.errors ?? {};
 const recheckProblems = freshCheckErrorSummary(recheckErrors);
 const asked = !posted && Astro.url.searchParams.get('asked') === '1' && officerCheck === 'running';
 const adminHref = adminContactHref(process.env);
+// PASSKEY-NOTE: Change password and Add a passkey, at the sign-in server, for everyone signed in (checked at start).
+const signInLinks = accountLinks(process.env).links;
 const [contactBefore, contactAfter] = REJECTED_CONTACT.split('Membership Officer');
 const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Boolean).join(' ') || undefined;
 ---
@@ -405,4 +409,5 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
       {(view === 'lapsed' || view === 'removed' || view === 'not-club') && <p>If you think this is a mistake, please <a href="/officers">contact an officer</a>.</p>}
     </>
   )}
+  <SignInLinks links={signInLinks} />
 </Base>

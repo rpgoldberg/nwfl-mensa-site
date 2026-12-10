@@ -1,0 +1,25 @@
+---
+// PASSKEY-NOTE: on the account page, the two ways to change how one signs in, both on the sign-in
+// server: Change password (only when its address is set) and Add a passkey, each with one short line
+// under it, which the link names as its description. The addresses come from config, checked at start
+// (server/account-links.mjs); a refused or unset one shows no link.
+import type { AccountLinks } from '../../server/account-links.mjs';
+
+interface Props {
+  links: AccountLinks;
+}
+const { links } = Astro.props;
+const LINE = 'Opens the Mensa sign-in page; you may be asked for your passkey or code.';
+const items = [
+  { href: links.changePassword, id: 'sign-in-link-password-hint', label: 'Change password' },
+  { href: links.addPasskey, id: 'sign-in-link-passkey-hint', label: 'Add a passkey' },
+].filter((item): item is { href: string; id: string; label: string } => item.href !== undefined);
+---
+{items.length > 0 && (
+  <section class="sign-in-links" aria-labelledby="sign-in-links-title" data-sign-in-links>
+    <h2 id="sign-in-links-title">Your sign-in</h2>
+    <ul>
+      {items.map((item) => <li><a href={item.href} aria-describedby={item.id}>{item.label}</a><p class="hint" id={item.id}>{LINE}</p></li>)}
+    </ul>
+  </section>
+)}

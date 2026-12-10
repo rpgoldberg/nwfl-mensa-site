@@ -101,6 +101,8 @@ h3 { font-size: min(var(--fs-h3), 9vw); }
 /* Where the monogram, the name, Aa and Sign in would not fit one row, the
    monogram (decoration only) gives way. */
 @media (max-width: 359.98px) { .monogram { display: none; } }
+/* PASSKEY-NOTE: signed out, "Sign in with a passkey" is wider, so the monogram gives way below 380 px. */
+@media (max-width: 379.98px) { .site-header__bar:has(.account[data-account="anon"] > a) .monogram { display: none; } }
 .header-tools {
   display: flex;
   flex-wrap: wrap;
@@ -132,6 +134,10 @@ button.hbtn { cursor: pointer; }
 .hbtn__word { white-space: nowrap; }
 @media (max-width: 479.98px) {
   .site-header .hbtn--stack { flex-direction: column; gap: 2px; padding: 4px 8px; font-size: 14px; line-height: 1.15; }
+  /* PASSKEY-NOTE: "Sign in" over "with a passkey", the words alone (no icon), so the header keeps its one row. */
+  .site-header .hbtn__more { display: block; }
+  .site-header .account[data-account="anon"] .hbtn { padding: 4px; }
+  .site-header .account[data-account="anon"] .hbtn svg { display: none; }
 }
 /* The account area: Sign in; or, signed in, the reader's name, Your account,
    Officer area and Sign out, in the header's row at 1200 px and wider and in
@@ -801,6 +807,12 @@ main:focus:not(:focus-visible) { outline: none; }
 
 /* S2: which password to use, beside a way in to sign in: the lead size, in the page's ink. */
 .password-note { font-size: var(--fs-lead); }
+.password-note p { margin: 0; }
+.password-note p + p { margin-top: var(--space-2); }
+/* PASSKEY-NOTE: the account page's links to the sign-in server, each a full target with its line under it. */
+.sign-in-links ul { list-style: none; display: grid; gap: var(--space-3); margin: 0; padding: 0; }
+.sign-in-links a { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; }
+.sign-in-links .hint { margin: 0; color: var(--muted); }
 
 /* The design draft's card: surface, a soft border, rounded, its parts spaced. */
 .card {

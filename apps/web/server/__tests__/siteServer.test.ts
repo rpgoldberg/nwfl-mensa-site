@@ -721,7 +721,7 @@ describe('signed in, on a prerendered page (W4)', () => {
     const body = await res.text();
     expect(body).toContain('Alex Sample');
     expect(body).toContain('href="/officer-area"');
-    expect(body).not.toContain('>Sign in<');
+    expect(body).not.toContain('Sign in <span class="hbtn__more">with a passkey');
     expect(res.headers.get('cache-control')).toBe('private, no-store');
   });
 

@@ -58,7 +58,7 @@ test.describe('(A) the header on a phone', () => {
       await setPrefs(context, baseURL!, { size });
       await page.goto('/');
       const header = banner(page);
-      const pieces = [header.locator('.monogram'), header.locator('.wordmark__text'), header.getByRole('link', { name: 'Aa Text size and theme' }), header.getByRole('link', { name: 'Sign in', exact: true })];
+      const pieces = [header.locator('.monogram'), header.locator('.wordmark__text'), header.getByRole('link', { name: 'Aa Text size and theme' }), header.getByRole('link', { name: 'Sign in with a passkey', exact: true })];
       for (const p of pieces) await expect(p).toBeVisible();
       expect(await rows(pieces)).toBe(1);
       expect((await box(page.locator('.site-header__bar'))).height).toBeLessThanOrEqual(72);
@@ -154,7 +154,7 @@ test.describe('(A) the Account menu', () => {
     await (await openAccount(page)).getByRole('button', { name: 'Sign out' }).click();
     await page.getByRole('button', { name: 'Yes, sign me out' }).click();
     await expect(page).toHaveURL(/\/signed-out$/);
-    await expect(banner(page).getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true })).toBeVisible();
     await expect(page.locator('[data-account-menu]')).toHaveCount(0);
   });
 

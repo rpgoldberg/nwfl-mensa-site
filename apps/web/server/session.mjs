@@ -14,8 +14,9 @@ export { SESSION_COOKIE };
 export const AUTH_COOKIE = '__Host-nwfl-auth';
 export const TRANSACTION_SECONDS = 600;
 
-const OFFICER_SECONDS = 12 * 3600;
-const MEMBER_SECONDS = 30 * 86400;
+/** PASSKEY-NOTE: an officer's session lasts 8 hours from sign-in; a member's 14 days, renewed on use. */
+export const OFFICER_SECONDS = 8 * 3600;
+export const MEMBER_SECONDS = 14 * 86400;
 const MAX_GROUPS = 20;
 const MAX_NAME = 80;
 /** A clock a little behind ours still opens a fresh transaction. */
@@ -89,7 +90,15 @@ function displayName(value) {
 }
 
 /**
- * A session from the ID token's claims: officers 12 hours, members 30 days
+ * An officer (the nwfl-officers group) or a member: how long their session may last. Sign-in
+ * (newSession) and every read (readSession) decide it the same way.
+ *
+ * @param {readonly string[]} groups internal names
+ */
+const officerOf = (groups) => groups.includes('nwfl-officers');
+
+/**
+ * A session from the ID token's claims: officers 8 hours, members 14 days
  * renewed on use. Only the groups under the chapter's prefix are kept, by
  * their internal nwfl- names (groups.mjs), at most 20.
  *
@@ -102,7 +111,7 @@ export function newSession(claims, now, groupPrefix = DEFAULT_SITE_GROUP_PREFIX)
   // A claim that is not a list of strings throws, so the sign-in is refused (flow.ts), as the API refuses
   // the token. At most 20 are kept, after the rename; the API keeps all, so the web is the stricter side.
   const groups = internalGroups(groupsClaim(claims['groups']), groupPrefix).slice(0, MAX_GROUPS);
-  const officer = groups.includes('nwfl-officers');
+  const officer = officerOf(groups);
   const lifetime = officer ? OFFICER_SECONDS : MEMBER_SECONDS;
   return {
     sid: randomBytes(18).toString('base64url'),
@@ -147,6 +156,21 @@ export function sessionSetCookie(session, key, now) {
 }
 
 /**
+ * PASSKEY-NOTE: within today's limits, whatever the cookie says: never more than its role's lifetime
+ * left, and an officer's no longer than 8 hours from sign-in. A session sealed under longer limits
+ * (or by any build with the key) ends no later than these allow.
+ *
+ * @param {Session} session
+ * @param {number} now
+ */
+function withinLimits(session, now) {
+  if (typeof session.exp !== 'number' || typeof session.iat !== 'number' || !Array.isArray(session.groups)) return false;
+  const officer = officerOf(session.groups);
+  if (session.exp - now > (officer ? OFFICER_SECONDS : MEMBER_SECONDS)) return false;
+  return session.exp > now && (!officer || now < session.iat + OFFICER_SECONDS);
+}
+
+/**
  * @param {string | null | undefined} cookieHeader
  * @param {Buffer | undefined} key
  * @param {number} now
@@ -157,7 +181,7 @@ export function readSession(cookieHeader, key, now, store) {
   if (!key) return undefined;
   /** @type {Session | undefined} */
   const session = openValue(readCookie(cookieHeader, SESSION_COOKIE), key, SESSION_COOKIE);
-  return session && typeof session.exp === 'number' && session.exp > now && store.has(session.sid, now) ? session : undefined;
+  return session && withinLimits(session, now) && store.has(session.sid, now) ? session : undefined;
 }
 
 /**

@@ -3,6 +3,7 @@
 // prerendered pages, put the site policy in front of both, listen, and drain
 // on SIGTERM or SIGINT.
 import { readFile, readdir } from 'node:fs/promises';
+import { accountLinks } from './account-links.mjs';
 import { authConfig } from './auth-config.mjs';
 import { readBuildInfo } from './build-info.mjs';
 import { machineRouteFromEnv } from './machine-route.mjs';
@@ -81,6 +82,8 @@ export async function start({ env, loadHandler, proc, clientDir, oldSite, buildI
   const auth = publicOnly ? undefined : authConfig(env);
   // S2: why, once at start (the reason names settings, never a value given), so a rollout sees it at once.
   if (auth && !auth.enabled) log(JSON.stringify({ level: 'warn', msg: 'sign-in is off', reason: auth.reason }));
+  // PASSKEY-NOTE: an account page link refused is not shown; why, once, naming the setting only.
+  if (!publicOnly) for (const reason of accountLinks(env).refused) log(JSON.stringify({ level: 'warn', msg: 'account link refused', reason }));
   /** @type {Buffer | undefined} */
   let key;
   if (publicOnly) {

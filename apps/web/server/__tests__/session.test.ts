@@ -16,6 +16,8 @@ import {
   sessionKey,
   sessionSetCookie,
   transactionSetCookie,
+  MEMBER_SECONDS,
+  OFFICER_SECONDS,
 } from '../session.mjs';
 import { TokenStore } from '../token-store.mjs';
 
@@ -69,9 +71,11 @@ describe('newSession (R10)', () => {
     expect(s.sid).toMatch(/^[\w-]{22,}$/);
   });
 
-  it('gives an officer 12 hours, and a member 30 days, renewed on use', () => {
-    expect(newSession(claims(['nwfl-members', 'nwfl-officers']), NOW)).toMatchObject({ exp: NOW + 12 * 3600, sliding: false });
-    expect(newSession(claims(['nwfl-members']), NOW)).toMatchObject({ exp: NOW + 30 * 86400, sliding: true });
+  it('PASSKEY-NOTE: gives an officer 8 hours, and a member 14 days, renewed on use', () => {
+    expect(OFFICER_SECONDS).toBe(8 * 3600);
+    expect(MEMBER_SECONDS).toBe(14 * 86400);
+    expect(newSession(claims(['nwfl-members', 'nwfl-officers']), NOW)).toMatchObject({ exp: NOW + 8 * 3600, sliding: false });
+    expect(newSession(claims(['nwfl-members']), NOW)).toMatchObject({ exp: NOW + 14 * 86400, sliding: true });
   });
 
   it('a new sign-in is a new session id (rotation)', () => {
@@ -107,7 +111,7 @@ describe('newSession (R10)', () => {
 describe('newSession with a chapter group prefix (CF-ISO-0)', () => {
   it('with mensa-nwfl-, a mensa-nwfl-officers sign-in is an officer, held under the internal names', () => {
     const s = newSession(claims(['mensa-nwfl-members', 'mensa-nwfl-officers', 'mensa-nwfl-office-president']), NOW, 'mensa-nwfl-');
-    expect(s).toMatchObject({ member: true, officer: true, exp: NOW + 12 * 3600, groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-president'] });
+    expect(s).toMatchObject({ member: true, officer: true, exp: NOW + 8 * 3600, groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-president'] });
   });
 
   it('with mensa-nwfl-, a bare nwfl-officers sign-in and another chapter\'s are neither member nor officer', () => {
@@ -145,7 +149,7 @@ describe('the session cookie', () => {
     const s = newSession(claims(['nwfl-members']), NOW);
     const cookie = sessionSetCookie(s, key, NOW);
     expect(cookie.startsWith(`${SESSION_COOKIE}=v1.`)).toBe(true);
-    expect(cookie).toMatch(new RegExp(`; Path=/; Max-Age=${30 * 86400}; SameSite=Lax; HttpOnly; Secure$`));
+    expect(cookie).toMatch(new RegExp(`; Path=/; Max-Age=${14 * 86400}; SameSite=Lax; HttpOnly; Secure$`));
     expect(isHostOnlyCookie(cookie)).toBe(true);
   });
 
@@ -182,16 +186,17 @@ describe('the session cookie', () => {
 });
 
 describe('renewIfDue (members: renewed on use)', () => {
-  it('renews a member session past half its life, with the same id', () => {
+  it('renews a member session past half its life, with the same id, for 14 days from then', () => {
     const s = newSession(claims(['nwfl-members']), NOW);
     expect(renewIfDue(s, NOW + 86400)).toBeUndefined();
-    const renewed = renewIfDue(s, NOW + 16 * 86400);
-    expect(renewed).toMatchObject({ sid: s.sid, exp: NOW + 16 * 86400 + 30 * 86400 });
+    expect(renewIfDue(s, NOW + 7 * 86400 - 1)).toBeUndefined();
+    const renewed = renewIfDue(s, NOW + 8 * 86400);
+    expect(renewed).toMatchObject({ sid: s.sid, exp: NOW + 8 * 86400 + 14 * 86400 });
   });
 
   it('never renews an officer session', () => {
     const s = newSession(claims(['nwfl-members', 'nwfl-officers']), NOW);
-    expect(renewIfDue(s, NOW + 11 * 3600)).toBeUndefined();
+    expect(renewIfDue(s, NOW + 7 * 3600)).toBeUndefined();
   });
 });
 
@@ -226,5 +231,74 @@ describe('the sign-in transaction cookie', () => {
     expect(readSession(`${SESSION_COOKIE}=${sealed}`, key, NOW, { has: () => true })).toBeUndefined();
     const session = sessionSetCookie(newSession(claims([]), NOW), key, NOW).split(';')[0]!.split('=')[1];
     expect(openTransaction(`${AUTH_COOKIE}=${session}`, key, NOW)).toBeUndefined();
+  });
+});
+
+// PASSKEY-NOTE: the new limits hold on the server, whatever a cookie says. A sealed session (made under the old
+// limits, or by any other build with the key) is refused once it is older than its role's new limit allows.
+describe('readSession: the new limits, checked on the server (PASSKEY-NOTE)', () => {
+  /** A session as the old limits made it: officers 12 hours, members 30 days. */
+  function oldStyle(groups: string[], exp: number, iat = NOW, sliding = !groups.includes('nwfl-officers')) {
+    return { ...newSession(claims(groups), iat), iat, exp, sliding };
+  }
+  function read(s: ReturnType<typeof newSession>, at: number, store = new TokenStore()) {
+    if (store.has(s.sid, at) === false) store.put(s.sid, {}, s.exp);
+    return readSession(sessionSetCookie(s, key, s.iat).split(';')[0], key, at, store);
+  }
+
+  it('issues the cookie at the new Max-Age: 8 hours for an officer, 14 days for a member', () => {
+    expect(sessionSetCookie(newSession(claims(['nwfl-officers']), NOW), key, NOW)).toContain(`; Max-Age=${8 * 3600};`);
+    expect(sessionSetCookie(newSession(claims(['nwfl-members']), NOW), key, NOW)).toContain(`; Max-Age=${14 * 86400};`);
+  });
+
+  it('refuses an officer session 8 hours after its sign-in, though its cookie claims 12', () => {
+    const s = oldStyle(['nwfl-members', 'nwfl-officers'], NOW + 12 * 3600);
+    expect(read(s, NOW + 1)).toBeUndefined(); // it claims more than 8 hours from now: never a session we make now
+    const fresh = newSession(claims(['nwfl-members', 'nwfl-officers']), NOW);
+    expect(read(fresh, NOW + 8 * 3600 - 1)).toEqual(fresh);
+    expect(read(fresh, NOW + 8 * 3600)).toBeUndefined();
+    // Its own claim of 12 hours, read past 8, is refused even with its record kept as long.
+    expect(read(s, NOW + 9 * 3600)).toBeUndefined();
+    expect(read(s, NOW + 11 * 3600)).toBeUndefined();
+  });
+
+  it('refuses an officer session past 8 hours from its sign-in, even one claiming no more than 8 from now', () => {
+    const s = oldStyle(['nwfl-officers'], NOW + 12 * 3600);
+    // At 5 hours its cookie has 7 left (under 8), but it began 5 hours ago: accepted; at 8 hours (4 left), refused.
+    expect(read(s, NOW + 5 * 3600)).toEqual(s);
+    expect(read(s, NOW + 8 * 3600)).toBeUndefined();
+  });
+
+  it('decides officer or member as sign-in does, by the nwfl-officers group, whatever the sliding flag says', () => {
+    const s = oldStyle(['nwfl-members', 'nwfl-officers'], NOW + 8 * 3600, NOW, true);
+    expect(read(s, NOW + 8 * 3600 - 1)).toEqual(s);
+    expect(read(s, NOW + 8 * 3600)).toBeUndefined();
+    const office = oldStyle(['nwfl-members', 'nwfl-office-president'], NOW + 14 * 86400);
+    expect(read(office, NOW + 9 * 3600)).toEqual(office);
+  });
+
+  it('refuses a member session that claims more than 14 days from now', () => {
+    const s = oldStyle(['nwfl-members'], NOW + 30 * 86400);
+    expect(read(s, NOW + 1)).toBeUndefined();
+    expect(read(s, NOW + 16 * 86400 - 1)).toBeUndefined();
+    const fresh = newSession(claims(['nwfl-members']), NOW);
+    expect(read(fresh, NOW)).toEqual(fresh);
+    expect(read(fresh, NOW + 14 * 86400 - 1)).toEqual(fresh);
+    expect(read(fresh, NOW + 14 * 86400)).toBeUndefined();
+  });
+
+  it('refuses a session whose times or groups are not what we make', () => {
+    const s = newSession(claims(['nwfl-members']), NOW);
+    expect(read({ ...s, iat: 'x' as unknown as number }, NOW + 1)).toBeUndefined();
+    expect(read({ ...s, groups: 'nwfl-members' as unknown as string[] }, NOW + 1)).toBeUndefined();
+  });
+
+  it('ends every session made before a restart: the records live in this process only, so a new one knows none', () => {
+    const s = newSession(claims(['nwfl-members']), NOW);
+    const header = sessionSetCookie(s, key, NOW).split(';')[0];
+    const before = new TokenStore();
+    before.put(s.sid, {}, s.exp);
+    expect(readSession(header, key, NOW + 86400, before)).toEqual(s);
+    expect(readSession(header, key, NOW + 86400, new TokenStore())).toBeUndefined();
   });
 });

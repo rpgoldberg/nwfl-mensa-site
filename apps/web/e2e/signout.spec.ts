@@ -99,6 +99,6 @@ test('Sign out, tapped with JavaScript on, goes on at once: no Clear-Site-Data o
   await expect(page.locator('h1')).toHaveText('Sign out of the provider?');
   await page.getByRole('button', { name: 'Yes, sign me out' }).click();
   await expect(page).toHaveURL(/\/signed-out$/);
-  await expect(banner(page).getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect(banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true })).toBeVisible();
   expect(cleared).toEqual([]);
 });

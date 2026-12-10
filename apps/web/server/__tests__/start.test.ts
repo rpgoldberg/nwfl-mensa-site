@@ -154,6 +154,24 @@ describe('start: sign-in settings from the environment (W4)', () => {
   });
 });
 
+// PASSKEY-NOTE: the account page's links to the sign-in server, checked once at start (account-links.mjs).
+describe('start: the account page’s sign-in links', () => {
+  it('says at start which link setting it refused, naming the setting and never the value', async () => {
+    const value = 'https://evil.example.com/if/flow/steal/';
+    const { log } = await boot((_req, res) => res.end('x'), { env: { SITE_PASSWORD_CHANGE_URL: value } });
+    const lines = log.mock.calls.map((c) => String(c[0]));
+    expect(lines).toContain(
+      JSON.stringify({ level: 'warn', msg: 'account link refused', reason: 'SITE_PASSWORD_CHANGE_URL must be https://login.nwflmensa.us/flows/-/configure/<stage uuid>/' }),
+    );
+    expect(lines.join()).not.toContain(value);
+  });
+
+  it('logs nothing about them when they are set as they should be, or not at all', async () => {
+    const { log } = await boot((_req, res) => res.end('x'), { env: { SITE_PASSWORD_CHANGE_URL: 'https://login.nwflmensa.us/flows/-/configure/0b9f3c2e-6a1d-4e8b-9c3f-2d7a5e1b4c60/' } });
+    expect(log.mock.calls.map((c) => String(c[0])).join()).not.toContain('account link');
+  });
+});
+
 // MACHINE-ROUTE: the machine clients' Connect route is mounted on a full build with an API, never on the
 // public-only canary build, whatever its environment says (machine-route.mjs).
 describe('the machine route', () => {

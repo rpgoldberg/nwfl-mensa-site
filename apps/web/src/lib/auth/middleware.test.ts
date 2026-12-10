@@ -53,16 +53,19 @@ describe('makeSessionStep', () => {
   });
 
   it('renews a member session past half its life, on the page that sees it', async () => {
-    const { result } = run(cookieFor(['nwfl-members']), NOW + 20 * 86400);
+    // PASSKEY-NOTE: 14 days, so past half its life at 10; renewed for 14 days from then.
+    const { result } = run(cookieFor(['nwfl-members']), NOW + 10 * 86400);
     const res = await result;
-    const renewed = readSession(res.headers.get('set-cookie')!.split(';')[0], key, NOW + 20 * 86400, tokens);
-    expect(renewed?.exp).toBe(NOW + 50 * 86400);
+    expect(res.headers.get('set-cookie')).toContain(`; Max-Age=${14 * 86400};`);
+    const renewed = readSession(res.headers.get('set-cookie')!.split(';')[0], key, NOW + 10 * 86400, tokens);
+    expect(renewed?.exp).toBe(NOW + 24 * 86400);
     // Its record lives as long: the renewed session is not cut off at the first one's end.
-    expect(tokens.has(renewed!.sid, NOW + 45 * 86400)).toBe(true);
+    expect(tokens.has(renewed!.sid, NOW + 20 * 86400)).toBe(true);
+    expect(readSession(res.headers.get('set-cookie')!.split(';')[0], key, NOW + 20 * 86400, tokens)?.sid).toBe(renewed!.sid);
   });
 
   it('renews on a redirect too, whose headers cannot be changed in place', async () => {
-    const { result } = run(cookieFor(['nwfl-members']), NOW + 20 * 86400, Response.redirect('https://nwflorida.us/about', 303));
+    const { result } = run(cookieFor(['nwfl-members']), NOW + 10 * 86400, Response.redirect('https://nwflorida.us/about', 303));
     const res = await result;
     expect(res.status).toBe(303);
     expect(res.headers.get('location')).toBe('https://nwflorida.us/about');
@@ -82,7 +85,7 @@ describe('makeSessionStep', () => {
   });
 
   it('never renews over a page that sets the session itself: sign-out expiring it, or a sign-in rotating it', async () => {
-    const later = NOW + 20 * 86400;
+    const later = NOW + 10 * 86400;
     for (const own of [`${SESSION_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly; Secure`, `${SESSION_COOKIE}=v1.new; Path=/; Max-Age=60; SameSite=Lax; HttpOnly; Secure`]) {
       const page = new Response(null, { status: 303, headers: [['Location', '/'], ['Set-Cookie', '__Host-nwfl-auth=; Path=/; Max-Age=0'], ['Set-Cookie', own]] });
       const res = await run(cookieFor(['nwfl-members']), later, page).result;
@@ -92,6 +95,6 @@ describe('makeSessionStep', () => {
 
   it('sets nothing for a fresh session or an officer', async () => {
     expect((await run(cookieFor(['nwfl-members']), NOW + 86400).result).headers.get('set-cookie')).toBeNull();
-    expect((await run(cookieFor(['nwfl-members', 'nwfl-officers']), NOW + 11 * 3600).result).headers.get('set-cookie')).toBeNull();
+    expect((await run(cookieFor(['nwfl-members', 'nwfl-officers']), NOW + 7 * 3600).result).headers.get('set-cookie')).toBeNull();
   });
 });

@@ -3,7 +3,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { PASSWORD_NOTE } from '../src/lib/auth/password-note';
-import { SIGN_IN_OFF_URL } from './servers';
+import { PASSWORD_CHANGE_URL, SIGN_IN_OFF_URL } from './servers';
 import { signIn } from './signin';
 
 const NOTE = `${PASSWORD_NOTE.lead} ${PASSWORD_NOTE.rest}`;
@@ -93,4 +93,63 @@ test('the officer area says nothing of it to an officer whose sign-in still work
     await expect(page.getByRole('heading', { level: 1 }), path).toBeVisible();
     await expect(page.getByText(PASSWORD_NOTE.lead), path).toHaveCount(0);
   }
+});
+
+// PASSKEY-NOTE: the note's third line, where to write when a passkey or password is lost.
+test('the note says where to write when a passkey or password is lost: the address is the link', async ({ page }) => {
+  await page.goto('/news');
+  const lost = note(page).getByRole('link', { name: PASSWORD_NOTE.address, exact: true });
+  await expect(lost).toHaveCount(1);
+  await expect(lost).toHaveAttribute('href', PASSWORD_NOTE.lostHref);
+  await expect(note(page)).toContainText(PASSWORD_NOTE.lostText);
+  await large(lost);
+});
+
+/** The name the browser itself gives the node (Chromium's accessibility tree), beside Playwright's own reckoning. */
+async function chromiumName(page: Page, selector: string): Promise<string> {
+  const cdp = await page.context().newCDPSession(page);
+  const { root } = await cdp.send('DOM.getDocument');
+  const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+  const { nodes } = await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+  return String(nodes[0]?.name?.value);
+}
+
+for (const width of [320, 360, 375, 412, 1280]) {
+  test(`at ${width} px the header's link reads "Sign in with a passkey", once, and keeps the header one row`, async ({ page, browserName }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/news');
+    const banner = page.getByRole('banner');
+    const link = banner.getByRole('link', { name: /sign in/i });
+    // One link, one name: the visible words, nothing hidden beside them, nothing said twice.
+    await expect(link).toHaveCount(1);
+    await expect(link).toHaveAccessibleName('Sign in with a passkey');
+    await expect(link).toHaveText('Sign in with a passkey');
+    await expect(link).toHaveAttribute('href', '/sign-in?return=%2Fnews');
+    await expect(link.locator('[aria-label], .visually-hidden')).toHaveCount(0);
+    if (browserName === 'chromium') expect(await chromiumName(page, '.account[data-account="anon"] a')).toBe('Sign in with a passkey');
+    const box = (await link.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(48);
+    expect(box.width).toBeGreaterThanOrEqual(48);
+    const name = (await banner.locator('.wordmark__text').boundingBox())!;
+    expect(box.y < name.y + name.height && box.y + box.height > name.y).toBe(true);
+    expect((await page.locator('.site-header__bar').boundingBox())!.height).toBeLessThanOrEqual(72);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+}
+
+test('/account links to Change password and Add a passkey at the sign-in server, each with its line', async ({ page }) => {
+  await page.goto('/');
+  await signIn(page, 'member');
+  await page.goto('/account');
+  const links = page.getByRole('main').getByRole('region', { name: 'Your sign-in' });
+  await expect(links).toBeVisible();
+  const change = links.getByRole('link', { name: 'Change password', exact: true });
+  const add = links.getByRole('link', { name: 'Add a passkey', exact: true });
+  await expect(change).toHaveAttribute('href', PASSWORD_CHANGE_URL);
+  await expect(add).toHaveAttribute('href', 'https://login.nwflmensa.us/if/flow/nwfl-authentication/?next=%2Fif%2Fflow%2Fnwfl-passkey-add%2F');
+  for (const link of [change, add]) {
+    await expect(link).toHaveAccessibleDescription('Opens the Mensa sign-in page; you may be asked for your passkey or code.');
+    expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  }
+  expect(await axe(page)).toEqual([]);
 });

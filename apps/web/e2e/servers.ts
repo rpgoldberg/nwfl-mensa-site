@@ -28,3 +28,6 @@ export const NO_ISSUES_SITE_URL = `https://localhost:${NO_ISSUES_TLS_PORT}`;
 /** The site with issues published and sign-in not set up (no OIDC, no session key): /sign-in answers 503 there. */
 export const SIGN_IN_OFF_PORT = Number(process.env['E2E_SIGN_IN_OFF_PORT'] ?? 8090);
 export const SIGN_IN_OFF_URL = `http://127.0.0.1:${SIGN_IN_OFF_PORT}`;
+
+/** PASSKEY-NOTE: the main site's Change password link (a made-up stage id; nothing ever goes there in a test). */
+export const PASSWORD_CHANGE_URL = 'https://login.nwflmensa.us/flows/-/configure/0b9f3c2e-6a1d-4e8b-9c3f-2d7a5e1b4c60/';
