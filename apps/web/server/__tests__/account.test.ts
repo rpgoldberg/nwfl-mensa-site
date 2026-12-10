@@ -14,7 +14,7 @@ describe('accountHtml (the header’s account area)', () => {
     expect(html).toMatch(/^<div class="account" data-account="anon"><a class="hbtn hbtn--primary hbtn--stack" href="\/sign-in\?return=%2Fsearch%3Fq%3Dlunch"><svg [^>]*aria-hidden="true"[^>]*>.*<\/svg><span class="hbtn__word">Sign in <span class="hbtn__more">with a passkey<\/span><\/span><\/a><\/div>$/);
     // One name, read once: the words are the link's only text (the icon is hidden), with no aria-label beside them.
     expect(html).not.toContain('aria-label');
-    expect(html.replace(/<[^>]*>/g, '')).toBe('Sign in with a passkey');
+    expect(html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).toBe('Sign in with a passkey');
   });
 
   it('offers nothing in a build with sign-in off', () => {

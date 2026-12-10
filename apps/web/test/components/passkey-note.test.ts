@@ -10,8 +10,8 @@ beforeAll(async () => {
   container = await AstroContainer.create();
 });
 
-/** The words as read: each paragraph its own. */
-const text = (html: string) => html.replace(/<\/p>/g, ' ').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+/** The words as read: the address's own <wbr> (Address.astro) joins its halves; every other tag is a space. */
+const text = (html: string) => html.replaceAll('<wbr>', '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const ADD = 'https://login.nwflmensa.us/if/flow/nwfl-authentication/?next=%2Fif%2Fflow%2Fnwfl-passkey-add%2F';
 const CHANGE = 'https://login.nwflmensa.us/flows/-/configure/0b9f3c2e-6a1d-4e8b-9c3f-2d7a5e1b4c60/';
 const LINE = 'Opens the Mensa sign-in page; you may be asked for your passkey or code.';
