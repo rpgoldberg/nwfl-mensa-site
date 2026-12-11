@@ -18,6 +18,8 @@ const SKIP = [/(^|\/)package-lock\.json$/, /^apps\/(web\/public|api\/render)\/fo
 
 const EMAIL = /[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})/g;
 const ALLOWED_DOMAIN = /^(example\.(com|org|net)|nwflorida\.us)$/i;
+/** The group's role aliases on its own nwflmensa.us domain (PASSKEY-NOTE: the admin address); a person's address there is flagged. */
+const ALLOWED_ADDRESS = /^admin@nwflmensa\.us$/i;
 const PHONE = /\(?\b\d{3}\)?[-. ]\d{3}[-. ]\d{4}\b/g;
 const FICTIONAL_PHONE = /555[-. ]01\d\d$/;
 
@@ -30,7 +32,7 @@ const files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'ut
 const findings = files.flatMap((file) => {
   const text = readFileSync(path.join(root, file), 'utf8');
   return [
-    ...[...text.matchAll(EMAIL)].filter((m) => !ALLOWED_DOMAIN.test(m[1] ?? '')),
+    ...[...text.matchAll(EMAIL)].filter((m) => !ALLOWED_DOMAIN.test(m[1] ?? '') && !ALLOWED_ADDRESS.test(m[0])),
     ...[...text.matchAll(PHONE)].filter((m) => !FICTIONAL_PHONE.test(m[0])),
   ].map((m) => `${file}: ${m[0]}`);
 });

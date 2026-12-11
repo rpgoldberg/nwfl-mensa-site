@@ -18,7 +18,7 @@ test('a member signs in from a page, comes back to it, and the header names them
   await expect(page).toHaveURL(/\/events$/);
   await expect(banner(page)).toContainText('Jordan Example');
   await expect(await signOutButton(page)).toBeVisible();
-  await expect(banner(page).getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0);
+  await expect(banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true })).toHaveCount(0);
   await expect(banner(page).locator('a[href="/officer-area"]')).toHaveCount(0);
 
   // A prerendered page shows the same header, and nothing signed in is cached.
@@ -53,7 +53,7 @@ test('signed in, every route under src/pages answers private, no-store: nothing 
 test('the sign-in transaction is a host-only cookie that lasts ten minutes, and asks for PKCE, state and nonce', async ({ page, context }) => {
   await page.goto('/');
   const asked = page.waitForRequest((r) => r.url().startsWith(`${IDP_ORIGIN}/auth?`));
-  await banner(page).getByRole('link', { name: 'Sign in', exact: true }).click();
+  await banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true }).click();
   const authorize = new URL((await asked).url());
   expect(authorize.searchParams.get('response_type')).toBe('code');
   expect(authorize.searchParams.get('code_challenge_method')).toBe('S256');
@@ -118,14 +118,14 @@ test('signing out expires the session, ends the provider’s session with its ow
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   const ours = (await context.cookies()).filter((c) => c.name.startsWith('__Host-'));
   expect(ours.map((c) => `${c.name}=${c.value}`).sort()).toEqual([`__Host-nwfl-size=${SIZES[4]}`, '__Host-nwfl-theme=dark']);
-  await expect(banner(page).getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect(banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true })).toBeVisible();
   // SIGNOUT: no Clear-Site-Data on the way at all: never "cookies" (nor "*"), and no longer "cache"
   // or "storage" (e2e/signout.spec.ts pins why that is safe). Chromium reports the header on the
   // redirect; WebKit's tooling does not, and test/pages/sign-out.test.ts covers it there.
   expect(cleared).toEqual([]);
 
   // The provider's session ended: signing in asks who you are again.
-  await banner(page).getByRole('link', { name: 'Sign in', exact: true }).click();
+  await banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true }).click();
   await expect(page.locator('input[name="login"]')).toBeVisible();
 });
 
@@ -140,7 +140,7 @@ test('a session cookie kept from before sign-out, sent again, reads as nobody', 
   await context.addCookies([kept]);
   for (const path of ['/', '/about']) {
     await page.goto(path);
-    await expect(banner(page).getByRole('link', { name: 'Sign in', exact: true }), path).toBeVisible();
+    await expect(banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true }), path).toBeVisible();
     await expect(banner(page), path).not.toContainText('Alex Sample');
   }
   await page.goto('/officer-area');
@@ -176,7 +176,7 @@ test('the signed-out page is plain: it checks nothing and sets no cookie', async
 test.describe('the callback refuses, in plain words', () => {
   test('a cancelled sign-in, without repeating what the provider said', async ({ page }) => {
     await page.goto('/');
-    await banner(page).getByRole('link', { name: 'Sign in', exact: true }).click();
+    await banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true }).click();
     await page.getByRole('link', { name: '[ Cancel ]' }).click();
     await expect(page).toHaveURL(/\/auth\/callback\?/);
     await expect(page.locator('h1')).toHaveText('We could not sign you in');
@@ -189,11 +189,11 @@ test.describe('the callback refuses, in plain words', () => {
     // comes back from the second: what a forged sign-in link looks like.
     const loginForm = page.locator('input[name="login"]');
     await page.goto('/');
-    await banner(page).getByRole('link', { name: 'Sign in', exact: true }).click();
+    await banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true }).click();
     await expect(loginForm).toBeVisible();
     const first = (await cookie(context, '__Host-nwfl-auth'))!;
     await page.goto('/');
-    await banner(page).getByRole('link', { name: 'Sign in', exact: true }).click();
+    await banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true }).click();
     await expect(loginForm).toBeVisible();
     expect((await cookie(context, '__Host-nwfl-auth'))!.value).not.toBe(first.value);
     await context.addCookies([first]);
@@ -202,7 +202,7 @@ test.describe('the callback refuses, in plain words', () => {
     await page.getByRole('button', { name: 'Sign-in' }).click();
     await expect(page.locator('h1')).toHaveText('We could not sign you in');
     await expect(page.getByRole('main')).toContainText('does not match the one started in this browser');
-    await expect(banner(page).getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true })).toBeVisible();
   });
 
   test('a callback used a second time, even with its transaction cookie put back', async ({ page, context }) => {
@@ -211,7 +211,7 @@ test.describe('the callback refuses, in plain words', () => {
       if (r.url().includes('/auth/callback?')) callback = r.url();
     });
     await page.goto('/');
-    await banner(page).getByRole('link', { name: 'Sign in', exact: true }).click();
+    await banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true }).click();
     await expect(page.locator('input[name="login"]')).toBeVisible();
     const tx = (await cookie(context, '__Host-nwfl-auth'))!;
     await page.locator('input[name="login"]').fill('member');

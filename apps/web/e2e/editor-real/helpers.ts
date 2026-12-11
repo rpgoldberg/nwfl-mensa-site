@@ -13,7 +13,7 @@ export const EDIT = new RegExp(`/officer-area/news/(${UUID})(\\?.*)?$`);
 /** Signed in, from the site's own header, as one of the provider's made-up people (e2e/idp.mjs LOGINS). */
 export async function signIn(page: Page, login: string): Promise<void> {
   await page.goto('/');
-  await page.getByRole('banner').getByRole('link', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('banner').getByRole('link', { name: 'Sign in with a passkey', exact: true }).click();
   await expect(page).toHaveURL(AT_PROVIDER);
   await page.locator('input[name="login"]').fill(login);
   await page.locator('input[name="password"]').fill('any');

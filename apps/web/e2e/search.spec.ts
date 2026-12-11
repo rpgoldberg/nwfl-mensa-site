@@ -236,7 +236,7 @@ test.describe('a search', () => {
 
   test("the header's Sign in and the Aa controls return to /search alone, never with the words", async ({ page }) => {
     await page.goto('/search?q=picnic+backword&page=2');
-    await expect(page.getByRole('banner').getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/sign-in?return=%2Fsearch');
+    await expect(page.getByRole('banner').getByRole('link', { name: 'Sign in with a passkey', exact: true })).toHaveAttribute('href', '/sign-in?return=%2Fsearch');
     const backs = await page.locator('input[type="hidden"][name="back"]').evaluateAll((inputs) => inputs.map((i) => (i as HTMLInputElement).value));
     expect(backs.length).toBeGreaterThan(0);
     expect(new Set(backs)).toEqual(new Set(['/search']));

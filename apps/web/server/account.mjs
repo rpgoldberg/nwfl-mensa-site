@@ -61,7 +61,7 @@ const PERSON_ICON =
  */
 export function accountHtml(session, { back, signIn }) {
   if (!session) {
-    const link = signIn ? `<a class="hbtn hbtn--primary hbtn--stack" href="/sign-in?return=${encodeURIComponent(back)}">${PERSON_ICON}<span class="hbtn__word">Sign in</span></a>` : '';
+    const link = signIn ? `<a class="hbtn hbtn--primary hbtn--stack" href="/sign-in?return=${encodeURIComponent(back)}">${PERSON_ICON}<span class="hbtn__word">Sign in <span class="hbtn__more">with a passkey</span></span></a>` : '';
     return `<div class="account" data-account="anon">${link}</div>`;
   }
   const name = escapeHtml(session.name);
@@ -83,8 +83,8 @@ export function accountHtml(session, { back, signIn }) {
   );
 }
 
-/** The anonymous area with its Sign in link: absent from a build with sign-in off. */
-const ANON_WITH_SIGN_IN = /<div class="account" data-account="anon"><a [^>]*>(?:(?!<\/a>)[\s\S])*<span class="hbtn__word">Sign in<\/span><\/a><\/div>/;
+/** The anonymous area with its Sign in with a passkey link: absent from a build with sign-in off. */
+const ANON_WITH_SIGN_IN = /<div class="account" data-account="anon"><a [^>]*>(?:(?!<\/a>)[\s\S])*<span class="hbtn__word">Sign in <span class="hbtn__more">with a passkey<\/span><\/span><\/a><\/div>/;
 
 /**
  * A prerendered page for a signed-in reader: their account area in place of Sign in.

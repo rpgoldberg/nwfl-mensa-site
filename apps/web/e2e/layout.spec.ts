@@ -52,7 +52,7 @@ for (const path of ALL_PAGES) {
       await expect(monogram).toHaveCount(1);
       await expect(monogram).toHaveAttribute('alt', '');
       await expect(monogram).toHaveAttribute('src', '/icons/icon-192.png');
-      if (page.viewportSize()!.width >= 360) expect((await monogram.boundingBox())!.width).toBe(40);
+      if (page.viewportSize()!.width >= 380) expect((await monogram.boundingBox())!.width).toBe(40);
       // Help is on More and in the footer now, not in the header.
       await expect(banner.getByRole('link', { name: 'Help', exact: true })).toHaveCount(0);
       await expect(page.getByRole('contentinfo').getByRole('link', { name: 'Help', exact: true })).toHaveAttribute('href', '/help');
@@ -62,7 +62,7 @@ for (const path of ALL_PAGES) {
       expect(await stripe.evaluate((el) => getComputedStyle(el).backgroundImage)).toMatch(/linear-gradient/);
       const controls = [
         [banner.getByRole('link', { name: /^Aa\b/ }), '#reader-menu'],
-        [banner.getByRole('link', { name: 'Sign in', exact: true }), `/sign-in?return=${encodeURIComponent(path)}`],
+        [banner.getByRole('link', { name: 'Sign in with a passkey', exact: true }), `/sign-in?return=${encodeURIComponent(path)}`],
       ] as const;
       for (const [link, href] of controls) {
         await expect(link).toBeVisible();
