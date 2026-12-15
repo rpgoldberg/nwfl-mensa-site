@@ -147,7 +147,9 @@ describe('dependabot.yml', () => {
     expect(t).toMatch(/^ {6}# .*microsoft\/playwright#44254.*\n(?: {6}# .*\n)* {6}- dependency-name: "@playwright\/test"$/m);
     const pkg = JSON.parse(readFileSync(path.join(ROOT, 'apps', 'web', 'package.json'), 'utf8')) as { devDependencies: Record<string, string> };
     const pw = pkg.devDependencies['@playwright/test'];
-    expect(pw).toBe('1.64.1');
+    // 1.64.1 was held until 1.66.0, whose WebKit follows the hop again (DEPS-1215 ran the issue's repro). Exact pins only, never 1.65.x.
+    expect(pw).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(pw).not.toMatch(/^1\.65\./);
     const icons = readFileSync(path.join(ROOT, 'apps', 'web', 'scripts', 'make-icons.mjs'), 'utf8');
     expect(icons.match(/mcr\.microsoft\.com\/playwright:v[\d.]+-noble/g)).toEqual([`mcr.microsoft.com/playwright:v${pw}-noble`]);
   });

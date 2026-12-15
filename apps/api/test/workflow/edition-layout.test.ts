@@ -353,8 +353,8 @@ describe.skipIf(!live)('the Editor\'s layout of an issue (NEWS-RENDER R2)', () =
       // The 12-10 next proof, through the app role: a frozen pin's layout update fails with 55000.
       const client = await api.pool.connect();
       try {
-        expect(await sqlstate(client as never, `UPDATE edition_item SET section = 'end' WHERE edition_id = $1 AND item_id = $2`, [ed, a])).toBe('55000');
-        expect(await sqlstate(client as never, `UPDATE edition_item SET position = 9, size = 'normal' WHERE edition_id = $1 AND item_id = $2`, [ed, b])).toBe('55000');
+        expect(await sqlstate(client, `UPDATE edition_item SET section = 'end' WHERE edition_id = $1 AND item_id = $2`, [ed, a])).toBe('55000');
+        expect(await sqlstate(client, `UPDATE edition_item SET position = 9, size = 'normal' WHERE edition_id = $1 AND item_id = $2`, [ed, b])).toBe('55000');
       } finally {
         client.release();
       }
