@@ -91,6 +91,12 @@ The account page links to the sign-in server for Add a passkey (`SITE_PASSKEY_AD
 
 The public-only build (`npm run build:public-only`, or the image's `PUBLIC_ONLY=true` build argument) has no sign-in at all: every sign-in route is the 404 page however it is spelled, and the server ignores any `OIDC_*` or `SESSION_KEY` it is given, and logs that it did. The build writes `dist/build.json` so the server knows which build it is.
 
+## Traces
+
+Each request is one server span with the trace id its log lines carry (`server/telemetry.mjs`); the API's span for a call made while serving it is its child. The span is named by route class (`server/route-class.mjs`: a word from a fixed list, `other` for anything else, never a path) and carries three attributes: `http.request.method` (a standard method, else `OTHER`), `http.route` (the class) and `http.response.status_code`. A 5xx is an error with no message; a fault adds one `exception` event with its type only. `server/span-redaction.mjs` drops anything else at the exporter: other attributes, links, trace state, other events. The health probe has no span.
+
+Export is off unless `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set (OTLP gRPC; `OTEL_SDK_DISABLED=true` or `OTEL_TRACES_EXPORTER` other than `otlp` switch it off): then no exporter is built and nothing goes on the network. With it on, the queue is bounded, a request never waits for export, shutdown flushes for at most 2 s, and the server logs one line at start (`trace export on`) and one at stop with the counts of spans exported and dropped.
+
 ## Image
 
 `docker build --build-arg REVISION="$(git rev-parse HEAD)" -t nwfl-mensa-web .` builds a Node 24 image that runs as uid 10001 with a read-only root; mount `/tmp` writable and nothing else. It listens on 8080 and answers `/healthz`. The build fails without `REVISION`, the full commit sha, which the image carries as its `org.opencontainers.image.revision` label; CI reads it back with `apps/api/scripts/image-labels.ts` after every build.

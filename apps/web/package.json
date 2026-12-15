@@ -29,6 +29,10 @@
     "@bufbuild/protobuf": "2.17.0",
     "@connectrpc/connect": "2.4.1",
     "@connectrpc/connect-node": "2.4.1",
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/core": "3.1.2",
+    "@opentelemetry/exporter-trace-otlp-grpc": "0.302.0",
+    "@opentelemetry/sdk-trace": "3.1.2",
     "astro": "7.5.1",
     "cookie": "2.0.2",
     "openid-client": "6.9.1"
