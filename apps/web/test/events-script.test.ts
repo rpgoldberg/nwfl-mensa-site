@@ -188,7 +188,7 @@ describe('selecting a day in place', () => {
   // CODEQL-FIX (js/xss-through-dom): the chosen day is read from the page and written into the view links'
   // href. Only a day as the page writes it, YYYY-MM-DD, is taken: anything else is left to the browser's
   // own link, and no view link changes.
-  it.each(['2026-11-13"><svg onload=alert(1)>', '<img src=x onerror=alert(1)>', 'javascript:alert(1)', '2026-11-13#x', '2026-1-13', ' 2026-11-13', '2026-11-13\n'])('leaves a day it cannot read, %j, to the browser', (hostile) => {
+  it.each(['2026-11-13"><svg onload=alert(1)>', '<img src=x onerror=alert(1)>', 'javascript:alert(1)', '2026-11-13#x', '2026-1-13', ' 2026-11-13', '2026-11-13\n', '２０２６-１１-１３', '12026-11-13'])('leaves a day it cannot read, %j, to the browser', (hostile) => {
     const page = listPage();
     page.days[1]!.attrs['data-day'] = hostile;
     const before = page.views.map((v) => v.getAttribute('href'));

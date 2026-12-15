@@ -18,6 +18,16 @@ describe('joining kerning-split strings', () => {
     expect(joinKerned('(A) 1 (B) 2 (C)')).toBe('(ABC)');
   });
 
+  // Short first: a regression fails here on time, in about a second, before the long input could hang the run.
+  it('takes no time over a crafted input of 28 characters', () => {
+    for (const run of ['.', '1']) {
+      const crafted = `)${run.repeat(28)}`;
+      const start = performance.now();
+      expect(joinKerned(crafted)).toBe(crafted);
+      expect(performance.now() - start).toBeLessThan(50);
+    }
+  });
+
   it('takes time in step with a crafted input of 10,000 characters', () => {
     for (const run of ['.', '1', '1.', ' 1', '-1', '1 ']) {
       const crafted = `)${run.repeat(Math.ceil(10_000 / run.length))}`;
