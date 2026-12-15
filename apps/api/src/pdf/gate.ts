@@ -279,6 +279,30 @@ const unescape = (value: string, dropParens: boolean): string =>
  */
 export const joinKerned = (text: string): string => text.replace(/\)(?:[\s\d.]|[-+][\d.])*\(/g, '');
 
+/**
+ * Every literal string in content, parentheses included, in order: the matches of `/\((?:[^()\\]|\\[\s\S])*\)/g`,
+ * found in time in step with the input (PDF-GATE-QUAD). That pattern retried from every escaped `(` inside an
+ * unclosed string, so `(` and a long run of `\(` took time in the square of its length. A scan from `(` reads one
+ * way only (a backslash takes the next character with it) and stops at the first unescaped `(` or `)`, or at the end.
+ * When it fails there, every `(` it passed was escaped, and a scan from one of those resumes on the same boundaries and
+ * fails at the same place, so the search goes on from there. A hand-written scan, not a pattern: JavaScript has no
+ * atomic groups, and the lookahead stand-in for one would be harder to check than this loop.
+ */
+export function literalStrings(literal: string): string[] {
+  const found: string[] = [];
+  let start = literal.indexOf('(');
+  while (start !== -1) {
+    let at = start + 1;
+    while (at < literal.length && literal[at] !== '(' && literal[at] !== ')') at += literal[at] === '\\' ? 2 : 1;
+    if (at >= literal.length) break;
+    if (literal[at] === ')') {
+      found.push(literal.slice(start, at + 1));
+      start = literal.indexOf('(', at + 1);
+    } else start = at;
+  }
+  return found;
+}
+
 /** Decoded bytes as content: hex strings made literal, kerning-split pieces joined; then every string a line, and the whole unescaped. */
 function contentForms(text: string): string[] {
   const literal = joinKerned(
@@ -287,8 +311,8 @@ function contentForms(text: string): string[] {
       return `(${Buffer.from(digits.length % 2 ? `${digits}0` : digits, 'hex').toString('latin1').replace(/[\\()]/g, '\\$&')})`;
     }),
   );
-  const strings = [...literal.matchAll(/\((?:[^()\\]|\\[\s\S])*\)/g)].map((m) => {
-    const value = unescape(m[0].slice(1, -1), false);
+  const strings = literalStrings(literal).map((whole) => {
+    const value = unescape(whole.slice(1, -1), false);
     return value.startsWith('\xfe\xff') ? UTF16BE.decode(Buffer.from(value.slice(2), 'latin1')) : value;
   });
   return [strings.join('\n'), unescape(literal, true)];
