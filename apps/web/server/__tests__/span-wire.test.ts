@@ -7,6 +7,7 @@ import http from 'node:http';
 import http2 from 'node:http2';
 import type { AddressInfo } from 'node:net';
 import { createClient } from '@connectrpc/connect';
+import { TracerProvider } from '@opentelemetry/sdk-trace';
 import { connectNodeAdapter, createGrpcTransport } from '@connectrpc/connect-node';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startTelemetry as startApiTelemetry } from '../../../api/src/platform/telemetry';
@@ -205,4 +206,83 @@ describe('web and API: one trace', () => {
     expect(Buffer.concat(receiver.raw).includes(SECRETS.query)).toBe(false);
     // A loaded box (the whole suite on two CPUs, coverage on) is slow to load both gRPC stacks.
   }, 20_000);
+});
+
+// LOGVIEWS-M3 AMEND 1 (challenger S2): the status a span carries for an answer cut short is the one the
+// access line logs, never the status the handler had set: 500 for a stream destroyed by a fault, 499 for
+// a reader who left first.
+describe('the span status of an answer that did not finish', () => {
+  it('is 500 and an error for a stream destroyed partway, and 499 for a reader who left', async () => {
+    const receiver = await collector();
+    const telemetry = await webTelemetry(receiver.url);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    let left: () => void = () => undefined;
+    const gone = new Promise<void>((resolve) => (left = resolve));
+    const base = await site((req, res) => {
+      res.statusCode = 200;
+      res.write('<p>part of the page');
+      if (req.url === '/read/x') res.destroy(new Error('the page failed partway'));
+      else res.once('close', () => left());
+    }, telemetry);
+    await fetch(`${base}/read/x`)
+      .then((r) => r.text())
+      .catch(() => undefined);
+    const abort = new AbortController();
+    const reading = fetch(`${base}/out/x`, { signal: abort.signal }).then((r) => r.text()).catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 100));
+    abort.abort();
+    await reading;
+    await gone;
+    await telemetry.shutdown();
+    await receiver.waitFor(2);
+    const byName = Object.fromEntries(receiver.spans().map((s) => [s.name, s]));
+    expect(byName['read']).toMatchObject({ attributes: { 'http.response.status_code': 500 }, status: { code: 2 } });
+    expect(byName['out']?.attributes['http.response.status_code']).toBe(499);
+    expect(byName['out']?.status.code ?? 0).toBe(0);
+  });
+});
+
+// LOGVIEWS-M3 AMEND 1 (challenger S1): the span is no part of the answer. A span call that throws, at the
+// start, on a fault or at the end, must neither fail the request nor end the process.
+describe('a span that throws', () => {
+  type Proto = Record<string, (...args: unknown[]) => unknown>;
+  const probe = new TracerProvider().getTracer('probe');
+  const tracerProto = Object.getPrototypeOf(probe) as Proto;
+  const spanProto = Object.getPrototypeOf(probe.startSpan('probe')) as Proto;
+
+  /** Makes `proto[name]` throw on every call until restored. */
+  function breakMethod(proto: Proto, name: string): void {
+    const original = proto[name] as (...args: unknown[]) => unknown;
+    proto[name] = () => {
+      throw new TypeError('injected');
+    };
+    cleanups.push(() => {
+      proto[name] = original;
+    });
+  }
+
+  it.each([
+    ['startSpan', tracerProto],
+    ['end', spanProto],
+    ['addEvent', spanProto],
+    ['updateName', spanProto],
+  ] as const)('leaves the answer and the process alone when %s throws', async (name, proto) => {
+    const receiver = await collector();
+    const telemetry = await webTelemetry(receiver.url);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const uncaught: unknown[] = [];
+    const onUncaught = (err: unknown) => uncaught.push(err);
+    process.prependListener('uncaughtException', onUncaught);
+    cleanups.push(() => void process.removeListener('uncaughtException', onUncaught));
+    const base = await site((req, res) => {
+      if (req.url === '/news') throw new RangeError('a fault');
+      res.end('ok');
+    }, telemetry);
+    breakMethod(proto, name);
+    const answers = [await fetch(`${base}/help`).then((r) => r.status), await fetch(`${base}/news`).then((r) => r.status), await fetch(`${base}/help`).then((r) => r.status)];
+    await new Promise((r) => setTimeout(r, 50));
+    expect(answers).toEqual([200, 500, 200]);
+    expect(uncaught).toEqual([]);
+  });
 });

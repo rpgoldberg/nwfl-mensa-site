@@ -126,7 +126,9 @@ describe('startTelemetry: export on', () => {
     expect(telemetry.exportCounts()).toEqual({ accepted: 1, exported: 1, dropped_queue_full: 0, dropped_export_failed: 0, dropped_at_shutdown: 0 });
   });
 
-  it('gives each request its own ids, and only the request span the minted ones', async () => {
+  // The web starts no span but the request span, so that no other span gets the minted ids is not
+  // observable through this surface (challenger M28/M30 are equivalent today); this pins what is.
+  it('gives each request span its own minted ids', async () => {
     const exporter = new FakeExporter();
     const { telemetry } = await on(exporter);
     const a = newTrace();

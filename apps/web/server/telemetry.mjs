@@ -331,7 +331,7 @@ export async function startTelemetry(options = {}) {
   }
 
   // The next request span's ids, taken once: the tracer asks for ids synchronously inside startSpan,
-  // so the slot is filled and read in the same tick; any other span would get random ids.
+  // so the slot is filled and read in the same tick and cleared after; a span started otherwise gets random ids.
   /** @type {Trace | undefined} */
   let next;
   const random = new RandomIdGenerator();
@@ -347,12 +347,16 @@ export async function startTelemetry(options = {}) {
 
   return {
     traceExport,
+    // The span is no part of the answer: a span call that throws (the SDK, or a library patching it)
+    // costs that span only, never the request or the process. Each body is guarded on its own.
     requestSpan(trace, method) {
       next = trace;
       /** @type {import('@opentelemetry/api').Span} */
       let span;
       try {
         span = tracer.startSpan('other', { kind: SpanKind.SERVER, root: true, attributes: { 'http.request.method': methodWord(method) } });
+      } catch {
+        return NO_SPAN;
       } finally {
         next = undefined;
       }
@@ -362,16 +366,24 @@ export async function startTelemetry(options = {}) {
         fail(err) {
           if (failed || ended) return;
           failed = true;
-          span.addEvent('exception', { 'exception.type': faultType(err) });
+          try {
+            span.addEvent('exception', { 'exception.type': faultType(err) });
+          } catch {
+            // The event is lost; the request goes on.
+          }
         },
         end(status, route) {
           if (ended) return;
           ended = true;
-          const word = ROUTES.has(route) ? route : 'other';
-          span.updateName(word);
-          span.setAttributes({ 'http.route': word, 'http.response.status_code': status });
-          if (status >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
-          span.end();
+          try {
+            const word = ROUTES.has(route) ? route : 'other';
+            span.updateName(word);
+            span.setAttributes({ 'http.route': word, 'http.response.status_code': status });
+            if (status >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
+            span.end();
+          } catch {
+            // The span is lost; the answer has already gone.
+          }
         },
       };
     },
