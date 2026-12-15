@@ -147,7 +147,7 @@ export function patternOf(pathname: string): string | undefined {
   if (exact) return exact;
   // The longest pattern first: /events/x.ics is /events/[id].ics, not /events/[id].
   return all
-    .filter((p) => p.includes('[') && new RegExp(`^${p.replace(/\./g, '\\.').replace(/\[[^\]]+\]/g, '[^/]+')}$`).test(pathname))
+    .filter((p) => p.includes('[') && new RegExp(`^${p.split(/\[[^\]]+\]/).map((piece) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^/]+')}$`).test(pathname))
     .sort((a, b) => b.length - a.length)[0];
 }
 

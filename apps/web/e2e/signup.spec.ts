@@ -51,7 +51,7 @@ test.describe('the first sign-in (D3) and the sign-up (D1)', () => {
     const locked = 'Once you send it, your number can’t be changed. If it needs correcting, contact the site administrator.';
     await expect(page.locator('#membershipNumber-locked')).toHaveText(locked);
     await expect(page.getByRole('link', { name: 'site administrator' })).toHaveAttribute('href', '/officers');
-    await expect(page.getByLabel('Mensa membership number')).toHaveAccessibleDescription(new RegExp(`${locked.replace(/[.?]/g, '\\$&')}$`));
+    await expect(page.getByLabel('Mensa membership number')).toHaveAccessibleDescription(new RegExp(`${locked.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
     await expect(page.locator('main')).not.toContainText(/erase|never shown|not kept/i);
     // LAUNCH-FIX-1: what we keep is one link away, before the fields.
     await expect(page.locator('main').getByRole('link', { name: 'What we keep about you, and who can see it' })).toHaveAttribute('href', '/privacy');

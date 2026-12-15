@@ -17,6 +17,7 @@ import { ContentKind, ContentService } from '../../src/gen/nwfl/mensa/v1/content
 import { type SearchResponse, SearchService } from '../../src/gen/nwfl/mensa/v1/search_pb.js';
 import { TEXT_ENGINE, recordItems } from '../../src/ledger/ledger.js';
 import { textReply } from '../../src/pdf/gate-text.js';
+import { SNIPPET_START, SNIPPET_STOP } from '../../src/search/sql.js';
 import { drain, sweepCopies } from '../../src/pdf/regenerate.js';
 import { storeOriginal } from '../../src/pdf/store.js';
 import { backfillItems } from '../../src/search/backfill.js';
@@ -40,7 +41,7 @@ type Who = { headers?: Record<string, string> };
 const pagesOf = (response: SearchResponse): Array<[string, number]> =>
   response.hits.flatMap((hit) => (hit.hit.case === 'issuePage' ? [[hit.hit.value.fileId, hit.hit.value.page] as [string, number]] : []));
 const slugsOf = (response: SearchResponse): string[] => response.hits.flatMap((hit) => (hit.hit.case === 'newsItem' ? [hit.hit.value.slug] : []));
-const said = (response: SearchResponse): string => dump(response).replaceAll('', '').replaceAll('', '');
+const said = (response: SearchResponse): string => dump(response).replaceAll(SNIPPET_START, '').replaceAll(SNIPPET_STOP, '');
 
 describe.skipIf(!live)('SearchService.Search: the write side\'s handoffs, closed on the read side', () => {
   let api: Api;

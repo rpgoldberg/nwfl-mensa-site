@@ -272,14 +272,21 @@ const unescape = (value: string, dropParens: boolean): string =>
     return ({ n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', '\n': '', '\r': '', '\r\n': '' } as Record<string, string>)[escaped] ?? escaped;
   });
 
+/**
+ * The pieces of a kerning-split string, `(Wa) -80 (ter)`, joined into one: `(Water)`. Between the pieces: spaces,
+ * digits and dots, and a sign only right before a digit or dot. Each character can be read one way only, so the
+ * time stays in step with the input (CODEQL-FIX: the old `(?:\s*[-+]?[\d.]+)*` split a run of digits in every way).
+ */
+export const joinKerned = (text: string): string => text.replace(/\)(?:[\s\d.]|[-+][\d.])*\(/g, '');
+
 /** Decoded bytes as content: hex strings made literal, kerning-split pieces joined; then every string a line, and the whole unescaped. */
 function contentForms(text: string): string[] {
-  const literal = text
-    .replace(/(?<!<)<([0-9A-Fa-f\s]*)>/g, (_whole, hex: string) => {
+  const literal = joinKerned(
+    text.replace(/(?<!<)<([0-9A-Fa-f\s]*)>/g, (_whole, hex: string) => {
       const digits = hex.replace(/\s/g, '');
       return `(${Buffer.from(digits.length % 2 ? `${digits}0` : digits, 'hex').toString('latin1').replace(/[\\()]/g, '\\$&')})`;
-    })
-    .replace(/\)(?:\s*[-+]?[\d.]+)*\s*\(/g, '');
+    }),
+  );
   const strings = [...literal.matchAll(/\((?:[^()\\]|\\[\s\S])*\)/g)].map((m) => {
     const value = unescape(m[0].slice(1, -1), false);
     return value.startsWith('\xfe\xff') ? UTF16BE.decode(Buffer.from(value.slice(2), 'latin1')) : value;

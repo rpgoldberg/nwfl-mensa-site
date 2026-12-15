@@ -40,9 +40,11 @@ function wireDays(win, doc, view) {
   const status = doc.querySelector('[data-cal-status]');
   const behavior = win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 
-  /** @param {HTMLAnchorElement} link */
-  const select = (link) => {
-    const date = link.getAttribute('data-day');
+  /**
+   * @param {HTMLAnchorElement} link
+   * @param {string} date
+   */
+  const select = (link, date) => {
     for (const day of days) {
       if (day.getAttribute('data-day') === date) day.setAttribute('aria-current', 'true');
       else day.removeAttribute('aria-current');
@@ -54,7 +56,7 @@ function wireDays(win, doc, view) {
     win.history.replaceState(null, '', `${url.pathname}${url.search}`);
     for (const other of doc.querySelectorAll('a[data-view]')) {
       const to = new URL(/** @type {HTMLAnchorElement} */ (other).href);
-      to.searchParams.set('d', String(date));
+      to.searchParams.set('d', date);
       // List and Week go on to the day's events; Month has no anchor, so its grid stays in view.
       other.setAttribute('href', `${to.pathname}${to.search}${to.hash ? `#day-${date}` : ''}`);
     }
@@ -64,8 +66,11 @@ function wireDays(win, doc, view) {
   for (const link of days) {
     link.addEventListener('click', (event) => {
       if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      // A day not as the page writes it is left to the link itself, which works with no script.
+      const date = isoDay(link.getAttribute('data-day'));
+      if (date === null) return;
       event.preventDefault();
-      select(link);
+      select(link, date);
     });
   }
 
@@ -91,6 +96,20 @@ function wireDays(win, doc, view) {
     const to = steps.find((s) => s.getAttribute('data-step') === (dx < 0 ? 'next' : 'prev'));
     if (to) win.location.assign(to.href);
   });
+}
+
+/**
+ * A day as the page writes it, YYYY-MM-DD, rebuilt from its numbers; null for anything else. Only this goes
+ * into the view links' href and the element id (CODEQL-FIX: never text read from the page as it stands).
+ *
+ * @param {string | null} raw
+ * @returns {string | null}
+ */
+export function isoDay(raw) {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw ?? '');
+  if (!parts) return null;
+  const [year, month, day] = parts.slice(1).map(Number);
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
 /**

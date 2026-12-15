@@ -4,7 +4,7 @@
 // the week strip steps the week, Copy copies the feed address, and on Android the Android steps come
 // first and the computer-only Google link goes. Here it runs against small stand-ins.
 import { describe, expect, it, vi } from 'vitest';
-import { ANDROID, wireEvents } from '../public/scripts/events.js';
+import { ANDROID, isoDay, wireEvents } from '../public/scripts/events.js';
 
 class El extends EventTarget {
   hidden = false;
@@ -185,6 +185,21 @@ describe('selecting a day in place', () => {
     expect(replaced).toEqual(['/events?view=month&d=2026-11-04']);
   });
 
+  // CODEQL-FIX (js/xss-through-dom): the chosen day is read from the page and written into the view links'
+  // href. Only a day as the page writes it, YYYY-MM-DD, is taken: anything else is left to the browser's
+  // own link, and no view link changes.
+  it.each(['2026-11-13"><svg onload=alert(1)>', '<img src=x onerror=alert(1)>', 'javascript:alert(1)', '2026-11-13#x', '2026-1-13', ' 2026-11-13', '2026-11-13\n', '２０２６-１１-１３', '12026-11-13'])('leaves a day it cannot read, %j, to the browser', (hostile) => {
+    const page = listPage();
+    page.days[1]!.attrs['data-day'] = hostile;
+    const before = page.views.map((v) => v.getAttribute('href'));
+    const { replaced } = setup(page);
+    expect(click(page.days[1]!).defaultPrevented).toBe(false);
+    expect(page.views.map((v) => v.getAttribute('href'))).toEqual(before);
+    expect(replaced).toEqual([]);
+    expect(page.days.map((d) => d.getAttribute('aria-current'))).toEqual(['true', null]);
+    expect(page.status.textContent).toBe('');
+  });
+
   it('does nothing off the events page, or without its status line', () => {
     const day = new El({ href: '/events?d=2026-11-11', 'data-day': '2026-11-11' });
     setup({ root: null, days: [day] });
@@ -192,6 +207,14 @@ describe('selecting a day in place', () => {
     const page = listPage();
     setup({ ...page, status: null, ids: {} });
     expect(click(page.days[1]!).defaultPrevented).toBe(true);
+  });
+});
+
+describe('a day as the page writes it', () => {
+  it('takes YYYY-MM-DD only, and gives it back the same', () => {
+    expect(isoDay('2026-11-13')).toBe('2026-11-13');
+    expect(isoDay('0999-01-02')).toBe('0999-01-02');
+    for (const other of [null, '', '2026-11-1', '20261113', '2026-11-13 ', '<svg onload=alert(1)>']) expect(isoDay(other)).toBeNull();
   });
 });
 
