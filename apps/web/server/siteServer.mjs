@@ -15,6 +15,8 @@ import { readPrefs, stampHtml } from './prefs.mjs';
 import { matchOldUrl, renamedPath } from './redirects.mjs';
 import { readSession } from './session.mjs';
 import { sharedTokenStore } from './token-store.mjs';
+import { NO_TELEMETRY } from './telemetry.mjs';
+import { routeClass } from './route-class.mjs';
 import { newTrace, runWithTrace } from './trace.mjs';
 
 /** @typedef {(req: http.IncomingMessage, res: http.ServerResponse) => unknown} Handler */
@@ -178,11 +180,12 @@ function serveErrorPage(req, res, html) {
 
 /** @typedef {import('./redirects.mjs').Tables} Redirects */
 /**
- * @typedef {{ pages?: ReadonlyMap<string, string>, redirects?: Redirects, sessionKey?: Buffer | undefined, formAction?: string[], machine?: import('./machine-route.mjs').MachineHandler }} SiteOptions
+ * @typedef {{ pages?: ReadonlyMap<string, string>, redirects?: Redirects, sessionKey?: Buffer | undefined, formAction?: string[], machine?: import('./machine-route.mjs').MachineHandler, telemetry?: import('./telemetry.mjs').Telemetry }} SiteOptions
  * pages: prerendered HTML by path; redirects: the old-site table; sessionKey: to
  * read the session on prerendered pages; formAction: origins a form may lead to
  * (the sign-in provider); machine: the machine clients' route (MACHINE-ROUTE), none
- * in a public-only build or with no API
+ * in a public-only build or with no API; telemetry: where each request's span goes
+ * (LOGVIEWS-M3), none by default
  */
 
 const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
@@ -275,9 +278,20 @@ function logAccess(req, res, raw, started, call) {
     // the 5xx it had already sent. A fault is fail having run, or the answer destroyed with an error, as
     // Astro's writer does when a streamed page fails partway (it catches the error, so fail never runs);
     // a reader leaving (a close or a reset) sets no error on the answer. Only a reader who left first is 499.
-    const status = res.writableFinished ? res.statusCode : call.failed || res.errored ? Math.max(res.statusCode, 500) : 499;
+    const status = closedStatus(res, call);
     console.log(logEntry({ level: 'info', msg: 'request', method, ...accessPath(raw, status, call.oldKey), status, ms: Math.round(performance.now() - started) }));
   }));
+}
+
+/**
+ * The status a closed answer is logged and traced with: the one it sent when it ended; one cut short by
+ * a fault is ours, 500 or the 5xx it had already sent; one the reader left first is 499.
+ *
+ * @param {http.ServerResponse} res
+ * @param {{ failed: boolean }} call
+ */
+function closedStatus(res, call) {
+  return res.writableFinished ? res.statusCode : call.failed || res.errored ? Math.max(res.statusCode, 500) : 499;
 }
 
 /** The calendar feed's two paths (fc CALFEED): /calendar.ics, and /events.ics, the same feed. */
@@ -352,23 +366,36 @@ function encodePath(path) {
  * @param {SiteOptions} [opts]
  * @returns {http.RequestListener}
  */
-export function withSitePolicy(handler, { pages = new Map(), redirects, sessionKey, formAction = [], machine } = {}) {
+export function withSitePolicy(handler, { pages = new Map(), redirects, sessionKey, formAction = [], machine, telemetry = NO_TELEMETRY } = {}) {
   const headers = securityHeaders({ formAction });
   // LG-N3: each request is served inside a trace minted here (trace.mjs: never a browser's).
-  return (req, res) => runWithTrace(newTrace(), () => serve(req, res));
-  /** @type {http.RequestListener} */
-  function serve(req, res) {
+  // LOGVIEWS-M3: and recorded as one span with that trace's own ids.
+  return (req, res) => {
+    const trace = newTrace();
+    runWithTrace(trace, () => serve(req, res, trace));
+  };
+  /**
+   * @param {http.IncomingMessage} req
+   * @param {http.ServerResponse} res
+   * @param {import('./trace.mjs').Trace} trace
+   */
+  function serve(req, res, trace) {
     const started = performance.now();
+    // The health probe has no span, as it has no line: a probe every few seconds is no reader's request.
+    const span = req.url === '/healthz' ? undefined : telemetry.requestSpan(trace, req.method);
     const url = originFormUrl(req.url);
     const raw = url?.pathname ?? '';
     /**
      * What a fault answers: set once the path is read. logged: another line owns this request (logAccess).
      * failed: fail ran, so an answer it cut short logs as a fault, not 499.
      */
-    const call = { machine: false, logged: false, failed: false, oldKey: /** @type {string | undefined} */ (undefined) };
+    const call = { machine: false, logged: false, failed: false, oldKey: /** @type {string | undefined} */ (undefined), route: 'other' };
+    // Ended when the answer closes, with the status the access line logs and the route class route() found.
+    if (span) res.once('close', () => span.end(closedStatus(res, call), call.route));
     /** @param {unknown} err */
     const fail = (err) => {
       call.failed = true;
+      span?.fail(err);
       // The pathname only, masked (accessPath): the query of /auth/callback carries the OIDC code and state. The
       // error's name only: its message can echo what the request sent.
       console.error(logEntry({ level: 'error', msg: 'request failed', path: accessPath(raw, undefined).path, err: errorName(err) }));
@@ -414,7 +441,7 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
    * @param {URL | null} url
    * @param {string} raw
    * @param {(err: unknown) => void} fail
-   * @param {{ machine: boolean, logged: boolean, failed: boolean, oldKey: string | undefined }} call
+   * @param {{ machine: boolean, logged: boolean, failed: boolean, oldKey: string | undefined, route: string }} call
    */
   function route(req, res, url, raw, fail, call) {
     dropForwardedHost(req);
@@ -432,6 +459,8 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
     const old = matched?.answer;
     // LOGPATH-MASK: an exact old-site table hit is logged by its key (the table holds no names).
     call.oldKey = matched?.key;
+    // LOGVIEWS-M3: the span's route class, from what answers the path, never the path itself.
+    call.route = renamed ? 'renamed' : old ? 'old-site' : machinePath ? 'machine' : routeClass(path);
     beforeHeaders(res, () => {
       if (old?.status === 410) res.statusCode = 410;
       // The cache rule reads the raw path: only a plain /_astro/ name is immutable.

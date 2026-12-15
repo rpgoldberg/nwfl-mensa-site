@@ -262,3 +262,33 @@ describe('start', () => {
     await pending;
   });
 });
+
+// LOGVIEWS-M3: the request span is exported only when the traces endpoint is set; start says so once,
+// and on shutdown flushes (bounded) and says what became of the spans before it exits.
+describe('start: trace export', () => {
+  it('says nothing and exports nothing with the endpoint unset', async () => {
+    const { log, proc } = await boot((_req, res) => res.end('ok'));
+    proc.emit('SIGTERM');
+    await vi.waitFor(() => expect(proc.exit).toHaveBeenCalledWith(0));
+    expect(log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('trace export'))).toEqual([]);
+  });
+
+  it('exports each request span to the endpoint, then flushes and logs the counts on SIGTERM', async () => {
+    const { startReceiver } = await import('./fixtures/otlp-receiver');
+    const receiver = await startReceiver();
+    try {
+      const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      const { log, proc, base } = await boot((_req, res) => res.end('ok'), { env: { OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: receiver.url } });
+      expect((await fetch(`${base}/help`)).status).toBe(200);
+      proc.emit('SIGTERM');
+      await vi.waitFor(() => expect(proc.exit).toHaveBeenCalledWith(0), { timeout: 4000 });
+      out.mockRestore();
+      const lines = log.mock.calls.map((c) => JSON.parse(String(c[0])) as Record<string, unknown>);
+      expect(lines.find((l) => l['msg'] === 'trace export on')).toMatchObject({ level: 'info', env: 'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', endpoint: receiver.url });
+      expect(lines.find((l) => String(l['msg']).startsWith('trace export stopped'))).toMatchObject({ level: 'info', accepted: 1, exported: 1 });
+      expect(receiver.spans().map((s) => s.name)).toEqual(['help']);
+    } finally {
+      await receiver.close();
+    }
+  });
+});

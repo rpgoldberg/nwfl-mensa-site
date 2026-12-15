@@ -11,6 +11,7 @@ import { compileRedirects } from './redirects.mjs';
 import { sessionKey } from './session.mjs';
 import { stamped } from './log.mjs';
 import { createSiteServer } from './siteServer.mjs';
+import { logTraceExport, logTraceExportCounts, startTelemetry } from './telemetry.mjs';
 
 /** @typedef {Record<string, string | undefined>} Env */
 /** @typedef {import('./siteServer.mjs').Handler} Handler */
@@ -102,7 +103,11 @@ export async function start({ env, loadHandler, proc, clientDir, oldSite, buildI
   log(JSON.stringify({ level: 'info', msg: publicOnly ? 'session_store: none (public-only build)' : 'session_store: memory (single replica)' }));
   // MACHINE-ROUTE: the machine clients' Connect route, with an API to forward to; never in a public-only build.
   const machine = publicOnly ? undefined : machineRouteFromEnv(env);
+  // LOGVIEWS-M3: each request's span, exported only when the traces endpoint is set; once, where to or why not.
+  const telemetry = await startTelemetry({ env });
+  logTraceExport(telemetry, log);
   const server = createSiteServer(handler, {
+    telemetry,
     pages,
     ...(machine ? { machine } : {}),
     ...(redirects ? { redirects } : {}),
@@ -115,7 +120,13 @@ export async function start({ env, loadHandler, proc, clientDir, oldSite, buildI
 
   for (const signal of /** @type {const} */ (['SIGTERM', 'SIGINT'])) {
     proc.once(signal, () => {
-      server.close(() => proc.exit(0));
+      // Once the last request has closed, its span is flushed (bounded, telemetry.mjs) and the counts logged.
+      server.close(() => {
+        void telemetry.shutdown().then(() => {
+          logTraceExportCounts(telemetry, log);
+          proc.exit(0);
+        });
+      });
       // Keep-alive sockets would hold close() open; the mesh drains first anyway.
       server.closeIdleConnections();
       setTimeout(() => proc.exit(0), graceMs).unref();
