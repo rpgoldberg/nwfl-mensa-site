@@ -86,7 +86,7 @@ test('the stylesheet is a hashed file, cached for a year, and no page has an inl
     const page = await (await request.get(path)).text();
     expect(page, path).not.toMatch(/<style/i);
     // Script only as same-origin files (CSP script-src 'self'); the page works without them.
-    for (const tag of page.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi) ?? []) expect(tag, path).toMatch(/^<script\b[^>]*\bsrc="\/[^/][^"]*"[^>]*><\/script>$/);
+    for (const tag of page.match(/<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>/gi) ?? []) expect(tag, path).toMatch(/^<script\b[^>]*\bsrc="\/[^/][^"]*"[^>]*><\/script>$/);
   }
   const html = await (await request.get('/')).text();
   const href = /<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/.exec(html)?.[1] ?? /href="(\/_astro\/[^"]+\.css)"/.exec(html)?.[1];
@@ -319,7 +319,7 @@ test.describe('the leaving page (LINKS L4)', () => {
       const html = await res.text();
       expect(html, id).toContain('<meta name="robots" content="noindex">');
       // Same-origin script files only: no inline script, no handler attribute, no javascript: URL.
-      for (const tag of html.match(/<script\b[^>]*>/g) ?? []) expect(tag, id).toMatch(/ src="\/scripts\/[a-z-]+\.js"/);
+      for (const tag of html.match(/<script\b[^>]*>/gi) ?? []) expect(tag, id).toMatch(/ src="\/scripts\/[a-z-]+\.js"/);
       expect(html, id).not.toMatch(/<script\b[^>]*>[^<]+<\/script>|\son[a-z]+=|javascript:/i);
     }
   });
@@ -364,7 +364,7 @@ test.describe('the leaving page (LINKS L4)', () => {
         else {
           // The query is only ever echoed as this page's own address (the Aa panel, Sign in), escaped: never a way out.
           const html = await res.text();
-          expect(html, path).toContain(`href="${LINKS.web.url.replace('&', '&amp;')}" target="_blank" rel="noopener noreferrer" data-out-continue`);
+          expect(html, path).toContain(`href="${LINKS.web.url.replaceAll('&', '&amp;')}" target="_blank" rel="noopener noreferrer" data-out-continue`);
           expect(html, path).not.toMatch(/(href|action|src)="(https?:)?\/\/evil\.example/);
         }
       }

@@ -578,7 +578,7 @@ describe('fix round 6: refused by class under "blur" and "hide" (M-6, S1-6), and
   it('refuses a content operator given more operands than it takes, an unknown one given any, operands no operator takes, and a number readers split otherwise, in every content stream, under "blur" and "hide", not "show" (M-6)', async () => {
     const res = `/XObject << /Fm1 21 0 R /Fm2 22 0 R >> /Shading << /Sh1 ${AXIAL()} /Sh2 ${AXIAL()} >> /ExtGState << /A << /CA 1 >> /B << /CA 0.5 >> >> /Pattern << /P1 23 0 R /P2 23 0 R >>`;
     const forms: RawObject[] = [[21, FORM('0 0 1 1 re f')], [22, FORM('0 0 1 1 re f')], [23, rawStream('/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 9 9] /XStep 9 /YStep 9 /Resources << >>', '0 0 9 9 re f')]];
-    const more = (op: string): RegExp => new RegExp(`^a content stream gives ${op.replace(/[*'"]/g, '\\$&')} more operands than it takes$`);
+    const more = (op: string): RegExp => new RegExp(`^a content stream gives ${op.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} more operands than it takes$`);
     const surplus: Array<[string, string, RegExp]> = [
       ['two forms', '/Fm1 /Fm2 Do', more('Do')],
       ['two shadings', '/Sh1 /Sh2 sh', more('sh')],

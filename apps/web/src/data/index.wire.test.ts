@@ -93,7 +93,7 @@ describe("the production wiring's /news (D1: members teasers on)", () => {
       slug: 'members-picnic',
       title: 'Members picnic sign-up',
       summary: 'Bring a dish to share.',
-      bodyHtml: `<p class="members-note">Members only, <a href="${signIn.replace('&', '&amp;')}">sign in</a> to read.</p>`,
+      bodyHtml: `<p class="members-note">Members only, <a href="${signIn.replaceAll('&', '&amp;')}">sign in</a> to read.</p>`,
       publishedOn: '2026-10-20',
       source: 'submitted',
       files: [],

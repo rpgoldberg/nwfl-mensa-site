@@ -33,7 +33,7 @@ describe('gitleaks', () => {
     const wrapper = readFileSync(WRAPPER, 'utf8');
     const version = /^VERSION=(\d+\.\d+\.\d+)$/m.exec(wrapper)?.[1];
     expect(version).toBeDefined();
-    expect(wrapper).toMatch(new RegExp(`^IMAGE=ghcr\\.io/gitleaks/gitleaks:v${version?.replace(/\./g, '\\.')}@sha256:[0-9a-f]{64}$`, 'm'));
+    expect(wrapper).toMatch(new RegExp(`^IMAGE=ghcr\\.io/gitleaks/gitleaks:v${version?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}@sha256:[0-9a-f]{64}$`, 'm'));
   });
 
   it('ships an executable pre-commit hook that scans the staged changes', () => {

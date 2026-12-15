@@ -353,7 +353,7 @@ test('PDFVIEW: every /read page the public reaches is the public copy: no canary
     expect(copyTag(page.body), page.url).toEqual({ classes: 'copy-tag', text: `${PUBLIC_TAG} ${PUBLIC_TAG_NOTE}` });
     expect(page.body, page.url).not.toContain(MEMBERS_COPY);
     expect(page.body, page.url).not.toContain('copy-tag--members');
-    expect(page.body, page.url).not.toContain(MEMBERS_RULE.replace("'", '&#39;'));
+    expect(page.body, page.url).not.toContain(MEMBERS_RULE.replaceAll("'", '&#39;'));
     expect(page.body, page.url).toContain(`data-pdf="/documents/${id}.pdf"`);
     expect(page.body, page.url).toContain(`href="/documents/${id}.pdf?download=1"`);
     expect([...page.body.matchAll(/\/documents\/([0-9a-f-]{36})\.pdf/g)].map((m) => m[1]).filter((other) => other !== id), page.url).toEqual([]);

@@ -257,7 +257,7 @@ test('a pending account gets the public view, a box saying it has no member acce
   await expect(page.getByRole('main').getByText(PUBLIC_COPY)).toHaveCount(1);
   await expect(page.locator('main a[href^="/sign-in"]')).toHaveCount(0);
   const html = await page.content();
-  expect(noneOf(html, [...MEMBERS_IDS, ...MEMBERS_TEXT, ...NEVER, RULE.replace("'", '&#39;'), RULE])).toEqual([]);
+  expect(noneOf(html, [...MEMBERS_IDS, ...MEMBERS_TEXT, ...NEVER, RULE.replaceAll("'", '&#39;'), RULE])).toEqual([]);
   // Its members copy is the same 404 as a random id's.
   const random = await page.request.get(pdf('00000000-0000-4000-8000-0000000000aa'));
   const withheld = await page.request.get(pdf(current!.membersPdf));
@@ -328,7 +328,7 @@ test('anonymous: each members article by title and summary, with a box and a rea
   const res = await page.goto('/news');
   await teasers(page, TEASER_BOX, { name: 'sign in', href: '/sign-in?return=%2Fnews&again=1' });
   const html = await res!.text();
-  expect(noneOf(html, [...MEMBERS_IDS, ...MEMBERS_TEXT, ...NEVER, RULE.replace("'", '&#39;'), RULE])).toEqual([]);
+  expect(noneOf(html, [...MEMBERS_IDS, ...MEMBERS_TEXT, ...NEVER, RULE.replaceAll("'", '&#39;'), RULE])).toEqual([]);
   expect(res?.headers()['cache-control']).toBe('private, max-age=60, stale-while-revalidate=60');
   expect(res?.headers()['cdn-cache-control']).toBe('no-store');
   const others = await Promise.all([0, 1].map(async () => {
@@ -374,7 +374,7 @@ for (const login of Object.keys(D4_PUBLIC) as (keyof typeof D4_PUBLIC)[]) {
     await expect(open).toContainText(`Members-only passage. ${NO_ACCESS}`);
     await expect(page.locator('main a[href^="/sign-in"]')).toHaveCount(0);
     const html = await page.content();
-    expect(noneOf(html, [...MEMBERS_IDS, ...MEMBERS_TEXT, ...NEVER, RULE.replace("'", '&#39;'), RULE, EXPIRED, REFUSED])).toEqual([]);
+    expect(noneOf(html, [...MEMBERS_IDS, ...MEMBERS_TEXT, ...NEVER, RULE.replaceAll("'", '&#39;'), RULE, EXPIRED, REFUSED])).toEqual([]);
     expect(res?.headers()['cache-control']).toBe('private, no-store');
     expect(res?.headers()['cdn-cache-control']).toBe('no-store');
     const random = await page.request.get(pdf('00000000-0000-4000-8000-0000000000aa'));

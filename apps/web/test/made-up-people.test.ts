@@ -5,7 +5,7 @@
 // reserved example domains or the group's role aliases, and phone numbers only
 // in the fictional 555-01xx range; CI runs it, and so does this suite.
 import { execFile, execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -29,7 +29,7 @@ describe('made-up people only', () => {
     const { code, report } = await scan(process.cwd());
     expect(report.findings).toEqual([]);
     expect(code).toBe(0);
-    expect(execFileSync('cat', [path.join(ROOT, '.github', 'workflows', 'secrets.yml')], { encoding: 'utf8' })).toMatch(/run: node scripts\/made-up-people\.mjs$/m);
+    expect(readFileSync(path.join(ROOT, '.github', 'workflows', 'secrets.yml'), 'utf8')).toMatch(/run: node scripts\/made-up-people\.mjs$/m);
   });
 
   it('flags a real-looking address or number in another app, whichever folder it runs from', async () => {
