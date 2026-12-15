@@ -178,7 +178,7 @@ describe.skipIf(!live)('LINKS L3: links in the inputs, the kept ids and the boot
         expect(await put(1, Buffer.from('%PDF-copy'), [id('j')])).toBe('ok');
         expect(await linksOf(f)).toEqual([id('j'), id('k')]);
         // The six-argument put is gone.
-        expect(await sqlstate(w as unknown as pg.Client, `SELECT pdf_copy_put($1, $2, $3, 'e', $4, NULL)`, [f, claim, Buffer.alloc(32, 9), Buffer.from('x')])).toBe('42883');
+        expect(await sqlstate(w, `SELECT pdf_copy_put($1, $2, $3, 'e', $4, NULL)`, [f, claim, Buffer.alloc(32, 9), Buffer.from('x')])).toBe('42883');
       } finally {
         w.release();
       }
@@ -472,20 +472,20 @@ describe.skipIf(!live)('LINKS L3: links in the inputs, the kept ids and the boot
       ]);
       const a = await app.connect();
       try {
-        expect(await sqlstate(a as unknown as pg.Client, `SELECT pdf_regen_request_files(ARRAY[]::uuid[])`)).toBe('42501');
+        expect(await sqlstate(a, `SELECT pdf_regen_request_files(ARRAY[]::uuid[])`)).toBe('42501');
       } finally {
         a.release();
       }
       const w = await worker.connect();
       try {
-        expect(await sqlstate(w as unknown as pg.Client, `SELECT id, file_id, page, rect, url, host, created_at FROM pdf_link`)).toBe('ok');
-        expect(await sqlstate(w as unknown as pg.Client, `SELECT id, link_id, status, at FROM pdf_link_status`)).toBe('ok');
+        expect(await sqlstate(w, `SELECT id, file_id, page, rect, url, host, created_at FROM pdf_link`)).toBe('ok');
+        expect(await sqlstate(w, `SELECT id, link_id, status, at FROM pdf_link_status`)).toBe('ok');
         for (const sql of [`SELECT kind FROM pdf_link`, `SELECT approval_reference FROM pdf_link`, `SELECT reason FROM pdf_link_status`, `SELECT * FROM pdf_copy_link`, `INSERT INTO pdf_link_status (link_id, status, reason, by_sub) VALUES ('x', 'active', 'x', 'x')`]) {
-          expect(await sqlstate(w as unknown as pg.Client, sql), sql).toBe('42501');
+          expect(await sqlstate(w, sql), sql).toBe('42501');
         }
-        expect(await sqlstate(w as unknown as pg.Client, `SELECT pdf_regen_request_files($1::uuid[])`, [Array.from({ length: 10_001 }, () => '00000000-0000-0000-0000-000000000000')])).toBe('22023');
+        expect(await sqlstate(w, `SELECT pdf_regen_request_files($1::uuid[])`, [Array.from({ length: 10_001 }, () => '00000000-0000-0000-0000-000000000000')])).toBe('22023');
         // A file with no original is not queued; nothing fails.
-        expect(await sqlstate(w as unknown as pg.Client, `SELECT pdf_regen_request_files(ARRAY['00000000-0000-0000-0000-000000000000']::uuid[])`)).toBe('ok');
+        expect(await sqlstate(w, `SELECT pdf_regen_request_files(ARRAY['00000000-0000-0000-0000-000000000000']::uuid[])`)).toBe('ok');
       } finally {
         w.release();
       }

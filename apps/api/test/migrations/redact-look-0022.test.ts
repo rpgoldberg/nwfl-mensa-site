@@ -206,8 +206,8 @@ describe.skipIf(!live)('0022: the public copy shows member names and pictures (t
     it('keeps the app role out of the cells and the history (A1/A2)', async () => {
       const client = await db.app.connect();
       try {
-        expect(await sqlstate(client as unknown as pg.Client, `UPDATE redaction_policy SET action = 'show' WHERE audience = 'public' AND category = 'member_phone'`)).toBe('42501');
-        expect(await sqlstate(client as unknown as pg.Client, `INSERT INTO redaction_change (audience, category, from_action, to_action, status, proposed_by_sub) VALUES ('public', 'member_phone', 'redact', 'show', 'applied', 'x')`)).toBe('42501');
+        expect(await sqlstate(client, `UPDATE redaction_policy SET action = 'show' WHERE audience = 'public' AND category = 'member_phone'`)).toBe('42501');
+        expect(await sqlstate(client, `INSERT INTO redaction_change (audience, category, from_action, to_action, status, proposed_by_sub) VALUES ('public', 'member_phone', 'redact', 'show', 'applied', 'x')`)).toBe('42501');
       } finally {
         client.release();
       }

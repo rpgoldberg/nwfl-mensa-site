@@ -303,7 +303,7 @@ describe.skipIf(!live)('0024: the approved links of a stored PDF', () => {
       ['a dot-dot segment', { url: 'mailto:/a/../b@example.org' }],
     ])('refuses a mail link with %s', async (_label, change) => {
       const fileId = await file();
-      expect(await sqlstate(appc, ATTACH, [fileId, JSON.stringify([mail(60, change as Partial<Row>)]), 'LINKS', SHA, LOADER, null])).toBe('23514');
+      expect(await sqlstate(appc, ATTACH, [fileId, JSON.stringify([mail(60, change)]), 'LINKS', SHA, LOADER, null])).toBe('23514');
     });
 
     it("accepts every kept form of the shared links contract (CONTRACT.md), each with the loader's host", async () => {
@@ -414,7 +414,7 @@ describe.skipIf(!live)('0024: the approved links of a stored PDF', () => {
         await holder.query('BEGIN');
         await holder.query('SELECT publication_ledger_lock()');
         await waiter.query(`SET statement_timeout = 300`);
-        expect(await sqlstate(waiter as unknown as pg.Client, DISABLE, [id(91), 'gone', CHECKER, null])).toBe('57014');
+        expect(await sqlstate(waiter, DISABLE, [id(91), 'gone', CHECKER, null])).toBe('57014');
         await holder.query('ROLLBACK');
         expect((await waiter.query<{ done: boolean }>(DISABLE, [id(91), 'gone', CHECKER, null])).rows[0]?.done).toBe(true);
         await waiter.query(`RESET statement_timeout`);

@@ -68,7 +68,7 @@ describe('layer (b) refuses a lying label when layer (a) is bypassed', () => {
     expect(await gateVerdict(job)).toEqual({ pass: true });
 
     const doc = await PDFDocument.load(result.pdf, { updateMetadata: false });
-    const content = Buffer.from(decodePDFRawStream(doc.context.lookup(doc.getPage(0).node.get(PDFName.of('Contents')) as PDFRef) as PDFRawStream).decode()).toString('latin1');
+    const content = Buffer.from(decodePDFRawStream(doc.context.lookup(doc.getPage(0).node.get(PDFName.of('Contents'))) as PDFRawStream).decode()).toString('latin1');
     const name = (new RegExp(LABEL_OP.source).exec(content) as RegExpExecArray)[1] as string;
     (doc.getPage(0).node.Resources()?.lookup(PDFName.of('Font'), PDFDict) as PDFDict).set(PDFName.of(name), drawsOther(doc.context, 'Private', 'Quillon'));
     const lying = await doc.save({ useObjectStreams: false });

@@ -86,8 +86,8 @@ describe.skipIf(!live)('0019: HARDEN-1', () => {
       expect(await sqlstate(worker, RECORD_FILE, [file, claim, 'officers', fileSha, { ...BIG, served: 'original' }, 0])).toBe('22023');
       const app = await api.pool.connect();
       try {
-        expect(await sqlstate(app as unknown as pg.Client, RECORD, ['content_version', version, 'public', sha('x'), BIG, 0])).toBe('22023');
-        expect(await sqlstate(app as unknown as pg.Client, RECORD, ['content_version', version, 'public', sha('x'), { v: 1, pad: 'x'.repeat(7 * 1024) }, 0])).toBe('ok');
+        expect(await sqlstate(app, RECORD, ['content_version', version, 'public', sha('x'), BIG, 0])).toBe('22023');
+        expect(await sqlstate(app, RECORD, ['content_version', version, 'public', sha('x'), { v: 1, pad: 'x'.repeat(7 * 1024) }, 0])).toBe('ok');
       } finally {
         app.release();
       }

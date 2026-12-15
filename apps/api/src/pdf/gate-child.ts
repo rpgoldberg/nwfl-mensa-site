@@ -16,5 +16,5 @@ console.warn = withoutCanvasWarnings(console.warn.bind(console));
 process.once('disconnect', () => process.exit(1));
 process.once('message', (message) => {
   const reply: Promise<unknown> = isTextJob(message) ? textReply(message) : gateReply(message as GateJob);
-  void reply.then((answer) => process.send?.(answer as object, () => process.exit(0)));
+  void reply.then((answer) => process.send?.(answer, () => process.exit(0)));
 });
