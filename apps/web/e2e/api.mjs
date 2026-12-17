@@ -69,7 +69,7 @@ import { randomUUID } from 'node:crypto';
 import http2 from 'node:http2';
 import net from 'node:net';
 import { ApprovalRule, ApprovalRuleService, ApprovalScope } from '../src/gen/nwfl/mensa/v1/approval_pb.js';
-import { ContentItemSchema, ContentKind, ContentService, FileAudience, FileRole, ItemState, ItemVisibility, LinkTargetKind, LinkTargetStatus } from '../src/gen/nwfl/mensa/v1/content_pb.js';
+import { ContentItemSchema, ContentKind, ContentService, ContentVersionSchema, StoredFileSchema, FileAudience, FileRole, ItemState, ItemVisibility, LinkTargetKind, LinkTargetStatus } from '../src/gen/nwfl/mensa/v1/content_pb.js';
 import { AccountRoute, CorrectionReason, HandApproval, LocalGroupStanding, MemberStatus, MembershipService, OfficerCheck, OfficerTools, SignupDecision, Verification } from '../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { Area, EventCategory, EventOccurrenceSchema, EventService, EventVisibility, OccurrenceStatus, VenueKind } from '../src/gen/nwfl/mensa/v1/event_pb.js';
 import { OfficeKind, TermStatus } from '../src/gen/nwfl/mensa/v1/roster_pb.js';
@@ -253,6 +253,15 @@ const item = (slug, kind, title, summary, blocks, daysAgo) =>
     live: { title, summary, visibility: ItemVisibility.PUBLIC, body: { blocks: /** @type {any} */ (blocks) }, approvedAt: timestampFromDate(new Date(Date.now() - daysAgo * 86_400_000)) },
   });
 
+/** A members item's live version, its text marked so a leak shows. */
+const membersOnlyMinutes = () => create(ContentVersionSchema, { title: 'MEMBERS-ONLY CANARY MINUTES', summary: 'MEMBERS-ONLY CANARY MINUTES', visibility: ItemVisibility.MEMBERS, body: { blocks: [/** @type {any} */ (para('MEMBERS-ONLY CANARY MINUTES'))] } });
+
+/** The item with a public PDF. @param {ReturnType<typeof item>} of */
+function withPdf(of) {
+  if (of.live) of.live.files = [create(StoredFileSchema, { id: 'f0000000-0000-4000-8000-0000000000c1', filename: 'Autumn meeting.pdf', mimeType: 'application/pdf', audience: FileAudience.PUBLIC, role: FileRole.PRIMARY })];
+  return of;
+}
+
 const ITEMS = {
   [ContentKind.PRESIDENT_REPORT]: [
     item('president-october', ContentKind.PRESIDENT_REPORT, 'A busy autumn', 'Lunches, a picnic, and a call for helpers.', [
@@ -270,6 +279,15 @@ const ITEMS = {
       { kind: { case: 'list', value: { ordered: false, items: ['Opening balance: $2,543.10', 'Deposits: $420.00', 'Debits: $185.75', 'Closing balance: $2,777.35'].map((t) => ({ blocks: [para(t)] })) } } },
     ], 30),
     item('treasurer-q2', ContentKind.TREASURER_SUMMARY, 'April to June', 'The Executive Committee accepted these totals.', [para('Closing balance: $2,543.10')], 120),
+  ],
+  // MINUTES-LIVE: the members item is in the list in full, as a buggy API might send it.
+  [ContentKind.MINUTES]: [
+    Object.assign(item('minutes-canary', ContentKind.MINUTES, '', '', [], 1), { live: membersOnlyMinutes() }),
+    withPdf(item('minutes-autumn', ContentKind.MINUTES, 'Autumn meeting', 'The committee agreed the budget and the picnic.', [
+      { kind: { case: 'heading', value: { level: 1, inlines: [{ kind: { case: 'text', value: { text: 'Decisions' } } }] } } },
+      { kind: { case: 'list', value: { ordered: false, items: ['The budget for next year was agreed.', 'The picnic moves to October.'].map((t) => ({ blocks: [para(t)] })) } } },
+    ], 10)),
+    item('minutes-summer', ContentKind.MINUTES, 'Summer meeting', 'The committee set the election dates.', [para('Nominations close at the end of August.')], 100),
   ],
 };
 
@@ -831,7 +849,7 @@ function decide(person, id, approve, confirmedWarning = false) {
   DECIDED.set(person.session, decided);
 }
 
-/** The API's routes; with `issues: false`, nothing of the newsletter is published yet. @param {{ issues: boolean }} options */
+/** The API's routes; with `issues: false`, nothing of the newsletter, and no minutes, are published yet. @param {{ issues: boolean }} options */
 const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').ConnectRouter} */ router) => {
   // EDITOR E6: the calendar, with every save in it (EVENTS above).
   router.service(EventService, EVENTS.handlers(eventCaller));
@@ -852,6 +870,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       const items =
         req.kind === ContentKind.DOCUMENT ? (issues ? documents : [])
         : req.kind === ContentKind.ARTICLE ? (issues ? articles(audience) : [])
+        : req.kind === ContentKind.MINUTES && !issues ? [] // MINUTES-LIVE: nor any minutes, for the page that says so
         : (ITEMS[/** @type {keyof typeof ITEMS} */ (req.kind)] ?? []);
       return { items: items.slice(0, req.pageSize || 20) };
     },

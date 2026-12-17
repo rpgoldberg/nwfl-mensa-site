@@ -1,6 +1,6 @@
 // The live sections (R4, R22), read from nwfl-mensa-api and shaped for the
-// pages: the calendar, the roster, the treasurer's summaries, the President's
-// report and the announcements. Everything here is what the API gives the
+// pages: the calendar, the roster, the treasurer's summaries, the minutes, the
+// President's report and the announcements. Everything here is what the API gives the
 // public, and on top of that only public events and public items are kept: a
 // members event or item never reaches a page or a feed, even if the API sent
 // more than it should.
@@ -25,7 +25,7 @@
 // public. Nothing is kept between calls: one reader's answer never reaches
 // another's page.
 import { type Timestamp, timestampDate } from '@bufbuild/protobuf/wkt';
-import { type ContentItem, ContentKind, FileAudience, FileRole, ItemVisibility, type StoredFile } from '../gen/nwfl/mensa/v1/content_pb.js';
+import { type ContentItem, ContentKind, FileAudience, FileRole, ItemState, ItemVisibility, type StoredFile } from '../gen/nwfl/mensa/v1/content_pb.js';
 import { Area, EventCategory, type EventOccurrence, EventVisibility, OccurrenceStatus, type Venue, VenueKind } from '../gen/nwfl/mensa/v1/event_pb.js';
 import { TermStatus } from '../gen/nwfl/mensa/v1/roster_pb.js';
 import { ApiNotFound, type ApiReads, ApiTokenRefused, ApiUnavailable, type FileRead, type LinkRead, type Reader, type SearchRead, sendable } from '../lib/api/client';
@@ -99,6 +99,8 @@ export interface LiveData {
   event(id: string): Promise<EventDetails | undefined>;
   offices(): Promise<Office[]>;
   treasurerSummaries(): Promise<ItemView[]>;
+  /** The published minutes, at most MINUTES_PAGE, as the API orders them: the latest published first. */
+  minutes(): Promise<ItemView[]>;
   presidentReport(): Promise<ItemView | undefined>;
   announcements(): Promise<ItemView[]>;
   /** The newsletter's published issues, newest first, each with its public PDF. */
@@ -260,6 +262,10 @@ function issuePeriod(title: string): string | undefined {
 
 /** The API's largest page: some eight years of issues. */
 const ISSUES_PAGE = 50;
+/** Every piece of minutes for years to come. The API lists members items too, which take places here and are then left out. */
+const MINUTES_PAGE = 50;
+/** Published minutes and nothing else, whatever the API sent under that name. */
+const isMinutes = (item: ContentItem) => item.kind === ContentKind.MINUTES && item.state === ItemState.PUBLISHED;
 /** One page of articles on /news; the page token is never used, so it never reaches a URL. */
 export const ARTICLES_PAGE = 10;
 
@@ -394,6 +400,7 @@ export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOption
       })),
 
     treasurerSummaries: async () => publicItems(await reads.listPublishedItems(ContentKind.TREASURER_SUMMARY, 12)),
+    minutes: async () => publicItems((await reads.listPublishedItems(ContentKind.MINUTES, MINUTES_PAGE)).filter(isMinutes)),
     presidentReport: async () => publicItems(await reads.listPublishedItems(ContentKind.PRESIDENT_REPORT, 5))[0],
     announcements: async () => publicItems(await reads.listPublishedItems(ContentKind.ANNOUNCEMENT, 3)),
     issues: async () => issueList(await reads.listPublishedItems(ContentKind.DOCUMENT, ISSUES_PAGE), false),

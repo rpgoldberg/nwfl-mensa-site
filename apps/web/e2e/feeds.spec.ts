@@ -102,7 +102,7 @@ test('a members event or one with no status never appears, in any view or feed, 
 });
 
 test('cache by audience: feeds public and pages private (CACHEPREF), briefly and stale-while-revalidate, a session never, an error never', async ({ request }) => {
-  const live = ['/', '/events', '/officers', '/finances', '/calendar.ics', '/events.ics', `/events/${BOARD_GAMES}`, `/events/${BOARD_GAMES}.ics`];
+  const live = ['/', '/events', '/officers', '/finances', '/minutes', '/calendar.ics', '/events.ics', `/events/${BOARD_GAMES}`, `/events/${BOARD_GAMES}.ics`];
   for (const path of live) {
     const res = await request.get(path);
     expect(res.status(), path).toBe(200);
@@ -134,7 +134,7 @@ function getDown(path: string): Promise<{ status: number; headers: http.Incoming
 }
 
 test('when the API does not answer, each live page says so in plain words, with 503 and no-store, and no error detail', async () => {
-  for (const path of ['/', '/events', '/officers', '/finances', '/news', `/events/${BOARD_GAMES}`]) {
+  for (const path of ['/', '/events', '/officers', '/finances', '/minutes', '/news', `/events/${BOARD_GAMES}`]) {
     const res = await getDown(path);
     expect(res.status, path).toBe(503);
     expect(res.headers['cache-control'], path).toBe('no-store');
@@ -147,5 +147,5 @@ test('when the API does not answer, each live page says so in plain words, with 
   expect(feed.headers['cache-control']).toBe('no-store');
   expect(feed.body).toBe('The calendar is temporarily unavailable. Please try again in a few minutes.\n');
   // The pages that never read the API are untouched.
-  for (const path of ['/about', '/join', '/minutes']) expect((await getDown(path)).status, path).toBe(200);
+  for (const path of ['/about', '/join', '/governance']) expect((await getDown(path)).status, path).toBe(200);
 });
