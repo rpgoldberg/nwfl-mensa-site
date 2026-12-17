@@ -124,6 +124,13 @@ describe('hitView', () => {
     for (const slug of ['', 'a b', 'x"onmouseover="y', '../x', 'a#b']) expect(hitView(news({ slug }), 'picnic')?.href, slug).toBe('/news');
   });
 
+  it('sends minutes or a summary whose slug is not a plain slug to the page itself (PUBLISH-TRUTH P4)', () => {
+    for (const slug of ['', 'a b', 'x"onmouseover="y', '../x', 'a#b']) {
+      expect(hitView(news({ slug, kind: ContentKind.MINUTES }), 'picnic')?.href, slug).toBe('/minutes');
+      expect(hitView(news({ slug, kind: ContentKind.TREASURER_SUMMARY }), 'picnic')?.href, slug).toBe('/finances');
+    }
+  });
+
   it('sends every other kind to the page that lists it, and says what it is', () => {
     const at = (kind: ContentKind) => {
       const view = hitView(news({ kind }), 'picnic');

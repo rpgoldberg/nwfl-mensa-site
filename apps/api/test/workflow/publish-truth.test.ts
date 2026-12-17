@@ -206,6 +206,9 @@ describe.skipIf(!live)('PUBLISH-TRUTH: the site shows what the officers chose', 
       expect(await find('yarrow')).toEqual([]);
       const then = new Date((await api.pool.query<{ at: Date }>(`SELECT clock_timestamp() AS at`)).rows[0]!.at);
       expect(await ledgerAsOf(api.pool, 'content_version', version, 'public', then)).toMatchObject({ matches: true });
+      // The officers' row as the api before this rule recorded it re-renders the same way.
+      const officers = await renderVersion(api.pool, version, 'officers', { at: new Date(), itemState: 'published', withdrawnAt: null });
+      expect(officers.output).not.toBeNull();
 
       expect((await backfillItems(api.pool)).rerecorded).toBeGreaterThan(0);
       const rows = await api.pool.query(`SELECT 1 FROM search_item_public WHERE version_id = $1`, [version]);
