@@ -132,8 +132,8 @@ describe('hitView', () => {
     expect(at(ContentKind.DOCUMENT)).toEqual(['/news', 'Newsletter, Tuesday, 3 March 2026']);
     expect(at(ContentKind.ANNOUNCEMENT)).toEqual(['/', 'Announcement, Tuesday, 3 March 2026']);
     expect(at(ContentKind.PRESIDENT_REPORT)).toEqual(['/', 'From the President, Tuesday, 3 March 2026']);
-    expect(at(ContentKind.TREASURER_SUMMARY)).toEqual(['/finances', 'Treasurer’s summary, Tuesday, 3 March 2026']);
-    expect(at(ContentKind.MINUTES)).toEqual(['/minutes', 'Minutes, Tuesday, 3 March 2026']);
+    expect(at(ContentKind.TREASURER_SUMMARY)).toEqual(['/finances#summary-spring-picnic', 'Treasurer’s summary, Tuesday, 3 March 2026']);
+    expect(at(ContentKind.MINUTES)).toEqual(['/minutes#minutes-spring-picnic', 'Minutes, Tuesday, 3 March 2026']);
   });
 
   it('drops a hit of a kind no page lists, and a hit that is neither an issue page nor an item', () => {

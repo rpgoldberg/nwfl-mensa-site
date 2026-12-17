@@ -99,6 +99,16 @@ const PLACES: Partial<Record<ContentKind, { href: string; label: string }>> = {
   [ContentKind.MINUTES]: { href: '/minutes', label: 'Minutes' },
 };
 
+/**
+ * The id each page gives a piece, for a hit to open it by (PUBLISH-TRUTH P4): /news an article's, /minutes and
+ * /finances each piece's heading. Home lists three announcements and one report, by no id.
+ */
+const ANCHORS: Partial<Record<ContentKind, (slug: string) => string | undefined>> = {
+  [ContentKind.ARTICLE]: itemAnchor,
+  [ContentKind.MINUTES]: (slug) => (SLUG.test(slug) ? `minutes-${slug}` : undefined),
+  [ContentKind.TREASURER_SUMMARY]: (slug) => (SLUG.test(slug) ? `summary-${slug}` : undefined),
+};
+
 export type HitView =
   /** A page of an issue: the reader at that page, and the PDF file itself beside it. */
   | { kind: 'issue'; label: string; href: string; pdf: string; pdfLabel: string; snippetHtml: string }
@@ -134,7 +144,7 @@ export function hitView(hit: SearchHit, query: string): HitView | undefined {
   if (h.case === 'newsItem') {
     const place = PLACES[h.value.kind];
     if (place === undefined) return undefined;
-    const anchor = h.value.kind === ContentKind.ARTICLE ? itemAnchor(h.value.slug) : undefined;
+    const anchor = ANCHORS[h.value.kind]?.(h.value.slug);
     const date = dateOf(h.value.publishedOn);
     return {
       kind: 'item',
