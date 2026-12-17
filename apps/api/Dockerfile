@@ -16,7 +16,7 @@
 #     to stdout), so `readOnlyRootFilesystem: true` needs no writable mount;
 #   - gRPC (h2c) on 50051, plain-HTTP health on 8081;
 #   - dumb-init as PID 1 forwards SIGTERM, so the graceful drain runs.
-ARG NODE_IMAGE=node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea
+ARG NODE_IMAGE=node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
 ARG DEBIAN_IMAGE=debian:13.7-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4
 # NEWS-RENDER R0 (item 25): Typst, built from its release tag, the tag's commit
 # checked, with cargo auditable so the binary carries its crate list (syft and

@@ -6,7 +6,7 @@
   "description": "Off-cluster link checker for the NW Florida Mensa newsletter: extract (no network) and check (network, SSRF-safe).",
   "main": "dist/cli.js",
   "engines": {
-    "node": ">=24.22.1"
+    "node": ">=24.24.0"
   },
   "scripts": {
     "lint": "eslint .",
