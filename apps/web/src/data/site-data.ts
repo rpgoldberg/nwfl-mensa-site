@@ -1,6 +1,6 @@
-// What the on-request pages read (R22): the roster, the newsletter issues,
-// the minutes and the treasurer's summaries. The API adapter replaces the
-// fixture adapter when the API lands; the pages do not change.
+// The bundled data's shapes (R22): the roster, the newsletter issues, the
+// minutes and the treasurer's summaries, as the pages show them with no API
+// set. With one, the pages read live.ts instead.
 import type { ContentSource } from '../lib/content';
 
 export interface Office {

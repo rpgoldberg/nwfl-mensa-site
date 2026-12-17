@@ -1,28 +1,48 @@
 ---
-// Approved minutes, newest first (R6), on request. Each meeting sits at its
-// date (#YYYY-MM-DD), and each month at #YYYY-MM, which old links use when
-// they had no day (W6). Attendance is by office and a count of others.
+// Approved minutes, newest first (R6), on request. From the API when it is set:
+// each published piece as the officers wrote it. A piece carries no meeting
+// date, so an old link's #YYYY-MM-DD or #YYYY-MM (W6) names nothing there and
+// opens the page at the top. Otherwise the bundled sample meetings, each at its
+// date and month; attendance is by office and a count of others.
 import { PUBLIC_ONLY } from 'astro:env/server';
 import PublicOnlyNote from '../components/PublicOnlyNote.astro';
 import SampleNotice from '../components/SampleNotice.astro';
-import { siteData } from '../data';
+import Unavailable from '../components/Unavailable.astro';
+import { liveData, siteData } from '../data';
 import { formatDate, monthOf } from '../data/format';
 import { attendanceText } from '../data/site-data';
 import AboutNav from '../components/AboutNav.astro';
+import ItemFiles from '../components/ItemFiles.astro';
 import Base from '../layouts/Base.astro';
+import { attempt, markUnavailable } from '../lib/api/page';
 import { visibleContent } from '../lib/content';
 import { page } from '../lib/site';
 
 const p = page('/minutes');
-const meetings = visibleContent(await siteData.meetings(), { publicOnly: PUBLIC_ONLY });
+const live = liveData();
+const minutes = live ? await attempt(() => live.minutes()) : undefined;
+if (minutes && !minutes.ok) markUnavailable(Astro.response);
+const meetings = live ? [] : visibleContent(await siteData.meetings(), { publicOnly: PUBLIC_ONLY });
 const firstOfMonth = new Set(meetings.filter((m, i) => i === 0 || monthOf(meetings[i - 1]!.date) !== monthOf(m.date)));
 ---
 <Base {...p}>
   <h1>{p.title}</h1>
   <AboutNav path={p.path} />
   <p class="lead">{p.description}</p>
-  {siteData.isSample && <SampleNotice />}
-  {PUBLIC_ONLY ? <PublicOnlyNote what="The minutes list" /> : meetings.map((m) => (
+  {!live && siteData.isSample && <SampleNotice />}
+  {PUBLIC_ONLY ? <PublicOnlyNote what="The minutes list" /> : minutes ? (
+    !minutes.ok ? <Unavailable what="The minutes list" />
+      : minutes.value.length === 0 ? <p>No minutes have been published yet.</p>
+      : minutes.value.map((m) => (
+        <section class="minutes item" data-source={m.source} aria-labelledby={`minutes-${m.slug}`}>
+          <h2 id={`minutes-${m.slug}`}>{m.title}</h2>
+          {m.summary && <p>{m.summary}</p>}
+          <div class="prose" set:html={m.bodyHtml} />
+          <ItemFiles files={m.files} />
+          {m.publishedOn && <p class="muted">Published on {formatDate(m.publishedOn)}.</p>}
+        </section>
+      ))
+  ) : meetings.map((m) => (
     <>
       {firstOfMonth.has(m) && <span class="month-anchor" id={monthOf(m.date)}></span>}
       <article class="meeting card" id={m.date} data-source={m.source}>

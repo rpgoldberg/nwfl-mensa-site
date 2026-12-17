@@ -1,7 +1,7 @@
 import { type MessageInitShape, create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { describe, expect, it } from 'vitest';
-import { BlockSchema, ContentItemSchema, ContentKind, type ContentItem, FileAudience, FileRole, ItemVisibility } from '../gen/nwfl/mensa/v1/content_pb.js';
+import { BlockSchema, ContentItemSchema, ContentKind, type ContentItem, FileAudience, FileRole, ItemState, ItemVisibility } from '../gen/nwfl/mensa/v1/content_pb.js';
 import {
   Area,
   EventOccurrenceSchema,
@@ -308,6 +308,33 @@ describe('liveData items', () => {
     expect(summaries).toEqual([
       { slug: 'q3', title: 'Title of q3', summary: 'Summary of q3', bodyHtml: `<p>Body of q3 &amp; more</p><p class="members-note">${MEMBERS_PASSAGE}</p>`, publishedOn: '2026-09-19', source: 'submitted', files: [] },
       { slug: 'q2', title: 'Title of q2', summary: 'Summary of q2', bodyHtml: `<p>Body of q2 &amp; more</p><p class="members-note">${MEMBERS_PASSAGE}</p>`, publishedOn: '2026-06-20', source: 'submitted', files: [] },
+    ]);
+  });
+
+  it('gives the published minutes: public ones only, in the order the API gave them, and nothing that is not published minutes', async () => {
+    const asked: [ContentKind, number, unknown][] = [];
+    const published = (slug: string, over: Parameters<typeof item>[1] = {}, state = ItemState.PUBLISHED) => Object.assign(item(slug, { kind: ContentKind.MINUTES, ...over }), { state });
+    const minutes = await liveData(
+      reads({
+        listPublishedItems: (kind, size, as) => {
+          asked.push([kind, size, as]);
+          return Promise.resolve([
+            published('members-only', { visibility: ItemVisibility.MEMBERS }),
+            published('september'),
+            published('officers-only', { visibility: ItemVisibility.OFFICERS }),
+            published('draft', {}, ItemState.DRAFT),
+            published('withdrawn', {}, ItemState.WITHDRAWN),
+            published('q3', { kind: ContentKind.TREASURER_SUMMARY }),
+            create(ContentItemSchema, { slug: 'no-version', kind: ContentKind.MINUTES, state: ItemState.PUBLISHED }),
+            published('june', { approvedAt: new Date('2026-06-21T04:30:00Z') }),
+          ]);
+        },
+      }),
+    ).minutes();
+    expect(asked).toEqual([[ContentKind.MINUTES, 50, undefined]]);
+    expect(minutes.map((m) => [m.slug, m.title, m.publishedOn])).toEqual([
+      ['september', 'Title of september', '2026-09-19'],
+      ['june', 'Title of june', '2026-06-20'],
     ]);
   });
 
@@ -919,10 +946,11 @@ describe('liveData.news', () => {
     const others = async () => {
       await live.announcements();
       await live.treasurerSummaries();
+      await live.minutes();
       await live.presidentReport();
       await live.issues();
     };
-    const PUBLIC_READS = [ContentKind.ANNOUNCEMENT, ContentKind.TREASURER_SUMMARY, ContentKind.PRESIDENT_REPORT, ContentKind.DOCUMENT].map((kind) => [kind, undefined]);
+    const PUBLIC_READS = [ContentKind.ANNOUNCEMENT, ContentKind.TREASURER_SUMMARY, ContentKind.MINUTES, ContentKind.PRESIDENT_REPORT, ContentKind.DOCUMENT].map((kind) => [kind, undefined]);
     await others();
     await live.news(member);
     await live.file(UUIDS.issueMembers, member);

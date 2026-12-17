@@ -37,6 +37,7 @@ export const LIVE: Readonly<Record<string, (c: RouteContext) => string[]>> = {
   // LINKS L4: the leaving page, for each link id the test knows, and one that is no link.
   '/out/[id]': (c) => ['/out/aaaaaaaaaaaaaaaaaaaaaaaaaa', ...(c.linkIds ?? []).map((id) => `/out/${id}`)],
   '/finances': () => ['/finances'],
+  '/minutes': () => ['/minutes'],
   // The newsletter's issues, once the issue loader has published one; the bundled sample until then.
   '/news': () => ['/news'],
   '/officers': () => ['/officers'],
@@ -120,7 +121,6 @@ export const STATIC: Readonly<Record<string, readonly string[]>> = {
   '/help': ['/help'],
   '/home-screen': ['/home-screen'],
   '/join': ['/join'],
-  '/minutes': ['/minutes'],
   '/more': ['/more'],
   '/prefs': ['/prefs'],
   '/privacy': ['/privacy'],

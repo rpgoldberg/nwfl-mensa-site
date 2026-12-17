@@ -1,10 +1,11 @@
 // The live pages in a browser (W3), read from the stand-in API over gRPC:
-// the calendar's list, month grid and event pages, Home, Officers, Finances.
+// the calendar's list, month grid and event pages, Home, Officers, Finances, Minutes.
 import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { banner, signIn } from './signin';
 import { FEED_VERSION } from '../src/lib/event-views';
+import { NO_ISSUES_SITE_URL } from './servers';
 import { BOARD_GAMES, CANARIES, EMPTY_MONTH, centralToday, monthAfter, monthLabel } from './stand-in';
 
 const wide = (width: number | undefined) => (width ?? 0) >= 900;
@@ -183,4 +184,45 @@ test('Finances shows each summary the Treasurer published, with the day it was p
   await expect(q3).toContainText(/Published on \w+day, \d{1,2} \w+ \d{4}\./);
   await expect(page.getByRole('region', { name: 'April to June' })).toBeVisible();
   await expect(page.getByRole('note').filter({ hasText: 'Sample entries' })).toHaveCount(0);
+});
+
+test.describe('Minutes', () => {
+  test('shows each piece officers published, newest first, with its file and the day it was published, and nothing made up', async ({ page }) => {
+    await page.goto('/minutes');
+    const main = page.getByRole('main');
+    await expect(main.getByRole('heading', { level: 1 })).toHaveText('Meeting minutes');
+    await expect(main.getByRole('heading', { level: 2 })).toHaveText(['Autumn meeting', 'Summer meeting']);
+    const autumn = page.getByRole('region', { name: 'Autumn meeting' });
+    await expect(autumn).toContainText('The committee agreed the budget and the picnic.');
+    await expect(autumn.getByRole('heading', { level: 3, name: 'Decisions' })).toBeVisible();
+    await expect(autumn.getByRole('link', { name: 'Autumn meeting.pdf (PDF)' })).toHaveAttribute('href', '/documents/f0000000-0000-4000-8000-0000000000c1.pdf');
+    await expect(autumn).toContainText(/Published on \w+day, \d{1,2} \w+ \d{4}\./);
+    const html = await page.content();
+    expect(html).not.toMatch(/sample (entries|minutes)|CANARY|minutes-canary/i);
+  });
+
+  test('says so plainly when nothing has been published, with no sample', async ({ page }) => {
+    await page.goto(`${NO_ISSUES_SITE_URL}/minutes`);
+    await expect(page.getByText('No minutes have been published yet.', { exact: true })).toBeVisible();
+    expect(await page.content()).not.toMatch(/sample (entries|minutes)/i);
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
+    }
+  });
+
+  // A piece of minutes has no meeting date, so an old link's #YYYY-MM-DD names nothing here: the reader starts at the top.
+  for (const [old, hash] of [['/excom-meeting-minutes-11-nov-2022.html', '#2022-11-11'], ['/excom-meeting-minutes-march-2024.html', '#2024-03']] as const) {
+    test(`an old link to one meeting (${hash}) opens the page at the top, without an error`, async ({ page }) => {
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(String(error)));
+      const res = await page.goto(old);
+      expect(res?.status()).toBe(200);
+      const at = new URL(page.url());
+      expect(at.pathname + at.hash).toBe(`/minutes${hash}`);
+      await expect(page.getByRole('heading', { level: 1 })).toBeInViewport();
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      expect(errors).toEqual([]);
+    });
+  }
 });

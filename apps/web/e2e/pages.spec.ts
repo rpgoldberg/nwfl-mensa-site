@@ -1,5 +1,5 @@
-// The public pages (W2): About, Join and Governance from content/site/, and
-// the minutes from the fixture adapter's made-up data.
+// The public pages (W2): About, Join and Governance from content/site/. The
+// pages that read the API are in live.spec.ts and news.spec.ts.
 import { expect, test } from '@playwright/test';
 
 test.describe('About', () => {
@@ -49,25 +49,4 @@ test('About, Officers, Governance, Minutes and Finances share the About subnav',
   }
   await page.goto('/join');
   await expect(page.getByRole('navigation', { name: 'About the group' })).toHaveCount(0);
-});
-
-// Officers, Finances, Home and the calendar read the API now: live.spec.ts. News reads the
-// newsletter's issues, and keeps its sample until the API has one: news.spec.ts.
-test.describe('pages still filled from the bundled sample data', () => {
-  test('/minutes says its entries are samples', async ({ page }) => {
-    await page.goto('/minutes');
-    await expect(page.getByRole('note').filter({ hasText: 'Sample entries' })).toBeVisible();
-  });
-
-  test('Minutes lists meetings newest first, each at its date anchor, with attendance by office', async ({ page }) => {
-    await page.goto('/minutes');
-    const meetings = page.locator('article.meeting');
-    await expect(meetings).toHaveCount(3);
-    await expect(meetings.first()).toHaveAttribute('id', '2026-09-19');
-    await expect(meetings.first().getByRole('heading', { level: 2 })).toHaveText('Saturday, 19 September 2026');
-    await expect(meetings.first()).toContainText('President, Vice President, Secretary, Newsletter Editor, and 3 other members');
-    await expect(page.locator('[id="2026-09"]')).toHaveCount(1);
-    await page.goto('/minutes#2026-06-20');
-    await expect(page.locator('article.meeting#\\32 026-06-20')).toBeInViewport();
-  });
 });

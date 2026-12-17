@@ -32,6 +32,7 @@ const live = (over: Partial<LiveData> = {}): LiveData => ({
   event: () => Promise.resolve(undefined),
   offices: () => Promise.resolve([]),
   treasurerSummaries: () => Promise.resolve([]),
+  minutes: () => Promise.resolve([]),
   presidentReport: () => Promise.resolve(undefined),
   announcements: () => Promise.resolve([]),
   issues: () => Promise.resolve([]),
