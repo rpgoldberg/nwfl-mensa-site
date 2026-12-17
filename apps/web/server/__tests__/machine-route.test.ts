@@ -564,9 +564,17 @@ describe('bodies in flight (round 4: a memory bound)', () => {
       for (const call of calls) void call.then(() => (answered += 1));
       const by = performance.now() + (bodyMs * 3) / 4;
       while (answered < 200 && performance.now() < by) await new Promise((resolve) => setTimeout(resolve, 5));
-      const grown = memory() - start;
+      // The least of six reads 50 ms apart, still well inside the body time: a refused socket's dropped bytes can be
+      // counted for some milliseconds after its answer (Node 24.24 frees them a little later than 24.22 did), but what
+      // the bound holds stays held through every read.
+      let grown = Number.POSITIVE_INFINITY;
+      for (let read = 0; read < 6; read += 1) {
+        if (read > 0) await new Promise((resolve) => setTimeout(resolve, 50));
+        grown = Math.min(grown, memory() - start);
+      }
       // The bound: the bodies being read, and a margin for 432 sockets, both ends of them in this process
-      // (round 4, Node 24: 11.8 MB held with the bound, 47.6 MB without it).
+      // (round 4, Node 24: 11.8 MB held with the bound, 47.6 MB without it; 12-17: 3.6 to 8.5 MB held after the
+      // reads above, on both 24.22.1 and 24.24.0).
       expect(grown).toBeLessThan(MACHINE_READING_LIMIT * MACHINE_BODY_MAX + 16 * 1024 * 1024);
       expect(answered).toBe(200);
     } finally {
