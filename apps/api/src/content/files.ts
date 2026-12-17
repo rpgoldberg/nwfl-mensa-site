@@ -3,7 +3,7 @@
 // may have them. The audience comes from the verified caller (auth/caller.ts).
 //
 // A file is served only when its owner is: the live version of a published
-// item the audience may see (the published reads' rule, service.ts), not
+// item the audience may see (the published reads' rule, readable.ts), not
 // hidden from it by the lens, or a published edition's issue PDF. Then
 // pdf/store.ts decides the bytes: the current redacted copy, or the original
 // only when every one of the audience's cells is "show"; never a stale copy.
@@ -32,6 +32,7 @@ import { type StructuredLogger, createStructuredLogger } from '../platform/logge
 import { frozenFingerprint } from '../render/proof.js';
 import { EDITION_SELECT, type EditionRow } from './editions.js';
 import { itemHidden } from './redact.js';
+import { readable } from './readable.js';
 
 type Query = Pick<Db, 'query'>;
 
@@ -61,10 +62,10 @@ export async function servableFile(db: Query, fileId: string, audience: Audience
     `SELECT i.id AS item_id, v.id AS version_id, v.title, v.on_behalf_of, e.title AS edition_title
      FROM stored_file f
      LEFT JOIN content_version v ON v.id = f.version_id
-     LEFT JOIN content_item i ON i.live_version_id = v.id AND i.state = 'published' AND ($2 OR v.visibility <> 'officers')
+     LEFT JOIN content_item i ON i.live_version_id = v.id AND i.state = 'published' AND ${readable(audience)}
      LEFT JOIN edition e ON e.id = f.edition_id AND e.status = 'published'
      WHERE f.id = $1 AND f.mime_type = 'application/pdf' AND (i.id IS NOT NULL OR e.id IS NOT NULL)`,
-    [fileId, audience === 'officers'],
+    [fileId],
   );
   const row = rows[0];
   const items = row?.item_id ? [row.item_id] : [];

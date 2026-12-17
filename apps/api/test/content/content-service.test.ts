@@ -61,7 +61,7 @@ describe.skipIf(!live)('ContentService reads', () => {
     });
     ids['report'] = report.itemId;
     ids['reportVersion'] = report.versionId;
-    await publishItem(pool, { slug: 'members-notice', officeId: ids['president'], kind: 'announcement', visibility: 'members', title: 'Dues reminder', summary: 'For members', body: { blocks: [paragraph(text(HIDDEN))] }, approvedAt: '2026-10-12T12:00:00Z' });
+    await publishItem(pool, { slug: 'members-notice', officeId: ids['president'], kind: 'article', visibility: 'members', title: 'Dues reminder', summary: 'For members', body: { blocks: [paragraph(text(HIDDEN))] }, approvedAt: '2026-10-12T12:00:00Z' });
     await publishItem(pool, { slug: 'officers-memo', officeId: ids['treasurer'], kind: 'document', visibility: 'officers', title: 'Bank signatories', body: { blocks: [paragraph(text(HIDDEN))] }, approvedAt: '2026-10-14T12:00:00Z' });
     await publishItem(pool, {
       slug: 'column-loaded-from-public-ast',
@@ -189,7 +189,7 @@ describe.skipIf(!live)('ContentService reads', () => {
     });
 
     it('filters by kind and office', async () => {
-      expect((await content.listPublishedItems({ kind: ContentKind.ANNOUNCEMENT })).items.map((i) => i.slug)).toEqual(['members-notice']);
+      expect((await content.listPublishedItems({ kind: ContentKind.PRESIDENT_REPORT })).items.map((i) => i.slug)).toEqual(['presidents-report-october']);
       expect((await content.listPublishedItems({ officeId: ids['treasurer'] })).items.map((i) => i.slug)).toEqual(['column-loaded-from-public-ast']);
     });
 
