@@ -6,8 +6,9 @@
 // more than it should.
 //
 // /news alone (A14: news() and file()), the links in its PDFs (LINKS L4:
-// link(), the leaving page) and the archive search (ARCHIVE-SEARCH: search(),
-// /search) may be read as a signed-in reader, with
+// link(), the leaving page), the archive search (ARCHIVE-SEARCH: search(),
+// /search), and /minutes and /finances (PUBLISH-TRUTH P3: minutes() and
+// treasurerSummaries()) may be read as a signed-in reader, with
 // their token. The API decides what the token may see; the view here follows
 // the API's answer, gated by the session's nwfl enrolee claim (D4): a members
 // copy, a members item, a members passage or a members file only where the
@@ -63,6 +64,14 @@ export interface NewsItemView extends ItemView {
   teaser?: true;
 }
 
+/** A list a page reads as the signed-in reader (PUBLISH-TRUTH P3): /minutes and /finances. */
+export interface ReaderList {
+  /** The pieces, each marked when it is members-only; never a members piece the reader may not read, nor its title. */
+  items: NewsItemView[];
+  /** The API refused the reader's token: this is the public's view, and the page says to ask for help. */
+  tokenRefused: boolean;
+}
+
 /** /news as one reader may have it (A14). */
 export interface News {
   /** The issues, newest first; each with its members copy only in a member's view. */
@@ -98,9 +107,13 @@ export interface LiveData {
   /** undefined: no such public event. */
   event(id: string): Promise<EventDetails | undefined>;
   offices(): Promise<Office[]>;
-  treasurerSummaries(): Promise<ItemView[]>;
-  /** The published minutes, at most MINUTES_PAGE, as the API orders them: the latest published first. */
-  minutes(): Promise<ItemView[]>;
+  /**
+   * The treasurer's published summaries, the newest TREASURER_SHOWN, as the reader may have them (PUBLISH-TRUTH P3),
+   * or as the public with no reader. `signIn`: where Sign in is, for the public's box.
+   */
+  treasurerSummaries(as?: Reader, options?: { signIn?: string | undefined }): Promise<ReaderList>;
+  /** The published minutes, as the API orders them (the latest published first), as for treasurerSummaries. */
+  minutes(as?: Reader, options?: { signIn?: string | undefined }): Promise<ReaderList>;
   presidentReport(): Promise<ItemView | undefined>;
   announcements(): Promise<ItemView[]>;
   /** The newsletter's published issues, newest first, each with its public PDF. */
@@ -262,8 +275,15 @@ function issuePeriod(title: string): string | undefined {
 
 /** The API's largest page: some eight years of issues. */
 const ISSUES_PAGE = 50;
-/** Every piece of minutes for years to come. The API lists members items too, which take places here and are then left out. */
+/** Minutes are read a page of 50 at a time (the API's largest page), at most MAX_PAGES pages: every piece for years to come. */
 const MINUTES_PAGE = 50;
+/** The treasurer's summaries shown: the newest twelve. */
+const TREASURER_SHOWN = 12;
+/**
+ * PUBLISH-TRUTH P5: the most pages one list follows. An API from before P3 lists the public members pieces it then
+ * leaves out here; the page token is followed so they never push a readable piece off the list, up to this bound.
+ */
+const MAX_PAGES = 4;
 /** Published minutes and nothing else, whatever the API sent under that name. */
 const isMinutes = (item: ContentItem) => item.kind === ContentKind.MINUTES && item.state === ItemState.PUBLISHED;
 /** One page of articles on /news; the page token is never used, so it never reaches a URL. */
@@ -348,6 +368,29 @@ export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOption
   /** Both news lists, as the reader, or as the public. */
   const newsLists = (as: Reader | undefined) => Promise.all([reads.listPublishedItems(ContentKind.DOCUMENT, ISSUES_PAGE, as), articles(as)]);
 
+  /**
+   * One kind's pieces as the reader may have them (PUBLISH-TRUTH P3), read as /news reads: the token only with the nwfl
+   * enrolee claim, a refused one asked again as the public; members pieces and passages only where the API answered as
+   * for a member, judged on its whole answer; a members piece is never named to anyone else (no teaser: D1 is /news's).
+   */
+  const readerList = async (kind: ContentKind, pageSize: number, given: Reader | undefined, signIn: string | undefined, keep: (item: ContentItem) => boolean): Promise<ReaderList> => {
+    const reader = sendable(given);
+    const as = withEnroleeClaim(reader);
+    let items: ContentItem[];
+    let tokenRefused = false;
+    try {
+      items = await reads.listPublishedItems(kind, pageSize, as, MAX_PAGES);
+    } catch (error) {
+      if (as === undefined || !(error instanceof ApiTokenRefused)) throw error;
+      tokenRefused = true;
+      items = await reads.listPublishedItems(kind, pageSize, undefined, MAX_PAGES);
+    }
+    const kept = items.filter(keep);
+    const signedIn = as !== undefined && !tokenRefused;
+    const answer = { reader: reader !== undefined, signedIn, member: signedIn && answeredAsMember([kept]) };
+    return { items: newsItemViews(kept, answer, signIn, false), tokenRefused };
+  };
+
   return {
     events: async (from, to, { categories = false } = {}) => {
       // The series only for their categories, read alongside: unreadable, the events still list, with no icons
@@ -399,8 +442,11 @@ export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOption
         source: 'submitted' as const,
       })),
 
-    treasurerSummaries: async () => publicItems(await reads.listPublishedItems(ContentKind.TREASURER_SUMMARY, 12)),
-    minutes: async () => publicItems((await reads.listPublishedItems(ContentKind.MINUTES, MINUTES_PAGE)).filter(isMinutes)),
+    treasurerSummaries: async (given, { signIn } = {}) => {
+      const list = await readerList(ContentKind.TREASURER_SUMMARY, TREASURER_SHOWN, given, signIn, () => true);
+      return { ...list, items: list.items.slice(0, TREASURER_SHOWN) };
+    },
+    minutes: async (given, { signIn } = {}) => readerList(ContentKind.MINUTES, MINUTES_PAGE, given, signIn, isMinutes),
     presidentReport: async () => publicItems(await reads.listPublishedItems(ContentKind.PRESIDENT_REPORT, 5))[0],
     announcements: async () => publicItems(await reads.listPublishedItems(ContentKind.ANNOUNCEMENT, 3)),
     issues: async () => issueList(await reads.listPublishedItems(ContentKind.DOCUMENT, ISSUES_PAGE), false),

@@ -85,6 +85,16 @@ describe('Previews', () => {
     expect(html).not.toContain('president-title');
   });
 
+  it('says the public will not see a members-only piece of any kind but an article, as the site shows it (PUBLISH-TRUTH P3)', async () => {
+    const teaser = preview({ publicBody: doc({ kind: { case: 'redacted', value: {} } }), membersBody: doc(para('Members text.')) });
+    for (const kind of ['minutes', 'treasurer_summary', 'announcement', 'president_report'] as const) {
+      const pub = frame(await render({ preview: teaser, kind, visibility: 'members' }), 'What the public sees');
+      expect(pub, kind).toContain('The public will not see this item. It is for members only.');
+      expect(pub, kind).not.toContain('Lunch');
+    }
+    expect(frame(await render({ preview: teaser, kind: 'article', visibility: 'members' }), 'What the public sees')).toContain('Lunch &lt;moves&gt;');
+  });
+
   it('takes its own ids and heading level, so a page can show two', async () => {
     const html = await render({ preview: preview({}), kind: 'minutes', visibility: 'officers', idPrefix: 'live-now', headingLevel: 3 });
     expect(html).toContain('<h3 id="live-now-public">What the public sees</h3>');

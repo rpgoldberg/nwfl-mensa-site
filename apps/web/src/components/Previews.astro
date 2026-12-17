@@ -4,7 +4,7 @@
 // each a frame headed in words, with the item written by the same markup as Home and /news
 // (ItemArticle). An audience the API gave no body will not see the item, and the frame says so in
 // words. The public's view of a members item is what /news shows the public: its title and summary
-// with the box alone. A body set but empty is a draft with no text yet (E1 previews a fresh draft's empty
+// with the box alone; of a members piece of another kind, nothing (PUBLISH-TRUTH P3). A body set but empty is a draft with no text yet (E1 previews a fresh draft's empty
 // tree as set): the frame shows the title and summary, and says in words that there is no text.
 // Side by side at 1100 px and up is the page's to lay out.
 import type { KindName, Preview, VisibilityName } from '../lib/api/editor';
@@ -24,13 +24,16 @@ const layout = kind === 'president_report' ? 'report' : kind === 'article' ? 'ar
 const why = visibility === 'officers' ? ' It is for officers only.' : '';
 // A members item's public body is the one placeholder: /news shows it as the box alone.
 const teaser = preview.publicBody?.blocks.length === 1 && preview.publicBody.blocks[0]?.kind.case === 'redacted';
+// PUBLISH-TRUTH P3: the site tells the public of a members-only piece only on /news, and only of an article (D1).
+const told = visibility !== 'members' || kind === 'article';
+const unseen = visibility === 'members' ? ' It is for members only.' : why;
 const Heading = headingLevel === 3 ? 'h3' : 'h2';
 const frames = [
   {
     id: `${idPrefix}-public`,
     heading: 'What the public sees',
-    unseen: `The public will not see this item.${why}`,
-    bodyHtml: preview.publicBody === undefined ? undefined : teaser ? withheldHtml() : documentHtml(preview.publicBody, { view: 'public' }),
+    unseen: `The public will not see this item.${unseen}`,
+    bodyHtml: preview.publicBody === undefined || !told ? undefined : teaser ? withheldHtml() : documentHtml(preview.publicBody, { view: 'public' }),
     empty: preview.publicBody?.blocks.length === 0,
     teaser,
   },

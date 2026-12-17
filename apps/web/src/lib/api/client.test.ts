@@ -388,6 +388,29 @@ describe('grpcReads as a signed-in reader', () => {
     });
   };
 
+  it('PUBLISH-TRUTH P5: follows the page token, as the reader, up to the pages asked for and never further', async () => {
+    const asked: string[] = [];
+    const api = await grpcServer((router) =>
+      router.service(ContentService, {
+        listPublishedItems: (req) => {
+          asked.push(req.pageToken);
+          const at = req.pageToken === '' ? 0 : Number(req.pageToken.slice(1));
+          return { items: [{ slug: `item-${at}` }], nextPageToken: at < 9 ? `p${at + 1}` : '' };
+        },
+      }),
+    );
+    const reads = grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, () => {});
+    expect((await reads.listPublishedItems(ContentKind.MINUTES, 1, member, 3)).map((i) => i.slug)).toEqual(['item-0', 'item-1', 'item-2']);
+    expect(asked).toEqual(['', 'p1', 'p2']);
+    expect(api.seen.map((call) => call.headers['authorization'])).toEqual([`Bearer ${TOKEN}`, `Bearer ${TOKEN}`, `Bearer ${TOKEN}`]);
+    asked.length = 0;
+    expect(await reads.listPublishedItems(ContentKind.MINUTES, 1, undefined, 50)).toHaveLength(10);
+    expect(asked).toEqual(['', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9']);
+    asked.length = 0;
+    expect(await reads.listPublishedItems(ContentKind.MINUTES, 1)).toHaveLength(1);
+    expect(asked).toEqual(['']);
+  });
+
   it('sends the bearer on ListPublishedItems and ReadFile when given one, and on nothing else', async () => {
     const api = await grpcServer(everything);
     const reads = grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, () => {});

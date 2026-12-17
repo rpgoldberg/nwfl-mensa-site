@@ -130,8 +130,11 @@ export interface ApiReads {
   getOccurrence(id: string): Promise<EventOccurrence | undefined>;
   listSeries(): Promise<EventSeries[]>;
   getRoster(): Promise<Office[]>;
-  /** With a reader, as them (A14); a refused token rejects with ApiTokenRefused. */
-  listPublishedItems(kind: ContentKind, pageSize: number, as?: Reader): Promise<ContentItem[]>;
+  /**
+   * With a reader, as them (A14); a refused token rejects with ApiTokenRefused. `pages` (PUBLISH-TRUTH P5): how many
+   * pages to read at most, each after the last by its page token; one when not given.
+   */
+  listPublishedItems(kind: ContentKind, pageSize: number, as?: Reader, pages?: number): Promise<ContentItem[]>;
   /** With a reader, as them (A14); a refused token rejects with ApiTokenRefused. */
   readFile(id: string, as?: Reader): Promise<FileRead>;
   /** LINKS L4. With a reader, as them; a refused token rejects with ApiTokenRefused. */
@@ -298,9 +301,24 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
     getOccurrence: (id) => call('GetOccurrence', async () => (await events.getOccurrence({ id })).occurrence, true),
     listSeries: () => call('ListSeries', async () => (await events.listSeries({ includeInactive: false })).series),
     getRoster: () => call('GetRoster', async () => (await content.getRoster({})).offices),
-    listPublishedItems: (kind, pageSize, as) => {
+    listPublishedItems: (kind, pageSize, as, pages = 1) => {
       const headers = authorization(as);
-      return call('ListPublishedItems', async () => (await content.listPublishedItems({ kind, pageSize }, headers ? { headers } : {})).items, false, headers !== undefined);
+      return call(
+        'ListPublishedItems',
+        async () => {
+          const items: ContentItem[] = [];
+          let pageToken = '';
+          for (let page = 0; page < pages; page++) {
+            const got = await content.listPublishedItems({ kind, pageSize, pageToken }, headers ? { headers } : {});
+            items.push(...got.items);
+            pageToken = got.nextPageToken;
+            if (pageToken === '') break;
+          }
+          return items;
+        },
+        false,
+        headers !== undefined,
+      );
     },
   };
 }

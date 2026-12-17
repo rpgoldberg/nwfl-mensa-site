@@ -13,12 +13,22 @@ import AboutNav from '../components/AboutNav.astro';
 import ItemFiles from '../components/ItemFiles.astro';
 import Base from '../layouts/Base.astro';
 import { attempt, markUnavailable } from '../lib/api/page';
+import { readerFor, signInLink } from '../lib/auth/bearer';
+import { runtimeDeps } from '../lib/auth/flow';
+import { MEMBERS_RULE } from '../lib/document';
+import TokenRefusedNote from '../components/TokenRefusedNote.astro';
 import { visibleContent } from '../lib/content';
 import { page } from '../lib/site';
 
 const p = page('/finances');
 const live = liveData();
-const summaries = live ? await attempt(() => live.treasurerSummaries()) : undefined;
+// PUBLISH-TRUTH P3: read as the signed-in reader, as /news is (src/data/live.ts): a member reads the members passages
+// and the members-only pieces, marked not to forward; the public is told of neither. The page differs by reader, so
+// no shared cache keeps it (server/policy.mjs: private, and never stored with a session cookie).
+const auth = runtimeDeps();
+const { reader, lapsed } = readerFor(Astro.locals.session, auth);
+const signIn = signInLink(auth, PUBLIC_ONLY, '/finances');
+const summaries = live ? await attempt(() => live.treasurerSummaries(reader, { signIn })) : undefined;
 if (summaries && !summaries.ok) markUnavailable(Astro.response);
 const periods = live ? [] : visibleContent(await siteData.finances(), { publicOnly: PUBLIC_ONLY });
 ---
@@ -27,12 +37,15 @@ const periods = live ? [] : visibleContent(await siteData.finances(), { publicOn
   <AboutNav path={p.path} />
   <p class="lead">{p.description} The same figures appear in the newsletter and in the Executive Committee's minutes.</p>
   {!live && siteData.isSample && <SampleNotice />}
+  {lapsed && <p class="notice" role="note">Your sign-in has expired for members-only reading. {signIn ? <a href={signIn}>Sign in again</a> : 'Sign in again'}.</p>}
+  {summaries?.ok && summaries.value.tokenRefused && <TokenRefusedNote />}
   {PUBLIC_ONLY ? <PublicOnlyNote what="The treasurer's summary" /> : summaries ? (
     !summaries.ok ? <Unavailable what="The treasurer's summary" />
-      : summaries.value.length === 0 ? <p>No summary has been published yet.</p>
-      : summaries.value.map((s) => (
+      : summaries.value.items.length === 0 ? <p>No summary has been published yet.</p>
+      : summaries.value.items.map((s) => (
         <section class="finance item" data-source={s.source} aria-labelledby={`summary-${s.slug}`}>
           <h2 id={`summary-${s.slug}`}>{s.title}</h2>
+          {s.membersOnly && <p class="members-rule">{MEMBERS_RULE}</p>}
           {s.summary && <p>{s.summary}</p>}
           <div class="prose" set:html={s.bodyHtml} />
           <ItemFiles files={s.files} />

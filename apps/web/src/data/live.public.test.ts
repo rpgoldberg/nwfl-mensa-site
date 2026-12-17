@@ -76,8 +76,13 @@ const reads: ApiReads = {
 describe('the public output of the live reads, as before A14', () => {
   it('is unchanged for every section', async () => {
     const live = liveData(reads);
+    // PUBLISH-TRUTH P3: the list now says whether a token was refused, and marks each piece members-only or not: for
+    // the public, none and none, so the pieces themselves are compared as pinned.
+    const summaries = await live.treasurerSummaries();
+    expect(summaries.tokenRefused).toBe(false);
+    expect(summaries.items.map((one) => one.membersOnly)).toEqual(summaries.items.map(() => false));
     const out = {
-      treasurerSummaries: await live.treasurerSummaries(),
+      treasurerSummaries: summaries.items.map((one) => Object.fromEntries(Object.entries(one).filter(([key]) => key !== 'membersOnly'))),
       presidentReport: await live.presidentReport(),
       announcements: await live.announcements(),
       issues: await live.issues(),
