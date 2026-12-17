@@ -53,6 +53,8 @@ interface Fixture {
   issue: { title: string; summary: string; plain: string; publicSha256: string };
   /** What the article with the members passage says to everyone (A14). */
   articlePlain: string;
+  /** P6: what the public minutes say to everyone. */
+  minutesPlain: string;
   /** D1: the members article's title and summary, which the public is shown as a teaser. */
   membersTeaser: { title: string; summary: string };
   /** LINKS L4: three links on the marked PDF, in the copies the worker made; the held one's target holds the phone canary (the stack seeds it into every ready copy, the public's too, so only the read's own check against the marks keeps it from the public); off is turned off once copies held it. */
@@ -419,6 +421,8 @@ test('cache by audience: no response is stored publicly for a signed-in reader, 
 // A14: /news as a signed-in reader, through the real API.
 const MEMBERS_CANARIES = ['membersPassage', 'membersBody'] as const;
 const OFFICERS_CANARIES = ['officersTitle', 'officersBody'] as const;
+/** PUBLISH-TRUTH P6: the public minutes' members passage, and the members minutes' title and text. */
+const MINUTES_CANARIES = ['minutesPassage', 'minutesTitle', 'minutesBody'] as const;
 
 /** Signed in on the site with sign-in on, at the test provider, as one of its people: a context that carries the session. */
 async function signedIn(request: APIRequest, login: 'member' | 'pending' | 'officer' | 'officer-only' | 'enrolee' | 'enrolee-pending' | 'turned-down'): Promise<APIRequestContext> {
@@ -534,6 +538,24 @@ test('a member sees the members passage and the members article (the positive co
   expect(read.body).not.toContain(PUBLIC_COPY.slice(0, 40));
   expect(read.headers['cache-control']).toBe('private, no-store');
   expect(read.headers['cdn-cache-control']).toBe('no-store');
+  await member.dispose();
+});
+
+test('PUBLISH-TRUTH P3, P6: /minutes, through the real API, tells the public of neither the members passage nor the members minutes, and a member reads both; never stored', async ({ playwright }) => {
+  const anonymous = await playwright.request.newContext({ baseURL: REDACTION.memberSiteUrl, ignoreHTTPSErrors: true });
+  const open = await get(anonymous, '/minutes');
+  expect(open.status).toBe(200);
+  expect(open.body).toContain(fixture.minutesPlain);
+  expect(seen(open.body, MINUTES_CANARIES)).toEqual([]);
+  expect(open.headers['cache-control']).toBe(PRIVATE_CACHE);
+  await anonymous.dispose();
+  const member = await signedIn(playwright.request, 'member');
+  const minutes = await get(member, '/minutes');
+  expect(minutes.status).toBe(200);
+  expect(minutes.body).toContain(fixture.minutesPlain);
+  expect(seen(minutes.body, MINUTES_CANARIES)).toEqual([...MINUTES_CANARIES]);
+  expect(minutes.headers['cache-control']).toBe('private, no-store');
+  expect(minutes.headers['cdn-cache-control']).toBe('no-store');
   await member.dispose();
 });
 

@@ -154,6 +154,11 @@ const C = {
   membersBody: canary('membersbody'),
   officersTitle: canary('officerstitle'),
   officersBody: canary('officersbody'),
+  // PUBLISH-TRUTH P6: public minutes with a members passage, and members-only minutes, whose title the public is not
+  // told either: /minutes names no members piece to the public (only /news teases, and only articles, D1).
+  minutesPassage: canary('minutespassage'),
+  minutesTitle: canary('minutestitle'),
+  minutesBody: canary('minutesbody'),
 };
 
 // What the public is shown since 0022 (the editor, 11-02): each marked member_name. The positive control of SPEC L11.
@@ -189,7 +194,11 @@ const ids = {
   openArticle: randomUUID(),
   membersArticle: randomUUID(),
   officersArticle: randomUUID(),
+  openMinutes: randomUUID(),
+  membersMinutes: randomUUID(),
 };
+/** P6: what the public minutes say to everyone, beside their members passage: the crawl's sign it read /minutes. */
+const MINUTES_PLAIN = 'The committee met at the library';
 /** A14: what the open article says to everyone, beside its members passage. */
 const ARTICLE_PLAIN = 'The lunch moves across town in March';
 /** D1: what the public is shown of the members article, by title and summary with the box: the teaser's positive control. */
@@ -321,6 +330,17 @@ ${item({
 })}
 ${item({ id: ids.membersArticle, slug: 'members-picnic', kind: 'article', office: ids.president, title: MEMBERS_TEASER.title, summary: MEMBERS_TEASER.summary, visibility: 'members', body: [para(`Meet at ${C.membersBody}.`)], publicBody: [{ type: 'redacted' }], daysAgo: 3 })}
 ${item({ id: ids.officersArticle, slug: 'board-notes', kind: 'article', office: ids.president, title: `Board notes ${C.officersTitle}`, visibility: 'officers', body: [para(`Notes: ${C.officersBody}.`)], publicBody: [{ type: 'redacted' }], daysAgo: 4 })}
+${item({
+  id: ids.openMinutes,
+  slug: 'minutes-autumn',
+  kind: 'minutes',
+  office: ids.president,
+  title: 'Autumn committee meeting',
+  body: [para(`${MINUTES_PLAIN}.`), { type: 'members', children: [para(`The hall key is with ${C.minutesPassage}.`)] }],
+  publicBody: [para(`${MINUTES_PLAIN}.`), { type: 'redacted' }],
+  daysAgo: 2,
+})}
+${item({ id: ids.membersMinutes, slug: 'minutes-members', kind: 'minutes', office: ids.president, title: `Members meeting ${C.minutesTitle}`, summary: `Dues and ${C.minutesTitle}`, visibility: 'members', body: [para(`Agreed: ${C.minutesBody}.`)], publicBody: [{ type: 'redacted' }], daysAgo: 3 })}
 ${memberSubs.map((sub) => `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES (${q(sub)}, 'member', 'invite', 'sub-officer', now(), current_date);`).join('\n')}
 ${pendingSubs.map((sub) => `INSERT INTO member_account (sub, status, route) VALUES (${q(sub)}, 'pending', 'signup');`).join('\n')}
 ${rejectedSubs.map((sub) => `INSERT INTO member_account (sub, status, route, removed_at) VALUES (${q(sub)}, 'removed', 'signup', now());`).join('\n')}
@@ -554,6 +574,7 @@ try {
     stored: counts,
     issue: { title: ISSUE.title, summary: ISSUE.summary, plain: ISSUE.plain, publicSha256: createHash('sha256').update(ISSUE_PUBLIC_PDF).digest('hex') },
     articlePlain: ARTICLE_PLAIN,
+    minutesPlain: MINUTES_PLAIN,
     membersTeaser: MEMBERS_TEASER,
     links: LINK_IDS,
     renderer: TYPST ? 'typst' : 'stand-in',
