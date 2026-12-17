@@ -19,8 +19,11 @@ export const SUMMARY_MAX = 300;
 /** The API's MAX_NOTE, for a send-back note and a break-glass reason (counted as the API counts it). */
 export const NOTE_MAX = 2000;
 
-/** The kinds an officer writes on day 1 (spec 1.5). */
-export const DAY_ONE_KINDS: readonly KindName[] = ['announcement', 'article', 'president_report'];
+/**
+ * The kinds an officer writes (spec 1.5; PUBLISH-TRUTH P2: minutes and the treasurer's summary too). The API lets any
+ * holder of an office write any of them for that office, so whoever is offered the form is offered all five.
+ */
+export const DAY_ONE_KINDS: readonly KindName[] = ['announcement', 'article', 'president_report', 'minutes', 'treasurer_summary'];
 const VISIBILITIES: readonly VisibilityName[] = ['public', 'members', 'officers'];
 
 type Field = (name: string) => string | undefined;
