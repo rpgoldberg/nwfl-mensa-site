@@ -161,7 +161,8 @@ describe('follow: one guarded request per hop, redirects by hand', () => {
 
   it('reports a reply that is not HTTP as protocol', async () => {
     const { createServer } = await import('node:net');
-    const server = createServer((socket) => socket.end('NOT HTTP AT ALL\r\n\r\n'));
+    // Reads the request before it answers, as a server does: closing on an unread request resets the connection.
+    const server = createServer((socket) => socket.once('data', () => socket.end('NOT HTTP AT ALL\r\n\r\n')));
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const port = (server.address() as { port: number }).port;
     try {
