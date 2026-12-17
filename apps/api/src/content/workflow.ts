@@ -7,9 +7,11 @@
 //               office (audited as for_office)
 //   save draft  the item's office (or the Admin, audited as for_office); a
 //               ready version goes back to draft, unless it is print-as-is; a
-//               published or withdrawn item gets a new version as its revision
+//               published or withdrawn item gets a new version as its revision,
+//               with the live version's files (0043)
 //   mark ready  the item's office; no markup problems; targets default to
-//               website and newsletter on, email off (P15), and an officers
+//               website and newsletter on, email off (P15), a revision's
+//               website as the live version has it, and an officers
 //               item never targets the newsletter or email; records the hash
 //   send back   a reviewer (any officer, the Admin, the Webmaster), with a note,
 //               from ready or from approved-not-yet-published (cleared)
@@ -33,8 +35,8 @@
 //               repoints the live version BEFORE superseding the old one
 //   withdraw    the item's office or a publisher; 410 to the public at once; an
 //               approval waiting to be published is voided
-//   restore     the item's office; a new draft that stays withdrawn until
-//               published
+//   restore     the item's office; a new draft, with the files of the version
+//               taken down (0043), that stays withdrawn until published
 // An edit of a cleared version voids its approval too. Approve and send back
 // record the office the reviewer acts for: one they hold (acting_as_office_id).
 // The officer reads (the queue, an item, its history, its preview) are for an
@@ -47,7 +49,7 @@
 import { create } from '@bufbuild/protobuf';
 import { type Timestamp, TimestampSchema, timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, type HandlerContext, type ServiceImpl } from '@connectrpc/connect';
-import { recordAudit } from '../audit/audit.js';
+import { recordAudit, traceId } from '../audit/audit.js';
 import { type Audience, type Caller, callerOf } from '../auth/caller.js';
 import { type Roles, requireEditorReader, requireOffice, requirePublisher, requireReviewer, requireUser, rolesOf } from '../auth/roles.js';
 import { dbError } from '../db/errors.js';
@@ -277,6 +279,11 @@ export async function approveVersion(
   approval: { kind: ApprovalKind; reason: string | null; rule: Rule; actingOfficeId: string | null },
 ): Promise<VersionRow> {
   const derived = deriveForApproval({ title: version.title, summary: version.summary, visibility: version.visibility, body: version.body_ast });
+  // A members-only piece's files are for members (PUBLISH-TRUTH P8): one carried from a version that was public was a
+  // public file. A public copy made for the public stays one.
+  if (version.visibility === 'members') {
+    await client.query(`UPDATE stored_file SET audience = 'members' WHERE version_id = $1 AND audience = 'public' AND role <> 'public_copy'`, [version.id]);
+  }
   // A file referenced only inside members passages becomes a members file (section 4 rule 4).
   const { membersOnly } = referencedFiles(normalizeTree(version.body_ast));
   if (membersOnly.length > 0) {
@@ -341,6 +348,9 @@ export async function publishVersion(
     payload: { backup: publication.backup, ...(item.state === 'withdrawn' ? { republished_withdrawn: true } : {}) },
   });
   await recordItems(client, [item.id]);
+  // A carried file's copies may have been made while the version was a draft, and the index took none of their pages then:
+  // each such file is queued again now that it may be read (0034), so a search finds it without a restart of the worker.
+  await client.query(`SELECT search_page_requeue($1::uuid[])`, [[item.id]]);
 }
 
 /** A cleared version back to draft, its approval dropped (0029: a draft carries none). */
@@ -393,19 +403,55 @@ async function frozenEdition(client: TxClient, version: Pick<VersionRow, 'target
   return FROZEN_EDITION.has(edition.status) ? edition.title : undefined;
 }
 
-/** A new draft version copying the authored content of `from`. */
-async function newVersion(client: TxClient, item: ItemRow, from: VersionRow, caller: Caller): Promise<VersionRow> {
+/** The files a new version was given, by the id each had on the version it was made from. */
+type Carried = ReadonlyMap<string, string>;
+
+/** The text or tree (as JSON) naming the new version's own files where it named the earlier one's. */
+const naming = (carried: Carried, text: string): string => [...carried].reduce((out, [was, is]) => out.replaceAll(was, is), text);
+
+/**
+ * A new draft version copying the authored content of `from`, the item's live version: its text, whether it is for
+ * the website (PUBLISH-TRUTH P1: a newsletter-only piece does not reach the site because someone edited it) and its
+ * files, each for the audience it had, with its approved links and the privacy marks anchored in it (P8, 0043).
+ */
+async function newVersion(client: TxClient, item: ItemRow, from: VersionRow, caller: Caller): Promise<{ version: VersionRow; carried: Carried }> {
   const { rows } = await client.query<VersionRow>(
     `INSERT INTO content_version (item_id, n, title, summary, visibility, body_src, body_ast, on_behalf_of, created_by_sub, acting_office_id,
-       target_newsletter, target_email)
-     VALUES ($1, (SELECT max(n) + 1 FROM content_version WHERE item_id = $1), $2, $3, $4, $5, $6, $7, $8, $9, $10, false)
+       target_newsletter, target_email, target_website)
+     VALUES ($1, (SELECT max(n) + 1 FROM content_version WHERE item_id = $1), $2, $3, $4, $5, $6, $7, $8, $9, $10, false, $11)
      RETURNING *`,
-    [item.id, from.title, from.summary, from.visibility, from.body_src, JSON.stringify(from.body_ast), from.on_behalf_of, caller.subject, item.office_id, from.visibility !== 'officers'],
+    [
+      item.id,
+      from.title,
+      from.summary,
+      from.visibility,
+      from.body_src,
+      JSON.stringify(from.body_ast),
+      from.on_behalf_of,
+      caller.subject,
+      item.office_id,
+      from.visibility !== 'officers',
+      from.target_website,
+    ],
   );
   const version = rows[0] as VersionRow;
   await addEditor(client, version.id, caller.subject as string);
   await client.query(`UPDATE content_item SET working_version_id = $2, updated_at = now() WHERE id = $1`, [item.id, version.id]);
-  return version;
+  const files = await client.query<{ source_file: string; carried_file: string }>(`SELECT source_file, carried_file FROM version_files_carry($1, $2, $3, $4, $5)`, [
+    from.id,
+    version.id,
+    caller.subject,
+    [...caller.groups],
+    traceId(),
+  ]);
+  const carried: Carried = new Map(files.rows.map((file) => [file.source_file, file.carried_file]));
+  if (carried.size === 0) return { version, carried };
+  const named = await client.query<VersionRow>(`UPDATE content_version SET body_src = $2, body_ast = $3 WHERE id = $1 RETURNING *`, [
+    version.id,
+    naming(carried, from.body_src),
+    naming(carried, JSON.stringify(from.body_ast)),
+  ]);
+  return { version: named.rows[0] as VersionRow, carried };
 }
 
 /**
@@ -753,7 +799,13 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
             return { item: await officerItem(client, item.id, caller), problems: parseMarkup(draft.bodyMarkup).problems };
           }
         }
-        let version = item.working_version_id !== null ? base : await newVersion(client, item, base, caller);
+        let version = base;
+        if (item.working_version_id === null) {
+          const made = await newVersion(client, item, base, caller);
+          version = made.version;
+          // The form was filled from the live version: where its text names one of that version's files, the new one's own.
+          draft.bodyMarkup = naming(made.carried, draft.bodyMarkup);
+        }
         const from = version.status;
         if (version.status === 'ready' || version.status === 'cleared') {
           if (version.print_as_is) throw precondition('a print-as-is version can be approved or sent back, never edited');
@@ -814,7 +866,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         if (version.status !== 'draft') throw precondition('only a draft can be marked ready');
         const problems = parseMarkup(version.body_src).problems;
         if (problems.length > 0) throw precondition(`the markup has ${problems.length} problem(s); fix them first`);
-        const targets: Targets = request.targets !== undefined ? plainTargets(request.targets) : { website: true, newsletter: version.visibility !== 'officers', email: false };
+        const targets: Targets = request.targets !== undefined ? plainTargets(request.targets) : { website: version.target_website, newsletter: version.visibility !== 'officers', email: false };
         checkTargets(version.visibility, targets);
         const editionId = request.editionId === '' ? null : request.editionId;
         if (editionId !== null) await openEdition(client, editionId);
@@ -1004,7 +1056,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         requireOffice(caller, item.office_slug);
         if (item.state !== 'withdrawn') throw precondition('only a withdrawn item can be restored');
         if (item.working_version_id !== null) throw precondition('a restored draft already exists');
-        const version = await newVersion(client, item, await loadVersion(client, item.live_version_id as string), caller);
+        const { version } = await newVersion(client, item, await loadVersion(client, item.live_version_id as string), caller);
         await recordAudit(client, caller, {
           action: 'restore',
           subjectKind: 'content_version',
