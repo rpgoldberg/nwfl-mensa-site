@@ -9,7 +9,7 @@
 #
 # Runtime contract: uid/gid 65534 (nobody), a read-only root filesystem (only the mounted output folder
 # and a tmpfs /tmp are written), no capabilities. The command is the subcommand and its arguments.
-ARG NODE_IMAGE=node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea
+ARG NODE_IMAGE=node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
 ARG DEBIAN_IMAGE=debian:13.7-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4
 
 # ============================================================================
