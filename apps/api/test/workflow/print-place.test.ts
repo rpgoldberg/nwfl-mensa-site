@@ -14,7 +14,15 @@ import { Code } from '@connectrpc/connect';
 import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
 import { ContentKind, ContentService, ItemVisibility, LayoutSection, PieceSize } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
-import { type Api, as, insertId, startApi } from '../helpers/api.js';
+import {
+  MarkField,
+  MarkSubjectKind,
+  RedactionAction,
+  RedactionAudience,
+  RedactionCategory,
+  RedactionPolicyService,
+} from '../../src/gen/nwfl/mensa/v1/redaction_pb.js';
+import { type Api, OFFICER, as, insertId, startApi } from '../helpers/api.js';
 import { live, url } from '../helpers/pg.js';
 
 const PUB = as('pub-token');
@@ -147,6 +155,34 @@ describe.skipIf(!live)('C1-7: the layout page shows where each piece will print,
     const { rows } = await owner.query<{ input: Parameters<typeof templateTurns>[0] }>(`SELECT input FROM render_payload WHERE job_id = $1`, [job]).finally(() => owner.end());
     return rows[0]!.input;
   }
+
+  it('a piece the public lens hides counts in the members copy only: each copy\'s page says its own place', async () => {
+    // Runs first: the policy change below touches only a piece with a marked email, and no other test marks one.
+    const policy = api.client(RedactionPolicyService);
+    await policy.proposeRedactionChange({ audience: RedactionAudience.PUBLIC, category: RedactionCategory.MEMBER_EMAIL, action: RedactionAction.HIDE }, OFFICER);
+    const ed = await edition();
+    const hidden = await piece(ed, 'published', ContentKind.ARTICLE, 'Made-up hidden piece');
+    const shown = await piece(ed, 'published', ContentKind.ARTICLE, 'Made-up shown piece');
+    await policy.addRedactionMark({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: hidden, field: MarkField.TITLE, quote: 'hidden', category: RedactionCategory.MEMBER_EMAIL }, OFFICER);
+    const { layoutToken } = await content.getEditionLayout({ editionId: ed }, EDITOR);
+    await content.saveEditionLayout(
+      {
+        editionId: ed,
+        layoutToken,
+        places: [
+          { itemId: hidden, section: LayoutSection.FRONT, position: 1, size: PieceSize.NORMAL },
+          { itemId: shown, section: LayoutSection.FRONT, position: 2, size: PieceSize.NORMAL },
+        ],
+      },
+      EDITOR,
+    );
+    const placeOf = async (who: typeof EDITOR) =>
+      (await content.getEditionLayout({ editionId: ed }, who)).pieces.find((p) => p.item?.id === shown)?.printPlace?.turn;
+    expect(templateTurns(await proofInput(ed, Audience.MEMBERS)).get('Made-up shown piece')).toEqual({ section: 'front', turn: 2 });
+    expect(templateTurns(await proofInput(ed, Audience.PUBLIC)).get('Made-up shown piece')).toEqual({ section: 'front', turn: 1 });
+    expect(await placeOf(EDITOR)).toBe(2);
+    expect(await placeOf(LONE_ADMIN)).toBe(1);
+  });
 
   it.each(Array.from({ length: SEEDS }, (_, i) => 1000 + i))('seed %i: every piece prints where the layout page says, in both copies', async (seed) => {
     const rnd = random(seed);
