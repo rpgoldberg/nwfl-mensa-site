@@ -1,231 +1,90 @@
-// COMPOSE C1-2: the report's amounts looked for in the minutes' text. An aid, never proof: a wrong "found" is the
-// failure that matters, so every doubtful number reads as not found. Every figure here is made up.
+// COMPOSE C1-2 (round 3): where each of the report's amounts appears in the minutes' text. The site never judges a
+// sign, a word or a currency: it shows the passage, the amount marked, and the Editor reads it. Every figure is made up.
 import { describe, expect, it } from 'vitest';
 import type { Block, Inline, Tree } from './tree.js';
-import { amountsIn, findAmounts, minutesText } from './amounts.js';
+import { type Passage, locate, minutesText, passagesOf } from './amounts.js';
 
 const t = (text: string, bold = false): Inline => ({ type: 'text', text, bold, italic: false });
 const para = (...children: Inline[]): Block => ({ type: 'paragraph', children });
 const tree = (...blocks: Block[]): Tree => ({ blocks });
-/** The signed cents found in one line of text, as strings, sorted. */
-const found = (text: string): string[] => [...amountsIn(text)].map(String).sort();
+/** The marked parts of the passages for `cents` in `text`. */
+const marked = (text: string, cents: bigint): string[] => passagesOf(text, cents).map((p) => p.amount);
 
-describe('amountsIn: the three ways an amount is written', () => {
-  it('$1,234.50 = 1234.50 = 1,234.50', () => {
-    expect(found('Deposits were $1,234.50 this time.')).toEqual(['123450']);
-    expect(found('Deposits were 1234.50 this time.')).toEqual(['123450']);
-    expect(found('Deposits were 1,234.50 this time.')).toEqual(['123450']);
-    expect(found('A large sum: $12,345,678.09.')).toEqual(['1234567809']);
-    expect(found('Nothing: $0.00')).toEqual(['0']);
+describe('passagesOf: the same digits and cents, grouping ignored', () => {
+  it('$1,234.50 = 1234.50 = 1,234.50, each shown as written', () => {
+    expect(passagesOf('Deposits were $1,234.50 this time.', 123450n)).toEqual([{ before: 'Deposits were $', amount: '1,234.50', after: ' this time.' }]);
+    expect(marked('Deposits were 1234.50, or 1,234.50.', 123450n)).toEqual(['1234.50', '1,234.50']);
+    expect(marked('A large sum: $12,345,678.09.', 1234567809n)).toEqual(['12,345,678.09']);
+    expect(marked('Nothing: $0.00', 0n)).toEqual(['0.00']);
   });
 
-  it('a whole dollar amount counts only with its dollar sign', () => {
-    expect(found('We spent $1,234 on the hall.')).toEqual(['123400']);
-    expect(found('We spent $85.')).toEqual(['8500']);
-    expect(found('In 2026 there were 1,234 visits and 85 members.')).toEqual([]);
+  it('whole dollars stand for an amount with no cents', () => {
+    expect(marked('We spent $1,234 on the hall, and 1234 more.', 123400n)).toEqual(['1,234', '1234']);
+    expect(marked('We spent $1,234 on the hall.', 123450n)).toEqual([]);
   });
 
-  it('never 34.50 inside 1,234.50, nor any part of a longer number', () => {
-    expect(found('1,234.50')).not.toContain('3450');
-    expect(found('12,34.50')).toEqual([]);
-    expect(found('1,234.505')).toEqual([]);
-    expect(found('1,234.5')).toEqual([]);
-    expect(found('1234.50.7')).toEqual([]);
-    expect(found('01,234.50 and 0234.50')).toEqual([]);
-    expect(found('v.1234.50')).toEqual([]);
-    expect(found('A1234.50 and 1234.50B and 1234.50_x')).toEqual([]);
-    expect(found('Account 7-1,234.50')).toEqual([]);
-    expect(found('Up 12.50% on last year')).toEqual([]);
+  it('never inside a longer digit run, and only two decimals', () => {
+    expect(marked('1,234.50', 3450n)).toEqual([]);
+    expect(marked('12,34.50 and 1234.505 and 1234.5 and 1234.50.7 and 01234.50', 123450n)).toEqual([]);
+    expect(marked('Deposits \u00b934.50 and 34.50\u00b2 and \u0661234.50 and \u{1d7cf}234.50 and 234.50\u{1d7d0}', 3450n)).toEqual([]);
+    expect(marked('Deposits \u00b934.50 and 34.50\u00b2 and \u0661234.50 and \u{1d7cf}234.50 and 234.50\u{1d7d0}', 23450n)).toEqual([]);
+    expect(marked('Deposits 34.50.\u0662 and \u0662.34.50', 3450n)).toEqual([]);
   });
 
-  it('negative and bracketed amounts keep their sign', () => {
-    expect(found('Ending balance -$30.00')).toEqual(['-3000']);
-    expect(found('Ending balance $-30.00')).toEqual(['-3000']);
-    expect(found('Ending balance \u221230.00')).toEqual(['-3000']);
-    expect(found('Ending balance ($30.00)')).toEqual(['-3000']);
-    expect(found('Ending balance $(30.00)')).toEqual(['-3000']);
-    expect(found('Ending balance (30.00).')).toEqual(['-3000']);
-    expect(found('Ending balance 30.00')).toEqual(['3000']);
+  it('a space-grouped number shows the part after the space: the Editor reads it', () => {
+    expect(passagesOf('Balance 1 234.50 at close', 23450n)).toEqual([{ before: 'Balance 1 ', amount: '234.50', after: ' at close' }]);
   });
 
-  it('a sign or bracket it cannot read for sure is not an amount', () => {
-    expect(found('Ending balance (-30.00)')).toEqual([]);
-    expect(found('Ending balance ($30.00 see below')).toEqual([]);
-    expect(found('Ending balance 30.00- carried')).toEqual([]);
-    expect(found('Ending balance $$30.00 and --30.00')).toEqual([]);
-  });
-
-  it('sentence punctuation around an amount is fine', () => {
-    expect(found('Deposits: $1,234.50, checks: $200.00.')).toEqual(['123450', '20000']);
-    expect(found('(Deposits were $1,234.50.)')).toEqual(['123450']);
-    expect(found('Balance as of 11/30 $2,000.00')).toEqual(['200000']);
-  });
-
-  it('a number joined to another by a grouping space, a comma or a point across a line is not an amount', () => {
-    expect(found('1\u00a0234.50')).toEqual([]);
-    expect(found('1\u2009234.50')).toEqual([]);
-    expect(found("1'234.50")).toEqual([]);
-    expect(found('$1,\n234.50')).toEqual([]);
-    expect(found('$1,234.\n50')).toEqual([]);
-    expect(found('234.50\u202f7')).toEqual([]);
-  });
-
-  it('reads full-width digits as the digits they show; other scripts next to a number spoil it', () => {
-    expect(found('\uff04\uff11,\uff12\uff13\uff14.\uff15\uff10')).toEqual(['123450']);
-    expect(found('1\u0662\u0663.50')).toEqual([]);
-  });
-});
-
-describe('amountsIn: a number a reader may read another way is not found', () => {
-  it('a dash before the number, or a minus with a space after it, is doubtful (any dash, after a $ too)', () => {
-    for (const dash of ['\u2010', '\u2011', '\u2012', '\u2013', '\u2014', '\u2015', '\ufe58', '\ufe63', '\u2e3a']) {
-      expect(found(`Ending balance ${dash}$30.00`), dash).toEqual([]);
-      expect(found(`Ending balance ${dash}30.00`), dash).toEqual([]);
-      expect(found(`Ending balance $${dash}30.00`), dash).toEqual([]);
-      expect(found(`Ending balance ${dash} $30.00`), dash).toEqual([]);
+  it('signs, words and currencies are not judged: the passage shows them', () => {
+    for (const text of ['Ending -$30.00 now', 'Ending ($30.00) now', 'Ending Dr. $30.00 now', 'Ending \u201330.00 now', 'Ending 30.00 EUR now', 'Ending \u02d7$30.00 now']) {
+      expect(marked(text, 3000n), text).toEqual(['30.00']);
+      expect(marked(text, -3000n), text).toEqual(['30.00']);
     }
-    expect(found('Ending balance - $30.00')).toEqual([]);
-    expect(found('Ending balance - 30.00')).toEqual([]);
-    expect(found('Ending balance \u2212 30.00')).toEqual([]);
-    expect(found('Ending balance \u2212 $30.00')).toEqual([]);
-    expect(found('Ending balance $ -30.00')).toEqual([]);
-    expect(found('Ending balance $- 30.00')).toEqual([]);
-    expect(found('Ending balance -\n$30.00')).toEqual([]);
-    expect(found('Between 10.00 - 30.00')).toEqual([]);
+    expect(passagesOf('Ending Dr. $30.00 now', 3000n)[0]).toEqual({ before: 'Ending Dr. $', amount: '30.00', after: ' now' });
   });
 
-  it('a bracket with a space inside is doubtful', () => {
-    expect(found('Ending balance ( 30.00 )')).toEqual([]);
-    expect(found('Ending balance ( 30.00)')).toEqual([]);
-    expect(found('Ending balance ($ 30.00)')).toEqual([]);
-    expect(found('Ending balance ( $30.00)')).toEqual([]);
-    expect(found('Ending balance (30.00 )')).toEqual([]);
+  it('full-width digits count; the passage keeps them as printed', () => {
+    expect(passagesOf('Total \uff04\uff11,\uff12\uff13\uff14.\uff15\uff10 in all', 123450n)).toEqual([{ before: 'Total \uff04', amount: '\uff11,\uff12\uff13\uff14.\uff15\uff10', after: ' in all' }]);
   });
 
-  it('the sign forms it can read for sure still count, and a lone $ before a space is a dollar sign', () => {
-    expect(found('Ending balance -$30.00, or $-30.00, or \u2212$30.00, or ($30.00)')).toEqual(['-3000']);
-    expect(found('Ending balance $ 30.00')).toEqual(['3000']);
-    expect(found('Ending balance $ 85')).toEqual(['8500']);
-    expect(found('Ending balance: -30.00')).toEqual(['-3000']);
+  it('about 40 characters each side, cut at the line, never inside a character', () => {
+    const left = 'a'.repeat(60);
+    const right = 'b'.repeat(60);
+    expect(passagesOf(`${left} $30.00 ${right}`, 3000n)).toEqual([{ before: `${'a'.repeat(38)} $`, amount: '30.00', after: ` ${'b'.repeat(39)}` }]);
+    expect(passagesOf('Line one\nPaid $30.00\nLine three', 3000n)).toEqual([{ before: 'Paid $', amount: '30.00', after: '' }]);
+    // An odd offset on both sides: a plain cut at 40 code units would split a character in two.
+    const astral = `x${'\u{1f600}'.repeat(30)}30.00y${'\u{1f600}'.repeat(30)}`;
+    const [p] = passagesOf(astral, 3000n) as [Passage];
+    expect(p.before.length).toBeLessThanOrEqual(40);
+    expect(p.after.length).toBeLessThanOrEqual(40);
+    expect(p.before.isWellFormed() && p.after.isWellFormed()).toBe(true);
+    expect([...p.before].every((c) => c === '\u{1f600}') && p.after.startsWith('y') && [...p.after.slice(1)].every((c) => c === '\u{1f600}')).toBe(true);
+    expect(p.before.length).toBeGreaterThanOrEqual(38);
   });
 
-  it('digits grouped by a plain space are one number: neither part is found', () => {
-    expect(found('Balance 1 234.50 at close')).toEqual([]);
-    expect(found('Balance $1 234.50 at close')).toEqual([]);
-    expect(found('Balance 12 345 678.09')).toEqual([]);
-    expect(found('Balance $1  234.50')).toEqual([]);
-    expect(found('Balance $1 234')).toEqual([]);
-    expect(found('Item 3\n234.50')).toEqual([]);
-    expect(found('Balance as of 11/30 $2,000.00 and 3 $4.00')).toEqual(['200000', '400']);
+  it('at most three passages, in text order', () => {
+    expect(marked('$1.00 1.00 (1.00) -1.00 1.00', 100n)).toEqual(['1.00', '1.00', '1.00']);
+    expect(passagesOf('a 1.00, b 1.00, c 1.00, d 1.00', 100n).map((p) => p.before)).toEqual(['a ', 'a 1.00, b ', 'a 1.00, b 1.00, c ']);
   });
 
-  it('only ASCII and full-width digits are read; a superscript, circled or fraction digit, or a combining mark, spoils the number', () => {
-    expect(found('Deposits \u00b934.50 total')).toEqual([]);
-    expect(found('Deposits 1,2\u00b334.50')).toEqual([]);
-    expect(found('Total \u2460234.50')).toEqual([]);
-    expect(found('Total 234.50\u2460')).toEqual([]);
-    expect(found('Total \u00bd234.50 and 234.50\u00bc')).toEqual([]);
-    expect(found('Total 1234.50\u0305')).toEqual([]);
-    expect(found('Total $1234.\u030550')).toEqual([]);
-    expect(found('Total \u03051234.50')).toEqual([]);
-    expect(found('Total 1\u03362\u03363\u03364\u0336.\u03365\u03360\u0336')).toEqual([]);
-    expect(found('Total $1\u0336,234.50')).toEqual([]);
-    expect(found('Total \ud835\udfcf234.50')).toEqual([]);
-    // Outside the first plane: no character is on an allow-list, so any one next to it spoils it (an emoji too).
-    expect(found('Total \u{1d400}1234.50 and 1234.50\u{1d165} and \u{1e2ff}30.00 and \u{10ead}30.00')).toEqual([]);
-    expect(found('Total \u{1f600}30.00')).toEqual([]);
-    expect(found('Total \u0967234.50')).toEqual([]);
-    expect(found('Total \uff11\uff12\uff13\uff14\uff0e\uff15\uff10 and \uff04\uff18\uff15 and \uff0d\uff04\uff13\uff10\uff0e\uff10\uff10')).toEqual(['-3000', '123450', '8500']);
-  });
-
-  it('another currency, a CR or DR after, a # before or a fraction slash next to it is doubtful', () => {
-    for (const sign of ['\u20ac', '\u00a3', '\u00a5', '\u20b9', '\u00a2', '\ufe69']) {
-      expect(found(`Ending balance ${sign}30.00`), sign).toEqual([]);
-      expect(found(`Ending balance ${sign} 30.00`), sign).toEqual([]);
-      expect(found(`Ending balance 30.00${sign}`), sign).toEqual([]);
-      expect(found(`Ending balance 30.00 ${sign}`), sign).toEqual([]);
-    }
-    expect(found('Ending balance 30.00$')).toEqual([]);
-    expect(found('Ending balance 30.00 CR and 40.00 dr and $50.00 Cr.')).toEqual([]);
-    expect(found('Ending balance 30.00 credit')).toEqual([]);
-    expect(found('Check #1234.50 and # 1234.50 and #$1234.50')).toEqual([]);
-    expect(found('Deposits $1\u20444 and $1\u22154 and $1/4 and 3/$1.00 and 3\u2044$1.00')).toEqual([]);
-    expect(found('Dues are $30.00/year')).toEqual([]);
-    expect(found('Dues are $30.00 a year')).toEqual(['3000']);
-  });
-
-  it('a number with cents and no $ next to am or pm, or after "section" or \u00a7, is doubtful; with a $ it counts', () => {
-    expect(found('We met at 10.30 am and left at 12.15pm, or 1.45 P.M., or 9.30 a.m.')).toEqual([]);
-    expect(found('Under section 1.50, Section  12.31, sec. 2.10 and \u00a7 4.20 and \u00a74.25')).toEqual([]);
-    expect(found('We paid $10.30 am rent, under section $1.50')).toEqual(['1030', '150']);
-    expect(found('A rule 10.30 with no marker')).toEqual(['1030']);
-    expect(found('The amazing 10.30 and the bisection 1.50')).toEqual(['1030', '150']);
-  });
-});
-
-describe('amountsIn: allow-lists on both sides (fix round 2)', () => {
-  // Marks a reader may take for a minus that are not dashes: never a positive "found", against the number or a space away.
-  const MINUS_LIKE = ['\u02d7', '\u2796', '\u2043', '\u23af', '\u2500', '\u2053', '\u203e', '\u00af', '\ufe63', '\uff0d', '\u2010', '\u2011', '\u2015', '\u2e3a', '\ufe58', '\u1428', '\u30fc', '\u2cba', '\u{10191}', '\u{1f5d5}', '\u02c9', '\u2014'];
-  it.each(MINUS_LIKE.map((m) => [`U+${m.codePointAt(0)!.toString(16).padStart(4, '0')}`, m]))('%s before an amount never reads as a plus', (_name, m) => {
-    expect(found(`Ending balance ${m}$30.00 now`)).not.toContain('3000');
-    expect(found(`Ending balance ${m}30.00 now`)).not.toContain('3000');
-    expect(found(`Ending balance ${m} 30.00 now`)).not.toContain('3000');
-    expect(found(`Ending balance ${m} $30.00 now`)).not.toContain('3000');
-  });
-
-  it('a minus-like mark in one node and the number in the next is read the same', () => {
-    const via = (...parts: string[]) => [...amountsIn(minutesText([tree(para(...parts.map((p, i) => t(p, i % 2 === 1))))]))].map(String).sort();
-    expect(via('End ', '-', '$30.00')).toEqual(['-3000']);
-    expect(via('End ', '\u2013', '$30.00')).toEqual([]);
-    expect(via('End ', '(', '30.00)')).toEqual(['-3000']);
-    expect(via('End ', '\u02d7', '30.00')).toEqual([]);
-  });
-
-  it('every kind of space between digit groups: neither part is found', () => {
-    for (const sp of ['\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200a', '\u202f', '\u3000', '\u205f', '\u1680', '\t', '\n', '\u2028', '\u2029', '\u00a0', '\u000b', '\u000c', '\u0085', '\u180e', '\ufeff', '\u200b']) {
-      const name = `U+${sp.codePointAt(0)!.toString(16)}`;
-      expect(found(`Balance 1${sp}234.50 at close`), name).toEqual([]);
-      expect(found(`Balance $1${sp}234.50 at close`), name).toEqual([]);
-      // Through the minutes' text a character print drops (a control, an invisible one) is gone: the reader sees 1234.50.
-      expect([...amountsIn(minutesText([tree(para(t(`Balance 1${sp}234.50 at close`)))]))], name).not.toContain(23450n);
-    }
-  });
-
-  it('mixed full-width, foreign digits and a lone surrogate', () => {
-    expect(found('End \uff0d30.00')).toEqual(['-3000']);
-    expect(found('End 1\uff0c234.50')).toEqual(['123450']);
-    expect(found('End 3\u00b9.00')).toEqual([]);
-    expect(found('End \u{1d7d1}30.00 and 1,\u{1d7d0}34.50')).toEqual([]);
-    expect(found('End 1\ufe0f\u20e3234.50')).toEqual([]);
-    expect(found('End \ud83530.00')).toEqual([]);
-  });
-
-  it('a word before or after: minus, less, negative, credit, debit or a currency code but USD make it doubtful', () => {
-    for (const word of ['minus', 'Less', 'NEGATIVE', 'credit', 'debit', 'EUR', 'gbp', 'CAD', 'JPY']) {
-      expect(found(`End ${word} $30.00 now`), word).toEqual([]);
-      expect(found(`End ${word} 30.00 now`), word).toEqual([]);
-      expect(found(`End $30.00 ${word} now`), word).toEqual([]);
-      expect(found(`End 30.00 ${word}.`), word).toEqual([]);
-      expect(found(`End ${word}: $30.00 now`), word).toEqual([]);
-    }
-    expect(found('End USD 30.00, or 30.00 usd, or $30.00 dollars, or 40.00 Dollars.')).toEqual(['3000', '4000']);
-    expect(found('The lessee paid $30.00 and the debitor 40.00 in credits')).toEqual(['3000', '4000']);
-  });
-
-  it('anything but the listed punctuation right before or after is doubtful; the accept forms all still count', () => {
-    expect(found('End 30.00 -')).toEqual([]);
-    expect(found('End #30.00, @30.00, *30.00, ~30.00, ^30.00, 30.00*, 30.00~, 30.00]')).toEqual([]);
-    expect(found('Paid (total $30.00) in full')).toEqual([]);
-    expect(found('Beginning $1,234.50, then 1,234.50; also 1234.50: (1,234.50) and -1,234.50 and \u22121,234.50 and $1,234!')).toEqual(['-123450', '123400', '123450']);
-    expect(found('\u201c$30.00\u201d, \u2018$40.00\u2019 and "$50.00"? Yes: $60.00!')).toEqual(['3000', '4000', '5000', '6000']);
-    expect(found('$1.00\n-$2.00\n$3.00 (see note)')).toEqual(['-200', '100', '300']);
+  it('locate: each named amount with its passages', () => {
+    const text = 'Beginning $1,000.00; deposits 234.50; checks $34.50; ending ($30.00).';
+    expect(Object.fromEntries(Object.entries(locate(text, { beginning: 100000n, deposits: 23450n, checks: 3450n, ending: -3000n })).map(([k, v]) => [k, v.map((p) => p.amount)]))).toEqual({
+      beginning: ['1,000.00'],
+      deposits: ['234.50'],
+      checks: ['34.50'],
+      ending: ['30.00'],
+    });
   });
 });
 
 describe('minutesText: what the minutes print, as one text', () => {
+  const at = (minutes: Tree[], cents: bigint): string[] => marked(minutesText(minutes), cents);
   it('joins an amount split across bold and plain text, and links', () => {
-    const minutes = tree(para(t('Deposits were $1,'), t('234', true), t('.50.')), para({ type: 'link', href: 'https://example.org', children: [t('$200.00')] }));
-    expect([...amountsIn(minutesText([minutes]))].map(String).sort()).toEqual(['123450', '20000']);
+    const minutes = tree(para(t('Deposits were $1,'), t('234', true), t('.50.')), para({ type: 'link', href: 'https://example.org/$7.00', children: [t('$200.00')] }));
+    expect(at([minutes], 123450n)).toEqual(['1,234.50']);
+    expect(at([minutes], 20000n)).toEqual(['200.00']);
+    expect(at([minutes], 700n)).toEqual([]);
   });
 
   it('reads lists, quotes and members passages; never an image or a withheld passage', () => {
@@ -237,34 +96,114 @@ describe('minutesText: what the minutes print, as one text', () => {
       { type: 'image', fileId: '00000000-0000-4000-8000-000000000001', alt: '$7.00' },
       { type: 'redacted' },
     );
-    expect([...amountsIn(minutesText([minutes]))].map(String).sort()).toEqual(['100', '200', '300', '400', '500', '600']);
+    for (const cents of [100n, 200n, 300n, 400n, 500n, 600n]) expect(at([minutes], cents)).toHaveLength(1);
+    expect(at([minutes], 700n)).toEqual([]);
   });
 
   it('a withheld passage splits the text around it: the two halves never join into an amount', () => {
-    expect([...amountsIn(minutesText([tree(para(t('$1,'), { type: 'redacted' }, t('234.50')))]))]).toEqual([]);
+    expect(at([tree(para(t('$1,'), { type: 'redacted' }, t('234.50')))], 123450n)).toEqual([]);
   });
 
-  it('drops invisible characters as print does, so what shows is what is read', () => {
-    expect([...amountsIn(minutesText([tree(para(t('$1,2\u200b34.50')))]))].map(String)).toEqual(['123450']);
-    expect([...amountsIn(minutesText([tree(para(t('$1,234\u00ad.50')))]))].map(String)).toEqual(['123450']);
+  it('drops invisible characters as print does', () => {
+    expect(at([tree(para(t('$1,2\u200b34.50')))], 123450n)).toEqual(['1,234.50']);
+    expect(at([tree(para(t('$1,234\u00ad.50')))], 123450n)).toEqual(['1,234.50']);
   });
 
   it('skips a paragraph with a direction override: its order on screen is not its order in the text', () => {
-    expect([...amountsIn(minutesText([tree(para(t('\u202e05.432,1$')))]))]).toEqual([]);
-    expect([...amountsIn(minutesText([tree(para(t('\u2067$1,234.50\u2069')))]))]).toEqual([]);
-    expect([...amountsIn(minutesText([tree(para(t('ok $2.00')), para(t('\u202a$1.00\u202c')))]))].map(String)).toEqual(['200']);
+    expect(at([tree(para(t('\u202e05.432,1$')))], 123450n)).toEqual([]);
+    expect(at([tree(para(t('\u2067$1,234.50\u2069')))], 123450n)).toEqual([]);
+    expect(at([tree(para(t('ok $2.00')), para(t('\u202a$1.00\u202c')))], 100n)).toEqual([]);
   });
 
   it('several minutes pieces read as one, each block apart', () => {
-    expect([...amountsIn(minutesText([tree(para(t('$1,'))), tree(para(t('234.50')))]))]).toEqual([]);
-    expect([...amountsIn(minutesText([tree(para(t('$1.00'))), tree(para(t('$2.00')))]))].map(String).sort()).toEqual(['100', '200']);
+    expect(at([tree(para(t('$1,'))), tree(para(t('234.50')))], 123450n)).toEqual([]);
+    expect(at([tree(para(t('$1.00'))), tree(para(t('$2.00')))], 200n)).toEqual(['2.00']);
   });
 });
 
-describe('findAmounts', () => {
-  it('says found or not found for each amount, by its sign too', () => {
-    const text = 'Beginning $1,000.00; deposits 234.50; checks $34.50; ending ($30.00).';
-    expect(findAmounts(text, { beginning: 100000n, deposits: 23450n, checks: 3450n, ending: -3000n })).toEqual({ beginning: true, deposits: true, checks: true, ending: true });
-    expect(findAmounts(text, { beginning: -100000n, deposits: 23451n, checks: 3450n, ending: 3000n })).toEqual({ beginning: false, deposits: false, checks: true, ending: false });
+describe('passagesOf over random texts (a property, 400 seeds)', () => {
+  /** mulberry32. */
+  function random(seed: number): () => number {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let x = a;
+      x = Math.imul(x ^ (x >>> 15), x | 1);
+      x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+      return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const ALPHABET = [...'0123456789,.,. $-()a\n', '\uff11', '\uff12', '\uff0e', '\uff0c', '\u00b9', '\u0661', '\u{1f600}', '\u2013', '\u00a0'];
+  const fold = (c: string): string => {
+    const cp = c.codePointAt(0) as number;
+    return cp >= 0xff01 && cp <= 0xff5e ? String.fromCodePoint(cp - 0xfee0) : c;
+  };
+  /** Written on its own: is this run of digits, commas and points one amount, and of how many cents? */
+  function centsOf(run: string): bigint | undefined {
+    const parts = run.split('.');
+    if (parts.length > 2) return undefined;
+    const [whole, decimals] = parts as [string, string?];
+    if (decimals !== undefined && !/^[0-9]{2}$/.test(decimals)) return undefined;
+    const groups = whole.split(',');
+    const plain = groups.length === 1 && /^(0|[1-9][0-9]*)$/.test(whole);
+    const grouped = groups.length > 1 && /^[1-9][0-9]{0,2}$/.test(groups[0] as string) && groups.slice(1).every((g) => /^[0-9]{3}$/.test(g));
+    if (!plain && !grouped) return undefined;
+    return BigInt(groups.join('')) * 100n + BigInt(decimals ?? '0');
+  }
+  /** Every whole number for `cents`, by a walk over the characters: where it starts and how it is written. */
+  function reference(text: string, cents: bigint): Array<{ at: number; written: string }> {
+    const chars = [...text];
+    const offsets: number[] = [];
+    let o = 0;
+    for (const c of chars) {
+      offsets.push(o);
+      o += c.length;
+    }
+    const out: Array<{ at: number; written: string }> = [];
+    const isRun = (c: string | undefined): boolean => c !== undefined && /^[0-9.,]$/.test(fold(c));
+    const isAscii = (c: string | undefined): boolean => c !== undefined && /^[0-9]$/.test(fold(c));
+    const num = (c: string | undefined): boolean => c !== undefined && /^\p{N}$/u.test(c);
+    for (let i = 0; i < chars.length; ) {
+      if (!isAscii(chars[i])) {
+        i += 1;
+        continue;
+      }
+      let j = i;
+      while (isRun(chars[j])) j += 1;
+      let k = j;
+      while (k > i && !isAscii(chars[k - 1])) k -= 1;
+      const run = chars.slice(i, k).map(fold).join('');
+      const prev = chars[i - 1] === undefined ? undefined : fold(chars[i - 1] as string);
+      const longerBefore = num(prev) || ((prev === '.' || prev === ',') && num(chars[i - 2]));
+      const next = chars[k] === undefined ? undefined : fold(chars[k] as string);
+      const longerAfter = num(next) || ((next === '.' || next === ',') && num(chars[k + 1]));
+      if (!longerBefore && !longerAfter && centsOf(run) === (cents < 0n ? -cents : cents)) out.push({ at: offsets[i] as number, written: chars.slice(i, k).join('') });
+      i = j;
+    }
+    return out;
+  }
+
+  it.each(Array.from({ length: 400 }, (_, i) => 7000 + i))('seed %i', (seed) => {
+    const rnd = random(seed);
+    const cents = BigInt(Math.floor(rnd() * 3) === 0 ? Math.floor(rnd() * 50) * 100 : Math.floor(rnd() * 200000));
+    const dollars = cents / 100n;
+    const rest = String(cents % 100n).padStart(2, '0');
+    const forms = [`${dollars}.${rest}`, `${dollars.toLocaleString('en-US')}.${rest}`, ...(cents % 100n === 0n ? [`${dollars}`] : [])];
+    let text = '';
+    const pieces = 1 + Math.floor(rnd() * 10);
+    for (let n = 0; n < pieces; n += 1) {
+      for (let f = Math.floor(rnd() * 6); f > 0; f -= 1) text += ALPHABET[Math.floor(rnd() * ALPHABET.length)];
+      if (rnd() < 0.6) text += forms[Math.floor(rnd() * forms.length)];
+    }
+    const want = reference(text, cents);
+    const got = passagesOf(text, rnd() < 0.5 ? cents : -cents);
+    expect(got.map((p) => p.amount), JSON.stringify(text)).toEqual(want.slice(0, 3).map((w) => w.written));
+    got.forEach((p, i) => {
+      const at = (want[i] as { at: number }).at;
+      // The passage is the text around the place, on its line, the amount exactly as located.
+      expect(text.slice(at - p.before.length, at + p.amount.length + p.after.length), JSON.stringify(text)).toBe(p.before + p.amount + p.after);
+      expect(p.before + p.after).not.toContain('\n');
+      expect(p.before.isWellFormed() && p.after.isWellFormed()).toBe(true);
+    });
   });
 });
