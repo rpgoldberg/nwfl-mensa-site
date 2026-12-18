@@ -42,6 +42,7 @@ import {
 import { type Tree, filterForPublic, normalizeTree, toProtoDocument } from './tree.js';
 import { EDITION_SELECT, type EditionRow, editionHandlers, editionMessages } from './editions.js';
 import { figureHandlers } from './figures.js';
+import { issueCheckHandlers } from './issue-checks.js';
 import { layoutHandlers } from './layout.js';
 import { proofHandlers } from './proofs.js';
 import { signoffHandlers } from './signoff.js';
@@ -279,6 +280,7 @@ export function contentRoutes(deps: ContentDeps): (router: ConnectRouter) => voi
       ...layoutHandlers({ db, logger: deps.logger }),
       ...proofHandlers({ db, logger: deps.logger }),
       ...figureHandlers({ db, logger: deps.logger }),
+      ...issueCheckHandlers({ db }),
       ...signoffHandlers({ db, logger: deps.logger }),
       ...fileHandlers({ db, logger: deps.logger }),
       ...linkHandlers({ db }),
