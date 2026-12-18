@@ -1959,7 +1959,12 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
 .figures caption { text-align: left; font-family: var(--font-head); font-weight: 600; padding-bottom: var(--space-2); }
 .figures th, .figures td { padding: var(--space-2) var(--space-3); border-bottom: var(--border) solid var(--line); text-align: left; }
 .figures td { text-align: right; font-variant-numeric: tabular-nums; }
-/* COMPOSE C1-2: the passages of the minutes an amount appears in, read as text: left, wrapping, one per line. */
-.figures td.where { text-align: left; overflow-wrap: anywhere; }
+/* COMPOSE C1-2: each amount's name and figure in one cell, and beside it the passages of the minutes it appears in,
+   read as text: left, one per line, the amount never broken. Two columns only, so the passages have room on a phone. */
+.figures.amounts { max-width: 48rem; }
+.figures.amounts th[scope='row'] { vertical-align: top; width: 9.5rem; }
+.figures.amounts .figure { display: block; font-weight: 400; font-variant-numeric: tabular-nums; }
+.figures td.where { text-align: left; overflow-wrap: break-word; }
 .passages { margin: 0; padding-left: 1.2em; }
 .passages li + li { margin-top: var(--space-1); }
+.passages mark { white-space: nowrap; }

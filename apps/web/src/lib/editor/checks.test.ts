@@ -52,7 +52,7 @@ describe('stillNeeded (C1-1)', () => {
 describe('amountRows (C1-2)', () => {
   it('shows each amount with where the minutes show it, never "found"; none without a comparison', () => {
     expect(amountRows(base)).toEqual([]);
-    const shown = { before: 'We began with $', amount: '1,234.50', after: ' in all.' };
+    const shown = { before: 'We began with $', amount: '1,234.50', after: ' in all.', clippedBefore: false, clippedAfter: true };
     const checks: IssueChecks = {
       ...base,
       report: { periodLabel: 'P', beginningCents: 123450, depositsCents: 20000, checksCents: 3450, endingCents: -3000 },

@@ -112,22 +112,21 @@ const ticked = tickedLine(Astro.url.searchParams);
           {ticked && <p class="notice" role="status">{ticked}</p>}
           {needed === undefined && <p>What this issue still needs could not be read just now. Reload this page in a few minutes.</p>}
           {needed?.done && <p>{needed.done}</p>}
-          {needed && needed.lines.length > 0 && <ul>{needed.lines.map((line) => <li>{line}</li>)}</ul>}
+          {needed && needed.lines.length > 0 && <ul class="needed">{needed.lines.map((line) => <li>{line}</li>)}</ul>}
           {checks && amounts.length > 0 && (
             <>
               <p>{AMOUNTS_LEAD}</p>
-              <table class="figures">
+              <table class="figures amounts">
                 <caption>The Treasurer's report against the minutes</caption>
-                <thead><tr><th scope="col">Amount</th><th scope="col">In the report</th><th scope="col">{WHERE_HEADER}</th></tr></thead>
+                <thead><tr><th scope="col">Amount in the report</th><th scope="col">{WHERE_HEADER}</th></tr></thead>
                 <tbody>
                   {amounts.map((r) => (
                     <tr>
-                      <th scope="row">{r.label}</th>
-                      <td>{r.amount}</td>
+                      <th scope="row">{r.label}{' '}<span class="figure">{r.amount}</span></th>
                       <td class="where">
                         {r.passages.length === 0
                           ? NOT_SEEN
-                          : <ul class="passages">{r.passages.map((p) => <li>{p.before}<mark>{p.amount}</mark>{p.after}</li>)}</ul>}
+                          : <ul class="passages">{r.passages.map((p) => <li>{p.clippedBefore && '\u2026 '}{p.before}<mark>{p.amount}</mark>{p.after}{p.clippedAfter && ' \u2026'}</li>)}</ul>}
                       </td>
                     </tr>
                   ))}

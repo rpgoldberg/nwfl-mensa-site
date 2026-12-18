@@ -3794,6 +3794,19 @@ export declare type AmountPassage = Message<"nwfl.mensa.v1.AmountPassage"> & {
    * @generated from field: string after = 3;
    */
   after: string;
+
+  /**
+   * The text before or after was cut short of the line (at a space when it
+   * could be): the page shows "..." there.
+   *
+   * @generated from field: bool clipped_before = 4;
+   */
+  clippedBefore: boolean;
+
+  /**
+   * @generated from field: bool clipped_after = 5;
+   */
+  clippedAfter: boolean;
 };
 
 /**

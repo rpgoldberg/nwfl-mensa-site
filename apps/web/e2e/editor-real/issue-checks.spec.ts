@@ -107,6 +107,8 @@ test.afterAll(async () => {
   }
 });
 const still = (page: Page) => page.getByRole('region', { name: 'Still needed' });
+/** The still-needed lines, not the passages of the minutes in the amounts' table. */
+const needed = (page: Page) => still(page).locator('ul.needed > li');
 
 test('the issue page says what is still needed, and warns when the figures do not follow on', async ({ browser }) => {
   // The last issue: its report ends at $1,000.00 and its total is 100.
@@ -118,7 +120,7 @@ test('the issue page says what is still needed, and warns when the figures do no
   const editor = await person(browser, 'editor');
   const p = editor.page;
   await p.goto(`${ISSUES}/${ids['e']}`);
-  await expect(still(p).getByRole('listitem')).toHaveText([
+  await expect(needed(p)).toHaveText([
     'Minutes: missing. None are picked for this issue yet.',
     "Treasurer's report: missing. The Treasurer has not entered it yet.",
     'Membership figures: missing. The Membership Officer has not entered them yet.',
@@ -147,7 +149,9 @@ test('minutes in: where each amount appears, the one tick, "Nothing is missing";
   await expect(still(p).getByText(AMOUNTS_LEAD)).toBeVisible();
   await expect(table.getByRole('columnheader', { name: 'Where the minutes show it' })).toBeVisible();
   await expect(table.getByRole('row', { name: /Beginning balance/ }).locator('mark')).toHaveText('1,000.47');
-  await expect(table.getByRole('row', { name: /Beginning balance/ }).getByRole('listitem')).toContainText('We began with $1,000.47 and took in 250.00. Checks came to');
+  await expect(table.getByRole('row', { name: /Beginning balance/ }).getByRole('listitem')).toHaveText('We began with $1,000.47 and took in 250.00. Checks came to \u2026');
+  // Cut at a space, never inside a word or a number, and marked as cut.
+  await expect(table.getByRole('row', { name: /Ending balance/ }).getByRole('listitem')).toHaveText(/^\u2026 [A-Za-z0-9,.$ ]+\$1,200\.94\.$/);
   await expect(table.getByRole('row', { name: /Deposits/ }).locator('mark')).toHaveText('250.00');
   await expect(table.getByRole('row', { name: /Checks and deductions/ })).toContainText(NOT_SEEN);
   await expect(table.getByRole('row', { name: /Checks and deductions/ }).locator('mark')).toHaveCount(0);
@@ -160,12 +164,12 @@ test('minutes in: where each amount appears, the one tick, "Nothing is missing";
   await expect(still(p).getByText('Nothing is missing', { exact: false })).toHaveText(
     "Nothing is missing: the minutes, the Treasurer's report (compared with the minutes) and the membership figures are all in.",
   );
-  await expect(still(p).getByRole('listitem')).toHaveCount(0);
+  await expect(needed(p)).toHaveCount(0);
   await p.screenshot({ path: path.join(shots, 'issue-nothing-missing-1280.png'), fullPage: true });
 
   await content.saveTreasurerReport({ editionId: e, report: { periodLabel: 'Made-up period', beginningCents: 100047n, depositsCents: 25001n, checksCents: 4953n, endingCents: 120095n } }, as(await tokenFor('treasurer')));
   await p.goto(`${ISSUES}/${e}`);
-  await expect(still(p).getByRole('listitem').nth(1)).toHaveText("Treasurer's report: in. It was compared with the minutes, but the minutes or the report changed since: compare them again.");
+  await expect(needed(p).nth(1)).toHaveText("Treasurer's report: in. It was compared with the minutes, but the minutes or the report changed since: compare them again.");
   await editor.context.close();
 });
 
@@ -214,7 +218,7 @@ test('a newer version of the minutes waits: both pages say the amounts were comp
   const editor = await person(browser, 'editor');
   const p = editor.page;
   await p.goto(`${ISSUES}/${e}`);
-  await expect(still(p).getByRole('listitem').first()).toHaveText(`Minutes: in. ${line}`);
+  await expect(needed(p).first()).toHaveText(`Minutes: in. ${line}`);
   const table = still(p).getByRole('table', { name: "The Treasurer's report against the minutes" });
   await expect(table.getByRole('row', { name: /Checks and deductions/ })).toContainText(NOT_SEEN);
   await p.goto(`${ISSUES}/${e}/freeze`);

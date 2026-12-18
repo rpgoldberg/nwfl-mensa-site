@@ -517,6 +517,9 @@ export interface AmountPassage {
   before: string;
   amount: string;
   after: string;
+  /** The text before or after was cut short of its line: the page shows "..." there. */
+  clippedBefore: boolean;
+  clippedAfter: boolean;
 }
 
 /** C1-2: where each of the report's four amounts appears in the minutes (up to 3 passages each), and the Editor's tick. */
@@ -1361,7 +1364,7 @@ const stateOf = <T>(states: Record<number, T>, value: number, what: string): T =
 };
 
 /** COMPOSE C1: GetIssueChecks' answer as the pages read it. */
-const passageOf = (p: { before: string; amount: string; after: string }): AmountPassage => ({ before: p.before, amount: p.amount, after: p.after });
+const passageOf = (p: AmountPassage): AmountPassage => ({ before: p.before, amount: p.amount, after: p.after, clippedBefore: p.clippedBefore, clippedAfter: p.clippedAfter });
 
 function checksOf(answer: GetIssueChecksResponse): IssueChecks {
   const m = answer.inMinutes;
