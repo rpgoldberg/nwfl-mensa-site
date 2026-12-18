@@ -1414,8 +1414,8 @@ message GetIssueChecksRequest {
 }
 
 // C1-2: the report's four amounts looked for in the text of the minutes in
-// the issue (as the members' proof prints them, waiting ones included). An
-// aid, not proof.
+// the issue, as the members' copy of the freeze prints them (never a version
+// still waiting for approval). An aid, not proof.
 message ReportInMinutes {
   bool beginning_found = 1;
   bool deposits_found = 2;
@@ -1470,6 +1470,9 @@ message GetIssueChecksResponse {
   CarriedMembership carried_membership = 8;
   // True for a caller who does not read the members' copy: no amount is given.
   bool figures_withheld = 9;
+  // C1-2: the minutes are in, and a newer version of them waits for approval.
+  // The amounts were compared with the version the freeze prints now.
+  bool newer_minutes_waiting = 10;
 }
 
 message TickReportComparedRequest {

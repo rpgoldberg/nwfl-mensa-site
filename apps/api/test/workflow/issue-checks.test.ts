@@ -1,7 +1,8 @@
 // COMPOSE C1: what an issue still needs, on a live database. In order:
 //   C1-1  STILL NEEDED  minutes missing / waiting / in; the report missing / in / compared; the membership figures
 //                       missing / in.
-//   C1-2  IN MINUTES    each of the report's four amounts found or not in the minutes' text (waiting minutes too);
+//   C1-2  IN MINUTES    each of the report's four amounts found or not in the text of the minutes the freeze prints
+//                       (never a version still waiting, which is named);
 //                       the tick: given for exactly what was compared, refused when stale, and it stops counting when
 //                       the minutes or the report change; who may tick, and when.
 //   C1-3  BALANCE       beginning against the last earlier report's ending: both and the difference; nothing to
@@ -81,10 +82,15 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
     await revise(itemId, editionId, markup, how);
     return itemId;
   };
-  const revise = async (itemId: string, editionId: string, markup: string, how: 'published' | 'ready' = 'published'): Promise<void> => {
+  /** A new version of a piece, published or only waiting; its content hash. */
+  const revise = async (itemId: string, editionId: string, markup: string, how: 'published' | 'ready' = 'published'): Promise<Uint8Array> => {
     await content.saveDraft({ itemId, title: `Made-up minutes ${itemId.slice(0, 4)}`, bodyMarkup: markup }, PUB);
     const hash = (await content.markReady({ itemId, editionId, targets: { website: true, newsletter: true, email: false } }, PUB)).item?.working?.contentHash as Uint8Array;
-    if (how === 'ready') return;
+    if (how === 'published') await publishWaiting(itemId, hash);
+    return hash;
+  };
+  /** Approve and publish the version of a piece that waits. */
+  const publishWaiting = async (itemId: string, hash: Uint8Array): Promise<void> => {
     await content.approve({ itemId, contentHash: hash }, WEBMASTER);
     await content.publish({ itemId, contentHash: hash }, WEBMASTER);
   };
@@ -127,11 +133,33 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
       expect(got.report).toMatchObject({ beginningCents: REPORT.beginningCents, endingCents: REPORT.endingCents });
     });
 
-    it('reads waiting minutes too, as the proof shows them', async () => {
+    it('never reads waiting minutes: only minutes in waiting give no comparison', async () => {
       const ed = await edition();
       await content.saveTreasurerReport({ editionId: ed, report: REPORT }, TREASURER);
       await piece(ed, 'Deposits 1,062.38, checks $377.29.', 'ready');
-      expect((await checks(ed)).inMinutes).toMatchObject({ beginningFound: false, depositsFound: true, checksFound: true, endingFound: false });
+      const got = await checks(ed);
+      expect(got).toMatchObject({ minutes: MinutesState.WAITING, newerMinutesWaiting: false });
+      expect(got.inMinutes).toBeUndefined();
+    });
+
+    it('compares the version the freeze prints, says when a newer one waits, and a tick on it lapses once the newer one is approved', async () => {
+      const ed = await edition();
+      await content.saveTreasurerReport({ editionId: ed, report: REPORT }, TREASURER);
+      const minutes = await piece(ed, 'We began with $1.00, took in $2.00, paid $3.00 and end with $4.00.');
+      expect((await checks(ed)).newerMinutesWaiting).toBe(false);
+      const newer = await revise(minutes, ed, 'We began with $8,213.47, took in $1,062.38, paid $377.29 and end with $8,898.56.', 'ready');
+      const got = await checks(ed);
+      expect(got).toMatchObject({ minutes: MinutesState.IN, newerMinutesWaiting: true });
+      expect(got.inMinutes).toMatchObject({ beginningFound: false, depositsFound: false, checksFound: false, endingFound: false });
+      await content.tickReportCompared({ editionId: ed, minutesSha256: got.inMinutes!.minutesSha256, reportSha256: got.inMinutes!.reportSha256 }, EDITOR);
+      expect((await checks(ed)).treasurer).toBe(ReportState.COMPARED);
+
+      // The newer version is approved and published: what prints changed, so the tick on the older one no longer counts.
+      await publishWaiting(minutes, newer);
+      const now = await checks(ed);
+      expect(now).toMatchObject({ minutes: MinutesState.IN, newerMinutesWaiting: false, treasurer: ReportState.IN });
+      expect(now.inMinutes).toMatchObject({ beginningFound: true, depositsFound: true, checksFound: true, endingFound: true, ticked: false, tickLapsed: true });
+      await expect(content.tickReportCompared({ editionId: ed, minutesSha256: got.inMinutes!.minutesSha256, reportSha256: got.inMinutes!.reportSha256 }, EDITOR)).rejects.toMatchObject({ code: Code.Aborted });
     });
 
     it('gives no comparison without minutes or without a report', async () => {
@@ -165,7 +193,7 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
       expect(second.minutesSha256).toBe(first.minutesSha256);
       await content.tickReportCompared({ editionId: ed, minutesSha256: second.minutesSha256, reportSha256: second.reportSha256 }, ADMIN);
       expect((await checks(ed)).treasurer).toBe(ReportState.COMPARED);
-      await revise(minutes, ed, 'Balance $8,213.47, corrected.', 'ready');
+      await revise(minutes, ed, 'Balance $8,213.47, corrected.');
       expect(await checks(ed)).toMatchObject({ treasurer: ReportState.IN, inMinutes: { ticked: false, tickLapsed: true } });
       expect((await checks(ed)).inMinutes?.minutesSha256).not.toBe(second.minutesSha256);
       await expect(content.tickReportCompared({ editionId: ed, minutesSha256: second.minutesSha256, reportSha256: second.reportSha256 }, EDITOR)).rejects.toMatchObject({ code: Code.Aborted });
@@ -173,7 +201,7 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
       // A second minutes piece changes what is compared too.
       const third = (await checks(ed)).inMinutes!;
       await content.tickReportCompared({ editionId: ed, minutesSha256: third.minutesSha256, reportSha256: third.reportSha256 }, EDITOR);
-      await piece(ed, 'More made-up minutes.', 'ready');
+      await piece(ed, 'More made-up minutes.');
       expect((await checks(ed)).inMinutes).toMatchObject({ ticked: false, tickLapsed: true });
       const audits = (await api.pool.query<{ actor_sub: string }>(`SELECT actor_sub FROM audit_event WHERE subject_id = $1 AND action = 'report_compared' ORDER BY id`, [ed])).rows;
       expect(audits.map((a) => a.actor_sub)).toEqual(['sub-editor', 'sub-admin', 'sub-editor']);

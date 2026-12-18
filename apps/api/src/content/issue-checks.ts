@@ -7,8 +7,9 @@
 //       the Editor's tick holds for the minutes and the report as they are
 //       now), the membership figures (missing; in). To a caller who reads the
 //       members' copy, also the amounts: each of the report's four looked for
-//       in the minutes' text as the members' proof prints it (amounts.ts: an
-//       aid, never proof); the report's beginning balance against the last
+//       in the text of the minutes the freeze prints, as the members' copy
+//       prints them (amounts.ts: an aid, never proof; a newer version waiting
+//       for approval is never compared, only named); the report's beginning balance against the last
 //       earlier report's ending balance (C1-3); and the last earlier total
 //       plus who joined, less who left, against this total (C1-4). Warnings,
 //       never refusals. One snapshot (REPEATABLE READ).
@@ -46,7 +47,7 @@ import type { PinnedRow } from '../newsletter/export.js';
 import { type Figures, figuresOf } from '../render/issue-input.js';
 import { findAmounts, minutesText } from './amounts.js';
 import { EDITION_SELECT, type EditionRow, editionMessages } from './editions.js';
-import { minutesOf, printsMinutes } from './minutes.js';
+import { minutesOf } from './minutes.js';
 import type { Tree } from './tree.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -63,31 +64,36 @@ const invalid = (message: string): ConnectError => new ConnectError(message, Cod
 const sha256 = (value: unknown): Buffer => createHash('sha256').update(JSON.stringify(value)).digest();
 
 interface Compared {
-  /** The minutes the proof shows (waiting ones included), the minutes the freeze prints, and the report. */
-  shown: { rows: PinnedRow[]; trees: Tree[] };
-  printed: boolean;
+  /** The minutes the freeze prints (an open edition as its freeze would pin it, a frozen one by its pins). */
+  printed: { rows: PinnedRow[]; trees: Tree[] };
+  /** An open edition's minutes still waiting for approval (a newer version of printed ones, or new ones): never compared. */
+  waiting: boolean;
   report: Figures['treasurer'];
   membership: Figures['membership'];
-  /** Set when both a report and some minutes are in: what was compared, and what was found. */
+  /** Set when both a report and some printed minutes are in: what was compared, and what was found. */
   comparison?: { minutes: Buffer; report: Buffer; found: Record<'beginning' | 'deposits' | 'checks' | 'ending', boolean> };
 }
 
-/** What an issue holds now, read in `db`'s snapshot: its minutes, its figures, and the comparison of the two. */
+/**
+ * What an issue holds now, read in `db`'s snapshot: its minutes, its figures, and the comparison of the two. Only the
+ * minutes the freeze prints are compared and hashed, never a version waiting for approval: the tick binds to what
+ * prints, so approving the newer version changes the hash and the tick stops counting.
+ */
 async function compare(db: Queryable, edition: EditionRow): Promise<Compared> {
   const open = OPEN.has(edition.status);
-  const shown = await minutesOf(db, edition, open ? 'proof' : 'now');
-  const printed = open ? await printsMinutes(db, edition) : shown.rows.length > 0;
+  const printed = await minutesOf(db, edition, open ? 'frozen' : 'now');
+  const waiting = open && (await minutesOf(db, edition, 'proof')).rows.some((row) => row.source === 'pending');
   const { treasurer: report, membership } = await figuresOf(db, edition.id);
-  if (report === null || shown.rows.length === 0) return { shown, printed, report, membership };
-  const text = minutesText(shown.trees);
+  if (report === null || printed.rows.length === 0) return { printed, waiting, report, membership };
+  const text = minutesText(printed.trees);
   const amounts = { beginning: BigInt(report.beginningCents), deposits: BigInt(report.depositsCents), checks: BigInt(report.checksCents), ending: BigInt(report.endingCents) };
   return {
-    shown,
     printed,
+    waiting,
     report,
     membership,
     comparison: {
-      minutes: sha256(['minutes/1', shown.rows.map((row) => [row.item_id, row.version_id]), text]),
+      minutes: sha256(['minutes/1', printed.rows.map((row) => [row.item_id, row.version_id]), text]),
       report: sha256(['report/1', report.periodLabel, ...Object.values(amounts).map(String)]),
       found: findAmounts(text, amounts),
     },
@@ -143,10 +149,12 @@ export function issueCheckHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
         const tick = await tickOf(client, edition.id);
         const ticked = now.comparison !== undefined && tick !== undefined && tick.minutes.equals(now.comparison.minutes) && tick.report.equals(now.comparison.report);
         const [message] = await editionMessages(client, [edition]);
-        const minutes = now.printed ? MinutesState.IN : now.shown.rows.some((row) => row.source === 'pending') ? MinutesState.WAITING : MinutesState.MISSING;
+        const printed = now.printed.rows.length > 0;
+        const minutes = printed ? MinutesState.IN : now.waiting ? MinutesState.WAITING : MinutesState.MISSING;
         const base = {
           edition: message,
           minutes,
+          newerMinutesWaiting: printed && now.waiting,
           treasurer: now.report === null ? ReportState.MISSING : ticked ? ReportState.COMPARED : ReportState.IN,
           membership: now.membership === null ? FiguresState.MISSING : FiguresState.IN,
           figuresWithheld: !figures,
