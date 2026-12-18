@@ -6,10 +6,11 @@
 //       freeze prints them), the Treasurer's report (missing; in; compared:
 //       the Editor's tick holds for the minutes and the report as they are
 //       now), the membership figures (missing; in). To a caller who reads the
-//       members' copy, also the amounts: each of the report's four looked for
-//       in the text of the minutes the freeze prints, as the members' copy
-//       prints them (amounts.ts: an aid, never proof; a newer version waiting
-//       for approval is never compared, only named); the report's beginning balance against the last
+//       members' copy, also the amounts: where each of the report's four
+//       appears in the text of the minutes the freeze prints, as the members'
+//       copy prints them (amounts.ts: up to 3 passages each, the amount
+//       marked; the site never judges a sign or a word, the Editor reads them;
+//       a newer version waiting for approval is never read, only named); the report's beginning balance against the last
 //       earlier report's ending balance (C1-3); and the last earlier total
 //       plus who joined, less who left, against this total (C1-4). Warnings,
 //       never refusals. One snapshot (REPEATABLE READ).
@@ -22,7 +23,7 @@
 // version) and their printed text; the report's period and four amounts. A
 // tick counts only while both hashes are the issue's now, so any later change
 // of either makes it stop counting with no write. No amount reaches a log
-// line, an audit row or an error text.
+// line, an audit row or an error text, and no passage of the minutes either.
 // ============================================================================
 import { createHash } from 'node:crypto';
 import { create } from '@bufbuild/protobuf';
@@ -34,6 +35,7 @@ import { dbError } from '../db/errors.js';
 import type { Db } from '../db/pool.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
 import {
+  AmountPassageSchema,
   CarriedBalanceSchema,
   CarriedMembershipSchema,
   type ContentService,
@@ -45,7 +47,7 @@ import {
 } from '../gen/nwfl/mensa/v1/content_pb.js';
 import type { PinnedRow } from '../newsletter/export.js';
 import { type Figures, figuresOf } from '../render/issue-input.js';
-import { findAmounts, minutesText } from './amounts.js';
+import { type Passage, locate, minutesText } from './amounts.js';
 import { EDITION_SELECT, type EditionRow, editionMessages } from './editions.js';
 import { minutesOf } from './minutes.js';
 import type { Tree } from './tree.js';
@@ -71,7 +73,7 @@ interface Compared {
   report: Figures['treasurer'];
   membership: Figures['membership'];
   /** Set when both a report and some printed minutes are in: what was compared, and what was found. */
-  comparison?: { minutes: Buffer; report: Buffer; found: Record<'beginning' | 'deposits' | 'checks' | 'ending', boolean> };
+  comparison?: { minutes: Buffer; report: Buffer; passages: Record<'beginning' | 'deposits' | 'checks' | 'ending', Passage[]> };
 }
 
 /**
@@ -95,7 +97,7 @@ async function compare(db: Queryable, edition: EditionRow): Promise<Compared> {
     comparison: {
       minutes: sha256(['minutes/1', printed.rows.map((row) => [row.item_id, row.version_id]), text]),
       report: sha256(['report/1', report.periodLabel, ...Object.values(amounts).map(String)]),
-      found: findAmounts(text, amounts),
+      passages: locate(text, amounts),
     },
   };
 }
@@ -198,10 +200,10 @@ export function issueCheckHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
             ? {}
             : {
                 inMinutes: create(ReportInMinutesSchema, {
-                  beginningFound: c.found.beginning,
-                  depositsFound: c.found.deposits,
-                  checksFound: c.found.checks,
-                  endingFound: c.found.ending,
+                  beginning: c.passages.beginning.map((p) => create(AmountPassageSchema, p)),
+                  deposits: c.passages.deposits.map((p) => create(AmountPassageSchema, p)),
+                  checks: c.passages.checks.map((p) => create(AmountPassageSchema, p)),
+                  ending: c.passages.ending.map((p) => create(AmountPassageSchema, p)),
                   minutesSha256: c.minutes.toString('hex'),
                   reportSha256: c.report.toString('hex'),
                   ticked,

@@ -1,7 +1,7 @@
 // COMPOSE C1: what an issue still needs, on a live database. In order:
 //   C1-1  STILL NEEDED  minutes missing / waiting / in; the report missing / in / compared; the membership figures
 //                       missing / in.
-//   C1-2  IN MINUTES    each of the report's four amounts found or not in the text of the minutes the freeze prints
+//   C1-2  IN MINUTES    where each of the report's four amounts appears (the passages) in the text of the minutes the freeze prints
 //                       (never a version still waiting, which is named);
 //                       the tick: given for exactly what was compared, refused when stale, and it stops counting when
 //                       the minutes or the report change; who may tick, and when.
@@ -9,12 +9,12 @@
 //                       compare with when there is no earlier report; a same-day tie goes to the later period end,
 //                       then the later made. Never refused.
 //   C1-4  MEMBERSHIP    last total + joined - left against the new total, the same rules.
-//   C1-9  WHO           only the Editor and the Admin; amounts only to a caller who reads the members' copy; no
-//                       amount in a log line, an audit row or an error text.
+//   C1-9  WHO           only the Editor and the Admin; amounts and passages only to a caller who reads the members'
+//                       copy; no amount and no passage in a log line, an audit row or an error text.
 // Every name, text and amount is made up.
 import { type Client, Code } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ContentKind, ContentService, FiguresState, MinutesState, ReportState } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
+import { ContentKind, ContentService, FiguresState, MinutesState, type ReportInMinutes, ReportState } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
 import { MarkField, MarkSubjectKind, RedactionCategory, RedactionPolicyService } from '../../src/gen/nwfl/mensa/v1/redaction_pb.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
@@ -96,6 +96,13 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
     await content.approve({ itemId, contentHash: hash }, WEBMASTER);
     await content.publish({ itemId, contentHash: hash }, WEBMASTER);
   };
+  /** Each amount's passages, as the amount is written in them. */
+  const written = (m: ReportInMinutes | undefined) => ({
+    beginning: m?.beginning.map((p) => p.amount),
+    deposits: m?.deposits.map((p) => p.amount),
+    checks: m?.checks.map((p) => p.amount),
+    ending: m?.ending.map((p) => p.amount),
+  });
   const checks = (editionId: string, who = EDITOR) => content.getIssueChecks({ editionId }, who);
 
   describe('C1-1: the still-needed list', () => {
@@ -123,13 +130,18 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
   });
 
   describe('C1-2: the amounts in the minutes, and the tick', () => {
-    it('finds each amount the minutes hold, by its sign, and never part of a longer number', async () => {
+    it('shows where each amount appears in the minutes, the sign as written, never part of a longer number', async () => {
       const ed = await edition();
       await content.saveTreasurerReport({ editionId: ed, report: REPORT }, TREASURER);
       // Beginning written with its sign, deposits plain; the checks' 377.29 only inside 1,377.29; the ending bracketed (negative).
       await piece(ed, 'Treasurer: we began with $8,213.47 and took in **1,062.38**. A refund of 1,377.29 was paid. We end with ($8,898.56).');
       const got = await checks(ed);
-      expect(got.inMinutes).toMatchObject({ beginningFound: true, depositsFound: true, checksFound: false, endingFound: false, ticked: false, tickLapsed: false });
+      expect(written(got.inMinutes)).toEqual({ beginning: ['8,213.47'], deposits: ['1,062.38'], checks: [], ending: ['8,898.56'] });
+      expect(got.inMinutes?.beginning[0]).toMatchObject({ before: 'Treasurer: we began with $', amount: '8,213.47' });
+      // The bracket the Editor reads as negative is shown, not judged.
+      expect(got.inMinutes?.ending[0]?.before.endsWith('We end with ($')).toBe(true);
+      expect(got.inMinutes?.ending[0]?.after).toBe(').');
+      expect(got.inMinutes).toMatchObject({ ticked: false, tickLapsed: false });
       expect(got.inMinutes?.minutesSha256).toMatch(/^[0-9a-f]{64}$/);
       expect(got.inMinutes?.reportSha256).toMatch(/^[0-9a-f]{64}$/);
       expect(got.report).toMatchObject({ beginningCents: REPORT.beginningCents, endingCents: REPORT.endingCents });
@@ -152,7 +164,7 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
       const newer = await revise(minutes, ed, 'We began with $8,213.47, took in $1,062.38, paid $377.29 and end with $8,898.56.', 'ready');
       const got = await checks(ed);
       expect(got).toMatchObject({ minutes: MinutesState.IN, newerMinutesWaiting: true });
-      expect(got.inMinutes).toMatchObject({ beginningFound: false, depositsFound: false, checksFound: false, endingFound: false });
+      expect(written(got.inMinutes)).toEqual({ beginning: [], deposits: [], checks: [], ending: [] });
       await content.tickReportCompared({ editionId: ed, minutesSha256: got.inMinutes!.minutesSha256, reportSha256: got.inMinutes!.reportSha256 }, EDITOR);
       expect((await checks(ed)).treasurer).toBe(ReportState.COMPARED);
 
@@ -160,7 +172,8 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
       await publishWaiting(minutes, newer);
       const now = await checks(ed);
       expect(now).toMatchObject({ minutes: MinutesState.IN, newerMinutesWaiting: false, treasurer: ReportState.IN });
-      expect(now.inMinutes).toMatchObject({ beginningFound: true, depositsFound: true, checksFound: true, endingFound: true, ticked: false, tickLapsed: true });
+      expect(written(now.inMinutes)).toEqual({ beginning: ['8,213.47'], deposits: ['1,062.38'], checks: ['377.29'], ending: ['8,898.56'] });
+      expect(now.inMinutes).toMatchObject({ ticked: false, tickLapsed: true });
       await expect(content.tickReportCompared({ editionId: ed, minutesSha256: got.inMinutes!.minutesSha256, reportSha256: got.inMinutes!.reportSha256 }, EDITOR)).rejects.toMatchObject({ code: Code.Aborted });
     });
 
@@ -222,9 +235,9 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
       };
       const lapsed = async (): Promise<void> => expect(await checks(ed)).toMatchObject({ treasurer: ReportState.IN, inMinutes: { ticked: false, tickLapsed: true } });
 
-      // Read through the members' lens: an amount marked as an email (shown to members, redacted for the public) is found.
+      // Read through the members' lens: an amount marked as an email (shown to members, redacted for the public) is shown.
       await policy.addRedactionMark({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: minutes, field: MarkField.BODY, quote: '$8,898.56', category: RedactionCategory.MEMBER_EMAIL }, OFFICER);
-      expect((await checks(ed)).inMinutes).toMatchObject({ beginningFound: true, depositsFound: true, checksFound: true, endingFound: true });
+      expect(written((await checks(ed)).inMinutes)).toEqual({ beginning: ['8,213.47'], deposits: ['1,062.38'], checks: ['377.29'], ending: ['8,898.56'] });
 
       // The same text published again is another version: the tick lapses.
       await tick();
@@ -235,7 +248,7 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
       await tick();
       await policy.addRedactionMark({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: minutes, field: MarkField.BODY, quote: '$8,213.47', category: RedactionCategory.MEMBER_ADDRESS }, OFFICER);
       await lapsed();
-      expect((await checks(ed)).inMinutes?.beginningFound).toBe(false);
+      expect((await checks(ed)).inMinutes?.beginning).toEqual([]);
 
       // Only the report's period changes: the tick lapses.
       await tick();
@@ -354,8 +367,10 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
       const ed = await edition();
       await content.saveTreasurerReport({ editionId: ed, report: REPORT }, TREASURER);
       await content.saveMembershipStats({ editionId: ed, stats: STATS }, MEMBERSHIP);
-      await piece(ed, 'Balance $8,213.47.');
+      await piece(ed, 'Balance $8,213.47 from the Quillobar raffle.');
       const got = await checks(ed, LONE_ADMIN);
+      expect(JSON.stringify(got, (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v))).not.toContain('Quillobar');
+      expect((await checks(ed)).inMinutes?.beginning[0]?.after).toContain('Quillobar');
       expect(got).toMatchObject({ minutes: MinutesState.IN, treasurer: ReportState.IN, membership: FiguresState.IN, figuresWithheld: true });
       expect(got.report).toBeUndefined();
       expect(got.inMinutes).toBeUndefined();
@@ -364,10 +379,11 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
       expect((await checks(ed, ADMIN)).figuresWithheld).toBe(false);
     });
 
-    it('no amount reaches a log line, an audit row or an error text', async () => {
+    it('no amount and no passage reaches a log line, an audit row or an error text', async () => {
       const ed = await edition();
       await content.saveTreasurerReport({ editionId: ed, report: REPORT }, TREASURER);
-      await piece(ed, 'Deposits 1,062.38.');
+      await piece(ed, 'Deposits 1,062.38 from the Zorbleton raffle.');
+      expect((await checks(ed)).inMinutes?.deposits[0]?.after).toBe(' from the Zorbleton raffle.');
       const pair = (await checks(ed)).inMinutes!;
       await content.tickReportCompared({ editionId: ed, minutesSha256: pair.minutesSha256, reportSha256: pair.reportSha256 }, EDITOR);
       await content.saveTreasurerReport({ editionId: ed, report: { ...REPORT, checksCents: 37730n, endingCents: 889855n } }, TREASURER);
@@ -375,7 +391,7 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
       expect(refused).toMatch(/changed/);
       const audits = JSON.stringify((await api.pool.query(`SELECT * FROM audit_event WHERE subject_id = $1`, [ed])).rows);
       for (const text of [refused, JSON.stringify(api.logs), audits]) {
-        for (const word of AMOUNT_WORDS) expect(text, word).not.toContain(word);
+        for (const word of [...AMOUNT_WORDS, 'Zorbleton', 'raffle']) expect(text, word).not.toContain(word);
       }
     });
   });
