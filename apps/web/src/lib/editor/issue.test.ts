@@ -152,6 +152,7 @@ describe('ISSUE_LINKS', () => {
     expect(ISSUE_LINKS.issue(A)).toBe(`/officer-area/issues/${A}`);
     expect(ISSUE_LINKS.freeze(A)).toBe(`/officer-area/issues/${A}/freeze`);
     expect(ISSUE_LINKS.download(A)).toBe(`/officer-area/issues/${A}/download`);
+    expect(ISSUE_LINKS.tick(A)).toBe(`/officer-area/issues/${A}/tick`);
   });
 });
 
