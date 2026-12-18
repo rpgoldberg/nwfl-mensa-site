@@ -147,6 +147,8 @@ test('the Member at Large sees the issue waiting, reads it, and signs it off thr
 test('the Editor freezes it, both finals are stored, and the Webmaster publishes it', async ({ browser }) => {
   const editor = await person(browser, 'editor');
   await editor.page.goto(`${ISSUES}/${ids['e']}/freeze`);
+  // COMPOSE C1-6: this issue has no minutes; the Editor ticks "Print without minutes".
+  await editor.page.getByRole('checkbox', { name: 'Print without minutes' }).check();
   await editor.page.getByRole('button', { name: 'Freeze for print' }).click();
   await expect(editor.page).toHaveURL(new RegExp(`${ISSUES}/${ids['e']}\\?frozen=`));
   await editor.context.close();
@@ -284,6 +286,8 @@ test('send back, sign and publish each work with script off and refuse a cross-s
 
   const editor = await person(browser, 'editor');
   await editor.page.goto(`${ISSUES}/${ids['n']}/freeze`);
+  // COMPOSE C1-6: this issue has no minutes; the Editor ticks "Print without minutes".
+  await editor.page.getByRole('checkbox', { name: 'Print without minutes' }).check();
   await editor.page.getByRole('button', { name: 'Freeze for print' }).click();
   await expect(editor.page).toHaveURL(new RegExp(`${ISSUES}/${ids['n']}\\?frozen=`));
   await editor.context.close();

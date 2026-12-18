@@ -8,16 +8,19 @@
 //   - the Member at Large: "I stand aside for this issue", or "I am away until <date>";
 //   - a signer whose turn is open: [Sign off] and [Send back] (with a note) are separate forms, and each first shows a
 //     confirm step that names the issue and both short hashes; only that step's own post decides.
+// COMPOSE C1-6: for the Editor, while the minutes are not in, "wait for the minutes" (a later change cancels a
+// sign-off); and to everyone, while the issue is open, that any change after the sign-off cancels it.
 // The API decides every step again. Not signed in: sign in first (303). Nobody the page admits: 403. An id that is
 // not one, or no such issue: the plain not-found page. Private, no-store. Astro's origin check refuses a cross-site post.
 import PasswordNote from '../../../../components/PasswordNote.astro';
 import Unavailable from '../../../../components/Unavailable.astro';
 import Base from '../../../../layouts/Base.astro';
 import { ApiNotFound } from '../../../../lib/api/client';
-import { NotAllowed, type SignPage, SignInAgain, editorApi } from '../../../../lib/api/editor';
+import { type MinutesStateName, NotAllowed, type SignPage, SignInAgain, editorApi } from '../../../../lib/api/editor';
 import { sessionReader } from '../../../../lib/api/membership';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
+import { minutesWaitLine } from '../../../../lib/editor/checks';
 import { ISSUE_LINKS, editionLabel } from '../../../../lib/editor/issue';
 import { NOTE_MAX, SIGN_LINKS, type SignOutcome, TOLD_WORDS, central, doneLine, runSignStep, shortHash, signCopyLine, signGate, statusLine, turnLine } from '../../../../lib/editor/signoff';
 import { readForm } from '../../../../lib/form';
@@ -40,6 +43,7 @@ if (gate === 'ok' && !UUID.test(id)) return Astro.rewrite('/404');
 let problem: 'sign-in' | 'unavailable' | undefined;
 let outcome: Exclude<SignOutcome, { redirect: string }> | undefined;
 let view: SignPage | undefined;
+let minutes: MinutesStateName | undefined;
 if (gate === 'forbidden') Astro.response.status = 403;
 else {
   const api = editorApi();
@@ -58,6 +62,8 @@ else {
     else if (!outcome?.gone) {
       try {
         view = await api.getSignoff(reader, id);
+        // C1-6: only the Editor or the Admin may read the checks; an aid, so the page stands without it.
+        if (view.canAsk) minutes = (await api.getIssueChecks(reader, id).catch(() => undefined))?.minutes;
       } catch (error) {
         if (error instanceof ApiNotFound && Astro.request.method !== 'POST') return Astro.rewrite('/404');
         if (error instanceof NotAllowed) Astro.response.status = 403;
@@ -135,6 +141,7 @@ const canAskNow = view !== undefined && view.canAsk && view.hashes.members !== '
           {current && <><dt>Members copy</dt><dd><code>{shortHash(current.hashes.members)}</code></dd></>}
           {current && <><dt>Public copy</dt><dd><code>{shortHash(current.hashes.public)}</code></dd></>}
         </dl>
+        {open && <p>Any change to the issue after the sign-off, minutes added later included, cancels it: the issue must then be signed off again.</p>}
         {view.proofs.length > 0 && (
           <ul class="link-list">
             {view.proofs.map((p) => (
@@ -207,6 +214,7 @@ const canAskNow = view !== undefined && view.canAsk && view.hashes.members !== '
       {view.canAsk && (
         <section aria-labelledby="ask-title">
           <h2 id="ask-title">For the Newsletter Editor</h2>
+          {minutes !== undefined && minutesWaitLine(minutes) && <p class="notice" role="note">{minutesWaitLine(minutes)}</p>}
           {canAskNow && (
             <form method="post" action={HERE} class="rule-form" novalidate>
               <input type="hidden" name="step" value="ask" />

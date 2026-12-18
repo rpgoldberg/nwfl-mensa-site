@@ -218,6 +218,8 @@ test('the freeze shows both tables, refuses a stale page (S11), then freezes; th
 
   // R5b-2 (A26 S1): the Member at Large signs off the issue as it now is, before it is frozen.
   await signOffNow(e);
+  // COMPOSE C1-6: this issue has no minutes; the Editor ticks "Print without minutes".
+  await p.getByRole('checkbox', { name: 'Print without minutes' }).check();
   await p.getByRole('button', { name: 'Freeze for print' }).click();
   await expect(p).toHaveURL(new RegExp(`${ISSUES}/${e}\\?frozen=`));
   await editor.context.close();

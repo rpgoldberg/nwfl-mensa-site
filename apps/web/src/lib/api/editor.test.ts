@@ -27,6 +27,9 @@ import {
   SignoffHow,
   SignoffStatus,
   VersionStatus,
+  FiguresState,
+  MinutesState,
+  ReportState,
 } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { EventOccurrenceSchema, EventSeriesSchema, EventService, OccurrenceStatus, VenueKind, VenueSchema } from '../../gen/nwfl/mensa/v1/event_pb.js';
 import { Audience } from '../../gen/nwfl/mensa/v1/common_pb.js';
@@ -598,6 +601,8 @@ const CALLS: Record<string, (api: EditorApi) => Promise<unknown>> = {
   GetMembershipStats: (api) => api.getMembershipStats(OFFICER, EDITION_ID),
   SaveMembershipStats: (api) => api.saveMembershipStats(OFFICER, EDITION_ID, { periodLabel: 'p', entered: 0, exited: 0, total: 0 }),
   GetFreezeCheck: (api) => api.getFreezeCheck(OFFICER, EDITION_ID),
+  GetIssueChecks: (api) => api.getIssueChecks(OFFICER, EDITION_ID),
+  TickReportCompared: (api) => api.tickReportCompared(OFFICER, EDITION_ID, { minutesSha256: HASH_M, reportSha256: HASH_P }),
   GetSignoff: (api) => api.getSignoff(OFFICER, EDITION_ID),
   OpenSignoff: (api) => api.openSignoff(OFFICER, EDITION_ID, { members: HASH_M, public: HASH_P }),
   RecordSignoffTold: (api) => api.recordSignoffTold(OFFICER, JOB_ID, 'phone'),
@@ -614,7 +619,7 @@ async function refusingServer(code: Code) {
   const refuse = () => {
     throw new ConnectError('SECRET-MESSAGE for officer.tok-en', code);
   };
-  const content = Object.fromEntries(['createItem', 'saveDraft', 'markReady', 'sendBack', 'approve', 'publish', 'getItemLinks', 'confirmLinks', 'withdraw', 'listWorkingItems', 'getWorkingItem', 'listItemHistory', 'previewWorkingItem', 'listOpenEditions', 'getEditionIssue', 'freezeEdition', 'getEditionLayout', 'saveEditionLayout', 'saveStandingPieces', 'getTreasurerReport', 'saveTreasurerReport', 'getMembershipStats', 'saveMembershipStats', 'getFreezeCheck', 'buildProof', 'getProof', 'getSignoff', 'openSignoff', 'recordSignoffTold', 'declareSignoffAway', 'signOffEdition', 'sendBackEdition', 'listSignoffWaiting', 'getPublishCheck', 'publishEdition'].map((m) => [m, refuse]));
+  const content = Object.fromEntries(['createItem', 'saveDraft', 'markReady', 'sendBack', 'approve', 'publish', 'getItemLinks', 'confirmLinks', 'withdraw', 'listWorkingItems', 'getWorkingItem', 'listItemHistory', 'previewWorkingItem', 'listOpenEditions', 'getEditionIssue', 'freezeEdition', 'getEditionLayout', 'saveEditionLayout', 'saveStandingPieces', 'getTreasurerReport', 'saveTreasurerReport', 'getMembershipStats', 'saveMembershipStats', 'getFreezeCheck', 'getIssueChecks', 'tickReportCompared', 'buildProof', 'getProof', 'getSignoff', 'openSignoff', 'recordSignoffTold', 'declareSignoffAway', 'signOffEdition', 'sendBackEdition', 'listSignoffWaiting', 'getPublishCheck', 'publishEdition'].map((m) => [m, refuse]));
   const events = Object.fromEntries(['saveOccurrence', 'saveSeries', 'saveVenue'].map((m) => [m, refuse]));
   return grpcServer((router) => {
     router.service(ContentService, content);
@@ -839,7 +844,7 @@ describe('grpcEditor: the issue (PR2a)', () => {
           };
         },
         freezeEdition: (req) => {
-          seen.push(['freeze', req.editionId, req.membersInputSha256, req.publicInputSha256]);
+          seen.push(['freeze', req.editionId, req.membersInputSha256, req.publicInputSha256, req.printWithoutMinutes]);
           return { edition: { ...EDITION, status: EditionStatus.PROOF }, pinnedItems: 3 };
         },
       }),
@@ -859,11 +864,14 @@ describe('grpcEditor: the issue (PR2a)', () => {
     expect(await api.freezeEdition(OFFICER, EDITION_ID, { members: HASH_M, public: HASH_P })).toEqual({ pinnedItems: 3 });
     // R3a (S11): a hash that is not 64 hex characters is sent as none (the API then refuses the freeze).
     await api.freezeEdition(OFFICER, EDITION_ID, { members: 'zz', public: HASH_P.toUpperCase() });
+    // COMPOSE C1-6: the Editor's choice to print without minutes, only when given.
+    await api.freezeEdition(OFFICER, EDITION_ID, { members: HASH_M, public: HASH_P }, true);
     expect(seen).toEqual([
       [EDITION_ID, Audience.PUBLIC],
       [EDITION_ID, Audience.MEMBERS],
-      ['freeze', EDITION_ID, HASH_M, HASH_P],
-      ['freeze', EDITION_ID, '', ''],
+      ['freeze', EDITION_ID, HASH_M, HASH_P, false],
+      ['freeze', EDITION_ID, '', '', false],
+      ['freeze', EDITION_ID, HASH_M, HASH_P, true],
     ]);
   });
 
@@ -1263,6 +1271,57 @@ describe('grpcEditor: the issue figures and the freeze check (NEWS-RENDER R3a)',
       hashes: { members: HASH_M, public: HASH_P },
     });
     expect(await api.getFreezeCheck(OFFICER, EDITION_ID)).toEqual({ edition: expect.objectContaining({ id: EDITION_ID }), hashes: { members: '', public: '' } });
+  });
+
+  it('COMPOSE C1: reads what an issue still needs, by name; the amounts only where given; and sends the tick as compared', async () => {
+    let call = 0;
+    const seen: unknown[] = [];
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        getIssueChecks: (req) => {
+          call += 1;
+          seen.push(['checks', req.editionId]);
+          if (call === 1) return { edition: EDITION, minutes: MinutesState.MISSING, treasurer: ReportState.MISSING, membership: FiguresState.MISSING, figuresWithheld: true };
+          if (call === 2) {
+            return {
+              edition: EDITION,
+              minutes: MinutesState.WAITING,
+              treasurer: ReportState.COMPARED,
+              membership: FiguresState.IN,
+              report: REPORT,
+              inMinutes: { beginningFound: true, depositsFound: false, checksFound: true, endingFound: false, minutesSha256: HASH_M, reportSha256: HASH_P, ticked: true, tickLapsed: false },
+              balance: { earlier: EDITION, earlierEndingCents: 731900n, beginningCents: 731911n, differenceCents: 11n },
+              carriedMembership: { earlier: EDITION, earlierTotal: 6000, entered: 4413, exited: 2917, total: 6271, expectedTotal: 7496 },
+            };
+          }
+          if (call === 3) return { edition: EDITION, minutes: MinutesState.IN, treasurer: ReportState.IN, membership: FiguresState.IN, balance: { beginningCents: 5n }, carriedMembership: { total: 3 } };
+          return { edition: EDITION, minutes: 9 as MinutesState, treasurer: ReportState.IN, membership: FiguresState.IN };
+        },
+        tickReportCompared: (req) => {
+          seen.push(['tick', req.editionId, req.minutesSha256, req.reportSha256]);
+          return {};
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect(await api.getIssueChecks(OFFICER, EDITION_ID)).toEqual({ edition: expect.objectContaining({ id: EDITION_ID }), minutes: 'missing', treasurer: 'missing', membership: 'missing', figuresWithheld: true });
+    expect(await api.getIssueChecks(OFFICER, EDITION_ID)).toEqual({
+      edition: expect.objectContaining({ id: EDITION_ID }),
+      minutes: 'waiting',
+      treasurer: 'compared',
+      membership: 'in',
+      figuresWithheld: false,
+      report: { periodLabel: 'Made-up period', beginningCents: 731911, depositsCents: 4417, checksCents: 919, endingCents: 735409 },
+      inMinutes: { found: { beginning: true, deposits: false, checks: true, ending: false }, minutesSha256: HASH_M, reportSha256: HASH_P, ticked: true, tickLapsed: false },
+      balance: { earlier: expect.objectContaining({ id: EDITION_ID }), earlierEndingCents: 731900, beginningCents: 731911 },
+      carriedMembership: { earlier: expect.objectContaining({ id: EDITION_ID }), earlierTotal: 6000, entered: 4413, exited: 2917, total: 6271 },
+    });
+    expect(await api.getIssueChecks(OFFICER, EDITION_ID)).toMatchObject({ balance: { earlierEndingCents: 0, beginningCents: 5 }, carriedMembership: { total: 3 } });
+    expect((await api.getIssueChecks(OFFICER, EDITION_ID).catch((error: Error) => error)) instanceof ApiUnavailable).toBe(true);
+    await api.tickReportCompared(OFFICER, EDITION_ID, { minutesSha256: HASH_M, reportSha256: 'NOT-HEX' });
+    await expect(api.getIssueChecks(OFFICER, 'next')).rejects.toBeInstanceOf(ApiNotFound);
+    await expect(api.tickReportCompared(OFFICER, 'next', { minutesSha256: HASH_M, reportSha256: HASH_P })).rejects.toBeInstanceOf(ApiNotFound);
+    expect(seen).toEqual([['checks', EDITION_ID], ['checks', EDITION_ID], ['checks', EDITION_ID], ['checks', EDITION_ID], ['tick', EDITION_ID, HASH_M, '']]);
   });
 
   it('never sends an edition id that is not one, and refuses an answer with no edition or an amount it cannot hold exactly', async () => {

@@ -60,6 +60,8 @@ export function warningWords(warning: { code: string; count: number; detail: str
       return 'The site’s check could not read the printed file, so it was not kept. Tell the Webmaster.';
     case 'final-tries-spent':
       return `The site tried ${n} times to make this final PDF and could not. It tries again by itself when what this copy prints changes, or now if you ask below.`;
+    case 'minutes-to-come':
+      return 'This issue has no minutes yet. This proof prints "Minutes to come" where they go; a frozen issue never does. Freezing it without them needs the box "Print without minutes".';
     case 'no-snapshot':
       return 'This issue was frozen before its contents were kept at the freeze, so this proof shows its pinned pieces as they read now.';
     default:

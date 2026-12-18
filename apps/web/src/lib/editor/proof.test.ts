@@ -52,6 +52,8 @@ describe('warningWords (item 23)', () => {
     [{ code: 'long-word', count: 4, detail: '' }, '4 very long words were split across lines.'],
     [{ code: 'quote-depth', count: 1, detail: '' }, '1 quote was nested too deeply and is set as plain text.'],
     [{ code: 'no-snapshot', count: 1, detail: '' }, 'This issue was frozen before its contents were kept at the freeze, so this proof shows its pinned pieces as they read now.'],
+    // COMPOSE C1-5.
+    [{ code: 'minutes-to-come', count: 1, detail: '' }, 'This issue has no minutes yet. This proof prints "Minutes to come" where they go; a frozen issue never does. Freezing it without them needs the box "Print without minutes".'],
     [{ code: 'dropped', count: 1, detail: '' }, '1 piece or event frozen in this issue is left out: it was taken down, is now for fewer readers than this copy, or holds something now withheld.'],
     [{ code: 'dropped', count: 3, detail: '' }, '3 pieces or events frozen in this issue are left out: each was taken down, is now for fewer readers than this copy, or holds something now withheld.'],
     [{ code: 'redacted-since', count: 1, detail: '' }, '1 piece reads differently from when the issue was frozen, because what is withheld from this copy has changed since.'],

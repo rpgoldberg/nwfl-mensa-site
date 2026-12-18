@@ -281,6 +281,8 @@ test('the issue page and the freeze: opening the confirm page changes nothing; o
 
   // R5b-2 (A26 S1): the Member at Large signs off the issue as it is, before it is frozen.
   await signOffNow(x);
+  // COMPOSE C1-6: this issue has no minutes; the Editor ticks "Print without minutes".
+  await e.getByRole('checkbox', { name: 'Print without minutes' }).check();
   await e.getByRole('button', { name: 'Freeze for print' }).click();
   await expect(e).toHaveURL(`${EDITOR_REAL.siteUrl}${ISSUES}/${x}?frozen=1`);
   await expect(e.getByRole('status')).toHaveText('Frozen for print: 1 piece is pinned in it. It cannot be changed now.');

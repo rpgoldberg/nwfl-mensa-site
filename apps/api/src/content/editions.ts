@@ -48,7 +48,7 @@ const OPEN = new Set(['planning', 'collecting', 'drafting']);
 /** S11: the freeze's hashes are not the issue's now. */
 export const STALE_FREEZE = 'The issue changed since you checked it (a figure, a piece or a standing page). Nothing was frozen: check it again, then freeze it.';
 /** COMPOSE C1-6: no minutes print in it, and the Editor did not choose to print it without them. */
-export const NO_MINUTES_FREEZE = 'This issue has no minutes in it. Nothing was frozen. To print it without them, tick "Print without minutes" on the freeze page and freeze it again.';
+export const NO_MINUTES_FREEZE = 'the issue has no minutes in it, and an issue without minutes is frozen only when "Print without minutes" is ticked on the freeze page';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /**
  * Ticked for the newsletter with no edition: by the version being sent (ready or approved) when there is

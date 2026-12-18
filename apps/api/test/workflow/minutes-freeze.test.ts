@@ -165,7 +165,7 @@ describe.skipIf(!live)('COMPOSE C1-5 and C1-6: an issue without its minutes', ()
       const refused = await content.freezeEdition({ editionId: ed, ...p }, EDITOR).catch((error: { code: Code; rawMessage: string }) => error);
       expect(refused).toMatchObject({ code: Code.FailedPrecondition });
       expect((refused as { rawMessage: string }).rawMessage).toBe(
-        'This issue has no minutes in it. Nothing was frozen. To print it without them, tick "Print without minutes" on the freeze page and freeze it again.',
+        'the issue has no minutes in it, and an issue without minutes is frozen only when "Print without minutes" is ticked on the freeze page',
       );
       await content.freezeEdition({ editionId: ed, ...p, printWithoutMinutes: false }, EDITOR).then(
         () => expect.unreachable(),

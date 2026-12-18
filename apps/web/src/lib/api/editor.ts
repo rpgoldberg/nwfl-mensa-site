@@ -41,6 +41,10 @@ import {
   ContentService,
   type ContentVersion,
   type Document,
+  FiguresState,
+  type GetIssueChecksResponse,
+  MinutesState,
+  ReportState,
   type HistoryEntry,
   type ItemLink,
   ItemState,
@@ -503,6 +507,36 @@ export interface FreezeHashes {
   public: string;
 }
 
+/** COMPOSE C1: an issue's minutes, report and membership figures, as GetIssueChecks says them. */
+export type MinutesStateName = 'missing' | 'waiting' | 'in';
+export type ReportStateName = 'missing' | 'in' | 'compared';
+export type FiguresStateName = 'missing' | 'in';
+
+/** C1-2: the report's four amounts looked for in the minutes, and the Editor's tick. */
+export interface InMinutes {
+  found: { beginning: boolean; deposits: boolean; checks: boolean; ending: boolean };
+  /** What was compared, sent back with the tick: 64 lowercase hex characters each. */
+  minutesSha256: string;
+  reportSha256: string;
+  ticked: boolean;
+  tickLapsed: boolean;
+}
+
+/** C1: what an issue still needs (GetIssueChecks). Amounts only for a reader of the members' copy. */
+export interface IssueChecks {
+  edition: EditionSummary;
+  minutes: MinutesStateName;
+  treasurer: ReportStateName;
+  membership: FiguresStateName;
+  figuresWithheld: boolean;
+  report?: TreasurerFigures;
+  inMinutes?: InMinutes;
+  /** C1-3: the beginning balance against the last earlier report's ending balance; `earlier` unset when there is none. */
+  balance?: { earlier?: EditionSummary; earlierEndingCents: number; beginningCents: number };
+  /** C1-4: the last earlier total, plus who joined, less who left, against this total. */
+  carriedMembership?: { earlier?: EditionSummary; earlierTotal: number; entered: number; exited: number; total: number };
+}
+
 /** R3a: what the Editor checks before the freeze. */
 export interface FreezeCheck {
   edition: EditionSummary;
@@ -563,7 +597,7 @@ export interface EditorApi {
   /** PR2a: the Editor's or the Admin's view of one edition, with its JSON for the audience asked (audited by the API). */
   getEditionIssue(as: Reader, editionId: string, audience: IssueAudience): Promise<EditionIssue>;
   /** PR2a: freezes the edition for print; how many pieces it pinned. R3a (S11): with the hashes the freeze check gave. */
-  freezeEdition(as: Reader, editionId: string, hashes: FreezeHashes): Promise<{ pinnedItems: number }>;
+  freezeEdition(as: Reader, editionId: string, hashes: FreezeHashes, printWithoutMinutes?: boolean): Promise<{ pinnedItems: number }>;
   /** NEWS-RENDER R2: the edition's layout and the standing pieces (the Editor or the Admin). */
   getEditionLayout(as: Reader, editionId: string): Promise<EditionLayout>;
   /** R2: replaces an open edition's layout whole; a stale token is VersionChanged. */
@@ -588,6 +622,10 @@ export interface EditorApi {
   saveMembershipStats(as: Reader, editionId: string, stats: MembershipFigures): Promise<IssueFigures<MembershipFigures>>;
   /** R3a: the freeze check (the Editor or the Admin who reads the members' copy). */
   getFreezeCheck(as: Reader, editionId: string): Promise<FreezeCheck>;
+  /** COMPOSE C1: what the issue still needs (the Editor or the Admin). */
+  getIssueChecks(as: Reader, editionId: string): Promise<IssueChecks>;
+  /** C1-2: the Editor's tick that the report agrees with the minutes, for exactly what was compared (a stale pair: VersionChanged). */
+  tickReportCompared(as: Reader, editionId: string, compared: { minutesSha256: string; reportSha256: string }): Promise<void>;
   /** NEWS-RENDER R5b-2 (A26): the sign page. */
   getSignoff(as: Reader, editionId: string): Promise<SignPage>;
   /** R5b-2: the Editor or the Admin asks for a sign-off of the pair they see. */
@@ -1093,11 +1131,14 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
         },
         editionId,
       ),
-    freezeEdition: (as, editionId, hashes) =>
+    freezeEdition: (as, editionId, hashes, printWithoutMinutes) =>
       call(
         'FreezeEdition',
         as,
-        async (o) => ({ pinnedItems: (await content.freezeEdition({ editionId, membersInputSha256: hashOf(hashes.members), publicInputSha256: hashOf(hashes.public) }, o)).pinnedItems }),
+        async (o) => ({
+          pinnedItems: (await content.freezeEdition({ editionId, membersInputSha256: hashOf(hashes.members), publicInputSha256: hashOf(hashes.public), printWithoutMinutes: printWithoutMinutes === true }, o))
+            .pinnedItems,
+        }),
         editionId,
       ),
     getEditionLayout: (as, editionId) => call('GetEditionLayout', as, async (o) => layoutOf(await content.getEditionLayout({ editionId }, o)), editionId),
@@ -1235,6 +1276,16 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
         editionId,
       ),
     publishEdition: (as, editionId) => call('PublishEdition', as, async (o) => editionOf((await content.publishEdition({ editionId }, o)).edition), editionId),
+    getIssueChecks: (as, editionId) => call('GetIssueChecks', as, async (o) => checksOf(await content.getIssueChecks({ editionId }, o)), editionId),
+    tickReportCompared: (as, editionId, compared) =>
+      call(
+        'TickReportCompared',
+        as,
+        async (o) => {
+          await content.tickReportCompared({ editionId, minutesSha256: hashOf(compared.minutesSha256), reportSha256: hashOf(compared.reportSha256) }, o);
+        },
+        editionId,
+      ),
     getFreezeCheck: (as, editionId) =>
       call(
         'GetFreezeCheck',
@@ -1290,6 +1341,44 @@ function proofBody(messages: AsyncIterator<ReadProofResponse>, size: number, abo
   });
 }
 
+const MINUTES_STATES: Record<number, MinutesStateName> = { [MinutesState.MISSING]: 'missing', [MinutesState.WAITING]: 'waiting', [MinutesState.IN]: 'in' };
+const REPORT_STATES: Record<number, ReportStateName> = { [ReportState.MISSING]: 'missing', [ReportState.IN]: 'in', [ReportState.COMPARED]: 'compared' };
+const FIGURES_STATES: Record<number, FiguresStateName> = { [FiguresState.MISSING]: 'missing', [FiguresState.IN]: 'in' };
+/** A state the site cannot read fails the call, as an unknown section does. */
+const stateOf = <T>(states: Record<number, T>, value: number, what: string): T => {
+  const name = states[value];
+  if (name === undefined) throw new ConnectError(`${what} the site cannot read`, Code.DataLoss);
+  return name;
+};
+
+/** COMPOSE C1: GetIssueChecks' answer as the pages read it. */
+function checksOf(answer: GetIssueChecksResponse): IssueChecks {
+  const m = answer.inMinutes;
+  const b = answer.balance;
+  const c = answer.carriedMembership;
+  return {
+    edition: editionOf(answer.edition),
+    minutes: stateOf(MINUTES_STATES, answer.minutes, 'a minutes state'),
+    treasurer: stateOf(REPORT_STATES, answer.treasurer, 'a report state'),
+    membership: stateOf(FIGURES_STATES, answer.membership, 'a figures state'),
+    figuresWithheld: answer.figuresWithheld,
+    ...(answer.report ? { report: reportOf(answer.report) } : {}),
+    ...(m
+      ? {
+          inMinutes: {
+            found: { beginning: m.beginningFound, deposits: m.depositsFound, checks: m.checksFound, ending: m.endingFound },
+            minutesSha256: hashOf(m.minutesSha256),
+            reportSha256: hashOf(m.reportSha256),
+            ticked: m.ticked,
+            tickLapsed: m.tickLapsed,
+          },
+        }
+      : {}),
+    ...(b ? { balance: { ...(b.earlier ? { earlier: editionOf(b.earlier) } : {}), earlierEndingCents: centsOf(b.earlierEndingCents), beginningCents: centsOf(b.beginningCents) } } : {}),
+    ...(c ? { carriedMembership: { ...(c.earlier ? { earlier: editionOf(c.earlier) } : {}), earlierTotal: c.earlierTotal, entered: c.entered, exited: c.exited, total: c.total } } : {}),
+  };
+}
+
 /** R2: GetEditionLayout's answer as the pages read it. */
 function layoutOf(answer: GetEditionLayoutResponse): EditionLayout {
   return {
@@ -1339,6 +1428,8 @@ export function unavailableEditor(): EditorApi {
     getMembershipStats: fail('GetMembershipStats'),
     saveMembershipStats: fail('SaveMembershipStats'),
     getFreezeCheck: fail('GetFreezeCheck'),
+    getIssueChecks: fail('GetIssueChecks'),
+    tickReportCompared: fail('TickReportCompared'),
     getSignoff: fail('GetSignoff'),
     openSignoff: fail('OpenSignoff'),
     recordSignoffTold: fail('RecordSignoffTold'),

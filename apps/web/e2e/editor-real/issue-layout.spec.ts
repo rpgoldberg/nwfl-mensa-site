@@ -216,6 +216,8 @@ test('the freeze copies the layout into the pins; the page is then read only, an
   // R5b-2 (A26 S1): the Member at Large signs off the issue as it is, before it is frozen.
   await signOffNow(e);
   await p.goto(`${ISSUES}/${e}/freeze`);
+  // COMPOSE C1-6: this issue has no minutes; the Editor ticks "Print without minutes".
+  await p.getByRole('checkbox', { name: 'Print without minutes' }).check();
   await p.getByRole('button', { name: 'Freeze for print' }).click();
   await expect(p).toHaveURL(new RegExp(`${ISSUES}/${e}\\?frozen=4$`));
   expect(await psql(`SELECT count(*) FROM edition_item WHERE edition_id = '${uuid(e)}' AND section IS NOT NULL`)).toBe('4');

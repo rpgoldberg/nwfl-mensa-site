@@ -10,13 +10,16 @@
 // the membership figures), read with the freeze check (GetFreezeCheck); the form carries back the check's input
 // hashes, so a figure or a piece changed since the page was opened freezes nothing, and the page says so and
 // shows the issue as it now is. Whoever does not read the members' copy is told they cannot freeze it.
+// COMPOSE C1-6: when the issue prints no minutes (none, or only ones waiting for approval: GetIssueChecks), the page
+// says so and offers "Print without minutes", a box the Editor must tick to freeze it so; the API refuses such a
+// freeze without it, whatever the page sends.
 // Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). An id that
 // is not one, or no such issue: the plain not-found page. Astro's origin check refuses a cross-site post.
 import PasswordNote from '../../../../components/PasswordNote.astro';
 import Unavailable from '../../../../components/Unavailable.astro';
 import Base from '../../../../layouts/Base.astro';
 import { ApiNotFound } from '../../../../lib/api/client';
-import { EditorRefused, type EditionIssue, type FreezeCheck, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../../lib/api/editor';
+import { EditorRefused, type EditionIssue, type FreezeCheck, type MinutesStateName, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
 import { FIGURE_LINKS, countText, dollars } from '../../../../lib/editor/figures';
@@ -42,6 +45,8 @@ let problem: 'sign-in' | 'unavailable' | undefined;
 let outcome: Exclude<FreezeOutcome, { redirect: string }> | undefined;
 let issue: EditionIssue | undefined;
 let check: FreezeCheck | undefined;
+/** C1-6: the minutes, as the checks say them; unknown when they cannot be read (the box is offered then too). */
+let minutes: MinutesStateName | 'unknown' = 'unknown';
 /** R3a: why the check was refused (the Admin who does not read the members' copy). */
 let checkRefused: string | undefined;
 if (gate === 'forbidden') Astro.response.status = 403;
@@ -65,6 +70,7 @@ else {
         if (issue.edition.status !== 'proof' && issue.edition.status !== 'published') {
           try {
             check = await api.getFreezeCheck(reader, id);
+            minutes = (await api.getIssueChecks(reader, id).catch(() => undefined))?.minutes ?? 'unknown';
           } catch (error) {
             // Not the caller's to freeze, or an issue that cannot be frozen as it stands (S-2: dates over 3 months):
             // said in words, with no freeze button.
@@ -135,6 +141,21 @@ const membership = check?.membership;
           </table>
         ) : <p>No membership figures are entered: the issue will print none. <a href={FIGURE_LINKS.membership(id)}>The membership figures page</a>.</p>}
       </section>
+      {minutes !== 'in' && (
+        <section class="notice" role="note" aria-labelledby="minutes-title">
+          <h2 id="minutes-title">Minutes</h2>
+          <p>{minutes === 'missing'
+            ? 'This issue has no minutes in it.'
+            : minutes === 'waiting'
+              ? 'The minutes for this issue are still waiting for approval: the freeze leaves them out.'
+              : 'The site could not check the minutes just now.'}{' '}
+            An issue frozen without minutes prints none, and they cannot be added after the freeze. To freeze it so, tick this box.</p>
+          <div class="choice">
+            <input type="checkbox" id="without-minutes" name="without_minutes" value="yes" />
+            <label for="without-minutes">Print without minutes</label>
+          </div>
+        </section>
+      )}
       <input type="hidden" name="members_hash" value={check.hashes.members} />
       <input type="hidden" name="public_hash" value={check.hashes.public} />
       <p class="notice notice--rule" role="note">

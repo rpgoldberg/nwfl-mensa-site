@@ -15,15 +15,21 @@
 //     its hosted public PDF withdrawn (a re-render the PDF gate refused), a named warning (N-12);
 // then, while it is open, "Freeze for print" (its own confirm page; opening a page never freezes), and
 // "Download the issue file" for each copy, by a post (download.ts).
+// COMPOSE C1: while it is open, first, "Still needed" (GetIssueChecks): the minutes, the Treasurer's report and the
+// membership figures, each missing or in (one line when nothing is missing); to a reader of the members' copy the
+// report's amounts, each found or not in the minutes' text, with the one tick that they agree (its own post, tick.ts),
+// and the two warnings when the figures do not follow on from the last issue's. A check that cannot be read is said
+// in a line; the rest of the page stands.
 // Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). An id that
 // is not one, or no such issue: the plain not-found page.
 import PasswordNote from '../../../components/PasswordNote.astro';
 import Unavailable from '../../../components/Unavailable.astro';
 import Base from '../../../layouts/Base.astro';
 import { ApiNotFound } from '../../../lib/api/client';
-import { type EditionIssue, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../lib/api/editor';
+import { type EditionIssue, type IssueChecks, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
+import { amountRows, balanceLine, membershipLine, stillNeeded, tickedLine } from '../../../lib/editor/checks';
 import { EDITION_STATUS_WORDS, ISSUE_LINKS, editionLabel, frozenLine, issueGate, readerAudience } from '../../../lib/editor/issue';
 import { FINALS_LINKS, PROOF_LINKS, proofStatusLine, warningWords } from '../../../lib/editor/proof';
 import { REVIEW_LINKS } from '../../../lib/editor/review';
@@ -44,6 +50,7 @@ if (gate === 'ok' && !UUID.test(id)) return Astro.rewrite('/404');
 
 let problem: 'sign-in' | 'unavailable' | undefined;
 let issue: EditionIssue | undefined;
+let checks: IssueChecks | undefined;
 const audience = readerAudience(session.groups);
 if (gate === 'forbidden') Astro.response.status = 403;
 else {
@@ -54,6 +61,10 @@ else {
   else {
     try {
       issue = await api.getEditionIssue(reader, id, audience);
+      if (issue.edition.status !== 'proof' && issue.edition.status !== 'published') {
+        // C1: an aid; the page stands without it.
+        checks = await api.getIssueChecks(reader, id).catch(() => undefined);
+      }
     } catch (error) {
       if (error instanceof ApiNotFound) return Astro.rewrite('/404');
       if (error instanceof NotAllowed) Astro.response.status = 403;
@@ -69,6 +80,11 @@ const numbered = edition !== undefined && edition.volume > 0 && edition.issueNum
 const done = frozenLine(Astro.url.searchParams, issue);
 const copies = audience === 'members' ? (['members', 'public'] as const) : (['public'] as const);
 const title = edition ? editionLabel(edition) : 'Issue';
+const needed = checks ? stillNeeded(checks) : undefined;
+const amounts = checks ? amountRows(checks) : [];
+const balance = checks ? balanceLine(checks) : undefined;
+const members = checks ? membershipLine(checks) : undefined;
+const ticked = tickedLine(Astro.url.searchParams);
 ---
 <Base path={HERE} title={title} description="One newsletter issue: its pieces, what waits, and the freeze for print.">
   <h1>{title}</h1>
@@ -88,6 +104,38 @@ const title = edition ? editionLabel(edition) : 'Issue';
           ? (issue.pinCount === 1 ? '1 piece goes in it if it is frozen now.' : `${issue.pinCount} pieces go in it if it is frozen now.`)
           : (issue.pinCount === 1 ? '1 piece is pinned in it.' : `${issue.pinCount} pieces are pinned in it.`)}
       </p>
+
+      {open && (
+        <section aria-labelledby="still-needed-title" id="still-needed">
+          <h2 id="still-needed-title">Still needed</h2>
+          {ticked && <p class="notice" role="status">{ticked}</p>}
+          {needed === undefined && <p>What this issue still needs could not be read just now. Reload this page in a few minutes.</p>}
+          {needed?.done && <p>{needed.done}</p>}
+          {needed && needed.lines.length > 0 && <ul>{needed.lines.map((line) => <li>{line}</li>)}</ul>}
+          {checks && amounts.length > 0 && (
+            <>
+              <table class="figures">
+                <caption>The Treasurer's report against the minutes</caption>
+                <thead><tr><th scope="col">Amount</th><th scope="col">In the report</th><th scope="col">In the text of the minutes</th></tr></thead>
+                <tbody>{amounts.map((r) => <tr><th scope="row">{r.label}</th><td>{r.amount}</td><td>{r.words}</td></tr>)}</tbody>
+              </table>
+              <p>The site looks for each amount in the text of the minutes. This only helps you: it is not proof. Read the minutes, check the report against them, then tick it.</p>
+              {checks.inMinutes?.ticked
+                ? <p>You ticked that the report agrees with the minutes as they are now. If either changes, the tick no longer counts.</p>
+                : (
+                  <form method="post" action={ISSUE_LINKS.tick(id)} class="btns">
+                    <input type="hidden" name="minutes" value={checks.inMinutes?.minutesSha256} />
+                    <input type="hidden" name="report" value={checks.inMinutes?.reportSha256} />
+                    <button class="button button--wide" type="submit" name="confirm" value="yes">The report agrees with the minutes</button>
+                  </form>
+                )}
+            </>
+          )}
+          {balance && <p class={balance.warn ? 'notice' : undefined} role={balance.warn ? 'note' : undefined}>{balance.text}</p>}
+          {members && <p class={members.warn ? 'notice' : undefined} role={members.warn ? 'note' : undefined}>{members.text}</p>}
+          {checks?.figuresWithheld && <p>The amounts are shown only to an officer who reads the members' copy.</p>}
+        </section>
+      )}
 
       <section aria-labelledby="in-title">
         <h2 id="in-title">In this issue, in print order</h2>
