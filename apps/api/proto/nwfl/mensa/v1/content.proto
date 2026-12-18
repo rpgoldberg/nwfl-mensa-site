@@ -1421,6 +1421,10 @@ message AmountPassage {
   string before = 1;
   string amount = 2;
   string after = 3;
+  // The text before or after was cut short of the line (at a space when it
+  // could be): the page shows "..." there.
+  bool clipped_before = 4;
+  bool clipped_after = 5;
 }
 
 // C1-2: where each of the report's four amounts appears in the text of the

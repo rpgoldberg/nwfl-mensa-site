@@ -12,7 +12,7 @@ const marked = (text: string, cents: bigint): string[] => passagesOf(text, cents
 
 describe('passagesOf: the same digits and cents, grouping ignored', () => {
   it('$1,234.50 = 1234.50 = 1,234.50, each shown as written', () => {
-    expect(passagesOf('Deposits were $1,234.50 this time.', 123450n)).toEqual([{ before: 'Deposits were $', amount: '1,234.50', after: ' this time.' }]);
+    expect(passagesOf('Deposits were $1,234.50 this time.', 123450n)).toEqual([{ before: 'Deposits were $', amount: '1,234.50', after: ' this time.', clippedBefore: false, clippedAfter: false }]);
     expect(marked('Deposits were 1234.50, or 1,234.50.', 123450n)).toEqual(['1234.50', '1,234.50']);
     expect(marked('A large sum: $12,345,678.09.', 1234567809n)).toEqual(['12,345,678.09']);
     expect(marked('Nothing: $0.00', 0n)).toEqual(['0.00']);
@@ -32,7 +32,7 @@ describe('passagesOf: the same digits and cents, grouping ignored', () => {
   });
 
   it('a space-grouped number shows the part after the space: the Editor reads it', () => {
-    expect(passagesOf('Balance 1 234.50 at close', 23450n)).toEqual([{ before: 'Balance 1 ', amount: '234.50', after: ' at close' }]);
+    expect(passagesOf('Balance 1 234.50 at close', 23450n)).toEqual([{ before: 'Balance 1 ', amount: '234.50', after: ' at close', clippedBefore: false, clippedAfter: false }]);
   });
 
   it('signs, words and currencies are not judged: the passage shows them', () => {
@@ -40,18 +40,22 @@ describe('passagesOf: the same digits and cents, grouping ignored', () => {
       expect(marked(text, 3000n), text).toEqual(['30.00']);
       expect(marked(text, -3000n), text).toEqual(['30.00']);
     }
-    expect(passagesOf('Ending Dr. $30.00 now', 3000n)[0]).toEqual({ before: 'Ending Dr. $', amount: '30.00', after: ' now' });
+    expect(passagesOf('Ending Dr. $30.00 now', 3000n)[0]).toMatchObject({ before: 'Ending Dr. $', amount: '30.00', after: ' now' });
   });
 
   it('full-width digits count; the passage keeps them as printed', () => {
-    expect(passagesOf('Total \uff04\uff11,\uff12\uff13\uff14.\uff15\uff10 in all', 123450n)).toEqual([{ before: 'Total \uff04', amount: '\uff11,\uff12\uff13\uff14.\uff15\uff10', after: ' in all' }]);
+    expect(passagesOf('Total \uff04\uff11,\uff12\uff13\uff14.\uff15\uff10 in all', 123450n)).toEqual([{ before: 'Total \uff04', amount: '\uff11,\uff12\uff13\uff14.\uff15\uff10', after: ' in all', clippedBefore: false, clippedAfter: false }]);
   });
 
-  it('about 40 characters each side, cut at the line, never inside a character', () => {
+  it('about 40 characters each side, cut at a space (never inside a word or a number), at the line, never inside a character', () => {
+    const words = 'one two three four five six seven eight nine ten';
+    // 40 characters back from the amount fall inside "three": the cut moves on to the next space; likewise after.
+    expect(passagesOf(`${words} $30.00 ${words}`, 3000n)).toEqual([{ before: 'four five six seven eight nine ten $', amount: '30.00', after: ' one two three four five six seven eight', clippedBefore: true, clippedAfter: true }]);
+    expect(passagesOf('Checks came to 1,049.53 in all, and the 1,000.47 we began with was 1,000.47 again.', 104953n)[0]?.after).toBe(' in all, and the 1,000.47 we began with');
+    // No space in the window: cut there, still marked as cut.
     const left = 'a'.repeat(60);
-    const right = 'b'.repeat(60);
-    expect(passagesOf(`${left} $30.00 ${right}`, 3000n)).toEqual([{ before: `${'a'.repeat(38)} $`, amount: '30.00', after: ` ${'b'.repeat(39)}` }]);
-    expect(passagesOf('Line one\nPaid $30.00\nLine three', 3000n)).toEqual([{ before: 'Paid $', amount: '30.00', after: '' }]);
+    expect(passagesOf(`${left}$30.00`, 3000n)).toEqual([{ before: `${'a'.repeat(39)}$`, amount: '30.00', after: '', clippedBefore: true, clippedAfter: false }]);
+    expect(passagesOf('Line one\nPaid $30.00\nLine three', 3000n)).toEqual([{ before: 'Paid $', amount: '30.00', after: '', clippedBefore: false, clippedAfter: false }]);
     // An odd offset on both sides: a plain cut at 40 code units would split a character in two.
     const astral = `x${'\u{1f600}'.repeat(30)}30.00y${'\u{1f600}'.repeat(30)}`;
     const [p] = passagesOf(astral, 3000n) as [Passage];
@@ -60,6 +64,7 @@ describe('passagesOf: the same digits and cents, grouping ignored', () => {
     expect(p.before.isWellFormed() && p.after.isWellFormed()).toBe(true);
     expect([...p.before].every((c) => c === '\u{1f600}') && p.after.startsWith('y') && [...p.after.slice(1)].every((c) => c === '\u{1f600}')).toBe(true);
     expect(p.before.length).toBeGreaterThanOrEqual(38);
+    expect(p).toMatchObject({ clippedBefore: true, clippedAfter: true });
   });
 
   it('at most three passages, in text order', () => {
@@ -203,6 +208,10 @@ describe('passagesOf over random texts (a property, 400 seeds)', () => {
       // The passage is the text around the place, on its line, the amount exactly as located.
       expect(text.slice(at - p.before.length, at + p.amount.length + p.after.length), JSON.stringify(text)).toBe(p.before + p.amount + p.after);
       expect(p.before + p.after).not.toContain('\n');
+      // A cut side starts or ends at a space when the window holds one, so no word or number is shown in part.
+      const line = text.slice(text.lastIndexOf('\n', at - 1) + 1);
+      expect(p.clippedBefore).toBe(p.before.length < at - (text.length - line.length));
+      if (p.clippedBefore && /\s/u.test(text.slice(Math.max(0, at - 40), at))) expect(/\s/u.test(text[at - p.before.length - 1] as string)).toBe(true);
       expect(p.before.isWellFormed() && p.after.isWellFormed()).toBe(true);
     });
   });

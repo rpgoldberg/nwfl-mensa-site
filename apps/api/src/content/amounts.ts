@@ -17,7 +17,8 @@
 //                 (1,234) for an amount with no cents; never inside a longer
 //                 run of digits of any script. Full-width digits count. Up to
 //                 three, in text order, each with about 40 characters either
-//                 side, cut at its line, the amount as written marked apart.
+//                 side, cut at its line or at a space (never inside a word or
+//                 a number), the amount as written marked apart.
 // ============================================================================
 import type { Block, Inline, Tree } from './tree.js';
 
@@ -38,11 +39,16 @@ const CONTEXT = 40;
 /** Passages given per amount. */
 const MAX_PASSAGES = 3;
 
-/** A place an amount appears: the text before it on its line, the amount as written, the text after it. */
+/**
+ * A place an amount appears: the text before it on its line, the amount as written, the text after it; and whether
+ * either side was cut short of its line (at a space when the window holds one, so no word or number shows in part).
+ */
 export interface Passage {
   before: string;
   amount: string;
   after: string;
+  clippedBefore: boolean;
+  clippedAfter: boolean;
 }
 
 const inlineText = (nodes: readonly Inline[]): string =>
@@ -100,13 +106,26 @@ function numbersIn(folded: string): Array<{ start: number; end: number; cents: b
 /** `from` moved onto a character boundary, toward `toward`. */
 const onBoundary = (text: string, from: number, toward: number): number => (from !== toward && isLow(text.charCodeAt(from)) ? from + Math.sign(toward - from) : from);
 
+const SPACE = /\s/u;
+const spaceAt = (text: string, index: number): boolean => SPACE.test(text.charAt(index));
+
 function passageAt(text: string, start: number, end: number): Passage {
   const lineStart = text.lastIndexOf('\n', start - 1) + 1;
   const newline = text.indexOf('\n', end);
   const lineEnd = newline === -1 ? text.length : newline;
-  const from = onBoundary(text, Math.max(lineStart, start - CONTEXT), start);
-  const to = onBoundary(text, Math.min(lineEnd, end + CONTEXT), end);
-  return { before: text.slice(from, start), amount: text.slice(start, end), after: text.slice(end, to) };
+  let from = Math.max(lineStart, start - CONTEXT);
+  // Cut inside a word or a number: move on to just after the window's first space, when it holds one.
+  if (from > lineStart && !spaceAt(text, from - 1)) {
+    const space = text.slice(from, start).search(SPACE);
+    from = space === -1 ? onBoundary(text, from, start) : from + space + 1;
+  }
+  let to = Math.min(lineEnd, end + CONTEXT);
+  if (to < lineEnd && !spaceAt(text, to)) {
+    const window = text.slice(end, to);
+    const space = Math.max(...[...window.matchAll(/\s/gu)].map((m) => m.index), -1);
+    to = space === -1 ? onBoundary(text, to, end) : end + space;
+  }
+  return { before: text.slice(from, start), amount: text.slice(start, end), after: text.slice(end, to), clippedBefore: from > lineStart, clippedAfter: to < lineEnd };
 }
 
 /** Up to three places `cents` (its digits; the sign is never judged) appears in `text` as a whole number. */
