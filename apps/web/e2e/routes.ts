@@ -92,6 +92,8 @@ export const OFFICER: Readonly<Record<string, readonly string[]>> = {
   // NEWS-RENDER R5b-2: the sign-off page, a sign-off copy and its PDF (signers who read the members copy, the Editor,
   // the Admin), and the publish page (the Webmaster, the Admin), each read with the person's own token.
   '/officer-area/issues/[id]/sign': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/sign'],
+  // COMPOSE C1-2: the tick's post (a GET answers 405).
+  '/officer-area/issues/[id]/tick': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/tick'],
   '/officer-area/issues/[id]/sign/[job]': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/sign/f0e20000-0000-4000-8000-000000000001'],
   '/officer-area/issues/[id]/sign/[job].pdf': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/sign/f0e20000-0000-4000-8000-000000000001.pdf'],
   '/officer-area/issues/[id]/publish': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/publish'],

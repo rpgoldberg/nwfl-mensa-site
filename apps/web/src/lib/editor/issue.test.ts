@@ -152,6 +152,7 @@ describe('ISSUE_LINKS', () => {
     expect(ISSUE_LINKS.issue(A)).toBe(`/officer-area/issues/${A}`);
     expect(ISSUE_LINKS.freeze(A)).toBe(`/officer-area/issues/${A}/freeze`);
     expect(ISSUE_LINKS.download(A)).toBe(`/officer-area/issues/${A}/download`);
+    expect(ISSUE_LINKS.tick(A)).toBe(`/officer-area/issues/${A}/tick`);
   });
 });
 
@@ -213,7 +214,16 @@ describe('runFreeze (the confirm page\'s post)', () => {
     expect(await runFreeze(api(freeze), READER, A, fields({}))).toEqual({ status: 400, notice: 'Nothing was frozen: use the Freeze for print button.' });
     expect(freeze).not.toHaveBeenCalled();
     expect(await runFreeze(api(freeze), READER, A, fields({ confirm: 'yes', members_hash: M, public_hash: P }))).toEqual({ redirect: `${ISSUE_LINKS.issue(A)}?frozen=3` });
-    expect(freeze).toHaveBeenCalledWith(READER, A, { members: M, public: P });
+    expect(freeze).toHaveBeenCalledWith(READER, A, { members: M, public: P }, false);
+  });
+
+  it('COMPOSE C1-6: sends "Print without minutes" only when its box is ticked, and says the refusal of an issue without minutes', async () => {
+    const freeze = vi.fn().mockResolvedValue({ pinnedItems: 1 });
+    await runFreeze(api(freeze), READER, A, fields({ confirm: 'yes', members_hash: M, public_hash: P, without_minutes: 'yes' }));
+    await runFreeze(api(freeze), READER, A, fields({ confirm: 'yes', members_hash: M, public_hash: P, without_minutes: 'on' }));
+    expect(freeze.mock.calls.map((call) => call[3])).toEqual([true, false]);
+    const refused = 'the issue has no minutes in it, and an issue without minutes is frozen only when "Print without minutes" is ticked on the freeze page';
+    expect(await runFreeze(api(vi.fn().mockRejectedValue(new EditorRefused('FreezeEdition', refused))), READER, A, fields({ confirm: 'yes' }))).toEqual({ status: 409, notice: `Nothing was frozen: ${refused}.` });
   });
 
   it('says plainly that nothing was frozen when the issue changed since the page was opened (S11)', async () => {

@@ -122,7 +122,8 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
   const sign = (r: { requestId: string; pair: { membersInputSha256: string; publicInputSha256: string } }, who = MAL) => codeOf(() => content().signOffEdition({ requestId: r.requestId, ...r.pair }, who));
   const sendBack = (r: { requestId: string; pair: { membersInputSha256: string; publicInputSha256: string } }, note: string, who = MAL) =>
     codeOf(() => content().sendBackEdition({ requestId: r.requestId, ...r.pair, note }, who));
-  const freeze = (editionId: string, pair: { membersInputSha256: string; publicInputSha256: string }, who = EDITOR) => codeOf(() => content().freezeEdition({ editionId, ...pair }, who));
+  // COMPOSE C1-6: these issues carry no minutes; the Editor's choice to print without them.
+  const freeze = (editionId: string, pair: { membersInputSha256: string; publicInputSha256: string }, who = EDITOR) => codeOf(() => content().freezeEdition({ editionId, ...pair, printWithoutMinutes: true }, who));
   /** The request as if told `hours` ago (asked an hour before). */
   const toldAgo = async (requestId: string, hours: number): Promise<void> => {
     await content().recordSignoffTold({ requestId, how: SignoffHow.PHONE }, EDITOR);

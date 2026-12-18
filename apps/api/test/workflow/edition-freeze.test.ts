@@ -124,6 +124,7 @@ describe.skipIf(!live)('editions and the freeze', () => {
     const audited = await api.pool.query<{ action: string; payload: unknown }>(`SELECT action, payload FROM audit_event WHERE subject_kind = 'edition' AND subject_id = $1 ORDER BY id`, [target]);
     // R5b-2 (A26 S1): the sign-off the freeze needs is audited on the edition before it.
     expect(audited.rows.map((r) => r.action)).toEqual(['create', 'signoff_request', 'signoff_signed', 'freeze']);
-    expect(audited.rows[3]?.payload).toEqual({ pinned_items: 2 });
+    // COMPOSE C1-6: the freeze says whether the issue was printed without minutes (this one has none).
+    expect(audited.rows[3]?.payload).toEqual({ pinned_items: 2, without_minutes: true });
   });
 });

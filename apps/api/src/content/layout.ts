@@ -43,7 +43,12 @@ import {
   type LayoutPlace,
   LayoutSection,
   PieceSize,
+  PrintPlaceSchema,
 } from '../gen/nwfl/mensa/v1/content_pb.js';
+import { calendarSource } from '../events/service.js';
+import type { StructuredLogger } from '../platform/logger.js';
+import type { Turn } from '../render/issue-input.js';
+import { proofTurns } from '../render/proof.js';
 import { EDITION_SELECT, EDITOR_OFFICE, type EditionRow, editionMessages } from './editions.js';
 import { officerItem } from './workflow.js';
 
@@ -153,8 +158,11 @@ const placeMessage = (row: PlaceRow): LayoutPlace | undefined =>
     ? undefined
     : create(LayoutPlaceSchema, { itemId: row.item_id, section: SECTION_OF.get(row.section) as LayoutSection, position: row.position, size: SIZE_OF.get(row.size ?? 'normal') as PieceSize });
 
-/** Each row's piece as the caller may see it, in the rows' order; `hidden` counts the pieces the lens withholds. */
-async function piecesOf(client: TxClient, caller: Caller, rows: readonly PlaceRow[]): Promise<{ pieces: LayoutPiece[]; hidden: number }> {
+/**
+ * Each row's piece as the caller may see it, in the rows' order, with where it prints (C1-7) when `turns` say;
+ * `hidden` counts the pieces the lens withholds.
+ */
+async function piecesOf(client: TxClient, caller: Caller, rows: readonly PlaceRow[], turns?: ReadonlyMap<string, Turn>): Promise<{ pieces: LayoutPiece[]; hidden: number }> {
   const pieces: LayoutPiece[] = [];
   let hidden = 0;
   for (const row of rows) {
@@ -164,7 +172,9 @@ async function piecesOf(client: TxClient, caller: Caller, rows: readonly PlaceRo
       continue;
     }
     const place = placeMessage(row);
-    pieces.push(create(LayoutPieceSchema, { item, ...(place !== undefined ? { place } : {}) }));
+    const turn = turns?.get(row.item_id);
+    const printPlace = turn === undefined ? undefined : create(PrintPlaceSchema, { section: SECTION_OF.get(turn.section) as LayoutSection, turn: turn.turn });
+    pieces.push(create(LayoutPieceSchema, { item, ...(place !== undefined ? { place } : {}), ...(printPlace !== undefined ? { printPlace } : {}) }));
   }
   return { pieces, hidden };
 }
@@ -184,8 +194,12 @@ async function openPlaces(client: TxClient, editionId: string): Promise<{ picked
   return { picked, layout };
 }
 
-/** The layout response for an edition, read inside `client`'s transaction. */
-async function layoutOf(client: TxClient, caller: Caller, edition: EditionRow): Promise<GetEditionLayoutResponse> {
+/**
+ * The layout response for an edition, read inside `client`'s transaction. C1-7: each piece says where it prints in the
+ * proof of the copy the caller reads (the members copy, or the public one for the Admin outside the members group).
+ */
+async function layoutOf(client: TxClient, caller: Caller, edition: EditionRow, logger: StructuredLogger): Promise<GetEditionLayoutResponse> {
+  const turns = await proofTurns(client, calendarSource(client, logger), edition, caller.audience === 'public' ? 'public' : 'members');
   const open = OPEN.has(edition.status);
   let rows: PlaceRow[];
   let layoutToken = '';
@@ -197,12 +211,12 @@ async function layoutOf(client: TxClient, caller: Caller, edition: EditionRow): 
     // FIX-R2-1 N-6: a taken-down pin is left out, as the issue leaves it out.
     rows = (await client.query<PlaceRow>(`SELECT item_id, section, position, size FROM edition_item WHERE edition_id = $1 AND taken_down_at IS NULL`, [edition.id])).rows;
   }
-  const { pieces } = await piecesOf(client, caller, rows.sort(byPrintOrder));
+  const { pieces } = await piecesOf(client, caller, rows.sort(byPrintOrder), turns);
   // The unplaced, by title then id, after the placed ones.
   const placed = pieces.filter((p) => p.place !== undefined);
   const unplaced = pieces.filter((p) => p.place === undefined).sort((a, b) => titleOf(a.item).localeCompare(titleOf(b.item)) || ((a.item?.id ?? '') < (b.item?.id ?? '') ? -1 : 1));
   const standing = await standingRows(client);
-  const { pieces: standingPieces } = await piecesOf(client, caller, standing);
+  const { pieces: standingPieces } = await piecesOf(client, caller, standing, turns);
   const pageItems: ContentItem[] = [];
   const pages = await client.query<{ id: string }>(
     `SELECT i.id FROM content_item i JOIN content_version v ON v.id = i.live_version_id
@@ -232,7 +246,7 @@ async function loadEdition(client: TxClient, id: string, lock: boolean): Promise
   return row;
 }
 
-export function layoutHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof ContentService>> {
+export function layoutHandlers(deps: { db: Db; logger: StructuredLogger }): Partial<ServiceImpl<typeof ContentService>> {
   const callerIn = (ctx: HandlerContext): Caller => callerOf(ctx.values);
   const tx = async <T>(fn: (client: TxClient) => Promise<T>): Promise<T> => {
     try {
@@ -246,7 +260,7 @@ export function layoutHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof Con
     getEditionLayout: async (request, ctx) => {
       const caller = callerIn(ctx);
       requireEditor(caller);
-      return tx(async (client) => layoutOf(client, caller, await loadEdition(client, request.editionId, false)));
+      return tx(async (client) => layoutOf(client, caller, await loadEdition(client, request.editionId, false), deps.logger));
     },
 
     saveEditionLayout: async (request, ctx) => {
@@ -273,7 +287,7 @@ export function layoutHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof Con
           await client.query(`INSERT INTO edition_layout (edition_id, item_id, section, position, size) VALUES ($1, $2, $3, $4, $5)`, [edition.id, p.item_id, p.section, p.position, p.size]);
         }
         await recordAudit(client, caller, { action: 'layout_save', subjectKind: 'edition', subjectId: edition.id, payload: { placed: places.length } });
-        return { layout: await layoutOf(client, caller, edition) };
+        return { layout: await layoutOf(client, caller, edition, deps.logger) };
       });
     },
 

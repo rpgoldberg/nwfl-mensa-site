@@ -41,10 +41,13 @@ import type { EditionRow } from '../content/editions.js';
 import type { ExportAudience } from '../newsletter/content-json.js';
 import type { ImageAction } from '../pdf/images.js';
 import { keptEvents } from './frozen-events.js';
-import { type BuildDeps, type IssueRenderInput, type Pin, type Pins, inputSha256, issueInputFor, printPictures } from './issue-input.js';
+import { type BuildDeps, type IssueRenderInput, type Pin, type Pins, type Section, type Turn, inputSha256, issueInputFor, placeFor, printPictures, printTurns } from './issue-input.js';
 import type { RenderImage } from './prepare.js';
 
-export type ProofNoteCode = 'pending' | 'standing-live' | 'no-volume' | 'empty-section' | 'no-snapshot' | 'dropped' | 'redacted-since';
+export type ProofNoteCode = 'pending' | 'standing-live' | 'no-volume' | 'empty-section' | 'no-snapshot' | 'dropped' | 'redacted-since' | 'minutes-to-come';
+
+/** COMPOSE C1-5: what an open issue's proof prints where its minutes would go while it has none. Never in a final. */
+export const MINUTES_TO_COME = 'Minutes to come.';
 
 const pinKey = (pin: Pin): string => `${pin.item}/${pin.version}`;
 /** A snapshot has its own events: the boxes built again from their pins need no calendar. */
@@ -117,6 +120,8 @@ interface ProofInput {
   imageAction: ImageAction;
   notes: ProofNote[];
   pieceOffices: string[];
+  /** COMPOSE C1-7: each standing box's and piece's pin, in the input's order. */
+  pins: { standing: Pin[]; pieces: Pin[] };
 }
 
 /** Each piece's office title by its pin (the view's roster), '' when it has none. */
@@ -177,7 +182,7 @@ async function frozenProof(db: BuildDeps['db'], calendar: BuildDeps['calendar'],
   const { standing, pieces, events } = rows[0]?.pins ?? {};
   if (kept === undefined || standing?.length !== kept.standing.length || pieces?.length !== kept.pieces.length || events?.length !== kept.events.length) {
     const { view, input, pins: made, files, imageAction } = await issueInputFor(db, calendar, edition, audience, 'now', floor);
-    return { input, files, imageAction, notes: [{ code: 'no-snapshot', count: 1 }, ...inputNotes(input)], pieceOffices: officesOf(view, made.pieces) };
+    return { input, files, imageAction, notes: [{ code: 'no-snapshot', count: 1 }, ...inputNotes(input)], pieceOffices: officesOf(view, made.pieces), pins: made };
   }
   // Never the snapshot raw: its boxes are built again from their pins, as the copy reads them now.
   const now = await issueInputFor(db, NO_CALENDAR, edition, audience, 'now', floor);
@@ -194,6 +199,7 @@ async function frozenProof(db: BuildDeps['db'], calendar: BuildDeps['calendar'],
     imageAction: now.imageAction,
     notes: [...(dropped > 0 ? [{ code: 'dropped' as const, count: dropped }] : []), ...(changed > 0 ? [{ code: 'redacted-since' as const, count: changed }] : []), ...inputNotes(input)],
     pieceOffices: officesOf(now.view, printed.pins),
+    pins: { standing: pages.pins, pieces: printed.pins },
   };
 }
 
@@ -212,7 +218,40 @@ async function openProof(db: BuildDeps['db'], calendar: BuildDeps['calendar'], e
   const standing = view.rows.filter((row) => row.source === 'standing').length;
   if (pending > 0) notes.push({ code: 'pending', count: pending });
   if (standing > 0) notes.push({ code: 'standing-live', count: standing });
-  return { input, files, imageAction, notes: [...notes, ...inputNotes(input)], pieceOffices: officesOf(view, pins.pieces) };
+  const pieceOffices = officesOf(view, pins.pieces);
+  // A section that holds only the words below is still named as empty.
+  const sections = inputNotes(input);
+  // C1-5: no minutes in the proof (none picked, or none this copy may read): the words where they would go, by the rule
+  // that places a piece with no place (after every piece of the view: minutes print last). Only here, in an OPEN
+  // issue's proof: the freeze's input, the sign-off copies and the finals are built without it.
+  if (!view.rows.some((row) => row.kind === 'minutes')) {
+    const at = placeFor('minutes', view.items.length, undefined);
+    input.pieces.push({
+      section: at.section as Section,
+      position: at.position,
+      size: at.size,
+      title: 'Minutes',
+      outline: false,
+      tree: { blocks: [{ type: 'paragraph', children: [{ type: 'text', text: MINUTES_TO_COME, bold: false, italic: false }] }] },
+      pictures: [],
+    });
+    pieceOffices.push('');
+    notes.push({ code: 'minutes-to-come', count: 1 });
+  }
+  return { input, files, imageAction, notes: [...notes, ...sections], pieceOffices, pins };
+}
+
+/**
+ * COMPOSE C1-7: where each item prints in the proof of `edition` for `audience`, as proofOf builds it (no pictures read):
+ * by item id, its section and its turn there (printTurns). An item the proof does not print is not in it.
+ */
+export async function proofTurns(db: BuildDeps['db'], calendar: BuildDeps['calendar'], edition: EditionRow, audience: ExportAudience): Promise<Map<string, Turn>> {
+  const { input, pins } = await (isFrozen(edition) ? frozenProof : openProof)(db, calendar, edition, audience);
+  const turns = printTurns(input);
+  const byItem = new Map<string, Turn>();
+  pins.standing.forEach((pin, i) => byItem.set(pin.item, turns.standing[i] as Turn));
+  pins.pieces.forEach((pin, i) => byItem.set(pin.item, turns.pieces[i] as Turn));
+  return byItem;
 }
 
 /**

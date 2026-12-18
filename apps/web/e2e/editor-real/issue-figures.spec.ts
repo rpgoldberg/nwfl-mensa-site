@@ -53,7 +53,8 @@ async function accessible(page: Page, path: string): Promise<void> {
     expect(body, `${path} body text`).toBeGreaterThanOrEqual(18);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${path} sideways at ${width}`).toBeLessThanOrEqual(0);
     const found = await page.locator('main').evaluate((main) =>
-      [...main.querySelectorAll('a, button, input:not([type="hidden"])')]
+      // COMPOSE C1-6: a box is measured by its whole choice row (its label ticks it), as the layout and setup specs do.
+      [...main.querySelectorAll('a, button, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), .choice')]
         .filter((el) => (el as HTMLElement).offsetParent !== null)
         .map((el) => {
           const r = el.getBoundingClientRect();
@@ -218,6 +219,8 @@ test('the freeze shows both tables, refuses a stale page (S11), then freezes; th
 
   // R5b-2 (A26 S1): the Member at Large signs off the issue as it now is, before it is frozen.
   await signOffNow(e);
+  // COMPOSE C1-6: this issue has no minutes; the Editor ticks "Print without minutes".
+  await p.getByRole('checkbox', { name: 'Print without minutes' }).check();
   await p.getByRole('button', { name: 'Freeze for print' }).click();
   await expect(p).toHaveURL(new RegExp(`${ISSUES}/${e}\\?frozen=`));
   await editor.context.close();

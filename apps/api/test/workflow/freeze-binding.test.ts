@@ -95,7 +95,8 @@ describe.skipIf(!live)('FIX-R3a-1: the freeze freezes exactly what the Editor ch
   };
   const freezeWith = async (id: string, check: { membersInputSha256: string; publicInputSha256: string }, who = EDITOR) => {
     await signedOff(content, id, check, who);
-    return content.freezeEdition({ editionId: id, membersInputSha256: check.membersInputSha256, publicInputSha256: check.publicInputSha256 }, who);
+    // COMPOSE C1-6: these issues carry no minutes; the Editor's choice to print without them.
+    return content.freezeEdition({ editionId: id, membersInputSha256: check.membersInputSha256, publicInputSha256: check.publicInputSha256, printWithoutMinutes: true }, who);
   };
   const superClient = async (): Promise<pg.Client> => {
     const target = new URL(url as string);

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiNotFound, ApiUnavailable } from '../api/client';
 import { type EditorApi, type EditorItem, EditorRefused, NotAllowed, type PlacedPiece, type SectionName, SignInAgain, type SizeName, VersionChanged } from '../api/editor';
 import { ISSUE_LINKS } from './issue';
-import { EDITION_SECTIONS, SECTION_WORDS, SIZE_WORDS, STANDING_SECTIONS, layoutRows, planLayout, planStanding, runLayoutSave, savedLine } from './layout';
+import { EDITION_SECTIONS, SECTION_WORDS, SIZE_WORDS, STANDING_SECTIONS, layoutRows, planLayout, planStanding, printsLine, runLayoutSave, savedLine, turnWord } from './layout';
 
 const id = (n: number) => `c0000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const E = 'e0000000-0000-4000-8000-00000000000a';
@@ -50,6 +50,22 @@ describe('layoutRows (the list the page shows)', () => {
       [id(3), 'Piece 3', 'article', 'normal', false, false, false],
       [id(4), 'Waiting piece', 'none', 'normal', false, false, true],
     ]);
+  });
+});
+
+describe('C1-7: where each piece prints', () => {
+  it('says the turn in plain words', () => {
+    expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111].map(turnWord)).toEqual(['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '23rd', '101st', '111th']);
+  });
+
+  it('says where a placed piece and a piece not placed yet print, and when the proof does not print one', () => {
+    expect(printsLine({ ...at(1, 'front', 1), prints: { section: 'front', turn: 2 } })).toBe('Prints in Front pages, 2nd there.');
+    expect(printsLine({ ...loose(2), prints: { section: 'article', turn: 5 } })).toBe('Not placed yet: the site prints it in Articles, 5th there.');
+    expect(printsLine(loose(3))).toBe('Not printed in the proof of your copy as it stands.');
+  });
+
+  it('gives each row its line', () => {
+    expect(layoutRows([{ ...loose(2), prints: { section: 'end', turn: 1 } }]).map((r) => r.prints)).toEqual(['Not placed yet: the site prints it in End pages, 1st there.']);
   });
 });
 

@@ -3,7 +3,7 @@
 // SaveEditionLayout, SaveStandingPieces). While the issue is open, two forms, each posted whole, with no
 // script and no dragging (elderly members first):
 //   - the issue's pieces (published, or picked and waiting): each one's section ("Not placed yet" leaves it
-//     out of the layout) and size, chosen with radio buttons, and Move up / Move down buttons within its
+//     out of the layout: the site places it) and size, and COMPOSE C1-7 where it prints in the proof as saved, chosen with radio buttons, and Move up / Move down buttons within its
 //     section; "Save the layout" saves the choices;
 //   - the pieces printed in every issue (page 1's boxes and the policy boxes): pages on the cover or the
 //     back, with the same controls, "Take it out", and "Add a page".
@@ -127,7 +127,7 @@ const sectionWord = (section: string) => (section === NOT_PLACED ? 'Not placed y
       <p class="lead">This issue is frozen for print. This is its layout as it prints; it cannot be changed now.</p>
       {rows.length === 0
         ? <p>No piece is pinned in it.</p>
-        : <ol class="link-list">{rows.map((r) => <li>{r.title}: {sectionWord(r.section)}{r.section !== NOT_PLACED && `, ${SIZE_WORDS[r.size].toLowerCase()} size`}</li>)}</ol>}
+        : <ol class="link-list">{rows.map((r) => <li>{r.title}: {sectionWord(r.section)}{r.section !== NOT_PLACED && `, ${SIZE_WORDS[r.size].toLowerCase()} size`}. {r.prints}</li>)}</ol>}
     </>
   )}
 
@@ -145,6 +145,7 @@ const sectionWord = (section: string) => (section === NOT_PLACED ? 'Not placed y
             <fieldset id={`piece-${r.id}`}>
               <legend>{r.title}</legend>
               <p class="hint">{piece ? KIND_WORDS[piece.item.kind] : ''}{r.waiting && '. Not published yet: the freeze leaves it out unless it is published first.'}</p>
+              <p class="hint">{r.prints}</p>
               <fieldset>
                 <legend>Section</legend>
                 {[...EDITION_SECTIONS, NOT_PLACED].map((s) => (

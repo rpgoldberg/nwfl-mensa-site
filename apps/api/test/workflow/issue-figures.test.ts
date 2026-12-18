@@ -342,7 +342,8 @@ describe.skipIf(!live)('the issue figures and the freeze bound to them (NEWS-REN
       expect(fresh.treasurer?.endingCents).toBe(735410n);
       // R5b-2 (A26 S1): the Member at Large signs off the fresh pair first.
       await signedOff(content, ed, fresh, EDITOR);
-      await content.freezeEdition({ editionId: ed, membersInputSha256: fresh.membersInputSha256, publicInputSha256: fresh.publicInputSha256 }, EDITOR);
+      // COMPOSE C1-6: no minutes in this issue; the Editor's choice to print without them.
+      await content.freezeEdition({ editionId: ed, membersInputSha256: fresh.membersInputSha256, publicInputSha256: fresh.publicInputSha256, printWithoutMinutes: true }, EDITOR);
       const { rows } = await api.pool.query(`SELECT status, frozen_members_input_sha256 AS m, frozen_public_input_sha256 AS p FROM edition WHERE id = $1`, [ed]);
       expect(rows).toEqual([{ status: 'proof', m: Buffer.from(fresh.membersInputSha256, 'hex'), p: Buffer.from(fresh.publicInputSha256, 'hex') }]);
     });

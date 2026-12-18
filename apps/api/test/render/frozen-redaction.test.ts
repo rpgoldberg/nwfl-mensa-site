@@ -603,6 +603,8 @@ describe.skipIf(!live)('a frozen copy obeys today’s redaction (NEWS-RENDER R5a
     it('built while the issue was open is given after the freeze only while it is what the frozen copy prints', async () => {
       const { id } = await edition();
       const { itemId } = await piece(id, 'From Open', words('Meet at Quokka Lodge tonight.'));
+      // COMPOSE C1-5: with its minutes, so the open proof prints no "Minutes to come" (which no frozen copy prints).
+      await piece(id, 'Made-up minutes', words('The meeting opened.'), { kind: 'minutes' });
       const open = await build(id, 'public');
       await tiny();
       await freezeChecked(content(), id, EDITOR);

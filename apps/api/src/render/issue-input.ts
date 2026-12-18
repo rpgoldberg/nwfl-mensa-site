@@ -283,6 +283,52 @@ export interface Pins {
  */
 export const issueRenderInput = (view: IssueView, imageAction: ImageAction = 'show', extras: InputExtras = {}): IssueRenderInput => inputAndRows(view, imageAction, extras).input;
 
+/**
+ * COMPOSE C1-7: where a piece of `kind`, the `index`th of the view's print order, prints: a page placed on the cover, or
+ * any piece placed on the back, as a box with no title; any other placed piece at its place; an unplaced one in its
+ * kind's section, after every place the Editor can set, in the view's order. The one rule the proof, the freeze and the
+ * layout page's "prints" share.
+ */
+export function placeFor(kind: string, index: number, place: Place | undefined): ({ box: true; section: 'cover' | 'back' } | { box: false; section: Section }) & { position: number; size: Size } {
+  if (place === undefined) return { box: false, section: SECTION_OF_KIND[kind] ?? 'article', position: UNPLACED_FROM + index, size: 'normal' };
+  if (place.section === 'back' || (place.section === 'cover' && kind === 'page')) return { box: true, section: place.section, position: place.position, size: place.size };
+  return { box: false, section: place.section, position: place.position, size: place.size };
+}
+
+/** A box's turn in its section: its section and its place there from 1, counting every box the section prints. */
+export interface Turn {
+  section: Section | 'back';
+  turn: number;
+}
+
+/**
+ * C1-7: each standing box's and each piece's turn in its section, as the template prints a section (render/issue.typ
+ * `entries`): its pages, pieces and (members copy) tables, by position; a tie in that order, then the input's.
+ */
+export function printTurns(input: Pick<IssueRenderInput, 'audience' | 'standing' | 'pieces' | 'treasurer' | 'membership'>): { standing: Turn[]; pieces: Turn[] } {
+  const tables = input.audience === 'members' ? [input.treasurer, input.membership].filter((table) => table !== null) : [];
+  const entries = [
+    ...input.standing.map((box, i) => ({ kind: 'standing' as const, i, section: box.section, position: box.position })),
+    ...input.pieces.map((box, i) => ({ kind: 'piece' as const, i, section: box.section, position: box.position })),
+    ...tables.map((table, i) => ({ kind: 'table' as const, i, section: table.section, position: table.position })),
+  ];
+  const standing: Turn[] = [];
+  const pieces: Turn[] = [];
+  const bySection = new Map<string, typeof entries>();
+  for (const entry of entries) bySection.set(entry.section, [...(bySection.get(entry.section) ?? []), entry]);
+  for (const [section, list] of bySection) {
+    // A stable sort: entries holds the template's order of a tie.
+    [...list]
+      .sort((a, b) => a.position - b.position)
+      .forEach((entry, at) => {
+        const turn = { section: section as Turn['section'], turn: at + 1 };
+        if (entry.kind === 'standing') standing[entry.i] = turn;
+        else if (entry.kind === 'piece') pieces[entry.i] = turn;
+      });
+  }
+  return { standing, pieces };
+}
+
 /** issueRenderInput, with the view's row each box was made from, in the input's order. */
 function inputAndRows(view: IssueView, imageAction: ImageAction, extras: InputExtras): { input: IssueRenderInput; rows: { standing: PinnedRow[]; pieces: PinnedRow[] } } {
   const { audience, edition } = view;
@@ -299,12 +345,11 @@ function inputAndRows(view: IssueView, imageAction: ImageAction, extras: InputEx
     const blocks = printed[index] as Block[];
     // view.items and view.rows are the same pieces, in the same order (export.ts issueView).
     const row = view.rows[index] as PinnedRow;
-    const place = extras.places?.get(row?.item_id ?? '');
-    if (place !== undefined && (place.section === 'back' || (place.section === 'cover' && item.kind === 'page'))) {
-      boxes.push({ box: { section: place.section, position: place.position, size: place.size, tree: { blocks }, pictures: [] }, row });
+    const at = placeFor(item.kind, index, extras.places?.get(row?.item_id ?? ''));
+    if (at.box) {
+      boxes.push({ box: { section: at.section, position: at.position, size: at.size, tree: { blocks }, pictures: [] }, row });
       return;
     }
-    const at = place === undefined ? { section: SECTION_OF_KIND[item.kind] ?? 'article', position: UNPLACED_FROM + index, size: 'normal' as const } : (place as Place & { section: Section });
     pieces.push({ section: at.section, position: at.position, size: at.size, title: item.title, outline: item.kind === 'minutes', tree: { blocks }, pictures: [] });
     pieceRows.push(row);
   });

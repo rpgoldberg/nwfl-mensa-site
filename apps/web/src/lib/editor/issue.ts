@@ -17,6 +17,8 @@ export const ISSUE_LINKS = {
   issue: (id: string) => `/officer-area/issues/${id}`,
   freeze: (id: string) => `/officer-area/issues/${id}/freeze`,
   download: (id: string) => `/officer-area/issues/${id}/download`,
+  /** COMPOSE C1-2: the tick's post. */
+  tick: (id: string) => `/officer-area/issues/${id}/tick`,
   // NEWS-RENDER R2: the Editor's layout page.
   layout: (id: string) => `/officer-area/issues/${id}/layout`,
 };
@@ -146,7 +148,8 @@ export async function runFreeze(api: EditorApi, reader: Reader | undefined, edit
   if (reader === undefined) return { status: 401, signIn: true };
   try {
     // NEWS-RENDER R3a (S11): the freeze carries the input hashes of the check this page showed.
-    const { pinnedItems } = await api.freezeEdition(reader, editionId, freezeHashes(field));
+    // COMPOSE C1-6: "Print without minutes", only when its box is ticked; the API checks it again.
+    const { pinnedItems } = await api.freezeEdition(reader, editionId, freezeHashes(field), field('without_minutes') === 'yes');
     return { redirect: `${ISSUE_LINKS.issue(editionId)}?frozen=${pinnedItems}` };
   } catch (error) {
     if (error instanceof SignInAgain) return { status: 401, signIn: true };

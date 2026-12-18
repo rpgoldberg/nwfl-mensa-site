@@ -15,7 +15,7 @@ export const ROUTE_WORDS = new Set([
   'calendar.ics', 'callback', 'documents', 'download', 'event', 'events', 'events.ics', 'figures', 'finals', 'finances', 'freeze', 'gone', 'governance',
   'healthz', 'help', 'home-screen', 'issues', 'join', 'layout', 'member-records', 'membership', 'minutes', 'more', 'new', 'news', 'newsletter',
   'officer-area', 'officers', 'out', 'prefs', 'preview', 'privacy', 'proof', 'publish', 'read', 'robots.txt', 'search',
-  'series', 'sign', 'sign-in', 'sign-out', 'sign-ups', 'signed-out', 'sitemap.xml', 'take-down', 'treasurer',
+  'series', 'sign', 'sign-in', 'sign-out', 'sign-ups', 'signed-out', 'sitemap.xml', 'take-down', 'tick', 'treasurer',
   '_astro', 'fonts', 'icons', 'licences', 'manifest.webmanifest', 'scripts',
   'nwfl.mensa.v1.LinkCheckService', 'nwfl.mensa.v1.NewsletterService',
 ]);
@@ -48,6 +48,8 @@ export const PARAM_ROUTES = Object.freeze({
   '/officer-area/issues/[id]/sign/[job]': 'uuid',
   '/officer-area/issues/[id]/sign/[job].pdf': 'uuid',
   '/officer-area/issues/[id]/publish': 'uuid',
+  // COMPOSE C1-2: the tick that the Treasurer's report agrees with the minutes (a post only).
+  '/officer-area/issues/[id]/tick': 'uuid',
   '/officer-area/figures/[id]/treasurer': 'uuid',
   '/officer-area/figures/[id]/membership': 'uuid',
   '/officer-area/news/[id]': 'uuid',
