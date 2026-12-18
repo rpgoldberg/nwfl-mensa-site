@@ -118,6 +118,9 @@ describe.skipIf(!live)('the redaction leak contract', () => {
       GetTreasurerReport: () => [{ editionId: ids['edition'] }],
       GetMembershipStats: () => [{ editionId: ids['edition'] }],
       GetFreezeCheck: () => [{ editionId: ids['edition'] }],
+      // COMPOSE C1: what an issue still needs: states, the figures, found or not, and hashes; the minutes' text is read
+      // through the members copy's lens and never given back.
+      GetIssueChecks: () => [{ editionId: ids['edition'] }],
       // NEWS-RENDER R5b-2: the sign page (its piece list through the members copy's lens, its note to its readers only),
       // the officer home's line, and the publish check.
       GetSignoff: () => [{ editionId: ids['edition'] }],
@@ -224,6 +227,8 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     // NEWS-RENDER R3a: the figure forms; their answer is the figures as entered, which hold no marked text.
     'ContentService.SaveTreasurerReport',
     'ContentService.SaveMembershipStats',
+    // COMPOSE C1-2: the Editor's tick; its answer is empty.
+    'ContentService.TickReportCompared',
     'MembershipService.SubmitSignup',
     'MembershipService.ApproveSignup',
     'MembershipService.RejectSignup',

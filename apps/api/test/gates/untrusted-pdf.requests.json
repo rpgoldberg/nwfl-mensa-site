@@ -288,6 +288,12 @@
         "number": 3,
         "type": "string",
         "label": "optional"
+      },
+      {
+        "name": "print_without_minutes",
+        "number": 4,
+        "type": "bool",
+        "label": "optional"
       }
     ]
   },
@@ -322,6 +328,17 @@
   },
   "ContentService.GetFreezeCheck": {
     "input": "nwfl.mensa.v1.GetFreezeCheckRequest",
+    "fields": [
+      {
+        "name": "edition_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
+  },
+  "ContentService.GetIssueChecks": {
+    "input": "nwfl.mensa.v1.GetIssueChecksRequest",
     "fields": [
       {
         "name": "edition_id",
@@ -1375,6 +1392,29 @@
       },
       {
         "name": "public_input_sha256",
+        "number": 3,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
+  },
+  "ContentService.TickReportCompared": {
+    "input": "nwfl.mensa.v1.TickReportComparedRequest",
+    "fields": [
+      {
+        "name": "edition_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "minutes_sha256",
+        "number": 2,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "report_sha256",
         "number": 3,
         "type": "string",
         "label": "optional"

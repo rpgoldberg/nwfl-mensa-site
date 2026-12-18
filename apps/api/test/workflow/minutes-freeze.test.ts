@@ -127,6 +127,22 @@ describe.skipIf(!live)('COMPOSE C1-5 and C1-6: an issue without its minutes', ()
       expect(job?.warnings.map((w) => w.code)).toContain('minutes-to-come');
     });
 
+    it('a finished proof built while the issue had no minutes is never given as the frozen issue', async () => {
+      const ed = await edition();
+      await piece(ed, ContentKind.ARTICLE);
+      const open = (await content.buildProof({ editionId: ed, audience: Audience.PUBLIC }, EDITOR)).job?.id as string;
+      // As the worker leaves a finished proof (no renderer here).
+      await owner.query(
+        `WITH j AS (UPDATE render_job SET status = 'done', pages = 1, size_bytes = 8, sha256 = sha256(convert_to('%PDF-1.7', 'UTF8')), finished_at = now() WHERE id = $1 RETURNING id)
+         UPDATE render_payload p SET pdf = convert_to('%PDF-1.7', 'UTF8') FROM j WHERE p.job_id = j.id`,
+        [open],
+      );
+      const p = await pair(ed);
+      await signedOff(content, ed, p, EDITOR);
+      await content.freezeEdition({ editionId: ed, ...p, printWithoutMinutes: true }, EDITOR);
+      expect((await content.getProof({ editionId: ed, jobId: open }, EDITOR)).job).toMatchObject({ outOfDate: true, kept: false });
+    });
+
     it('a proof with minutes, waiting or in, prints them and not the words', async () => {
       const ed = await edition();
       const minutes = await piece(ed, ContentKind.MINUTES, 'ready');

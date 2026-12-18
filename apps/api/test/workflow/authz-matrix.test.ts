@@ -143,7 +143,9 @@ describe.skipIf(!live)('EDITOR E1: the workflow authorization matrix', () => {
         // NEWS-RENDER R5b-1 fix round 1 (B-3): by role in test/render/finals.test.ts.
         'RemakeFinals',
         // NEWS-RENDER R5b-2: the sign-off and Publish, by role in test/workflow/signoff.test.ts (A26 S3, S7).
-        'OpenSignoff', 'RecordSignoffTold', 'DeclareSignoffAway', 'SignOffEdition', 'SendBackEdition', 'GetSignoff', 'ListSignoffWaiting', 'GetPublishCheck', 'PublishEdition'].includes(name));
+        'OpenSignoff', 'RecordSignoffTold', 'DeclareSignoffAway', 'SignOffEdition', 'SendBackEdition', 'GetSignoff', 'ListSignoffWaiting', 'GetPublishCheck', 'PublishEdition',
+        // COMPOSE C1: the issue checks and the tick, by role in test/workflow/issue-checks.test.ts (C1-9).
+        'GetIssueChecks', 'TickReportCompared'].includes(name));
     expect([...new Set(Object.keys(TABLE).map(rpcOf))].sort()).toEqual(workflow.sort());
     expect(Object.keys(CALLS).sort()).toEqual(Object.keys(TABLE).sort());
     for (const row of Object.values(TABLE)) expect(row).toHaveLength(PERSONAS.length);
