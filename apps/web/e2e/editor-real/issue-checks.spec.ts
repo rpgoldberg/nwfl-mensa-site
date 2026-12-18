@@ -7,6 +7,8 @@
 //   - the layout page says where each piece prints (C1-7);
 //   - an issue without minutes: the sign-off page asks to wait for them, the freeze page offers "Print without
 //     minutes", a freeze without the box freezes nothing and says so, with it the issue is frozen (C1-6);
+//   - a newer version of the minutes waiting: the issue page and the freeze page say the amounts were compared with
+//     the version that will print, and its text is not compared (C1-2);
 //   - accessibility of the new parts: axe 0 in light and dark, 18 px body, 44 px targets, no sideways scroll at
 //     375 px, the same controls at 1280 px.
 import AxeBuilder from '@axe-core/playwright';
@@ -133,7 +135,7 @@ test('the issue page says what is still needed, and warns when the figures do no
 
 test('minutes in: each amount found or not, the one tick, "Nothing is missing"; a changed report un-ticks it', async ({ browser }) => {
   const e = ids['e'] as string;
-  await published('Made-up minutes', e, ContentKind.MINUTES, 'We began with $1,000.47 and took in **250**.00. Checks came to 1,049.53 in all. We end with $1,200.94.');
+  ids['minutes'] = await published('Made-up minutes', e, ContentKind.MINUTES, 'We began with $1,000.47 and took in **250**.00. Checks came to 1,049.53 in all. We end with $1,200.94.');
   const editor = await person(browser, 'editor');
   const p = editor.page;
   await p.goto(`${ISSUES}/${e}`);
@@ -189,5 +191,25 @@ test('an issue without minutes: wait for them before the sign-off; the freeze ne
   await p.getByRole('checkbox', { name: 'Print without minutes' }).check();
   await p.getByRole('button', { name: 'Freeze for print' }).click();
   await expect(p).toHaveURL(new RegExp(`${ISSUES}/${x}\\?frozen=1$`));
+  await editor.context.close();
+});
+
+test('a newer version of the minutes waits: both pages say the amounts were compared with the version that will print', async ({ browser }) => {
+  const e = ids['e'] as string;
+  const minutes = ids['minutes'] as string;
+  const t = as(await tokenFor('treasurer'));
+  // The newer version holds the checks' amount; it waits for approval, so it is not compared.
+  await content.saveDraft({ itemId: minutes, title: 'Made-up minutes', visibility: ItemVisibility.PUBLIC, bodyMarkup: 'We began with $1,000.47, took in $250.01, paid $49.53 and end with $1,200.95.' }, t);
+  await content.markReady({ itemId: minutes, editionId: e, targets: { website: true, newsletter: true, email: false } }, t);
+  const line = 'A newer version of the minutes is waiting for approval. The amounts were compared with the version that will print.';
+  const editor = await person(browser, 'editor');
+  const p = editor.page;
+  await p.goto(`${ISSUES}/${e}`);
+  await expect(still(p).getByRole('listitem').first()).toHaveText(`Minutes: in. ${line}`);
+  const table = still(p).getByRole('table', { name: "The Treasurer's report against the minutes" });
+  await expect(table.getByRole('row', { name: /Checks and deductions/ })).toContainText('Not found in the minutes');
+  await p.goto(`${ISSUES}/${e}/freeze`);
+  await expect(p.locator('#newer-minutes')).toHaveText(`${line} The freeze prints the version that is in now.`);
+  await accessible(p, `${ISSUES}/${e}/freeze`, 'freeze-newer-minutes');
   await editor.context.close();
 });

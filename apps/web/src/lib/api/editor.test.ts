@@ -1288,6 +1288,7 @@ describe('grpcEditor: the issue figures and the freeze check (NEWS-RENDER R3a)',
               minutes: MinutesState.WAITING,
               treasurer: ReportState.COMPARED,
               membership: FiguresState.IN,
+              newerMinutesWaiting: true,
               report: REPORT,
               inMinutes: { beginningFound: true, depositsFound: false, checksFound: true, endingFound: false, minutesSha256: HASH_M, reportSha256: HASH_P, ticked: true, tickLapsed: false },
               balance: { earlier: EDITION, earlierEndingCents: 731900n, beginningCents: 731911n, differenceCents: 11n },
@@ -1304,13 +1305,14 @@ describe('grpcEditor: the issue figures and the freeze check (NEWS-RENDER R3a)',
       }),
     );
     const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
-    expect(await api.getIssueChecks(OFFICER, EDITION_ID)).toEqual({ edition: expect.objectContaining({ id: EDITION_ID }), minutes: 'missing', treasurer: 'missing', membership: 'missing', figuresWithheld: true });
+    expect(await api.getIssueChecks(OFFICER, EDITION_ID)).toEqual({ edition: expect.objectContaining({ id: EDITION_ID }), minutes: 'missing', treasurer: 'missing', membership: 'missing', figuresWithheld: true, newerMinutesWaiting: false });
     expect(await api.getIssueChecks(OFFICER, EDITION_ID)).toEqual({
       edition: expect.objectContaining({ id: EDITION_ID }),
       minutes: 'waiting',
       treasurer: 'compared',
       membership: 'in',
       figuresWithheld: false,
+      newerMinutesWaiting: true,
       report: { periodLabel: 'Made-up period', beginningCents: 731911, depositsCents: 4417, checksCents: 919, endingCents: 735409 },
       inMinutes: { found: { beginning: true, deposits: false, checks: true, ending: false }, minutesSha256: HASH_M, reportSha256: HASH_P, ticked: true, tickLapsed: false },
       balance: { earlier: expect.objectContaining({ id: EDITION_ID }), earlierEndingCents: 731900, beginningCents: 731911 },

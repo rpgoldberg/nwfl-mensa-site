@@ -529,6 +529,8 @@ export interface IssueChecks {
   treasurer: ReportStateName;
   membership: FiguresStateName;
   figuresWithheld: boolean;
+  /** C1-2: the minutes are in and a newer version of them waits for approval; the amounts were compared with the printed one. */
+  newerMinutesWaiting: boolean;
   report?: TreasurerFigures;
   inMinutes?: InMinutes;
   /** C1-3: the beginning balance against the last earlier report's ending balance; `earlier` unset when there is none. */
@@ -1362,6 +1364,7 @@ function checksOf(answer: GetIssueChecksResponse): IssueChecks {
     treasurer: stateOf(REPORT_STATES, answer.treasurer, 'a report state'),
     membership: stateOf(FIGURES_STATES, answer.membership, 'a figures state'),
     figuresWithheld: answer.figuresWithheld,
+    newerMinutesWaiting: answer.newerMinutesWaiting,
     ...(answer.report ? { report: reportOf(answer.report) } : {}),
     ...(m
       ? {

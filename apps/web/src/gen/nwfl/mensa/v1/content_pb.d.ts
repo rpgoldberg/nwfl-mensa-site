@@ -3773,8 +3773,8 @@ export declare const GetIssueChecksRequestSchema: GenMessage<GetIssueChecksReque
 
 /**
  * C1-2: the report's four amounts looked for in the text of the minutes in
- * the issue (as the members' proof prints them, waiting ones included). An
- * aid, not proof.
+ * the issue, as the members' copy of the freeze prints them (never a version
+ * still waiting for approval). An aid, not proof.
  *
  * @generated from message nwfl.mensa.v1.ReportInMinutes
  */
@@ -3977,6 +3977,14 @@ export declare type GetIssueChecksResponse = Message<"nwfl.mensa.v1.GetIssueChec
    * @generated from field: bool figures_withheld = 9;
    */
   figuresWithheld: boolean;
+
+  /**
+   * C1-2: the minutes are in, and a newer version of them waits for approval.
+   * The amounts were compared with the version the freeze prints now.
+   *
+   * @generated from field: bool newer_minutes_waiting = 10;
+   */
+  newerMinutesWaiting: boolean;
 };
 
 /**

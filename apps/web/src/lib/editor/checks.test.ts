@@ -3,11 +3,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiNotFound, ApiUnavailable } from '../api/client';
 import { type EditionSummary, type EditorApi, EditorRefused, type IssueChecks, NotAllowed, SignInAgain, VersionChanged } from '../api/editor';
-import { amountRows, balanceLine, membershipLine, minutesWaitLine, runTick, stillNeeded, tickedLine } from './checks';
+import { amountRows, balanceLine, membershipLine, minutesWaitLine, newerMinutesLine, runTick, stillNeeded, tickedLine } from './checks';
 
 const E = 'e0000000-0000-4000-8000-00000000000a';
 const edition = (title: string): EditionSummary => ({ id: E, slug: '2030-01', title, volume: 1, issueNumber: 2, status: 'drafting', kind: 'regular' }) as EditionSummary;
-const base: IssueChecks = { edition: edition('Made-up issue'), minutes: 'in', treasurer: 'compared', membership: 'in', figuresWithheld: false };
+const base: IssueChecks = { edition: edition('Made-up issue'), minutes: 'in', treasurer: 'compared', membership: 'in', figuresWithheld: false, newerMinutesWaiting: false };
 const HEX = 'a'.repeat(64);
 const fields = (values: Record<string, string>) => (name: string) => values[name];
 
@@ -33,6 +33,19 @@ describe('stillNeeded (C1-1)', () => {
       'Membership figures: in.',
     ]);
     expect(stillNeeded({ ...base, membership: 'missing' }).lines[1]).toBe("Treasurer's report: in, and compared with the minutes.");
+  });
+
+  it('says when a newer version of the minutes waits, and is then not done', () => {
+    expect(stillNeeded({ ...base, newerMinutesWaiting: true })).toEqual({
+      lines: [
+        'Minutes: in. A newer version of the minutes is waiting for approval. The amounts were compared with the version that will print.',
+        "Treasurer's report: in, and compared with the minutes.",
+        'Membership figures: in.',
+      ],
+    });
+    expect(newerMinutesLine({ ...base, newerMinutesWaiting: true })).toBe('A newer version of the minutes is waiting for approval. The amounts were compared with the version that will print.');
+    expect(newerMinutesLine(base)).toBeUndefined();
+    expect(newerMinutesLine({ ...base, minutes: 'waiting', newerMinutesWaiting: true })).toBeUndefined();
   });
 });
 

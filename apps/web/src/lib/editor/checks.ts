@@ -1,7 +1,8 @@
 // ============================================================================
 // COMPOSE C1: the issue page's "Still needed" list (GetIssueChecks), in plain
 // words for the Newsletter Editor:
-//   - the minutes (missing, waiting for approval, in), the Treasurer's report
+//   - the minutes (missing, waiting for approval, in; in with a newer version
+//     waiting, whose text is never compared), the Treasurer's report
 //     (missing, in, compared with the minutes) and the membership figures
 //     (missing, in); one line when nothing is missing (C1-1);
 //   - the report's four amounts, each found or not found in the minutes' text
@@ -18,15 +19,23 @@ import { type EditorApi, EditorRefused, type IssueChecks, type MinutesStateName,
 import { countText, dollars } from './figures';
 import { ISSUE_LINKS, editionLabel } from './issue';
 
+/** C1-2: said on the issue page and the freeze page when the minutes are in and a newer version of them waits. */
+export function newerMinutesLine(checks: IssueChecks): string | undefined {
+  return checks.minutes === 'in' && checks.newerMinutesWaiting
+    ? 'A newer version of the minutes is waiting for approval. The amounts were compared with the version that will print.'
+    : undefined;
+}
+
 /** C1-1: one line when nothing is missing; else one line per part. */
 export function stillNeeded(checks: IssueChecks): { done?: string; lines: string[] } {
-  if (checks.minutes === 'in' && checks.treasurer === 'compared' && checks.membership === 'in') {
+  const newer = newerMinutesLine(checks);
+  if (checks.minutes === 'in' && newer === undefined && checks.treasurer === 'compared' && checks.membership === 'in') {
     return { done: "Nothing is missing: the minutes, the Treasurer's report (compared with the minutes) and the membership figures are all in.", lines: [] };
   }
   const minutes = {
     missing: 'Minutes: missing. None are picked for this issue yet.',
     waiting: 'Minutes: waiting for approval. They print only once they are approved and published.',
-    in: 'Minutes: in.',
+    in: newer === undefined ? 'Minutes: in.' : `Minutes: in. ${newer}`,
   }[checks.minutes];
   const report =
     checks.treasurer === 'missing'
