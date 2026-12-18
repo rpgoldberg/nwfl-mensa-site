@@ -116,11 +116,10 @@ function passageAt(text: string, start: number, end: number): Passage {
   const lineStart = text.lastIndexOf('\n', start - 1) + 1;
   const newline = text.indexOf('\n', end);
   const lineEnd = newline === -1 ? text.length : newline;
-  // What touches the amount is always kept: KEEP characters each side (more by one rather than split a character).
-  let keepFrom = Math.max(lineStart, start - KEEP);
-  if (keepFrom > lineStart && isLow(text.charCodeAt(keepFrom))) keepFrom -= 1;
-  let keepTo = Math.min(lineEnd, end + KEEP);
-  if (keepTo < lineEnd && isLow(text.charCodeAt(keepTo))) keepTo += 1;
+  // What touches the amount is always kept: no cut at a space falls within KEEP code units of it. (Half a character
+  // there is never a space, so a keep edge inside one needs no care.)
+  const keepFrom = Math.max(lineStart, start - KEEP);
+  const keepTo = Math.min(lineEnd, end + KEEP);
   let from = Math.max(lineStart, start - CONTEXT);
   // Cut inside a word or a number: move on to just after the first space before what is kept, when there is one.
   if (from > lineStart && !spaceAt(text, from - 1)) {
