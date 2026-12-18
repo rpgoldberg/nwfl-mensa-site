@@ -14,7 +14,7 @@ import path from 'node:path';
 import { type Page, expect, test } from '@playwright/test';
 import { ContentKind, ItemVisibility } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
-import { as, content, signOffNow, tokenFor } from './api';
+import { as, content, freezeChecked, signOffNow, tokenFor } from './api';
 import { marker, person } from './helpers';
 import { EDITOR_REAL } from './servers';
 
@@ -74,7 +74,8 @@ async function accessible(page: Page, where: string, shot: string): Promise<void
     expect(await page.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize)), `${where} body text`).toBeGreaterThanOrEqual(18);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${where} sideways at ${width}`).toBeLessThanOrEqual(0);
     const found = await page.locator('main').evaluate((main) =>
-      [...main.querySelectorAll('a, button, input:not([type="hidden"])')]
+      // A box is measured by its whole choice row (its label ticks it), as the layout and setup specs do.
+      [...main.querySelectorAll('a, button, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), .choice')]
         .filter((el) => (el as HTMLElement).offsetParent !== null)
         .map((el) => {
           const r = el.getBoundingClientRect();
@@ -92,11 +93,20 @@ async function accessible(page: Page, where: string, shot: string): Promise<void
 }
 
 const ids: Record<string, string> = {};
+
+// The other specs expect no issue of this one left open (the Send page preselects the one open issue).
+test.afterAll(async () => {
+  for (const key of ['last', 'e']) {
+    const id = ids[key];
+    if (id !== undefined) await freezeChecked(id, await tokenFor('editor')).catch(() => undefined);
+  }
+});
 const still = (page: Page) => page.getByRole('region', { name: 'Still needed' });
 
 test('the issue page says what is still needed, and warns when the figures do not follow on', async ({ browser }) => {
   // The last issue: its report ends at $1,000.00 and its total is 100.
   const last = await edition('2038-01', 46, 1);
+  ids['last'] = last;
   await content.saveTreasurerReport({ editionId: last, report: { periodLabel: 'Made-up earlier', beginningCents: 100000n, depositsCents: 0n, checksCents: 0n, endingCents: 100000n } }, as(await tokenFor('treasurer')));
   await content.saveMembershipStats({ editionId: last, stats: { periodLabel: 'Made-up earlier', entered: 0, exited: 0, total: 100 } }, as(await tokenFor('approver')));
   ids['e'] = await edition('2038-03', 46, 2);
@@ -159,6 +169,9 @@ test('the layout page says where each piece prints', async ({ browser }) => {
 test('an issue without minutes: wait for them before the sign-off; the freeze needs "Print without minutes"', async ({ browser }) => {
   const x = await edition('2038-05', 46, 3);
   await published('Made-up article', x, ContentKind.ARTICLE, 'Made-up text.');
+  // Its figures are in, so the freeze page shows their tables (not the links to their forms).
+  await content.saveTreasurerReport({ editionId: x, report: { periodLabel: 'Made-up period', beginningCents: 120094n, depositsCents: 0n, checksCents: 0n, endingCents: 120094n } }, as(await tokenFor('treasurer')));
+  await content.saveMembershipStats({ editionId: x, stats: { periodLabel: 'Made-up period', entered: 0, exited: 0, total: 103 } }, as(await tokenFor('approver')));
   const editor = await person(browser, 'editor');
   const p = editor.page;
   await p.goto(`${ISSUES}/${x}/sign`);

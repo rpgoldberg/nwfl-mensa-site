@@ -53,7 +53,8 @@ async function accessible(page: Page, path: string): Promise<void> {
     expect(body, `${path} body text`).toBeGreaterThanOrEqual(18);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${path} sideways at ${width}`).toBeLessThanOrEqual(0);
     const found = await page.locator('main').evaluate((main) =>
-      [...main.querySelectorAll('a, button, input:not([type="hidden"])')]
+      // COMPOSE C1-6: a box is measured by its whole choice row (its label ticks it), as the layout and setup specs do.
+      [...main.querySelectorAll('a, button, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), .choice')]
         .filter((el) => (el as HTMLElement).offsetParent !== null)
         .map((el) => {
           const r = el.getBoundingClientRect();
