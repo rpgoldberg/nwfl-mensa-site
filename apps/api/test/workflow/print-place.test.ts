@@ -1,13 +1,18 @@
 // COMPOSE C1-7: the layout page says where each piece WILL print, placed or not, and that is where the proof prints
-// it. Over many random sets of pieces (kinds, published or waiting, placed in random sections and positions, some
-// not placed at all, beside a page printed in every issue): GetEditionLayout's print place of each piece equals the
-// place the proof's own input (the job BuildProof queued, as the renderer is given it) gives that piece, counted the
-// way the template counts a section (every box in it, by position). Every name and value is made up.
+// it. Over 120 random sets of pieces (none to seven; kinds; published or waiting, some sets only waiting; members-only
+// or public; placed in random sections, positions and sizes, some not placed at all; the Treasurer's and membership
+// tables in or not; beside two pages printed in every issue, on the cover and the back): for both copies (the Editor
+// reads the members copy, the Admin outside the members group the public one), GetEditionLayout's print place of each
+// piece equals the place the proof's own input of that copy (the job BuildProof queued, as the renderer is given it)
+// gives it, counted the way the template counts a section (every box in it, by position), and every piece that proof
+// prints is on the layout page. A layout that puts two pieces in one place, or a piece in a standing page's place,
+// is refused and changes nothing. Every name and value is made up.
 import { type Client } from '@connectrpc/connect';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Code } from '@connectrpc/connect';
 import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
-import { ContentKind, ContentService, LayoutSection, PieceSize } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
+import { ContentKind, ContentService, ItemVisibility, LayoutSection, PieceSize } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
 import { live, url } from '../helpers/pg.js';
@@ -16,6 +21,10 @@ const PUB = as('pub-token');
 const ADMIN = as('admin-token');
 const EDITOR = as('editor-token');
 const WEBMASTER = as('webmaster-token');
+const LONE_ADMIN = as('lone-admin-token');
+const TREASURER = as('treasurer-token');
+const MEMBERSHIP = as('approver-token');
+const SEEDS = 120;
 
 const SECTIONS = [LayoutSection.COVER, LayoutSection.FRONT, LayoutSection.COLUMN, LayoutSection.ARTICLE, LayoutSection.FLYER, LayoutSection.NOTES, LayoutSection.END, LayoutSection.FILLER];
 const SECTION_WORD: Record<number, string> = {
@@ -76,10 +85,20 @@ describe.skipIf(!live)('C1-7: the layout page shows where each piece will print,
     api = await startApi('nwfl_c1_place');
     content = api.client(ContentService);
     office = await insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('publications', 'Publications Officer', 'appointed') RETURNING id`);
-    // A page printed in every issue, on the cover at place 5: the cover's count includes it.
+    // Two pages printed in every issue, on the cover at place 5 and the back at place 2: their sections' counts include them.
     const page = await piece(undefined, 'published', ContentKind.PAGE, 'Made-up standing page');
+    const back = await piece(undefined, 'published', ContentKind.PAGE, 'Made-up back page');
     const { standingToken } = await content.getEditionLayout({ editionId: await edition() }, EDITOR);
-    await content.saveStandingPieces({ standingToken, places: [{ itemId: page, section: LayoutSection.COVER, position: 5, size: PieceSize.NORMAL }] }, EDITOR);
+    await content.saveStandingPieces(
+      {
+        standingToken,
+        places: [
+          { itemId: page, section: LayoutSection.COVER, position: 5, size: PieceSize.NORMAL },
+          { itemId: back, section: LayoutSection.BACK, position: 2, size: PieceSize.NORMAL },
+        ],
+      },
+      EDITOR,
+    );
   });
 
   afterAll(async () => {
@@ -106,10 +125,10 @@ describe.skipIf(!live)('C1-7: the layout page shows where each piece will print,
     ).edition?.id as string;
   }
 
-  async function piece(editionId: string | undefined, how: 'published' | 'ready', kind: ContentKind, title: string): Promise<string> {
+  async function piece(editionId: string | undefined, how: 'published' | 'ready', kind: ContentKind, title: string, visibility = ItemVisibility.PUBLIC): Promise<string> {
     n += 1;
     const itemId = (await content.createItem({ kind, officeId: office, slug: `place-${n}`, title }, PUB)).item?.id as string;
-    await content.saveDraft({ itemId, title, bodyMarkup: `Made-up text ${n}.` }, PUB);
+    await content.saveDraft({ itemId, title, visibility, bodyMarkup: `Made-up text ${n}.` }, PUB);
     const hash = (await content.markReady({ itemId, ...(editionId ? { editionId } : {}), targets: { website: true, newsletter: editionId !== undefined, email: false } }, PUB)).item?.working
       ?.contentHash as Uint8Array;
     if (how === 'ready') return itemId;
@@ -118,47 +137,76 @@ describe.skipIf(!live)('C1-7: the layout page shows where each piece will print,
     return itemId;
   }
 
-  it.each(Array.from({ length: 12 }, (_, i) => 1000 + i))('seed %i: every piece prints where the layout page says', async (seed) => {
-    const rnd = random(seed);
-    const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)] as T;
-    const ed = await edition();
-    const count = 2 + Math.floor(rnd() * 6);
-    const ids: string[] = [];
-    for (let i = 0; i < count; i += 1) {
-      // Titles that sort in no particular order against the kinds.
-      ids.push(await piece(ed, rnd() < 0.7 ? 'published' : 'ready', pick(KINDS), `Made-up ${String.fromCharCode(65 + Math.floor(rnd() * 26))}${seed}-${i}`));
-    }
-    const used = new Set(['cover:5']);
-    const places = ids.flatMap((itemId) => {
-      if (rnd() < 0.45) return [];
-      for (;;) {
-        const section = pick(SECTIONS);
-        const position = 1 + Math.floor(rnd() * 9);
-        const key = `${SECTION_WORD[section]}:${position}`;
-        if (used.has(key)) continue;
-        used.add(key);
-        return [{ itemId, section, position, size: PieceSize.NORMAL }];
-      }
-    });
-    const { layoutToken } = await content.getEditionLayout({ editionId: ed }, EDITOR);
-    await content.saveEditionLayout({ editionId: ed, layoutToken, places }, EDITOR);
-
-    const layout = await content.getEditionLayout({ editionId: ed }, EDITOR);
-    const job = (await content.buildProof({ editionId: ed, audience: Audience.MEMBERS }, EDITOR)).job?.id as string;
-    // The app role never reads a job's input back (0040): the superuser does, as the worker's renderer is given it.
+  /** The proof's own input for one copy, read back as the superuser (the app role never reads a job's input: 0040). */
+  async function proofInput(editionId: string, audience: Audience): Promise<Parameters<typeof templateTurns>[0]> {
+    const job = (await content.buildProof({ editionId, audience }, EDITOR)).job?.id as string;
     const target = new URL(url as string);
     target.pathname = `/${(await api.pool.query<{ db: string }>('SELECT current_database() AS db')).rows[0]!.db}`;
     const owner = new pg.Client({ connectionString: target.toString() });
     await owner.connect();
     const { rows } = await owner.query<{ input: Parameters<typeof templateTurns>[0] }>(`SELECT input FROM render_payload WHERE job_id = $1`, [job]).finally(() => owner.end());
-    const printed = templateTurns(rows[0]!.input);
+    return rows[0]!.input;
+  }
 
-    expect(layout.pieces).toHaveLength(count);
-    for (const p of layout.pieces) {
-      const title = p.item?.working?.title || p.item?.live?.title || '';
-      const want = printed.get(title);
-      expect(want, `seed ${seed}: ${title} is in the proof`).toBeDefined();
-      expect({ section: SECTION_WORD[p.printPlace?.section ?? 0], turn: p.printPlace?.turn }, `seed ${seed}: ${title}`).toEqual(want);
+  it.each(Array.from({ length: SEEDS }, (_, i) => 1000 + i))('seed %i: every piece prints where the layout page says, in both copies', async (seed) => {
+    const rnd = random(seed);
+    const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)] as T;
+    const ed = await edition();
+    const shape = rnd();
+    const count = shape < 0.05 ? 0 : Math.floor(rnd() * 8);
+    const onlyWaiting = shape > 0.95;
+    const ids: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      // Titles that sort in no particular order against the kinds.
+      const title = `Made-up ${String.fromCharCode(65 + Math.floor(rnd() * 26))}${seed}-${i}`;
+      ids.push(await piece(ed, onlyWaiting || rnd() < 0.3 ? 'ready' : 'published', pick(KINDS), title, rnd() < 0.35 ? ItemVisibility.MEMBERS : ItemVisibility.PUBLIC));
+    }
+    if (rnd() < 0.5) await content.saveTreasurerReport({ editionId: ed, report: { periodLabel: 'Made-up', beginningCents: 100n, depositsCents: 0n, checksCents: 0n, endingCents: 100n } }, TREASURER);
+    if (rnd() < 0.5) await content.saveMembershipStats({ editionId: ed, stats: { periodLabel: 'Made-up', entered: 1, exited: 0, total: 9 } }, MEMBERSHIP);
+    const used = new Set(['cover:5', 'back:2']);
+    const places = ids.flatMap((itemId) => {
+      if (rnd() < 0.4) return [];
+      for (;;) {
+        const section = pick(SECTIONS);
+        const position = 1 + Math.floor(rnd() * 6);
+        const key = `${SECTION_WORD[section]}:${position}`;
+        if (used.has(key)) continue;
+        used.add(key);
+        return [{ itemId, section, position, size: pick([PieceSize.NORMAL, PieceSize.SMALL, PieceSize.LARGE]) }];
+      }
+    });
+    const { layoutToken } = await content.getEditionLayout({ editionId: ed }, EDITOR);
+    // Colliding places: two pieces in one place, or a piece in the standing cover page's place. Refused; nothing saved.
+    if (ids.length >= 2 && rnd() < 0.3) {
+      const same = rnd() < 0.5;
+      const clash = same
+        ? [
+            { itemId: ids[0] as string, section: LayoutSection.FRONT, position: 3, size: PieceSize.NORMAL },
+            { itemId: ids[1] as string, section: LayoutSection.FRONT, position: 3, size: PieceSize.NORMAL },
+          ]
+        : [{ itemId: ids[0] as string, section: LayoutSection.COVER, position: 5, size: PieceSize.NORMAL }];
+      await expect(content.saveEditionLayout({ editionId: ed, layoutToken, places: clash }, EDITOR), `seed ${seed}: a clash`).rejects.toMatchObject({
+        code: same ? Code.InvalidArgument : Code.FailedPrecondition,
+      });
+    }
+    await content.saveEditionLayout({ editionId: ed, layoutToken, places }, EDITOR);
+
+    for (const [who, audience] of [
+      [EDITOR, Audience.MEMBERS],
+      [LONE_ADMIN, Audience.PUBLIC],
+    ] as const) {
+      const layout = await content.getEditionLayout({ editionId: ed }, who);
+      const printed = templateTurns(await proofInput(ed, audience));
+      expect(layout.pieces, `seed ${seed}`).toHaveLength(count);
+      const titles = new Set<string>();
+      for (const p of layout.pieces) {
+        const title = p.item?.working?.title || p.item?.live?.title || '';
+        titles.add(title);
+        const got = p.printPlace === undefined ? undefined : { section: SECTION_WORD[p.printPlace.section], turn: p.printPlace.turn };
+        expect(got, `seed ${seed} ${Audience[audience]}: ${title}`).toEqual(printed.get(title));
+      }
+      // The other way: every piece the proof prints is on the layout page (the "Minutes to come" placeholder is no piece).
+      for (const title of printed.keys()) if (title !== 'Minutes') expect(titles.has(title), `seed ${seed} ${Audience[audience]}: ${title} printed`).toBe(true);
     }
   });
 });
