@@ -6,7 +6,8 @@
 //                       the tick: given for exactly what was compared, refused when stale, and it stops counting when
 //                       the minutes or the report change; who may tick, and when.
 //   C1-3  BALANCE       beginning against the last earlier report's ending: both and the difference; nothing to
-//                       compare with when there is no earlier report. Never refused.
+//                       compare with when there is no earlier report; a same-day tie goes to the later period end,
+//                       then the later made. Never refused.
 //   C1-4  MEMBERSHIP    last total + joined - left against the new total, the same rules.
 //   C1-9  WHO           only the Editor and the Admin; amounts only to a caller who reads the members' copy; no
 //                       amount in a log line, an audit row or an error text.
@@ -15,6 +16,7 @@ import { type Client, Code } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ContentKind, ContentService, FiguresState, MinutesState, ReportState } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
+import { MarkField, MarkSubjectKind, RedactionCategory, RedactionPolicyService } from '../../src/gen/nwfl/mensa/v1/redaction_pb.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
 import { freezeChecked } from '../helpers/content.js';
 import { live } from '../helpers/pg.js';
@@ -207,6 +209,40 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
       expect(audits.map((a) => a.actor_sub)).toEqual(['sub-editor', 'sub-admin', 'sub-editor']);
     });
 
+    it('binds the tick to the minutes\' versions, their text as the members\' copy prints it, and the report\'s period', async () => {
+      const policy = api.client(RedactionPolicyService);
+      const markup = 'We began with $8,213.47, took in $1,062.38, paid $377.29 and end with $8,898.56.';
+      const ed = await edition();
+      await content.saveTreasurerReport({ editionId: ed, report: REPORT }, TREASURER);
+      const minutes = await piece(ed, markup);
+      const tick = async (): Promise<void> => {
+        const got = (await checks(ed)).inMinutes!;
+        await content.tickReportCompared({ editionId: ed, minutesSha256: got.minutesSha256, reportSha256: got.reportSha256 }, EDITOR);
+        expect((await checks(ed)).treasurer).toBe(ReportState.COMPARED);
+      };
+      const lapsed = async (): Promise<void> => expect(await checks(ed)).toMatchObject({ treasurer: ReportState.IN, inMinutes: { ticked: false, tickLapsed: true } });
+
+      // Read through the members' lens: an amount marked as an email (shown to members, redacted for the public) is found.
+      await policy.addRedactionMark({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: minutes, field: MarkField.BODY, quote: '$8,898.56', category: RedactionCategory.MEMBER_EMAIL }, OFFICER);
+      expect((await checks(ed)).inMinutes).toMatchObject({ beginningFound: true, depositsFound: true, checksFound: true, endingFound: true });
+
+      // The same text published again is another version: the tick lapses.
+      await tick();
+      await revise(minutes, ed, markup);
+      await lapsed();
+
+      // A mark that changes the members' text, with no new version: the tick lapses.
+      await tick();
+      await policy.addRedactionMark({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: minutes, field: MarkField.BODY, quote: '$8,213.47', category: RedactionCategory.MEMBER_ADDRESS }, OFFICER);
+      await lapsed();
+      expect((await checks(ed)).inMinutes?.beginningFound).toBe(false);
+
+      // Only the report's period changes: the tick lapses.
+      await tick();
+      await content.saveTreasurerReport({ editionId: ed, report: { ...REPORT, periodLabel: 'Another made-up period' } }, TREASURER);
+      await lapsed();
+    });
+
     it('refuses a tick with no minutes, no report, a bad hash, a frozen issue, or from anyone but the Editor and the Admin who read the members\' copy', async () => {
       const ed = await edition();
       const zero = '0'.repeat(64);
@@ -270,6 +306,38 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
       const later = await checks(next);
       expect(later.balance).toMatchObject({ earlierEndingCents: 889809n, differenceCents: 0n });
       expect(later.carriedMembership).toMatchObject({ expectedTotal: 4128, total: 4128 });
+    });
+
+    it('breaks a same-day tie by the later period end, then the later made, never by the id alone', async () => {
+      const at = (month: number, day: number) => ({ year: 2049, month, day });
+      const make = async (start: number, endMonth: number, endDay: number, id = ''): Promise<string> => {
+        n += 1;
+        const edition = { id, slug: `2049-${String(start).padStart(2, '0')}-xtra-${n}`, title: `Made-up tie ${n}`, kind: EditionKind.XTRA, periodStart: at(start, 1), periodEnd: at(endMonth, endDay), volume: 52, issueNumber: n };
+        return (await content.saveEdition({ edition }, ADMIN)).edition?.id as string;
+      };
+      const ending = (editionId: string, cents: bigint) =>
+        content.saveTreasurerReport({ editionId, report: { periodLabel: 'Made-up tie', beginningCents: cents, depositsCents: 0n, checksCents: 0n, endingCents: cents } }, TREASURER);
+
+      // Two issues start the same day; the one with the lower id ends later, so an order by id alone picks the other.
+      const a = await make(1, 1, 20);
+      const b = await make(1, 1, 20);
+      const [low, high] = a < b ? [a, b] : [b, a];
+      await make(1, 2, 20, low);
+      await ending(low, 111n);
+      await ending(high, 222n);
+      const after = await make(4, 4, 20);
+      await ending(after, 111n);
+      expect((await checks(after)).balance).toMatchObject({ earlier: { id: low }, earlierEndingCents: 111n, differenceCents: 0n });
+
+      // The same start and end: the one made later is the last, even when its id is the lower one.
+      const first = await make(7, 7, 20);
+      let second = await make(7, 7, 20);
+      while (second > first) second = await make(7, 7, 20);
+      await ending(first, 333n);
+      await ending(second, 444n);
+      const next = await make(10, 10, 20);
+      await ending(next, 444n);
+      expect((await checks(next)).balance).toMatchObject({ earlier: { id: second }, earlierEndingCents: 444n, differenceCents: 0n });
     });
   });
 

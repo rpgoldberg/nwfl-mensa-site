@@ -107,12 +107,16 @@ async function tickOf(db: Queryable, editionId: string): Promise<{ minutes: Buff
   return row === undefined ? undefined : { minutes: row.minutes_sha256, report: row.report_sha256 };
 }
 
-/** The last edition before `edition` (by period start, then id) with the row `table` holds, and that row. */
+/**
+ * The last edition before `edition` with the row `table` holds, and that row. Last by period start; a same-day tie by
+ * period end, then by when it was made, and only then by id.
+ */
 async function earlier<T>(db: Queryable, edition: EditionRow, table: 'treasurer_report' | 'membership_stats', columns: string): Promise<{ edition: EditionRow; row: T } | undefined> {
   const { rows } = await db.query<T & { edition_id: string }>(
-    `SELECT f.edition_id, ${columns} FROM ${table} f JOIN edition e ON e.id = f.edition_id
-      WHERE (e.period_start, e.id) < ($1::date, $2::uuid) ORDER BY e.period_start DESC, e.id DESC LIMIT 1`,
-    [edition.period_start, edition.id],
+    `SELECT f.edition_id, ${columns} FROM ${table} f JOIN edition e ON e.id = f.edition_id JOIN edition me ON me.id = $1
+      WHERE (e.period_start, e.period_end, e.created_at, e.id) < (me.period_start, me.period_end, me.created_at, me.id)
+      ORDER BY e.period_start DESC, e.period_end DESC, e.created_at DESC, e.id DESC LIMIT 1`,
+    [edition.id],
   );
   const row = rows[0];
   if (row === undefined) return undefined;
