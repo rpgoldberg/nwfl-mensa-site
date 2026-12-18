@@ -219,7 +219,9 @@ describe.skipIf(!live)('COMPOSE C1-5 and C1-6: an issue without its minutes', ()
       }
     });
 
-    it('minutes published after the check make the freeze stale, choice or not; minutes taken out likewise', async () => {
+    // Sequential, not concurrent: the change runs between the check and the freeze. A change during the freeze waits on
+    // publication_ledger_lock(), which the freeze holds (editions.ts).
+    it('in sequence: minutes published after the check make the freeze stale, choice or not; minutes taken out likewise', async () => {
       const ed = await edition();
       await piece(ed, ContentKind.ARTICLE);
       const p = await pair(ed);

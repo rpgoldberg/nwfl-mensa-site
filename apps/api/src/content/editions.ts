@@ -246,7 +246,10 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         if (!same(request.membersInputSha256, copies.members.sha256) || !same(request.publicInputSha256, copies.public.sha256)) throw new ConnectError(STALE_FREEZE, Code.Aborted);
         // COMPOSE C1-6: an issue that prints no minutes (none pinned, or none its members' copy may read: only waiting
         // ones are never pinned) is frozen only by the Editor's deliberate choice, checked here, whatever the page sends.
-        // Read from what was just pinned, in this transaction, so it is what the finals print.
+        // Read from what was just pinned, in this transaction, so it is what the finals print. The race with a minutes
+        // change is closed by publication_ledger_lock() taken above: Publish and Withdraw take it too, so a change waits
+        // for this freeze to end, and a change made before the lock makes the input hashes stale (ABORTED). The tests
+        // of it (minutes-freeze.test.ts) run the two in sequence, not at once.
         const withMinutes = await printsMinutes(client, { ...edition, status: 'proof' });
         if (!withMinutes && !request.printWithoutMinutes) throw new ConnectError(NO_MINUTES_FREEZE, Code.FailedPrecondition);
         // R5b-2 (A26 S1; fix round 1, S-1): the edition's NEWEST sign-off request must be signed for exactly the pair
