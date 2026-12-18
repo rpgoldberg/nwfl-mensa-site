@@ -463,6 +463,21 @@ service ContentService {
   rpc GetLinkTarget(GetLinkTargetRequest) returns (GetLinkTargetResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // COMPOSE C1: what an issue still needs (the Editor or the Admin): its
+  // minutes, the Treasurer's report and whether it was compared with the
+  // minutes, and the membership figures. To a caller who reads the members'
+  // copy also the amounts: each of the report's four looked for in the
+  // minutes' text, and the warnings when this report or these figures do not
+  // follow on from the last issue's. Never refused for what is missing.
+  rpc GetIssueChecks(GetIssueChecksRequest) returns (GetIssueChecksResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // COMPOSE C1-2: the Editor's tick that the report agrees with the minutes
+  // (the Editor or the Admin, who reads the members' copy), on an OPEN
+  // edition, for exactly what GetIssueChecks compared. Refused (ABORTED) when
+  // the minutes or the report changed since; a later change of either makes
+  // it stop counting. Audited with no amount.
+  rpc TickReportCompared(TickReportComparedRequest) returns (TickReportComparedResponse);
 }
 
 message ListPublishedItemsRequest {
@@ -815,6 +830,10 @@ message FreezeEditionRequest {
   // stands now is refused (ABORTED): something changed since the Editor looked.
   string members_input_sha256 = 2;
   string public_input_sha256 = 3;
+  // COMPOSE C1-6: the Editor's deliberate choice to freeze an issue whose
+  // minutes it does not print. Without it such a freeze is refused
+  // (FAILED_PRECONDITION); with minutes in the issue it changes nothing.
+  bool print_without_minutes = 4;
 }
 
 message FreezeEditionResponse {
@@ -984,6 +1003,16 @@ message LayoutPlace {
 message LayoutPiece {
   ContentItem item = 1;
   LayoutPlace place = 2;
+  // COMPOSE C1-7: where it prints in the caller's proof (placed or not);
+  // unset when that proof does not print it.
+  PrintPlace print_place = 3;
+}
+
+// COMPOSE C1-7: where a piece prints: its section, and its turn there, from 1,
+// counting every box the section prints before it.
+message PrintPlace {
+  LayoutSection section = 1;
+  int32 turn = 2;
 }
 
 message GetEditionLayoutRequest {
@@ -1349,3 +1378,105 @@ message GetPublishCheckResponse {
   // Why it cannot be published now, in a sentence; empty when it can.
   string why_not = 5;
 }
+
+// COMPOSE C1: an issue's minutes.
+enum MinutesState {
+  MINUTES_STATE_UNSPECIFIED = 0;
+  // None is picked for the issue.
+  MINUTES_STATE_MISSING = 1;
+  // Picked for it, waiting for approval or publishing: not printed if it
+  // is frozen now.
+  MINUTES_STATE_WAITING = 2;
+  // Published in it: printed if it is frozen now.
+  MINUTES_STATE_IN = 3;
+}
+
+// COMPOSE C1: an issue's Treasurer's report.
+enum ReportState {
+  REPORT_STATE_UNSPECIFIED = 0;
+  REPORT_STATE_MISSING = 1;
+  // Entered, not compared with the minutes (or compared with something since
+  // changed).
+  REPORT_STATE_IN = 2;
+  // Entered, and the Editor ticked that it agrees with the minutes as they are.
+  REPORT_STATE_COMPARED = 3;
+}
+
+// COMPOSE C1: an issue's membership figures.
+enum FiguresState {
+  FIGURES_STATE_UNSPECIFIED = 0;
+  FIGURES_STATE_MISSING = 1;
+  FIGURES_STATE_IN = 2;
+}
+
+message GetIssueChecksRequest {
+  string edition_id = 1;
+}
+
+// C1-2: the report's four amounts looked for in the text of the minutes in
+// the issue (as the members' proof prints them, waiting ones included). An
+// aid, not proof.
+message ReportInMinutes {
+  bool beginning_found = 1;
+  bool deposits_found = 2;
+  bool checks_found = 3;
+  bool ending_found = 4;
+  // What was compared, each 64 lowercase hex characters: sent back with the tick.
+  string minutes_sha256 = 5;
+  string report_sha256 = 6;
+  // The Editor ticked exactly this.
+  bool ticked = 7;
+  // A tick was given for minutes or a report since changed: it no longer counts.
+  bool tick_lapsed = 8;
+}
+
+// C1-3: the report's beginning balance against the ending balance of the
+// last earlier issue that has a report. A warning only.
+message CarriedBalance {
+  // Unset when no earlier issue has a report: nothing to compare with.
+  Edition earlier = 1;
+  int64 earlier_ending_cents = 2;
+  int64 beginning_cents = 3;
+  // beginning - earlier ending; 0 when they agree.
+  int64 difference_cents = 4;
+}
+
+// C1-4: the last earlier issue's total, plus who joined, less who left,
+// against this issue's total. A warning only.
+message CarriedMembership {
+  // Unset when no earlier issue has membership figures.
+  Edition earlier = 1;
+  int32 earlier_total = 2;
+  int32 entered = 3;
+  int32 exited = 4;
+  // earlier_total + entered - exited.
+  int32 expected_total = 5;
+  int32 total = 6;
+}
+
+message GetIssueChecksResponse {
+  Edition edition = 1;
+  MinutesState minutes = 2;
+  ReportState treasurer = 3;
+  FiguresState membership = 4;
+  // Only to a caller who reads the members' copy; each set where it applies.
+  // The report as entered.
+  TreasurerReport report = 5;
+  // The report and some minutes are in.
+  ReportInMinutes in_minutes = 6;
+  // The report is in.
+  CarriedBalance balance = 7;
+  // The membership figures are in.
+  CarriedMembership carried_membership = 8;
+  // True for a caller who does not read the members' copy: no amount is given.
+  bool figures_withheld = 9;
+}
+
+message TickReportComparedRequest {
+  string edition_id = 1;
+  // As GetIssueChecks gave them in in_minutes.
+  string minutes_sha256 = 2;
+  string report_sha256 = 3;
+}
+
+message TickReportComparedResponse {}

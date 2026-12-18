@@ -1908,6 +1908,15 @@ export declare type FreezeEditionRequest = Message<"nwfl.mensa.v1.FreezeEditionR
    * @generated from field: string public_input_sha256 = 3;
    */
   publicInputSha256: string;
+
+  /**
+   * COMPOSE C1-6: the Editor's deliberate choice to freeze an issue whose
+   * minutes it does not print. Without it such a freeze is refused
+   * (FAILED_PRECONDITION); with minutes in the issue it changes nothing.
+   *
+   * @generated from field: bool print_without_minutes = 4;
+   */
+  printWithoutMinutes: boolean;
 };
 
 /**
@@ -2418,6 +2427,14 @@ export declare type LayoutPiece = Message<"nwfl.mensa.v1.LayoutPiece"> & {
    * @generated from field: nwfl.mensa.v1.LayoutPlace place = 2;
    */
   place?: LayoutPlace | undefined;
+
+  /**
+   * COMPOSE C1-7: where it prints in the caller's proof (placed or not);
+   * unset when that proof does not print it.
+   *
+   * @generated from field: nwfl.mensa.v1.PrintPlace print_place = 3;
+   */
+  printPlace?: PrintPlace | undefined;
 };
 
 /**
@@ -2425,6 +2442,30 @@ export declare type LayoutPiece = Message<"nwfl.mensa.v1.LayoutPiece"> & {
  * Use `create(LayoutPieceSchema)` to create a new message.
  */
 export declare const LayoutPieceSchema: GenMessage<LayoutPiece>;
+
+/**
+ * COMPOSE C1-7: where a piece prints: its section, and its turn there, from 1,
+ * counting every box the section prints before it.
+ *
+ * @generated from message nwfl.mensa.v1.PrintPlace
+ */
+export declare type PrintPlace = Message<"nwfl.mensa.v1.PrintPlace"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.LayoutSection section = 1;
+   */
+  section: LayoutSection;
+
+  /**
+   * @generated from field: int32 turn = 2;
+   */
+  turn: number;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.PrintPlace.
+ * Use `create(PrintPlaceSchema)` to create a new message.
+ */
+export declare const PrintPlaceSchema: GenMessage<PrintPlace>;
 
 /**
  * @generated from message nwfl.mensa.v1.GetEditionLayoutRequest
@@ -3715,6 +3756,276 @@ export declare type GetPublishCheckResponse = Message<"nwfl.mensa.v1.GetPublishC
 export declare const GetPublishCheckResponseSchema: GenMessage<GetPublishCheckResponse>;
 
 /**
+ * @generated from message nwfl.mensa.v1.GetIssueChecksRequest
+ */
+export declare type GetIssueChecksRequest = Message<"nwfl.mensa.v1.GetIssueChecksRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetIssueChecksRequest.
+ * Use `create(GetIssueChecksRequestSchema)` to create a new message.
+ */
+export declare const GetIssueChecksRequestSchema: GenMessage<GetIssueChecksRequest>;
+
+/**
+ * C1-2: the report's four amounts looked for in the text of the minutes in
+ * the issue (as the members' proof prints them, waiting ones included). An
+ * aid, not proof.
+ *
+ * @generated from message nwfl.mensa.v1.ReportInMinutes
+ */
+export declare type ReportInMinutes = Message<"nwfl.mensa.v1.ReportInMinutes"> & {
+  /**
+   * @generated from field: bool beginning_found = 1;
+   */
+  beginningFound: boolean;
+
+  /**
+   * @generated from field: bool deposits_found = 2;
+   */
+  depositsFound: boolean;
+
+  /**
+   * @generated from field: bool checks_found = 3;
+   */
+  checksFound: boolean;
+
+  /**
+   * @generated from field: bool ending_found = 4;
+   */
+  endingFound: boolean;
+
+  /**
+   * What was compared, each 64 lowercase hex characters: sent back with the tick.
+   *
+   * @generated from field: string minutes_sha256 = 5;
+   */
+  minutesSha256: string;
+
+  /**
+   * @generated from field: string report_sha256 = 6;
+   */
+  reportSha256: string;
+
+  /**
+   * The Editor ticked exactly this.
+   *
+   * @generated from field: bool ticked = 7;
+   */
+  ticked: boolean;
+
+  /**
+   * A tick was given for minutes or a report since changed: it no longer counts.
+   *
+   * @generated from field: bool tick_lapsed = 8;
+   */
+  tickLapsed: boolean;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ReportInMinutes.
+ * Use `create(ReportInMinutesSchema)` to create a new message.
+ */
+export declare const ReportInMinutesSchema: GenMessage<ReportInMinutes>;
+
+/**
+ * C1-3: the report's beginning balance against the ending balance of the
+ * last earlier issue that has a report. A warning only.
+ *
+ * @generated from message nwfl.mensa.v1.CarriedBalance
+ */
+export declare type CarriedBalance = Message<"nwfl.mensa.v1.CarriedBalance"> & {
+  /**
+   * Unset when no earlier issue has a report: nothing to compare with.
+   *
+   * @generated from field: nwfl.mensa.v1.Edition earlier = 1;
+   */
+  earlier?: Edition | undefined;
+
+  /**
+   * @generated from field: int64 earlier_ending_cents = 2;
+   */
+  earlierEndingCents: bigint;
+
+  /**
+   * @generated from field: int64 beginning_cents = 3;
+   */
+  beginningCents: bigint;
+
+  /**
+   * beginning - earlier ending; 0 when they agree.
+   *
+   * @generated from field: int64 difference_cents = 4;
+   */
+  differenceCents: bigint;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.CarriedBalance.
+ * Use `create(CarriedBalanceSchema)` to create a new message.
+ */
+export declare const CarriedBalanceSchema: GenMessage<CarriedBalance>;
+
+/**
+ * C1-4: the last earlier issue's total, plus who joined, less who left,
+ * against this issue's total. A warning only.
+ *
+ * @generated from message nwfl.mensa.v1.CarriedMembership
+ */
+export declare type CarriedMembership = Message<"nwfl.mensa.v1.CarriedMembership"> & {
+  /**
+   * Unset when no earlier issue has membership figures.
+   *
+   * @generated from field: nwfl.mensa.v1.Edition earlier = 1;
+   */
+  earlier?: Edition | undefined;
+
+  /**
+   * @generated from field: int32 earlier_total = 2;
+   */
+  earlierTotal: number;
+
+  /**
+   * @generated from field: int32 entered = 3;
+   */
+  entered: number;
+
+  /**
+   * @generated from field: int32 exited = 4;
+   */
+  exited: number;
+
+  /**
+   * earlier_total + entered - exited.
+   *
+   * @generated from field: int32 expected_total = 5;
+   */
+  expectedTotal: number;
+
+  /**
+   * @generated from field: int32 total = 6;
+   */
+  total: number;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.CarriedMembership.
+ * Use `create(CarriedMembershipSchema)` to create a new message.
+ */
+export declare const CarriedMembershipSchema: GenMessage<CarriedMembership>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetIssueChecksResponse
+ */
+export declare type GetIssueChecksResponse = Message<"nwfl.mensa.v1.GetIssueChecksResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.MinutesState minutes = 2;
+   */
+  minutes: MinutesState;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.ReportState treasurer = 3;
+   */
+  treasurer: ReportState;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.FiguresState membership = 4;
+   */
+  membership: FiguresState;
+
+  /**
+   * Only to a caller who reads the members' copy; each set where it applies.
+   * The report as entered.
+   *
+   * @generated from field: nwfl.mensa.v1.TreasurerReport report = 5;
+   */
+  report?: TreasurerReport | undefined;
+
+  /**
+   * The report and some minutes are in.
+   *
+   * @generated from field: nwfl.mensa.v1.ReportInMinutes in_minutes = 6;
+   */
+  inMinutes?: ReportInMinutes | undefined;
+
+  /**
+   * The report is in.
+   *
+   * @generated from field: nwfl.mensa.v1.CarriedBalance balance = 7;
+   */
+  balance?: CarriedBalance | undefined;
+
+  /**
+   * The membership figures are in.
+   *
+   * @generated from field: nwfl.mensa.v1.CarriedMembership carried_membership = 8;
+   */
+  carriedMembership?: CarriedMembership | undefined;
+
+  /**
+   * True for a caller who does not read the members' copy: no amount is given.
+   *
+   * @generated from field: bool figures_withheld = 9;
+   */
+  figuresWithheld: boolean;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetIssueChecksResponse.
+ * Use `create(GetIssueChecksResponseSchema)` to create a new message.
+ */
+export declare const GetIssueChecksResponseSchema: GenMessage<GetIssueChecksResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.TickReportComparedRequest
+ */
+export declare type TickReportComparedRequest = Message<"nwfl.mensa.v1.TickReportComparedRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * As GetIssueChecks gave them in in_minutes.
+   *
+   * @generated from field: string minutes_sha256 = 2;
+   */
+  minutesSha256: string;
+
+  /**
+   * @generated from field: string report_sha256 = 3;
+   */
+  reportSha256: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.TickReportComparedRequest.
+ * Use `create(TickReportComparedRequestSchema)` to create a new message.
+ */
+export declare const TickReportComparedRequestSchema: GenMessage<TickReportComparedRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.TickReportComparedResponse
+ */
+export declare type TickReportComparedResponse = Message<"nwfl.mensa.v1.TickReportComparedResponse"> & {
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.TickReportComparedResponse.
+ * Use `create(TickReportComparedResponseSchema)` to create a new message.
+ */
+export declare const TickReportComparedResponseSchema: GenMessage<TickReportComparedResponse>;
+
+/**
  * @generated from enum nwfl.mensa.v1.ContentKind
  */
 export enum ContentKind {
@@ -4271,6 +4582,109 @@ export enum SignoffHow {
 export declare const SignoffHowSchema: GenEnum<SignoffHow>;
 
 /**
+ * COMPOSE C1: an issue's minutes.
+ *
+ * @generated from enum nwfl.mensa.v1.MinutesState
+ */
+export enum MinutesState {
+  /**
+   * @generated from enum value: MINUTES_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * None is picked for the issue.
+   *
+   * @generated from enum value: MINUTES_STATE_MISSING = 1;
+   */
+  MISSING = 1,
+
+  /**
+   * Picked for it, waiting for approval or publishing: not printed if it
+   * is frozen now.
+   *
+   * @generated from enum value: MINUTES_STATE_WAITING = 2;
+   */
+  WAITING = 2,
+
+  /**
+   * Published in it: printed if it is frozen now.
+   *
+   * @generated from enum value: MINUTES_STATE_IN = 3;
+   */
+  IN = 3,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.MinutesState.
+ */
+export declare const MinutesStateSchema: GenEnum<MinutesState>;
+
+/**
+ * COMPOSE C1: an issue's Treasurer's report.
+ *
+ * @generated from enum nwfl.mensa.v1.ReportState
+ */
+export enum ReportState {
+  /**
+   * @generated from enum value: REPORT_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: REPORT_STATE_MISSING = 1;
+   */
+  MISSING = 1,
+
+  /**
+   * Entered, not compared with the minutes (or compared with something since
+   * changed).
+   *
+   * @generated from enum value: REPORT_STATE_IN = 2;
+   */
+  IN = 2,
+
+  /**
+   * Entered, and the Editor ticked that it agrees with the minutes as they are.
+   *
+   * @generated from enum value: REPORT_STATE_COMPARED = 3;
+   */
+  COMPARED = 3,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.ReportState.
+ */
+export declare const ReportStateSchema: GenEnum<ReportState>;
+
+/**
+ * COMPOSE C1: an issue's membership figures.
+ *
+ * @generated from enum nwfl.mensa.v1.FiguresState
+ */
+export enum FiguresState {
+  /**
+   * @generated from enum value: FIGURES_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: FIGURES_STATE_MISSING = 1;
+   */
+  MISSING = 1,
+
+  /**
+   * @generated from enum value: FIGURES_STATE_IN = 2;
+   */
+  IN = 2,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.FiguresState.
+ */
+export declare const FiguresStateSchema: GenEnum<FiguresState>;
+
+/**
  * Items, the roster and published editions for the site. Reads return what
  * the caller's token may see; the workflow RPCs need an officer token.
  *
@@ -4794,6 +5208,35 @@ export declare const ContentService: GenService<{
     methodKind: "unary";
     input: typeof GetLinkTargetRequestSchema;
     output: typeof GetLinkTargetResponseSchema;
+  },
+  /**
+   * COMPOSE C1: what an issue still needs (the Editor or the Admin): its
+   * minutes, the Treasurer's report and whether it was compared with the
+   * minutes, and the membership figures. To a caller who reads the members'
+   * copy also the amounts: each of the report's four looked for in the
+   * minutes' text, and the warnings when this report or these figures do not
+   * follow on from the last issue's. Never refused for what is missing.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetIssueChecks
+   */
+  getIssueChecks: {
+    methodKind: "unary";
+    input: typeof GetIssueChecksRequestSchema;
+    output: typeof GetIssueChecksResponseSchema;
+  },
+  /**
+   * COMPOSE C1-2: the Editor's tick that the report agrees with the minutes
+   * (the Editor or the Admin, who reads the members' copy), on an OPEN
+   * edition, for exactly what GetIssueChecks compared. Refused (ABORTED) when
+   * the minutes or the report changed since; a later change of either makes
+   * it stop counting. Audited with no amount.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.TickReportCompared
+   */
+  tickReportCompared: {
+    methodKind: "unary";
+    input: typeof TickReportComparedRequestSchema;
+    output: typeof TickReportComparedResponseSchema;
   },
 }>;
 

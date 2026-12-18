@@ -45,6 +45,8 @@ export interface LayoutRow {
   down: boolean;
   /** Picked for the issue, not published yet: the freeze leaves it out unless it is published first. */
   waiting: boolean;
+  /** C1-7: where it prints in the proof (printsLine). */
+  prints: string;
 }
 
 const titleOf = (item: EditorItem): string => item.working?.title ?? item.live?.title ?? item.slug;
@@ -62,8 +64,23 @@ export function layoutRows(pieces: readonly PlacedPiece[]): LayoutRow[] {
       up: same(pieces[i - 1]),
       down: same(pieces[i + 1]),
       waiting: piece.item.state !== 'published',
+      prints: printsLine(piece),
     };
   });
+}
+
+/** C1-7: a turn as people say it: 1st, 2nd, 3rd, 4th, 11th, 21st. */
+export function turnWord(turn: number): string {
+  const teen = turn % 100 >= 11 && turn % 100 <= 13;
+  const end = teen ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[turn % 10] ?? 'th';
+  return `${turn}${end}`;
+}
+
+/** C1-7: where a piece prints in the proof of the reader's copy, placed or not, in one sentence. */
+export function printsLine(piece: PlacedPiece): string {
+  if (piece.prints === undefined) return 'Not printed in the proof of your copy as it stands.';
+  const where = `${SECTION_WORDS[piece.prints.section]}, ${turnWord(piece.prints.turn)} there.`;
+  return piece.place === undefined ? `Not placed yet: the site prints it in ${where}` : `Prints in ${where}`;
 }
 
 type Plan = { ok: true; places: Place[] } | { ok: false; error: string };

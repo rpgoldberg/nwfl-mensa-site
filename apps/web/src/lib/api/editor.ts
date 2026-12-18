@@ -459,6 +459,8 @@ export interface Place {
 export interface PlacedPiece {
   item: EditorItem;
   place?: Place;
+  /** COMPOSE C1-7: where it prints in the proof of the reader's copy (placed or not); none when that proof leaves it out. */
+  prints?: { section: SectionName; turn: number };
 }
 
 /** R2: an edition's layout as GetEditionLayout gives it. Frozen: the pins as copied, and no layout token. */
@@ -819,7 +821,9 @@ function placeOf(place: LayoutPlace | undefined): Place | undefined {
 
 function pieceOf(piece: LayoutPiece): PlacedPiece {
   const place = placeOf(piece.place);
-  return { item: itemOf(piece.item), ...(place === undefined ? {} : { place }) };
+  const at = piece.printPlace;
+  const prints = at === undefined || at.section === LayoutSection.UNSPECIFIED ? undefined : { section: nameOf(SECTIONS, at.section), turn: at.turn };
+  return { item: itemOf(piece.item), ...(place === undefined ? {} : { place }), ...(prints === undefined ? {} : { prints }) };
 }
 
 const placeOut = (p: Place) => ({ itemId: p.itemId, section: SECTIONS[p.section], position: p.position, size: SIZES[p.size] });

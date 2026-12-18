@@ -276,7 +276,7 @@ export function contentRoutes(deps: ContentDeps): (router: ConnectRouter) => voi
       ...workflowHandlers({ db, logger: deps.logger, now: deps.now }),
       ...linkGateHandlers({ db, logger: deps.logger, now: deps.now }),
       ...editionHandlers({ db, logger: deps.logger }),
-      ...layoutHandlers({ db }),
+      ...layoutHandlers({ db, logger: deps.logger }),
       ...proofHandlers({ db, logger: deps.logger }),
       ...figureHandlers({ db, logger: deps.logger }),
       ...signoffHandlers({ db, logger: deps.logger }),

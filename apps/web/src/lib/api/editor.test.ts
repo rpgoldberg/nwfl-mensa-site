@@ -1128,10 +1128,10 @@ describe('grpcEditor: the layout (NEWS-RENDER R2)', () => {
   const answer = {
     edition: EDITION,
     pieces: [
-      { item: ITEM, place: { itemId: ITEM_ID, section: LayoutSection.FRONT, position: 2, size: PieceSize.LARGE } },
-      { item: { ...ITEM, id: PAGE_ID } },
+      { item: ITEM, place: { itemId: ITEM_ID, section: LayoutSection.FRONT, position: 2, size: PieceSize.LARGE }, printPlace: { section: LayoutSection.FRONT, turn: 3 } },
+      { item: { ...ITEM, id: PAGE_ID }, printPlace: { section: LayoutSection.UNSPECIFIED, turn: 1 } },
     ],
-    standing: [{ item: { ...ITEM, id: PAGE_ID }, place: { itemId: PAGE_ID, section: LayoutSection.BACK, position: 1, size: PieceSize.UNSPECIFIED } }],
+    standing: [{ item: { ...ITEM, id: PAGE_ID }, place: { itemId: PAGE_ID, section: LayoutSection.BACK, position: 1, size: PieceSize.UNSPECIFIED }, printPlace: { section: LayoutSection.BACK, turn: 1 } }],
     pageItems: [ITEM],
     layoutToken: 'lay-tok',
     standingToken: 'stand-tok',
@@ -1167,6 +1167,9 @@ describe('grpcEditor: the layout (NEWS-RENDER R2)', () => {
       [PAGE_ID, undefined],
     ]);
     expect(layout.standing.map((p) => p.place)).toEqual([{ itemId: PAGE_ID, section: 'back', position: 1, size: 'normal' }]);
+    // C1-7: where each prints in the proof; none where the answer gives none (or an unspecified section).
+    expect(layout.pieces.map((p) => p.prints)).toEqual([{ section: 'front', turn: 3 }, undefined]);
+    expect(layout.standing.map((p) => p.prints)).toEqual([{ section: 'back', turn: 1 }]);
     expect(layout.pageItems.map((i) => i.id)).toEqual([ITEM_ID]);
     const saved = await api.saveEditionLayout(OFFICER, EDITION_ID, 'lay-tok', [{ itemId: ITEM_ID, section: 'column', position: 1, size: 'small' }]);
     expect(saved.layoutToken).toBe('lay-tok');
