@@ -57,12 +57,12 @@ describe('passagesOf: the same digits and cents, grouping ignored', () => {
     expect(passagesOf(`${left}$30.00`, 3000n)).toEqual([{ before: `${'a'.repeat(39)}$`, amount: '30.00', after: '', clippedBefore: true, clippedAfter: false }]);
     expect(passagesOf('Line one\nPaid $30.00\nLine three', 3000n)).toEqual([{ before: 'Paid $', amount: '30.00', after: '', clippedBefore: false, clippedAfter: false }]);
     // An odd offset on both sides: a plain cut at 40 code units would split a character in two.
-    const astral = `x${'\u{1f600}'.repeat(30)}30.00y${'\u{1f600}'.repeat(30)}`;
+    const astral = `${'\u{1f600}'.repeat(30)}z30.00y${'\u{1f600}'.repeat(30)}`;
     const [p] = passagesOf(astral, 3000n) as [Passage];
     expect(p.before.length).toBeLessThanOrEqual(40);
     expect(p.after.length).toBeLessThanOrEqual(40);
     expect(p.before.isWellFormed() && p.after.isWellFormed()).toBe(true);
-    expect([...p.before].every((c) => c === '\u{1f600}') && p.after.startsWith('y') && [...p.after.slice(1)].every((c) => c === '\u{1f600}')).toBe(true);
+    expect(p.before.endsWith('z') && [...p.before.slice(0, -1)].every((c) => c === '\u{1f600}') && p.after.startsWith('y') && [...p.after.slice(1)].every((c) => c === '\u{1f600}')).toBe(true);
     expect(p.before.length).toBeGreaterThanOrEqual(38);
     expect(p).toMatchObject({ clippedBefore: true, clippedAfter: true });
   });
