@@ -331,9 +331,9 @@ describe('isHostOnlyCookie (MT-30)', () => {
   });
 });
 
-describe('PUBLISH-TRUTH P3: /minutes and /finances differ by reader, so no shared cache keeps them', () => {
+describe('PUBLISH-TRUTH P3 and B1: /minutes, /finances and Home differ by reader, so no shared cache keeps them', () => {
   it('is private for everyone, and never stored once a session cookie is sent', () => {
-    for (const path of ['/minutes', '/finances']) {
+    for (const path of ['/minutes', '/finances', '/']) {
       const anon = cacheControl({ path, cookieHeader: undefined, status: 200, setsCookie: false });
       expect(anon).toMatch(/^private,/);
       expect(cdnCacheControl(anon)).toBe('no-store');

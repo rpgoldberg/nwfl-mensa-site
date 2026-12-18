@@ -73,6 +73,13 @@ const reads: ApiReads = {
   search: () => Promise.resolve({ kind: 'ok', hits: [], hasMore: false }),
 };
 
+/** The pieces without the members-only mark the public's never carries (PUBLISH-TRUTH), so the pin is the one taken before. */
+const pinned = (items: ReadonlyArray<{ membersOnly: boolean }>) =>
+  items.map((one) => {
+    expect(one.membersOnly).toBe(false);
+    return Object.fromEntries(Object.entries(one).filter(([key]) => key !== 'membersOnly'));
+  });
+
 describe('the public output of the live reads, as before A14', () => {
   it('is unchanged for every section', async () => {
     const live = liveData(reads);
@@ -80,11 +87,11 @@ describe('the public output of the live reads, as before A14', () => {
     // the public, none and none, so the pieces themselves are compared as pinned.
     const summaries = await live.treasurerSummaries();
     expect(summaries.tokenRefused).toBe(false);
-    expect(summaries.items.map((one) => one.membersOnly)).toEqual(summaries.items.map(() => false));
     const out = {
-      treasurerSummaries: summaries.items.map((one) => Object.fromEntries(Object.entries(one).filter(([key]) => key !== 'membersOnly'))),
-      presidentReport: await live.presidentReport(),
-      announcements: await live.announcements(),
+      treasurerSummaries: pinned(summaries.items),
+      // B1: Home's two read as /minutes does; for the public, none members-only, compared as pinned.
+      presidentReport: pinned([await live.presidentReport()].flatMap((one) => (one ? [one] : [])))[0],
+      announcements: pinned(await live.announcements()),
       issues: await live.issues(),
       files: await Promise.all(FILES.map((f) => live.file(f.id))),
     };

@@ -1371,6 +1371,28 @@ describe('liveData.minutes and liveData.treasurerSummaries as a reader', () => {
     });
   }
 
+  for (const [name, kind, read] of [
+    ['announcements', ContentKind.ANNOUNCEMENT, async (live: ReturnType<typeof liveData>, as?: Reader) => live.announcements(as, { signIn: '/sign-in?return=%2F' })],
+    ['presidentReport', ContentKind.PRESIDENT_REPORT, async (live: ReturnType<typeof liveData>, as?: Reader) => [await live.presidentReport(as, { signIn: '/sign-in?return=%2F' })].flatMap((one) => (one ? [one] : []))],
+  ] as const) {
+    it(`B1 ${name}: Home reads as the member, who gets the members-only piece; the public is told of none`, async () => {
+      const asked: (string | undefined)[] = [];
+      const members = [piece('members-only', kind, ItemVisibility.MEMBERS, [para('Dues agreed')]), piece('open', kind, ItemVisibility.PUBLIC, [para('Met at the library'), passage])];
+      const publics = [piece('members-only', kind, ItemVisibility.MEMBERS, [redacted]), piece('open', kind, ItemVisibility.PUBLIC, [para('Met at the library'), redacted])];
+      const live = liveData(reads({ listPublishedItems: (_k, _size, as) => (asked.push(as?.bearer), Promise.resolve(as ? members : publics)) }), { membersTeasers: true });
+      const mine = await read(live, member);
+      expect(mine[0]).toMatchObject({ slug: 'members-only', membersOnly: true });
+      expect(mine[0]!.bodyHtml).toContain('Dues agreed');
+      const theirs = await read(live);
+      expect(theirs.map((one) => one.slug)).toEqual(['open']);
+      expect(JSON.stringify(theirs)).not.toContain('members-only');
+      expect(asked).toEqual(['member.token', undefined]);
+      // A refused token: the public's answer.
+      const refused = liveData(reads({ listPublishedItems: (_k, _size, as) => (as ? Promise.reject(new ApiTokenRefused('ListPublishedItems')) : Promise.resolve(publics)) }));
+      expect((await read(refused, member)).map((one) => one.slug)).toEqual(['open']);
+    });
+  }
+
   it('reads past the first page, a bounded number of pages, so a readable piece behind 50 members ones is still listed (P5)', async () => {
     const asked: (number | undefined)[] = [];
     const live = liveData(reads({ listPublishedItems: (_k, size, _as, pages) => (asked.push(size, pages), Promise.resolve([])) }));

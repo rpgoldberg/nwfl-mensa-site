@@ -18,6 +18,9 @@ import { formatDate } from '../data/format';
 import { currentIssue } from '../data/site-data';
 import Base from '../layouts/Base.astro';
 import { attempt, markUnavailable } from '../lib/api/page';
+import { readerFor, signInLink } from '../lib/auth/bearer';
+import { runtimeDeps } from '../lib/auth/flow';
+import { MEMBERS_RULE } from '../lib/document';
 import { addDays, comingUp, todayCentral } from '../lib/calendar';
 import { visibleContent } from '../lib/content';
 import { MENSA_LINKS, SITE_NAME, page } from '../lib/site';
@@ -26,8 +29,14 @@ const p = page('/');
 const live = liveData();
 const now = new Date();
 const today = todayCentral(now);
+// PUBLISH-TRUTH B1: the report and the announcements are read as the signed-in reader, as /minutes is: a member reads a
+// members-only one, marked not to forward; the public is told of neither. A signed-in Home is never stored
+// (server/policy.mjs: the session cookie makes it private, no-store); an anonymous one keeps its headers.
+const auth = runtimeDeps();
+const { reader } = readerFor(Astro.locals.session, auth);
+const signIn = signInLink(auth, PUBLIC_ONLY, '/');
 const [week, report, announcements] = live
-  ? await Promise.all([attempt(() => live.events(today, addDays(today, 6))), attempt(() => live.presidentReport()), attempt(() => live.announcements())])
+  ? await Promise.all([attempt(() => live.events(today, addDays(today, 6))), attempt(() => live.presidentReport(reader, { signIn })), attempt(() => live.announcements(reader, { signIn }))])
   : [];
 if ([week, report, announcements].some((loaded) => loaded && !loaded.ok)) markUnavailable(Astro.response);
 // W-LOOK2: what ended earlier today has left "Coming up".
@@ -59,6 +68,7 @@ const issue = siteData.isSample ? undefined : currentIssue(visibleContent(await 
             <article class="item" data-source={report.value.source}>
               <p class="eyebrow" id="president-title">From the President{report.value.publishedOn && <> · {formatDate(report.value.publishedOn)}</>}</p>
               <h2>{report.value.title}</h2>
+              {report.value.membersOnly && <p class="members-rule">{MEMBERS_RULE}</p>}
               {report.value.summary && <p class="lead">{report.value.summary}</p>}
               <div class="prose" set:html={report.value.bodyHtml} />
               <ItemFiles files={report.value.files} />
@@ -80,6 +90,7 @@ const issue = siteData.isSample ? undefined : currentIssue(visibleContent(await 
             : announcements.value.length > 0 ? announcements.value.map((a) => (
               <article class="item" data-source={a.source}>
                 <h3>{a.title}</h3>
+                {a.membersOnly && <p class="members-rule">{MEMBERS_RULE}</p>}
                 {a.summary && <p>{a.summary}</p>}
                 <div class="prose" set:html={a.bodyHtml} />
                 <ItemFiles files={a.files} />

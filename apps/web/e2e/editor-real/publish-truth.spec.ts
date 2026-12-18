@@ -3,6 +3,8 @@
 //   P2: the Treasurer writes Minutes, with a members passage, on the form; saves it, sends it, it is approved and
 //       published; the public reads it on /minutes without the passage, and a search hit opens it there; a member
 //       signed in reads the passage on /minutes, marked not to forward.
+//   B1: a members-only announcement is on a member's Home, where the member's search hit for it lands; the public's
+//       Home and search name it nowhere.
 //   P1: a Treasurer's summary sent with "Website" unticked is published, and is on no public page or feed, nor a
 //       member's /finances; its revision opens with "Website" still unticked.
 // Approve and Publish are called on the API with each person's own token, as round-trip.spec.ts does.
@@ -82,7 +84,8 @@ test('P1: a summary sent with Website unticked is published, and is on no public
   expect(live?.live?.targets).toMatchObject({ website: false, newsletter: true });
 
   for (const [path, { body }] of await publicBodies([], words)) {
-    expect(body.includes(words), `${path} holds the newsletter-only summary`).toBe(false);
+    // /search writes the words searched for back into its box: there the title is the check.
+    if (!path.startsWith('/search')) expect(body.includes(words), `${path} holds the newsletter-only summary`).toBe(false);
     expect(body.includes(title), `${path} names the newsletter-only summary`).toBe(false);
   }
   const member = await person(browser, 'member');
@@ -99,4 +102,38 @@ test('P1: a summary sent with Website unticked is published, and is on no public
   await t.goto(`/officer-area/news/${id}/preview`);
   await expect(t.getByRole('checkbox', { name: 'Website' })).not.toBeChecked();
   await treasurer.context.close();
+});
+
+test('B1: a members-only announcement is on a member’s Home, where their search hit lands; the public is told of it nowhere', async ({ browser }) => {
+  const words = marker('membersnote');
+  const title = `Members evening ${marker('t')}`;
+  const treasurer = await person(browser, 'treasurer');
+  const t = treasurer.page;
+  const id = await createItem(t, title, 'Announcement');
+  await t.getByRole('radio', { name: 'Members only', exact: true }).check();
+  await textBox(t).fill(`Bring a game. ${words}`);
+  await saveTop(t).click();
+  await expect(t.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+  await send(t, id, true);
+  await approveAndPublish(id);
+  await treasurer.context.close();
+
+  for (const [path, { body }] of await publicBodies([], words)) {
+    expect(body.includes(title), `the public's ${path} names the members-only announcement`).toBe(false);
+    if (!path.startsWith('/search')) expect(body.includes(words), `the public's ${path} holds its text`).toBe(false);
+  }
+
+  const member = await person(browser, 'member');
+  const m = member.page;
+  await m.goto(`/search?q=${encodeURIComponent(words)}`);
+  await m.getByRole('link', { name: title }).click();
+  await expect(m).toHaveURL(/\/$/);
+  const card = m.locator('article.item', { has: m.getByRole('heading', { name: title }) });
+  await expect(card).toBeVisible();
+  await expect(card).toContainText(words);
+  await expect(card).toContainText("Members only, please don't forward");
+  const home = await m.request.get('/');
+  expect(home.headers()['cache-control']).toBe('private, no-store');
+  expect(home.headers()['cdn-cache-control']).toBe('no-store');
+  await member.context.close();
 });

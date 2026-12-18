@@ -7,8 +7,8 @@
 //
 // /news alone (A14: news() and file()), the links in its PDFs (LINKS L4:
 // link(), the leaving page), the archive search (ARCHIVE-SEARCH: search(),
-// /search), and /minutes and /finances (PUBLISH-TRUTH P3: minutes() and
-// treasurerSummaries()) may be read as a signed-in reader, with
+// /search), /minutes and /finances (PUBLISH-TRUTH P3: minutes() and
+// treasurerSummaries()), and Home's report and announcements (B1) may be read as a signed-in reader, with
 // their token. The API decides what the token may see; the view here follows
 // the API's answer, gated by the session's nwfl enrolee claim (D4): a members
 // copy, a members item, a members passage or a members file only where the
@@ -114,8 +114,10 @@ export interface LiveData {
   treasurerSummaries(as?: Reader, options?: { signIn?: string | undefined }): Promise<ReaderList>;
   /** The published minutes, as the API orders them (the latest published first), as for treasurerSummaries. */
   minutes(as?: Reader, options?: { signIn?: string | undefined }): Promise<ReaderList>;
-  presidentReport(): Promise<ItemView | undefined>;
-  announcements(): Promise<ItemView[]>;
+  /** Home's (PUBLISH-TRUTH B1): the President's latest report the reader may read, as for minutes(); none if there is none. */
+  presidentReport(as?: Reader, options?: { signIn?: string | undefined }): Promise<NewsItemView | undefined>;
+  /** Home's: the latest ANNOUNCEMENTS_SHOWN announcements the reader may read, as for minutes(). */
+  announcements(as?: Reader, options?: { signIn?: string | undefined }): Promise<NewsItemView[]>;
   /** The newsletter's published issues, newest first, each with its public PDF. */
   issues(): Promise<Issue[]>;
   /** /news: the issues and the articles, as the reader may have them, or as the public with no reader. `signIn`: where Sign in is, for the public box. */
@@ -256,7 +258,6 @@ function membersPdfs(files: readonly StoredFile[]): FileLink[] {
     .map((f) => ({ href: `/documents/${f.id}.pdf`, label: f.filename, members: true as const }));
 }
 
-const publicItems = (items: readonly ContentItem[]) => items.filter((i) => i.live?.visibility === ItemVisibility.PUBLIC).map((i) => itemView(i));
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 /** The issue loader's title (apps/api README, "Loading a newsletter issue"): two months of one year, except December (below). */
@@ -277,6 +278,8 @@ function issuePeriod(title: string): string | undefined {
 const ISSUES_PAGE = 50;
 /** Minutes are read a page of 50 at a time (the API's largest page), at most MAX_PAGES pages: every piece for years to come. */
 const MINUTES_PAGE = 50;
+/** Home's announcements: the newest three. */
+const ANNOUNCEMENTS_SHOWN = 3;
 /** The treasurer's summaries shown: the newest twelve. */
 const TREASURER_SHOWN = 12;
 /**
@@ -447,8 +450,8 @@ export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOption
       return { ...list, items: list.items.slice(0, TREASURER_SHOWN) };
     },
     minutes: async (given, { signIn } = {}) => readerList(ContentKind.MINUTES, MINUTES_PAGE, given, signIn, isMinutes),
-    presidentReport: async () => publicItems(await reads.listPublishedItems(ContentKind.PRESIDENT_REPORT, 5))[0],
-    announcements: async () => publicItems(await reads.listPublishedItems(ContentKind.ANNOUNCEMENT, 3)),
+    presidentReport: async (given, { signIn } = {}) => (await readerList(ContentKind.PRESIDENT_REPORT, 5, given, signIn, () => true)).items[0],
+    announcements: async (given, { signIn } = {}) => (await readerList(ContentKind.ANNOUNCEMENT, ANNOUNCEMENTS_SHOWN, given, signIn, () => true)).items.slice(0, ANNOUNCEMENTS_SHOWN),
     issues: async () => issueList(await reads.listPublishedItems(ContentKind.DOCUMENT, ISSUES_PAGE), false),
 
     news: async (given, { signIn } = {}) => {
