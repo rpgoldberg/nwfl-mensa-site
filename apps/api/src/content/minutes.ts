@@ -27,6 +27,6 @@ export async function minutesOf(db: Queryable, edition: EditionRow, as: ReadAs):
   return { rows, trees: rows.map((row) => itemTree(row, 'members', lens)) };
 }
 
-/** Whether the edition prints minutes as it stands: an open one as its freeze would pin it, a frozen one by its pins. */
+/** Whether the edition prints minutes by its pins: the freeze asks this of what it has just pinned. */
 export const printsMinutes = async (db: Queryable, edition: EditionRow): Promise<boolean> =>
-  (await minutesOf(db, edition, OPEN.has(edition.status) ? 'frozen' : 'now')).rows.length > 0;
+  (await minutesOf(db, edition, 'now')).rows.length > 0;
