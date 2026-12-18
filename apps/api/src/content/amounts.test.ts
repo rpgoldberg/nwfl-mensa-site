@@ -91,7 +91,7 @@ describe('amountsIn: a number a reader may read another way is not found', () =>
     expect(found('Ending balance $ -30.00')).toEqual([]);
     expect(found('Ending balance $- 30.00')).toEqual([]);
     expect(found('Ending balance -\n$30.00')).toEqual([]);
-    expect(found('Between 10.00 - 30.00')).toEqual(['1000']);
+    expect(found('Between 10.00 - 30.00')).toEqual([]);
   });
 
   it('a bracket with a space inside is doubtful', () => {
@@ -131,10 +131,9 @@ describe('amountsIn: a number a reader may read another way is not found', () =>
     expect(found('Total 1\u03362\u03363\u03364\u0336.\u03365\u03360\u0336')).toEqual([]);
     expect(found('Total $1\u0336,234.50')).toEqual([]);
     expect(found('Total \ud835\udfcf234.50')).toEqual([]);
-    // Outside the first plane: a letter, a digit or a mark joined to it spoils it; a currency or a dash before it is
-    // doubtful; any other sign (an emoji) is not part of the number.
+    // Outside the first plane: no character is on an allow-list, so any one next to it spoils it (an emoji too).
     expect(found('Total \u{1d400}1234.50 and 1234.50\u{1d165} and \u{1e2ff}30.00 and \u{10ead}30.00')).toEqual([]);
-    expect(found('Total \u{1f600}30.00')).toEqual(['3000']);
+    expect(found('Total \u{1f600}30.00')).toEqual([]);
     expect(found('Total \u0967234.50')).toEqual([]);
     expect(found('Total \uff11\uff12\uff13\uff14\uff0e\uff15\uff10 and \uff04\uff18\uff15 and \uff0d\uff04\uff13\uff10\uff0e\uff10\uff10')).toEqual(['-3000', '123450', '8500']);
   });
@@ -148,10 +147,11 @@ describe('amountsIn: a number a reader may read another way is not found', () =>
     }
     expect(found('Ending balance 30.00$')).toEqual([]);
     expect(found('Ending balance 30.00 CR and 40.00 dr and $50.00 Cr.')).toEqual([]);
-    expect(found('Ending balance 30.00 credit')).toEqual(['3000']);
+    expect(found('Ending balance 30.00 credit')).toEqual([]);
     expect(found('Check #1234.50 and # 1234.50 and #$1234.50')).toEqual([]);
     expect(found('Deposits $1\u20444 and $1\u22154 and $1/4 and 3/$1.00 and 3\u2044$1.00')).toEqual([]);
-    expect(found('Dues are $30.00/year')).toEqual(['3000']);
+    expect(found('Dues are $30.00/year')).toEqual([]);
+    expect(found('Dues are $30.00 a year')).toEqual(['3000']);
   });
 
   it('a number with cents and no $ next to am or pm, or after "section" or \u00a7, is doubtful; with a $ it counts', () => {
@@ -160,6 +160,65 @@ describe('amountsIn: a number a reader may read another way is not found', () =>
     expect(found('We paid $10.30 am rent, under section $1.50')).toEqual(['1030', '150']);
     expect(found('A rule 10.30 with no marker')).toEqual(['1030']);
     expect(found('The amazing 10.30 and the bisection 1.50')).toEqual(['1030', '150']);
+  });
+});
+
+describe('amountsIn: allow-lists on both sides (fix round 2)', () => {
+  // Marks a reader may take for a minus that are not dashes: never a positive "found", against the number or a space away.
+  const MINUS_LIKE = ['\u02d7', '\u2796', '\u2043', '\u23af', '\u2500', '\u2053', '\u203e', '\u00af', '\ufe63', '\uff0d', '\u2010', '\u2011', '\u2015', '\u2e3a', '\ufe58', '\u1428', '\u30fc', '\u2cba', '\u{10191}', '\u{1f5d5}', '\u02c9', '\u2014'];
+  it.each(MINUS_LIKE.map((m) => [`U+${m.codePointAt(0)!.toString(16).padStart(4, '0')}`, m]))('%s before an amount never reads as a plus', (_name, m) => {
+    expect(found(`Ending balance ${m}$30.00 now`)).not.toContain('3000');
+    expect(found(`Ending balance ${m}30.00 now`)).not.toContain('3000');
+    expect(found(`Ending balance ${m} 30.00 now`)).not.toContain('3000');
+    expect(found(`Ending balance ${m} $30.00 now`)).not.toContain('3000');
+  });
+
+  it('a minus-like mark in one node and the number in the next is read the same', () => {
+    const via = (...parts: string[]) => [...amountsIn(minutesText([tree(para(...parts.map((p, i) => t(p, i % 2 === 1))))]))].map(String).sort();
+    expect(via('End ', '-', '$30.00')).toEqual(['-3000']);
+    expect(via('End ', '\u2013', '$30.00')).toEqual([]);
+    expect(via('End ', '(', '30.00)')).toEqual(['-3000']);
+    expect(via('End ', '\u02d7', '30.00')).toEqual([]);
+  });
+
+  it('every kind of space between digit groups: neither part is found', () => {
+    for (const sp of ['\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200a', '\u202f', '\u3000', '\u205f', '\u1680', '\t', '\n', '\u2028', '\u2029', '\u00a0', '\u000b', '\u000c', '\u0085', '\u180e', '\ufeff', '\u200b']) {
+      const name = `U+${sp.codePointAt(0)!.toString(16)}`;
+      expect(found(`Balance 1${sp}234.50 at close`), name).toEqual([]);
+      expect(found(`Balance $1${sp}234.50 at close`), name).toEqual([]);
+      // Through the minutes' text a character print drops (a control, an invisible one) is gone: the reader sees 1234.50.
+      expect([...amountsIn(minutesText([tree(para(t(`Balance 1${sp}234.50 at close`)))]))], name).not.toContain(23450n);
+    }
+  });
+
+  it('mixed full-width, foreign digits and a lone surrogate', () => {
+    expect(found('End \uff0d30.00')).toEqual(['-3000']);
+    expect(found('End 1\uff0c234.50')).toEqual(['123450']);
+    expect(found('End 3\u00b9.00')).toEqual([]);
+    expect(found('End \u{1d7d1}30.00 and 1,\u{1d7d0}34.50')).toEqual([]);
+    expect(found('End 1\ufe0f\u20e3234.50')).toEqual([]);
+    expect(found('End \ud83530.00')).toEqual([]);
+  });
+
+  it('a word before or after: minus, less, negative, credit, debit or a currency code but USD make it doubtful', () => {
+    for (const word of ['minus', 'Less', 'NEGATIVE', 'credit', 'debit', 'EUR', 'gbp', 'CAD', 'JPY']) {
+      expect(found(`End ${word} $30.00 now`), word).toEqual([]);
+      expect(found(`End ${word} 30.00 now`), word).toEqual([]);
+      expect(found(`End $30.00 ${word} now`), word).toEqual([]);
+      expect(found(`End 30.00 ${word}.`), word).toEqual([]);
+      expect(found(`End ${word}: $30.00 now`), word).toEqual([]);
+    }
+    expect(found('End USD 30.00, or 30.00 usd, or $30.00 dollars, or 40.00 Dollars.')).toEqual(['3000', '4000']);
+    expect(found('The lessee paid $30.00 and the debitor 40.00 in credits')).toEqual(['3000', '4000']);
+  });
+
+  it('anything but the listed punctuation right before or after is doubtful; the accept forms all still count', () => {
+    expect(found('End 30.00 -')).toEqual([]);
+    expect(found('End #30.00, @30.00, *30.00, ~30.00, ^30.00, 30.00*, 30.00~, 30.00]')).toEqual([]);
+    expect(found('Paid (total $30.00) in full')).toEqual([]);
+    expect(found('Beginning $1,234.50, then 1,234.50; also 1234.50: (1,234.50) and -1,234.50 and \u22121,234.50 and $1,234!')).toEqual(['-123450', '123400', '123450']);
+    expect(found('\u201c$30.00\u201d, \u2018$40.00\u2019 and "$50.00"? Yes: $60.00!')).toEqual(['3000', '4000', '5000', '6000']);
+    expect(found('$1.00\n-$2.00\n$3.00 (see note)')).toEqual(['-200', '100', '300']);
   });
 });
 

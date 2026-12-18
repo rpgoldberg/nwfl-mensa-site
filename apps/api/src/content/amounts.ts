@@ -17,19 +17,22 @@
 //                 dollars with the sign: $1,234. A minus (- or U+2212) right
 //                 before it or brackets right around it make it negative.
 //
-// THE RULE: any doubt is "not found", never "found". A number a reader may
-// read another way is no amount at all:
-//   - part of a longer number: a letter, a digit, a point, or a grouping mark
-//     joined to a digit next to it; digits grouped by a space (1 234.50);
-//   - a sign not sure: any other dash, or a minus, bracket or $ with a space
-//     between it and the number (only "$ 30.00" alone reads one way); a
-//     bracket with a space inside;
-//   - digits that are not ASCII: only full-width forms fold to ASCII. A
-//     superscript, circled or fraction digit or a combining mark next to a
-//     digit spoils the number;
-//   - another currency (any but $), CR or DR after it, # before it, a
-//     fraction slash next to it; cents without $ next to am or pm, or after
-//     "section", "sec." or the section sign. "10.30" with no marker counts.
+// THE RULE: any doubt is "not found", never "found". The edges of a number
+// are ALLOW-lists, so a character nobody listed can never make a "found":
+//   - right before the number or its sign ($ ( - U+2212): the start, a space,
+//     or : ; , " “ ” ‘ ’ ! ? (not after a digit). Across spaces: the start,
+//     that punctuation, . or ), a Latin letter, or a digit after a sign (no
+//     sign: 1 234.50 is one number). "$ 30.00" alone may stand apart;
+//   - right after it (and its closing bracket, when it opened one): the end,
+//     a space, or . , : ; " ” ’ ! ? (not before a digit). Across spaces: the
+//     end, that punctuation, ) $ (, a Latin letter, a digit (not after whole
+//     dollars), or a minus that starts the next amount;
+//   - the word before or after it (any case): minus, less, negative, credit,
+//     debit, CR, DR or a currency code but USD; cents without $ next to am or
+//     pm, or after "section" or "sec.";
+//   - only ASCII digits and their full-width forms are digits. A superscript,
+//     circled or fraction digit, a combining mark next to a digit, a letter,
+//     symbol or punctuation not listed: doubtful. "10.30" alone counts.
 // ============================================================================
 import type { Block, Inline, Tree } from './tree.js';
 
@@ -41,11 +44,8 @@ const INVISIBLE = /\p{Default_Ignorable_Code_Point}|(?![\t\n])\p{Cc}/gu;
 const CANDIDATE = /[0-9][0-9,.]*/g;
 /** Grouped by threes with no leading zero, or plain; then two decimals or none. */
 const SHAPE = /^(?:[1-9]\d{0,2}(?:,\d{3})+|0|[1-9]\d*)(?:\.(\d{2}))?$/;
-const WORDISH = /[\p{L}\p{N}_]/u;
 const DIGIT = /\p{N}/u;
-/** Marks that group digits in other customs: a number joined by one to a digit is one number. */
-const GROUPING = new Set(["'", '\u2019']);
-/** Every space but the plain one (NBSP, thin, figure...): read as a grouping mark. */
+/** Every space but the plain one (NBSP, thin, figure...): read as a grouping mark, which is on no allow-list. */
 const OTHER_SPACE = /(?! )\p{Zs}/gu;
 /** The full-width forms of ASCII: the only characters folded (U+FF01 to U+FF5E). */
 const FULL_WIDTH = /[\uff01-\uff5e]/gu;
@@ -55,15 +55,24 @@ const ASTRAL = /[\u{10000}-\u{10ffff}]/gu;
 const MARK_AFTER_LETTER = /(?<=\p{L})\p{M}+/gu;
 const MARK = /\p{M}+/gu;
 const FOREIGN_DIGIT = '\u0660';
+/** A letter outside the first plane: one no allow-list holds. */
+const FOREIGN_LETTER = '\u0416';
 const MINUS = new Set(['-', '\u2212']);
 const PREFIX = new Set(['$', '(', '-', '\u2212']);
 const SPACE = /\s/u;
-/** What may stand between a word and the number: spaces, signs, brackets, currencies, dashes, #, the section sign. */
-const LEAD = /[\s$(\u2212\p{Pd}\p{Sc}#\u00a7]/u;
-const DASH = /[\p{Pd}\u2212]/u;
-const CURRENCY = /\p{Sc}/u;
-const SLASHES = new Set(['/', '\u2044', '\u2215']);
-const CREDIT = /^(?:cr|dr)(?![\p{L}\p{N}_])/iu;
+/** The allow-lists: right before the number or its sign, and right after it. */
+const BEFORE = new Set([':', ';', ',', '"', '\u201c', '\u201d', '\u2018', '\u2019', '!', '?']);
+const AFTER = new Set(['.', ',', ':', ';', '"', '\u201d', '\u2019', '!', '?']);
+/** Across spaces, besides those: before it, the end of a sentence or an aside; after it, an aside or the next amount. */
+const FAR_BEFORE = new Set([...BEFORE, '.', ')']);
+const FAR_AFTER = new Set([...AFTER, ')', '$', '(']);
+const ASCII_DIGIT = /^[0-9]$/;
+const LATIN = /\p{Script=Latin}/u;
+const LETTER = /\p{L}/u;
+const MODIFIER = /\p{Lm}/u;
+/** Words that make the number's sign or currency doubtful (a currency code is any but USD). */
+const DOUBT_WORDS = new Set(['minus', 'less', 'negative', 'credit', 'debit', 'cr', 'dr']);
+const CODES = new Set(Intl.supportedValuesOf('currency').map((code) => code.toLowerCase()).filter((code) => code !== 'usd'));
 const CLOCK = /^[ap]\.?m(?![\p{L}\p{N}_])/iu;
 const SECTION = /(?:^|[^\p{L}\p{N}_])(?:section|sec\.)\s*$/iu;
 
@@ -90,8 +99,28 @@ export function minutesText(trees: readonly Tree[]): string {
 
 const at = (text: string, index: number): string => (index >= 0 && index < text.length ? (text[index] as string) : '');
 const isDigit = (c: string): boolean => c !== '' && DIGIT.test(c);
-const isWordish = (c: string): boolean => c !== '' && WORDISH.test(c);
 const isSpace = (c: string): boolean => c !== '' && SPACE.test(c);
+/** A letter a word of the minutes is made of: Latin, not a modifier letter. */
+const isLatin = (c: string): boolean => c !== '' && LATIN.test(c) && LETTER.test(c) && !MODIFIER.test(c);
+const doubtful = (word: string): boolean => DOUBT_WORDS.has(word) || CODES.has(word);
+
+/** The word ending just before `index`, over spaces and the punctuation allowed before an amount, lower case. */
+function wordBefore(text: string, index: number): string {
+  let end = index;
+  while (isSpace(at(text, end - 1)) || BEFORE.has(at(text, end - 1))) end -= 1;
+  let begin = end;
+  while (LETTER.test(at(text, begin - 1))) begin -= 1;
+  return text.slice(begin, end).toLowerCase();
+}
+
+/** The word starting at `index`, over spaces and the punctuation allowed after an amount, lower case. */
+function wordAfter(text: string, index: number): string {
+  let begin = index;
+  while (isSpace(at(text, begin)) || AFTER.has(at(text, begin))) begin += 1;
+  let end = begin;
+  while (LETTER.test(at(text, end))) end += 1;
+  return text.slice(begin, end).toLowerCase();
+}
 
 /** The amount the candidate at `start` (`raw` long) stands for, in signed cents; undefined when it may be read another way. */
 function amountAt(text: string, start: number, raw: string): bigint | undefined {
@@ -108,57 +137,62 @@ function amountAt(text: string, start: number, raw: string): bigint | undefined 
   const brackets = prefix.filter((c) => c === '(').length;
   let dollars = prefix.filter((c) => c === '$').length;
   if (signs > 1 || brackets > 1 || dollars > 1 || (signs === 1 && brackets === 1)) return undefined;
-  // Between the word before and that prefix: spaces only, or a lone "$ " before a bare number. Any dash, minus,
-  // bracket, other currency, # or section sign there makes the sign or the number doubtful.
+  // A lone "$ " before a bare number stands for its dollar sign.
   let lead = left;
-  while (LEAD.test(at(text, lead - 1))) lead -= 1;
-  const between = text.slice(lead, left).replace(/\s/gu, '');
-  if (between === '$' && prefix.length === 0) dollars = 1;
-  else if (between !== '') return undefined;
+  let gap = left;
+  while (isSpace(at(text, gap - 1))) gap -= 1;
+  if (prefix.length === 0 && gap < left && at(text, gap - 1) === '$') {
+    dollars = 1;
+    lead = gap - 1;
+  }
   if (!cents && dollars === 0) return undefined;
-  // What comes before: joined to it, no letter or digit, no point, no grouping mark or slash after a digit; across a
-  // space, no digit (1 234.50 is one number) and no comma after a digit (even across a line).
+
+  // BEFORE: the allow-list right before it; then, across spaces, the one for what stands apart from it.
   const before = at(text, lead - 1);
-  const joined = lead === left || !isSpace(at(text, lead));
-  if (joined && (isWordish(before) || before === '.')) return undefined;
-  if (joined && GROUPING.has(before) && isDigit(at(text, lead - 2))) return undefined;
-  if (joined && SLASHES.has(before) && (before !== '/' || isDigit(at(text, lead - 2)))) return undefined;
-  if (!joined && prefix.length === 0 && isDigit(before)) return undefined;
-  let back = lead - 1;
-  while (isSpace(at(text, back))) back -= 1;
-  if (at(text, back) === ',' && isDigit(at(text, back - 1))) return undefined;
+  if (before !== '' && !isSpace(before) && !BEFORE.has(before)) return undefined;
+  if (BEFORE.has(before) && isDigit(at(text, lead - 2))) return undefined;
+  let far = lead;
+  while (isSpace(at(text, far - 1))) far -= 1;
+  if (far < lead) {
+    const c = at(text, far - 1);
+    const digitAfterSign = ASCII_DIGIT.test(c) && prefix.length > 0;
+    if (c !== '' && !FAR_BEFORE.has(c) && !isLatin(c) && !digitAfterSign) return undefined;
+    if (c === ',' && isDigit(at(text, far - 2))) return undefined;
+  }
+  if (doubtful(wordBefore(text, lead))) return undefined;
   if (cents && dollars === 0 && SECTION.test(text.slice(0, lead))) return undefined;
-  // What comes after: the closing bracket an opening one needs, then no letter, digit, minus, percent or currency,
-  // no grouping mark, comma or point that joins it to a digit, no slash to a digit; then, across spaces, no other
-  // currency, no CR or DR, no digit after whole dollars, and no am or pm after cents without a $.
+
+  // AFTER: the closing bracket an opening one needs, then the allow-list right after it; then, across spaces, the one
+  // for what stands apart from it.
   let end = start + number.length;
   if (brackets === 1) {
     if (at(text, end) !== ')') return undefined;
     end += 1;
   }
   const after = at(text, end);
-  if (isWordish(after) || MINUS.has(after) || after === '%' || CURRENCY.test(after)) return undefined;
-  if (GROUPING.has(after) && isDigit(at(text, end + 1))) return undefined;
-  if (SLASHES.has(after) && (after !== '/' || isDigit(at(text, end + 1)))) return undefined;
-  if (after === ',' || after === '.') {
+  if (after !== '' && !isSpace(after) && !AFTER.has(after)) return undefined;
+  if (AFTER.has(after)) {
     let next = end + 1;
     while (isSpace(at(text, next))) next += 1;
     if (isDigit(at(text, next))) return undefined;
   }
   let ahead = end;
   while (isSpace(at(text, ahead))) ahead += 1;
-  const rest = text.slice(ahead, ahead + 8);
-  if ((CURRENCY.test(at(text, ahead)) && at(text, ahead) !== '$') || CREDIT.test(rest)) return undefined;
-  if (!cents && ahead > end && isDigit(at(text, ahead))) return undefined;
-  if (cents && dollars === 0 && CLOCK.test(rest)) return undefined;
+  if (ahead > end) {
+    const c = at(text, ahead);
+    const nextAmount = MINUS.has(c) && (ASCII_DIGIT.test(at(text, ahead + 1)) || at(text, ahead + 1) === '$');
+    if (c !== '' && !FAR_AFTER.has(c) && !isLatin(c) && !ASCII_DIGIT.test(c) && !nextAmount) return undefined;
+    if (!cents && ASCII_DIGIT.test(c)) return undefined;
+  }
+  const word = wordAfter(text, end);
+  if (doubtful(word) || (cents && dollars === 0 && CLOCK.test(text.slice(ahead, ahead + 8)))) return undefined;
   const [whole, decimals = '00'] = number.split('.') as [string, string?];
   const value = BigInt(whole.replaceAll(',', '')) * 100n + BigInt(decimals);
   return signs === 1 || brackets === 1 ? -value : value;
 }
 
-/** One code unit standing for a character outside the first plane, of the same kind as it is read here. */
-const astral = (c: string): string =>
-  /\p{L}/u.test(c) ? 'x' : DIGIT.test(c) || /\p{M}/u.test(c) ? FOREIGN_DIGIT : CURRENCY.test(c) ? '\u00a4' : DASH.test(c) ? '\u2010' : '\ufffd';
+/** One code unit standing for a character outside the first plane: a digit or a mark a foreign digit, else a foreign letter. */
+const astral = (c: string): string => (DIGIT.test(c) || /\p{M}/u.test(c) ? FOREIGN_DIGIT : FOREIGN_LETTER);
 
 /**
  * Every amount in `text`, in signed cents. Only full-width forms fold to ASCII (not NFKC: a superscript or circled
