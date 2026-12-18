@@ -861,10 +861,12 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       return { offices: ROSTER };
     },
     listPublishedItems: async (req, ctx) => {
-      // Only /news's two reads (live.ts: DOCUMENT, page 50; ARTICLE, page 10) may carry a reader's token:
-      // Home, /finances or the President's report sending one is refused, as every other RPC refuses it.
+      // Only /news's two reads (live.ts: DOCUMENT, page 50; ARTICLE, page 10) and, since PUBLISH-TRUTH, the reads of
+      // /minutes, /finances and Home (minutes, the treasurer's summaries, announcements, the President's report) may
+      // carry a reader's token; any other read sending one is refused, as every other RPC refuses it.
       const news = (req.kind === ContentKind.DOCUMENT && req.pageSize === 50) || (req.kind === ContentKind.ARTICLE && req.pageSize === 10);
-      if (!news) anonymousOnly(ctx);
+      const asReader = [ContentKind.MINUTES, ContentKind.TREASURER_SUMMARY, ContentKind.ANNOUNCEMENT, ContentKind.PRESIDENT_REPORT].includes(req.kind);
+      if (!news && !asReader) anonymousOnly(ctx);
       const audience = await audienceOf(ctx, { articles: req.kind === ContentKind.ARTICLE });
       const documents = audience === 'public' ? PUBLIC_DOCUMENTS : SUBJECT_OF.get(ctx) === SUBJECT.mixed ? MIXED_DOCUMENTS : DOCUMENTS;
       const items =

@@ -305,10 +305,13 @@ describe('liveData items', () => {
       }),
     ).treasurerSummaries();
     expect(asked).toEqual([[ContentKind.TREASURER_SUMMARY, 12]]);
-    expect(summaries).toEqual([
-      { slug: 'q3', title: 'Title of q3', summary: 'Summary of q3', bodyHtml: `<p>Body of q3 &amp; more</p><p class="members-note">${MEMBERS_PASSAGE}</p>`, publishedOn: '2026-09-19', source: 'submitted', files: [] },
-      { slug: 'q2', title: 'Title of q2', summary: 'Summary of q2', bodyHtml: `<p>Body of q2 &amp; more</p><p class="members-note">${MEMBERS_PASSAGE}</p>`, publishedOn: '2026-06-20', source: 'submitted', files: [] },
-    ]);
+    expect(summaries).toEqual({
+      tokenRefused: false,
+      items: [
+        { slug: 'q3', title: 'Title of q3', summary: 'Summary of q3', bodyHtml: `<p>Body of q3 &amp; more</p><p class="members-note">${MEMBERS_PASSAGE}</p>`, publishedOn: '2026-09-19', source: 'submitted', files: [], membersOnly: false },
+        { slug: 'q2', title: 'Title of q2', summary: 'Summary of q2', bodyHtml: `<p>Body of q2 &amp; more</p><p class="members-note">${MEMBERS_PASSAGE}</p>`, publishedOn: '2026-06-20', source: 'submitted', files: [], membersOnly: false },
+      ],
+    });
   });
 
   it('gives the published minutes: public ones only, in the order the API gave them, and nothing that is not published minutes', async () => {
@@ -332,7 +335,7 @@ describe('liveData items', () => {
       }),
     ).minutes();
     expect(asked).toEqual([[ContentKind.MINUTES, 50, undefined]]);
-    expect(minutes.map((m) => [m.slug, m.title, m.publishedOn])).toEqual([
+    expect(minutes.items.map((m) => [m.slug, m.title, m.publishedOn])).toEqual([
       ['september', 'Title of september', '2026-09-19'],
       ['june', 'Title of june', '2026-06-20'],
     ]);
@@ -365,7 +368,7 @@ describe('liveData items', () => {
           ]),
       }),
     ).treasurerSummaries();
-    expect(summaries.map((summary) => [summary.slug, summary.publishedOn])).toEqual([
+    expect(summaries.items.map((summary) => [summary.slug, summary.publishedOn])).toEqual([
       ['later', '2026-11-18'],
       ['loaded', '2026-11-16'],
     ]);
@@ -373,8 +376,8 @@ describe('liveData items', () => {
 
   it('leaves the date out when an item has none, and gives an empty body as nothing', async () => {
     const bare = create(ContentItemSchema, { slug: 'bare', live: { title: 'Bare', visibility: ItemVisibility.PUBLIC } });
-    const [summary] = await liveData(reads({ listPublishedItems: () => Promise.resolve([bare, create(ContentItemSchema, { slug: 'no-version' })]) })).treasurerSummaries();
-    expect(summary).toEqual({ slug: 'bare', title: 'Bare', summary: '', bodyHtml: '', publishedOn: undefined, source: 'submitted', files: [] });
+    const [summary] = (await liveData(reads({ listPublishedItems: () => Promise.resolve([bare, create(ContentItemSchema, { slug: 'no-version' })]) })).treasurerSummaries()).items;
+    expect(summary).toEqual({ slug: 'bare', title: 'Bare', summary: '', bodyHtml: '', publishedOn: undefined, source: 'submitted', files: [], membersOnly: false });
   });
 
   // REDACT R2b: an item with anything withheld from the public comes with its id in the slug field (R2a).
@@ -383,7 +386,7 @@ describe('liveData items', () => {
     const withheld = create(ContentItemSchema, { id: ID, slug: ID, live: { title: 'Report by [withheld]', visibility: ItemVisibility.PUBLIC } });
     const unmarked = create(ContentItemSchema, { id: 'b0e5a1d2-0000-4000-8000-000000000001', slug: 'april-to-june', live: { title: 'April to June', visibility: ItemVisibility.PUBLIC } });
     const noSlug = create(ContentItemSchema, { id: 'b0e5a1d2-0000-4000-8000-000000000002', slug: '', live: { title: 'No slug', visibility: ItemVisibility.PUBLIC } });
-    const summaries = await liveData(reads({ listPublishedItems: () => Promise.resolve([withheld, unmarked, noSlug]) })).treasurerSummaries();
+    const summaries = (await liveData(reads({ listPublishedItems: () => Promise.resolve([withheld, unmarked, noSlug]) })).treasurerSummaries()).items;
     expect(summaries.map((s) => s.slug)).toEqual([ID, 'april-to-june', 'b0e5a1d2-0000-4000-8000-000000000002']);
   });
 });
@@ -407,7 +410,7 @@ describe('liveData files', () => {
         ],
       },
     });
-    const [summary] = await liveData(reads({ listPublishedItems: () => Promise.resolve([withFiles]) })).treasurerSummaries();
+    const [summary] = (await liveData(reads({ listPublishedItems: () => Promise.resolve([withFiles]) })).treasurerSummaries()).items;
     expect(summary?.files).toEqual([{ href: `/documents/${FILE}.pdf`, label: 'Q3 summary.pdf' }]);
   });
 
@@ -1299,5 +1302,102 @@ describe('liveData.search (ARCHIVE-SEARCH S4)', () => {
     await expect(live.search('picnic', 1, MEMBER)).rejects.toBeInstanceOf(ApiUnavailable);
     await expect(live.search('picnic', 1)).rejects.toBeInstanceOf(ApiUnavailable);
     expect(asked).toBe(2);
+  });
+});
+
+// PUBLISH-TRUTH P3, P5: /minutes and /finances as the signed-in reader, the way /news reads: the token goes only with
+// the nwfl enrolee claim, a refused one is asked again as the public, and the view follows the API's whole answer.
+describe('liveData.minutes and liveData.treasurerSummaries as a reader', () => {
+  const member: Reader = { bearer: 'member.token', enrolee: true };
+  const passage = { kind: { case: 'members' as const, value: { blocks: [{ kind: { case: 'paragraph' as const, value: { inlines: [{ kind: { case: 'text' as const, value: { text: 'The hall key is with Pell' } } }] } } }] } } };
+  const piece = (slug: string, kind: ContentKind, visibility: ItemVisibility, blocks: unknown[]) =>
+    Object.assign(create(ContentItemSchema, { id: slug, slug, kind, live: { title: `Title of ${slug}`, summary: `Summary of ${slug}`, visibility, body: { blocks: blocks as never } } }), {
+      state: ItemState.PUBLISHED,
+    });
+  const para = (text: string) => ({ kind: { case: 'paragraph' as const, value: { inlines: [{ kind: { case: 'text' as const, value: { text } } }] } } });
+  const redacted = { kind: { case: 'redacted' as const, value: {} } };
+  /** What the API sends each audience of one kind: the public its tree with a placeholder, and (an old API) the members piece too. */
+  const answer = (kind: ContentKind) => (as: Reader | undefined) =>
+    as?.bearer === 'member.token'
+      ? [piece('open', kind, ItemVisibility.PUBLIC, [para('Met at the library'), passage]), piece('members-only', kind, ItemVisibility.MEMBERS, [para('Dues agreed')])]
+      : [piece('open', kind, ItemVisibility.PUBLIC, [para('Met at the library'), redacted]), piece('members-only', kind, ItemVisibility.MEMBERS, [redacted])];
+
+  for (const [name, kind, read] of [
+    ['minutes', ContentKind.MINUTES, (live: ReturnType<typeof liveData>, as?: Reader, signIn?: string) => live.minutes(as, { signIn })],
+    ['treasurerSummaries', ContentKind.TREASURER_SUMMARY, (live: ReturnType<typeof liveData>, as?: Reader, signIn?: string) => live.treasurerSummaries(as, { signIn })],
+  ] as const) {
+    it(`${name}: a member reads the members passage and the members-only piece, marked not to forward`, async () => {
+      const asked: [ContentKind, string | undefined, number | undefined][] = [];
+      const live = liveData(reads({ listPublishedItems: (k, _size, as, pages) => (asked.push([k, as?.bearer, pages]), Promise.resolve(answer(kind)(as))) }), { membersTeasers: true });
+      const got = await read(live, member);
+      expect(asked).toEqual([[kind, 'member.token', 4]]);
+      expect(got.tokenRefused).toBe(false);
+      expect(got.items.map((one) => [one.slug, one.membersOnly])).toEqual([['open', false], ['members-only', true]]);
+      expect(got.items[0]!.bodyHtml).toContain('The hall key is with Pell');
+      expect(got.items[1]!.bodyHtml).toContain('Dues agreed');
+    });
+
+    it(`${name}: the public reads neither, and is told of no members-only piece, not even by its title`, async () => {
+      const live = liveData(reads({ listPublishedItems: (_k, _size, as) => Promise.resolve(answer(kind)(as)) }), { membersTeasers: true });
+      const got = await read(live, undefined, '/sign-in?return=%2Fminutes');
+      expect(got.items.map((one) => one.slug)).toEqual(['open']);
+      expect(got.items[0]!.bodyHtml).not.toContain('Pell');
+      expect(got.items[0]!.bodyHtml).toContain('<a href="/sign-in?return=%2Fminutes">sign in</a>');
+      expect(JSON.stringify(got)).not.toContain('members-only');
+      // A session with no enrolee claim sends no token, and is shown what the public is.
+      const asked: (string | undefined)[] = [];
+      const strict = liveData(reads({ listPublishedItems: (_k, _size, as) => (asked.push(as?.bearer), Promise.resolve(answer(kind)(as))) }));
+      expect((await read(strict, { bearer: 'member.token' })).items.map((one) => one.slug)).toEqual(['open']);
+      expect(asked).toEqual([undefined]);
+    });
+
+    it(`${name}: a refused token is asked again as the public, and says so`, async () => {
+      const asked: (string | undefined)[] = [];
+      const live = liveData(
+        reads({
+          listPublishedItems: (_k, _size, as) => {
+            asked.push(as?.bearer);
+            return as === undefined ? Promise.resolve(answer(kind)(undefined)) : Promise.reject(new ApiTokenRefused('ListPublishedItems'));
+          },
+        }),
+      );
+      const got = await read(live, member);
+      expect(asked).toEqual(['member.token', undefined]);
+      expect(got).toMatchObject({ tokenRefused: true });
+      expect(got.items.map((one) => one.slug)).toEqual(['open']);
+      expect(got.items[0]!.bodyHtml).toContain('Your account does not have member access yet.');
+      await expect(read(liveData(reads({ listPublishedItems: () => Promise.reject(new ApiTokenRefused('ListPublishedItems')) })))).rejects.toBeInstanceOf(ApiTokenRefused);
+      await expect(read(liveData(reads({ listPublishedItems: () => Promise.reject(new ApiUnavailable('ListPublishedItems')) })), member)).rejects.toBeInstanceOf(ApiUnavailable);
+    });
+  }
+
+  for (const [name, kind, read] of [
+    ['announcements', ContentKind.ANNOUNCEMENT, async (live: ReturnType<typeof liveData>, as?: Reader) => live.announcements(as, { signIn: '/sign-in?return=%2F' })],
+    ['presidentReport', ContentKind.PRESIDENT_REPORT, async (live: ReturnType<typeof liveData>, as?: Reader) => [await live.presidentReport(as, { signIn: '/sign-in?return=%2F' })].flatMap((one) => (one ? [one] : []))],
+  ] as const) {
+    it(`B1 ${name}: Home reads as the member, who gets the members-only piece; the public is told of none`, async () => {
+      const asked: (string | undefined)[] = [];
+      const members = [piece('members-only', kind, ItemVisibility.MEMBERS, [para('Dues agreed')]), piece('open', kind, ItemVisibility.PUBLIC, [para('Met at the library'), passage])];
+      const publics = [piece('members-only', kind, ItemVisibility.MEMBERS, [redacted]), piece('open', kind, ItemVisibility.PUBLIC, [para('Met at the library'), redacted])];
+      const live = liveData(reads({ listPublishedItems: (_k, _size, as) => (asked.push(as?.bearer), Promise.resolve(as ? members : publics)) }), { membersTeasers: true });
+      const mine = await read(live, member);
+      expect(mine[0]).toMatchObject({ slug: 'members-only', membersOnly: true });
+      expect(mine[0]!.bodyHtml).toContain('Dues agreed');
+      const theirs = await read(live);
+      expect(theirs.map((one) => one.slug)).toEqual(['open']);
+      expect(JSON.stringify(theirs)).not.toContain('members-only');
+      expect(asked).toEqual(['member.token', undefined]);
+      // A refused token: the public's answer.
+      const refused = liveData(reads({ listPublishedItems: (_k, _size, as) => (as ? Promise.reject(new ApiTokenRefused('ListPublishedItems')) : Promise.resolve(publics)) }));
+      expect((await read(refused, member)).map((one) => one.slug)).toEqual(['open']);
+    });
+  }
+
+  it('reads past the first page, a bounded number of pages, so a readable piece behind 50 members ones is still listed (P5)', async () => {
+    const asked: (number | undefined)[] = [];
+    const live = liveData(reads({ listPublishedItems: (_k, size, _as, pages) => (asked.push(size, pages), Promise.resolve([])) }));
+    await live.minutes();
+    await live.treasurerSummaries();
+    expect(asked).toEqual([50, 4, 12, 4]);
   });
 });

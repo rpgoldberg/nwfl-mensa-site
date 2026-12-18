@@ -1,7 +1,7 @@
 ---
 // EDITOR E3, S5: preview and send. "What the public sees", then "What members see", each a frame headed
 // in words, from the API's own filter (PreviewWorkingItem, E2's Previews.astro). Under them, for a draft:
-// "Show on": Website (ticked) and "Also in the newsletter" (ticked; never for an officers-only item);
+// "Show on": Website (ticked, unless the version says otherwise: a revision of a newsletter-only piece, PUBLISH-TRUTH P1) and "Also in the newsletter" (ticked; never for an officers-only item);
 // then "Which issue" (PR2a): the issues still open (ListOpenEditions) and "Not in an issue yet", the one
 // open issue preselected when there is exactly one (sent only with the newsletter ticked; when the list
 // cannot be read, it is sent in no issue and an approver can pick one); then Send for approval, which
@@ -142,7 +142,7 @@ const title = working?.title ?? item?.live?.title ?? 'Preview';
             <legend>Show on</legend>
             {errors['targets'] && <p class="error" id="targets-error">Problem: {errors['targets']}</p>}
             <div class="choice">
-              <input type="checkbox" id="website" name="website" value="yes" checked />
+              <input type="checkbox" id="website" name="website" value="yes" checked={working.targets.website} />
               <label for="website">Website</label>
             </div>
             {newsletter

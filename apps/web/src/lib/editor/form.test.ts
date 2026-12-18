@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { EditorItem, EditorVersion } from '../api/editor';
 import { readForm } from '../form';
 import {
+  DAY_ONE_KINDS,
   EDIT_FORM_LIMIT,
   MARKUP_MAX_BYTES,
   NOTE_MAX,
@@ -33,13 +34,17 @@ describe('parseNewItem', () => {
 
   it('takes the one office of someone who holds one, whatever was posted', () => {
     expect(parseNewItem(fields({ kind: 'article', office: 'other', title: 'T' }), [OFFICES[0]!])).toMatchObject({ ok: true, value: { officeId: OFFICES[0]!.id } });
+    // PUBLISH-TRUTH P2: minutes and the treasurer's summary are offered, as the API lets any office holder write them.
+    expect(DAY_ONE_KINDS).toEqual(['announcement', 'article', 'president_report', 'minutes', 'treasurer_summary']);
+    for (const kind of ['minutes', 'treasurer_summary'] as const) expect(parseNewItem(fields({ kind, office: OFFICES[0]!.id, title: 'T' }), OFFICES)).toMatchObject({ ok: true, value: { kind } });
+    expect(parseNewItem(fields({ kind: 'document', office: OFFICES[0]!.id, title: 'T' }), OFFICES)).toMatchObject({ ok: false, errors: { kind: 'Choose what it is.' } });
   });
 
   it('names each field to fix, keeping what was typed', () => {
-    expect(parseNewItem(fields({ kind: 'minutes', office: 'nope', title: '' }), OFFICES)).toEqual({
+    expect(parseNewItem(fields({ kind: 'page', office: 'nope', title: '' }), OFFICES)).toEqual({
       ok: false,
       errors: { kind: 'Choose what it is.', office: 'Choose the office you are posting as.', title: 'Give it a title.' },
-      values: { kind: 'minutes', office: 'nope', title: '' },
+      values: { kind: 'page', office: 'nope', title: '' },
     });
     expect(parseNewItem(fields({}), [])).toEqual({
       ok: false,

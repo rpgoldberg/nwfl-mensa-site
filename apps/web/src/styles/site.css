@@ -1290,7 +1290,7 @@ span.members-note { padding: 0 var(--space-1); border-left-width: 0.1875rem; }
 /* A link in the box ("sign in", "Ask for help") in the box's own ink: the accent falls short of 7:1 on it. */
 .members-note a { color: inherit; font-weight: 700; }
 /* /news: each article's PDFs are full-size targets, as the issues' are. */
-.articles .item-files a { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; overflow-wrap: anywhere; }
+.item-files a { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; overflow-wrap: anywhere; }
 .picture-note { font-style: italic; color: var(--muted); }
 
 /* SOLO-APPROVE: the one-approver note on the officer pages: bordered all round, so it reads as part

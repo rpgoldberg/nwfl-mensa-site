@@ -31,6 +31,7 @@ import { createHash } from 'node:crypto';
 import { toBinary } from '@bufbuild/protobuf';
 import pg from 'pg';
 import type { Audience } from '../auth/caller.js';
+import { onceReadable } from '../content/readable.js';
 import { type ItemRow, itemQuery, publishedItem } from '../content/service.js';
 import type { Db } from '../db/pool.js';
 import { inTransaction } from '../db/tx.js';
@@ -125,7 +126,7 @@ export interface ItemAsOf {
 export async function renderVersion(db: Query, versionId: string, audience: Audience, asOf?: ItemAsOf): Promise<Rendering> {
   const query = itemQuery(audience, 'any');
   const current = asOf === undefined ? `AND i.live_version_id = v.id AND i.state IN ('published', 'withdrawn')` : '';
-  const { rows } = await db.query<ItemRow>(`${query.select} WHERE v.id = $1 AND ${query.visible} ${current}`, [versionId]);
+  const { rows } = await db.query<ItemRow>(`${query.select} WHERE v.id = $1 AND ${asOf === undefined ? query.visible : onceReadable(audience)} ${current}`, [versionId]);
   const found = rows[0];
   const row: ItemRow | undefined =
     found === undefined || asOf === undefined

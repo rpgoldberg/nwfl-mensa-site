@@ -9,6 +9,8 @@
 //            title, summary and one placeholder; an officers item is NOT_FOUND.
 //   members  reads body_ast with members passages kept (marked, not hidden).
 //   officers as members, plus officers items and the content hash.
+// Which items it gets at all is readable.ts's: none whose "Website" box is not
+// ticked, and for the public no members item but a newsletter article.
 // Then the lens (REDACT R2a, content/redact.ts): marked passages in the title,
 // summary, body, file names and on-behalf-of name are withheld per the policy,
 // and an item the lens hides is not found, nor listed.
@@ -50,6 +52,7 @@ import { linkHandlers } from './link-target.js';
 import { loadLens } from '../redaction/lens.js';
 import { type Lens, subjectKey } from '../redaction/render.js';
 import { bylineFor, itemHidden, slugFor } from './redact.js';
+import { readable } from './readable.js';
 
 export interface ContentDeps {
   db: Db;
@@ -122,7 +125,7 @@ export function itemQuery(audience: Audience, versions: 'live' | 'any' = 'live')
        v.ready_at, v.approved_at, v.published_at,
        to_char(v.published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_key
      FROM content_item i JOIN content_version v ON ${versions === 'live' ? 'v.id = i.live_version_id' : 'v.item_id = i.id'}`,
-    visible: audience === 'officers' ? 'true' : `v.visibility <> 'officers'`,
+    visible: readable(audience),
   };
 }
 

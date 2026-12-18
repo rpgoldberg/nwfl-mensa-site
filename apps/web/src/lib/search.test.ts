@@ -124,6 +124,13 @@ describe('hitView', () => {
     for (const slug of ['', 'a b', 'x"onmouseover="y', '../x', 'a#b']) expect(hitView(news({ slug }), 'picnic')?.href, slug).toBe('/news');
   });
 
+  it('sends minutes or a summary whose slug is not a plain slug to the page itself (PUBLISH-TRUTH P4)', () => {
+    for (const slug of ['', 'a b', 'x"onmouseover="y', '../x', 'a#b']) {
+      expect(hitView(news({ slug, kind: ContentKind.MINUTES }), 'picnic')?.href, slug).toBe('/minutes');
+      expect(hitView(news({ slug, kind: ContentKind.TREASURER_SUMMARY }), 'picnic')?.href, slug).toBe('/finances');
+    }
+  });
+
   it('sends every other kind to the page that lists it, and says what it is', () => {
     const at = (kind: ContentKind) => {
       const view = hitView(news({ kind }), 'picnic');
@@ -132,8 +139,8 @@ describe('hitView', () => {
     expect(at(ContentKind.DOCUMENT)).toEqual(['/news', 'Newsletter, Tuesday, 3 March 2026']);
     expect(at(ContentKind.ANNOUNCEMENT)).toEqual(['/', 'Announcement, Tuesday, 3 March 2026']);
     expect(at(ContentKind.PRESIDENT_REPORT)).toEqual(['/', 'From the President, Tuesday, 3 March 2026']);
-    expect(at(ContentKind.TREASURER_SUMMARY)).toEqual(['/finances', 'Treasurer’s summary, Tuesday, 3 March 2026']);
-    expect(at(ContentKind.MINUTES)).toEqual(['/minutes', 'Minutes, Tuesday, 3 March 2026']);
+    expect(at(ContentKind.TREASURER_SUMMARY)).toEqual(['/finances#summary-spring-picnic', 'Treasurer’s summary, Tuesday, 3 March 2026']);
+    expect(at(ContentKind.MINUTES)).toEqual(['/minutes#minutes-spring-picnic', 'Minutes, Tuesday, 3 March 2026']);
   });
 
   it('drops a hit of a kind no page lists, and a hit that is neither an issue page nor an item', () => {

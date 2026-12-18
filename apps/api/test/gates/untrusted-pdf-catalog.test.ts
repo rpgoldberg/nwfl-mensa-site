@@ -65,6 +65,9 @@ const FROZEN: Record<Name, unknown[]> = {
     { function: 'publication_ledger_record_file(uuid,uuid,text,bytea,jsonb,integer)', owner: 'nwfl_migrator', definer: true, executors: ['nwfl_migrator', 'nwfl_worker'] },
     { function: 'redaction_mark_add_file(uuid,text,text,uuid[],text,text[],text)', owner: 'nwfl_migrator', definer: true, executors: ['nwfl', 'nwfl_migrator'] },
     { function: 'redaction_mark_anchor_guard()', owner: 'nwfl_migrator', definer: false, executors: ['nwfl_migrator'] },
+    // PUBLISH-TRUTH (0043): a copy of an original already stored for the same piece; reviewed against UNTRUSTED-PDF-GATE.
+    // It takes no bytes, file id or hash from its caller.
+    { function: 'version_files_carry(uuid,uuid,text,text[],text)', owner: 'nwfl_migrator', definer: true, executors: ['nwfl', 'nwfl_migrator'] },
   ],
   definers: [
     // SOLO-APPROVE (0023): the approval rule's reader and writer; neither touches a PDF.
@@ -136,6 +139,8 @@ const FROZEN: Record<Name, unknown[]> = {
     // signup_request again (the profile's erasure) and signup_claim_release.
     { function: 'signup_request_correct_number(uuid,text,text,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     { function: 'signup_request_erase(uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
+    // PUBLISH-TRUTH (0043): a copy of an original already stored for the same piece; reviewed against UNTRUSTED-PDF-GATE.
+    { function: 'version_files_carry(uuid,uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
   ],
   members: [],
   putOwner: [

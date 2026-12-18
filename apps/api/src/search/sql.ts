@@ -14,8 +14,8 @@
 //      text is not redacted). A row left behind by a change the worker has
 //      not caught up with, or planted in the wrong table, matches nothing.
 //   c. the served reads' own conditions (content/files.ts servableFile,
-//      content/service.ts): the live version of a published item that is not
-//      officers-only, or, for a file, a published edition. Officers read the
+//      content/service.ts): the live version of a published item this audience
+//      may read (content/readable.ts), or, for a file, a published edition. Officers read the
 //      members' index, so officers-only items are in no one's results.
 //   A page must also have been read under this TEXT_VERSION (text.ts): a row
 //   of another join rule is not current (P1d), and the worker's sweep reads
@@ -57,6 +57,7 @@
 // others: ts_headline over the row's own text in the audience's own table,
 // read by the keys searchSql gave in the same snapshot (service.ts).
 // ============================================================================
+import { readable } from '../content/readable.js';
 import { TENANT } from '../redaction/policy.js';
 import { SEARCH_AUDIENCES, SEARCH_TABLES, type SearchAudience } from './tables.js';
 import { TEXT_VERSION } from './text.js';
@@ -135,7 +136,7 @@ export function searchSql(audience: SearchAudience): string {
     JOIN ${page} p ON p.tsv @@ q.q
     JOIN stored_file f ON f.id = p.file_id AND f.mime_type = 'application/pdf'
     LEFT JOIN content_version v ON v.id = f.version_id
-    LEFT JOIN content_item i ON i.live_version_id = v.id AND i.state = 'published' AND v.visibility <> 'officers'
+    LEFT JOIN content_item i ON i.live_version_id = v.id AND i.state = 'published' AND ${readable(audience)}
     LEFT JOIN edition e ON e.id = f.edition_id AND e.status = 'published'
    WHERE (i.id IS NOT NULL OR e.id IS NOT NULL) AND p.text_version = ${textVersion}
      AND EXISTS (SELECT 1 FROM publication_ledger l WHERE ${current(audience, 'stored_file', 'p.file_id', 'p.served_sha256')} AND l.inputs ->> 'served' = 'copy')
@@ -147,7 +148,7 @@ export function searchSql(audience: SearchAudience): string {
     FROM q
     JOIN ${item} s ON s.tsv @@ q.q
     JOIN content_item i ON i.id = s.item_id AND i.live_version_id = s.version_id AND i.state = 'published'
-    JOIN content_version v ON v.id = s.version_id AND v.visibility <> 'officers'
+    JOIN content_version v ON v.id = s.version_id AND ${readable(audience)}
    WHERE EXISTS (SELECT 1 FROM publication_ledger l WHERE ${current(audience, 'content_version', 's.version_id', 's.rendered_sha256')})
      AND NOT ${markSince(audience, 's.item_id', `(SELECT c.at FROM version_rerecorded c WHERE c.version_id = s.version_id AND c.audience = '${audience}')`)}
      AND EXISTS (SELECT 1 FROM version_rerecorded c

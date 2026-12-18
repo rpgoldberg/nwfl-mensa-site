@@ -27,6 +27,14 @@ const hasBlock = () => {
   throw new Error('the @supports block never closes');
 };
 
+describe('PUBLISH-TRUTH P7: an item\'s file links are a full target wherever the item is', () => {
+  it('on /minutes, /finances, Home and /news alike: the rule is not scoped to /news', () => {
+    expect(rule('.item-files a')).toMatch(/min-height:\s*var\(--target\)/);
+    expect(rule('.item-files a')).toMatch(/display:\s*inline-flex/);
+    expect(site).not.toMatch(/\.articles \.item-files a\s*[,{]/);
+  });
+});
+
 describe('long words wrap inside their box', () => {
   it('in an event card: the title, the time and place, the town', () => {
     expect(rule('.ecard__t')).toMatch(/overflow-wrap:\s*anywhere/);
