@@ -32,6 +32,21 @@ describe('0043: the file', () => {
   });
 });
 
+describe('0043: what it copies, and what is left for the picture store (item 24)', () => {
+  it('G1: takes nothing but the two versions and who the caller is: no bytes, no file id, no hash', () => {
+    const sql = readFileSync(new URL('../../migrations/0043_version_files.sql', import.meta.url), 'utf8');
+    expect(sql).toContain('CREATE FUNCTION version_files_carry(p_from uuid, p_to uuid, p_sub text, p_groups text[], p_trace text)');
+    expect(sql.match(/CREATE FUNCTION version_files_carry\(([^)]*)\)/)![1]).not.toMatch(/bytea|p_file|sha/);
+  });
+
+  it('production prints pictures from no store: until item 24, a carried picture needs no bytes', () => {
+    // Item 24 (the picture store) must make version_files_carry copy a picture's bytes, and then change this test.
+    const main = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8');
+    expect(main, 'item 24: a picture store is wired in; version_files_carry (0043) must carry its bytes first').toMatch(/readImage: NO_PICTURE_STORE/);
+    expect(main.match(/readImage:/g), 'item 24: a picture store is wired in; version_files_carry (0043) must carry its bytes first').toHaveLength(1);
+  });
+});
+
 describe.skipIf(!live)('0043: a version keeps the files of the one it was made from', () => {
   let api: Api;
   let owner: pg.Client;
@@ -130,6 +145,17 @@ describe.skipIf(!live)('0043: a version keeps the files of the one it was made f
     await api?.close();
   });
 
+  it('item 24: no table but pdf_original and pdf_copy holds a file’s bytes, so carried rows lose none', async () => {
+    const { rows } = await owner.query<{ t: string }>(
+      `SELECT DISTINCT c.conrelid::regclass::text || '.' || a.attname AS t FROM pg_constraint c
+         JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.atttypid = 'bytea'::regtype AND a.attnum > 0 AND NOT a.attisdropped AND a.attname !~ '(sha256|hash)'
+        WHERE c.contype = 'f' AND c.confrelid = 'stored_file'::regclass ORDER BY 1`,
+    );
+    // A new byte column tied to a file (a picture store, item 24) holds bytes version_files_carry (0043) does not copy:
+    // carry them there first. pdf_copy is made again by the worker from the carried original; hashes are not bytes.
+    expect(rows.map((row) => row.t), 'item 24: a new table holds file bytes; version_files_carry (0043) must carry them').toEqual(['pdf_copy.bytes', 'pdf_original.bytes']);
+  });
+
   describe('what is carried', () => {
     it('copies each file’s bytes, name, audience and role, its anchors and its links with their last status, and queues its copies', async () => {
       const one = await piece();
@@ -148,6 +174,9 @@ describe.skipIf(!live)('0043: a version keeps the files of the one it was made f
         );
       const [source, carried] = [(await rows(one.from)).rows as Array<Record<string, unknown>>, (await rows(to)).rows as Array<Record<string, unknown>>];
       expect(carried).toEqual(source);
+      // G2: each new original's bytes hash to its own row's sha256, which is the source's.
+      const hashes = await owner.query<{ ok: boolean }>(`SELECT sha256(o.bytes) = f.sha256 AS ok FROM stored_file f JOIN pdf_original o ON o.file_id = f.id WHERE f.version_id = $1`, [to]);
+      expect(hashes.rows).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
       expect(source.map((row) => [(row['anchors'] as string[]).length, (row['links'] as string[]).length])).toEqual([[1, 1], [0, 0], [1, 2]]);
       const links = (await owner.query<{ id: string; n: number }>(`SELECT l.id, (SELECT count(*)::int FROM pdf_link_status s WHERE s.link_id = l.id) AS n FROM pdf_link l WHERE l.file_id = ANY($1)`, [[...map.values()]])).rows;
       expect(new Set(links.map((link) => link.id)).size).toBe(3);

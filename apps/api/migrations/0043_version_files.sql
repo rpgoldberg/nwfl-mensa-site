@@ -23,6 +23,12 @@
 --   * as many anchors are written as the source's files had. All of it is one statement of the
 --     caller's transaction: anything refused leaves no version, file, link or anchor behind.
 --
+-- What is copied, by kind of file: every file's row (name, type, size, sha256, audience, role, public
+-- copy). A PDF's bytes too (pdf_original, byte for byte: the new row's sha256 is the source's), its
+-- anchors and its links. A picture or any other non-PDF file: its row only, with no bytes, because no
+-- table stores such bytes yet (production prints pictures from NO_PICTURE_STORE). The picture store
+-- (item 24) must carry them; test/migrations/version-files-0043.test.ts fails until it does.
+--
 -- A carried link gets an id of its own, as a link is one file's (0024), with the approval it came
 -- under, and its latest status: one turned off stays off. A carried PDF is queued for its copies, so
 -- they are ready when the piece is published. Until then nothing reads it: a file is served only for
