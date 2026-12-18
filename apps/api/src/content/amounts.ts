@@ -18,7 +18,8 @@
 //                 run of digits of any script. Full-width digits count. Up to
 //                 three, in text order, each with about 40 characters either
 //                 side, cut at its line or at a space (never inside a word or
-//                 a number), the amount as written marked apart.
+//                 a number) but always keeping the 24 characters that touch
+//                 the amount, the amount as written marked apart.
 // ============================================================================
 import type { Block, Inline, Tree } from './tree.js';
 
@@ -36,6 +37,8 @@ const NUMERIC = /\p{N}/u;
 const FULL_WIDTH = /[\uff01-\uff5e]/gu;
 /** Characters of passage either side of an amount. */
 const CONTEXT = 40;
+/** Characters next to the amount a passage always keeps, whatever the cut at a space does. */
+const KEEP = 24;
 /** Passages given per amount. */
 const MAX_PASSAGES = 3;
 
@@ -113,17 +116,22 @@ function passageAt(text: string, start: number, end: number): Passage {
   const lineStart = text.lastIndexOf('\n', start - 1) + 1;
   const newline = text.indexOf('\n', end);
   const lineEnd = newline === -1 ? text.length : newline;
+  // What touches the amount is always kept: KEEP characters each side (more by one rather than split a character).
+  let keepFrom = Math.max(lineStart, start - KEEP);
+  if (keepFrom > lineStart && isLow(text.charCodeAt(keepFrom))) keepFrom -= 1;
+  let keepTo = Math.min(lineEnd, end + KEEP);
+  if (keepTo < lineEnd && isLow(text.charCodeAt(keepTo))) keepTo += 1;
   let from = Math.max(lineStart, start - CONTEXT);
-  // Cut inside a word or a number: move on to just after the window's first space, when it holds one.
+  // Cut inside a word or a number: move on to just after the first space before what is kept, when there is one.
   if (from > lineStart && !spaceAt(text, from - 1)) {
-    const space = text.slice(from, start).search(SPACE);
+    const space = text.slice(from, keepFrom).search(SPACE);
     from = space === -1 ? onBoundary(text, from, start) : from + space + 1;
   }
   let to = Math.min(lineEnd, end + CONTEXT);
   if (to < lineEnd && !spaceAt(text, to)) {
-    const window = text.slice(end, to);
+    const window = text.slice(keepTo, to);
     const space = Math.max(...[...window.matchAll(/\s/gu)].map((m) => m.index), -1);
-    to = space === -1 ? onBoundary(text, to, end) : end + space;
+    to = space === -1 ? onBoundary(text, to, end) : keepTo + space;
   }
   return { before: text.slice(from, start), amount: text.slice(start, end), after: text.slice(end, to), clippedBefore: from > lineStart, clippedAfter: to < lineEnd };
 }

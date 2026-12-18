@@ -67,6 +67,64 @@ describe('passagesOf: the same digits and cents, grouping ignored', () => {
     expect(p).toMatchObject({ clippedBefore: true, clippedAfter: true });
   });
 
+  it('always keeps the 24 characters touching the amount on each side, cut mid-word if it must', () => {
+    expect(passagesOf('Ending-balance-for-November-and-December:Dr. $30.00 now', 3000n)).toEqual([
+      { before: '-balance-for-November-and-December:Dr. $', amount: '30.00', after: ' now', clippedBefore: true, clippedAfter: false },
+    ]);
+    const minus = passagesOf('See statement/period/November/December/2045/minus $30.00', 3000n)[0] as Passage;
+    expect(minus.before.endsWith('/2045/minus $')).toBe(true);
+    expect(minus.clippedBefore).toBe(true);
+    const credit = passagesOf('Ending balance $30.00 CR-for-the-period-of-November-and-December-2045 now', 3000n)[0] as Passage;
+    expect(credit.after.startsWith(' CR-for-the-period-of-No')).toBe(true);
+    expect(credit.clippedAfter).toBe(true);
+    // Prose still cuts at a space, outside the 24 kept.
+    expect(passagesOf('one two three four five six seven eight nine ten $30.00 one two three four five six seven eight nine ten', 3000n)[0]).toMatchObject({
+      before: 'four five six seven eight nine ten $',
+      after: ' one two three four five six seven eight',
+    });
+  });
+
+  it.each(Array.from({ length: 300 }, (_, i) => 9000 + i))('the 24 characters each side are always kept (seed %i)', (seed) => {
+    let a = seed >>> 0;
+    const rnd = (): number => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let x = a;
+      x = Math.imul(x ^ (x >>> 15), x | 1);
+      x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+      return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+    };
+    // Words of 0 to 70 characters (paths, URLs, hyphenated headings), one space or a line end between.
+    const LETTERS = [...'abcXYZ-/:.$(),', '\u2013', '\u{1f600}'];
+    const word = (): string => Array.from({ length: Math.floor(rnd() * 71) }, () => LETTERS[Math.floor(rnd() * LETTERS.length)]).join('');
+    let text = '';
+    for (let n = 1 + Math.floor(rnd() * 8); n > 0; n -= 1) text += `${word()}${rnd() < 0.15 ? '\n' : ' '}${rnd() < 0.5 ? '$30.00' : ''}${word()}${rnd() < 0.5 ? ' ' : ''}`;
+    // The words hold no digit: every "30.00" not joined to another number by a point or comma is a whole number.
+    const places: number[] = [];
+    for (let i = text.indexOf('30.00'); i !== -1; i = text.indexOf('30.00', i + 1)) {
+      if (/^[.,]3/.test(text.slice(i + 5, i + 7)) || /0[.,]$/.test(text.slice(Math.max(0, i - 2), i))) continue;
+      places.push(i);
+    }
+    const got = passagesOf(text, 3000n);
+    expect(got.length, JSON.stringify(text)).toBe(Math.min(3, places.length));
+    got.forEach((p, n) => {
+      const at = places[n] as number;
+      expect(text.slice(at - p.before.length, at + p.amount.length + p.after.length), JSON.stringify(text)).toBe(p.before + p.amount + p.after);
+      const lineStart = text.lastIndexOf('\n', at - 1) + 1;
+      const end = at + p.amount.length;
+      const newline = text.indexOf('\n', end);
+      const lineEnd = newline === -1 ? text.length : newline;
+      // At least 24 code units each side, one more when that cut would split a character.
+      const need = (k: number, edge: number, back: boolean): string => {
+        let i = back ? Math.max(edge, k - 24) : Math.min(edge, k + 24);
+        if (back && i > edge && (text.charCodeAt(i) & 0xfc00) === 0xdc00) i -= 1;
+        if (!back && i < edge && (text.charCodeAt(i) & 0xfc00) === 0xdc00) i += 1;
+        return back ? text.slice(i, k) : text.slice(k, i);
+      };
+      expect(p.before.endsWith(need(at, lineStart, true)), JSON.stringify([text, p])).toBe(true);
+      expect(p.after.startsWith(need(end, lineEnd, false)), JSON.stringify([text, p])).toBe(true);
+    });
+  });
+
   it('at most three passages, in text order', () => {
     expect(marked('$1.00 1.00 (1.00) -1.00 1.00', 100n)).toEqual(['1.00', '1.00', '1.00']);
     expect(passagesOf('a 1.00, b 1.00, c 1.00, d 1.00', 100n).map((p) => p.before)).toEqual(['a ', 'a 1.00, b ', 'a 1.00, b 1.00, c ']);
@@ -208,10 +266,11 @@ describe('passagesOf over random texts (a property, 400 seeds)', () => {
       // The passage is the text around the place, on its line, the amount exactly as located.
       expect(text.slice(at - p.before.length, at + p.amount.length + p.after.length), JSON.stringify(text)).toBe(p.before + p.amount + p.after);
       expect(p.before + p.after).not.toContain('\n');
-      // A cut side starts or ends at a space when the window holds one, so no word or number is shown in part.
+      // A cut side starts at a space when the window holds one beyond the 24 characters always kept, so no word or
+      // number is shown in part needlessly.
       const line = text.slice(text.lastIndexOf('\n', at - 1) + 1);
       expect(p.clippedBefore).toBe(p.before.length < at - (text.length - line.length));
-      if (p.clippedBefore && /\s/u.test(text.slice(Math.max(0, at - 40), at))) expect(/\s/u.test(text[at - p.before.length - 1] as string)).toBe(true);
+      if (p.clippedBefore && /\s/u.test(text.slice(Math.max(0, at - 40), Math.max(0, at - 24)))) expect(/\s/u.test(text[at - p.before.length - 1] as string)).toBe(true);
       expect(p.before.isWellFormed() && p.after.isWellFormed()).toBe(true);
     });
   });
