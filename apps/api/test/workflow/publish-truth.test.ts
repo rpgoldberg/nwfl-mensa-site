@@ -33,7 +33,7 @@ interface Made {
   targets?: { website: boolean; newsletter: boolean; email: boolean };
   editionId?: string;
   body?: string;
-  files?: ReadonlyArray<{ audience: 'public' | 'members' | 'officers'; words: string }>;
+  files?: ReadonlyArray<{ audience: 'public' | 'members' | 'officers'; words: string; pages?: number }>;
 }
 
 describe.skipIf(!live)('PUBLISH-TRUTH: the site shows what the officers chose', () => {
@@ -68,7 +68,7 @@ describe.skipIf(!live)('PUBLISH-TRUTH: the site shows what the officers chose', 
     const item = (await content.createItem({ kind: made.kind ?? ContentKind.ARTICLE, officeId: publications, slug: `truth-${++n}`, title }, PUB)).item!;
     await content.saveDraft({ itemId: item.id, title, summary: `${title} in short`, visibility: made.visibility ?? ItemVisibility.PUBLIC, bodyMarkup: made.body ?? `${title} in full.` }, PUB);
     for (const file of made.files ?? []) {
-      const bytes = await pagesPdf([[file.words]]);
+      const bytes = await pagesPdf(Array.from({ length: file.pages ?? 1 }, () => [file.words]));
       const id = await insertId(
         api.pool,
         `INSERT INTO stored_file (version_id, object_key, filename, mime_type, size_bytes, sha256, audience) VALUES ($1, $2, $3, 'application/pdf', $4, sha256($5), $6) RETURNING id`,
@@ -139,6 +139,17 @@ describe.skipIf(!live)('PUBLISH-TRUTH: the site shows what the officers chose', 
       expect(issue.items.map((one) => one.itemId)).toContain(item.id);
       expect(issue.contentJson).toContain('Damson printing in full.');
     });
+
+    it('does not let a newsletter-only PDF crowd a readable one out of the search: the statement leaves it out (S1)', async () => {
+      // 300 matching pages (the index's cap for a file) fill the statement's window of 300 rows; without the rule in the
+      // statement the live check after it leaves those out, and the public would get no hit at all.
+      const big = await publish('Quartz almanac', { targets: PRINT_ONLY, editionId: edition, files: [{ audience: 'public', words: Array(8).fill('zircon').join(' '), pages: 300 }] });
+      const shown = await publish('Quartz supper', { targets: WEB_ONLY, files: [{ audience: 'public', words: 'A zircon was found.' }] });
+      await work();
+      const files = (await find('zircon')).flatMap((hit) => (hit.hit.case === 'issuePage' ? [hit.hit.value.fileId] : []));
+      expect(files).toContain(shown.files['public']);
+      expect(files).not.toContain(big.files['public']);
+    }, 300_000);
 
     it('shows a piece sent for approval with no choice made', async () => {
       const { item } = await publish('Medlar evening');
@@ -322,6 +333,24 @@ describe.skipIf(!live)('PUBLISH-TRUTH: the site shows what the officers chose', 
       expect(Object.keys(now)).toEqual(['members']);
       expect(await file(now['members']!)).toBe(Code.NotFound);
       expect(await file(now['members']!, READERS.member)).toBe('head');
+    });
+
+    it('names the carried file in a revision posted from the live markup, which names the old one (S1)', async () => {
+      const item = (await content.createItem({ kind: ContentKind.ARTICLE, officeId: publications, slug: `truth-${++n}`, title: 'Cedar map' }, PUB)).item!;
+      const image = await insertId(
+        api.pool,
+        `INSERT INTO stored_file (version_id, object_key, filename, mime_type, size_bytes, sha256, audience) VALUES ($1, 'cedar', 'map.png', 'image/png', 3, sha256('cedar'), 'public') RETURNING id`,
+        [item.working!.id],
+      );
+      await content.saveDraft({ itemId: item.id, title: 'Cedar map', bodyMarkup: `![Cedar](file:${image})` }, PUB);
+      await send(item.id, { targets: WEB_ONLY });
+      // The edit form opens with the live version's markup, so the post names the live version's file.
+      const saved = (await content.saveDraft({ itemId: item.id, title: 'Cedar map', bodyMarkup: `![Cedar](file:${image})\n\nA line added.` }, PUB)).item!;
+      const own = (await fileIds(saved.working!.id))['public']!;
+      expect(own).not.toBe(image);
+      expect(saved.working!.bodyMarkup).toBe(`![Cedar](file:${own})\n\nA line added.`);
+      expect(dump(saved.working!.body)).toContain(own);
+      expect(dump(saved.working!.body)).not.toContain(image);
     });
 
     it('names the carried file where the text names it, so a picture moved into a members passage takes its file along', async () => {
