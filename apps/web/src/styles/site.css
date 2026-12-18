@@ -663,12 +663,13 @@ main:focus:not(:focus-visible) { outline: none; }
 .hit__link { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; vertical-align: middle; max-width: 100%; }
 .hit__meta, .hit__snippet { margin: 0; }
 .hit__snippet { margin-bottom: var(--space-1); }
-/* A word found: bold on the theme's highlight, so it is told apart without colour too. */
-.hit mark { padding: 0 0.15em; border-radius: 2px; background: var(--warn-bg); color: var(--ink); font-weight: 700; }
+/* A word found, and (COMPOSE C1-2) an amount in a passage of the minutes: bold on the theme's highlight, so it is
+   told apart without colour too. */
+.hit mark, .passages mark { padding: 0 0.15em; border-radius: 2px; background: var(--warn-bg); color: var(--ink); font-weight: 700; }
 .hits__note { margin: var(--space-3) 0 0; }
 .pager { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-5); }
 @media (forced-colors: active) {
-  .hit mark { background: Mark; color: MarkText; }
+  .hit mark, .passages mark { background: Mark; color: MarkText; }
 }
 /* /news: an article a search result opened is shown, not just scrolled to. */
 .articles .item { scroll-margin-top: var(--space-4); }
@@ -1958,3 +1959,7 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
 .figures caption { text-align: left; font-family: var(--font-head); font-weight: 600; padding-bottom: var(--space-2); }
 .figures th, .figures td { padding: var(--space-2) var(--space-3); border-bottom: var(--border) solid var(--line); text-align: left; }
 .figures td { text-align: right; font-variant-numeric: tabular-nums; }
+/* COMPOSE C1-2: the passages of the minutes an amount appears in, read as text: left, wrapping, one per line. */
+.figures td.where { text-align: left; overflow-wrap: anywhere; }
+.passages { margin: 0; padding-left: 1.2em; }
+.passages li + li { margin-top: var(--space-1); }

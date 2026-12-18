@@ -2,7 +2,8 @@
 // In order:
 //   - the issue page's "Still needed": the minutes, the report and the membership figures all missing; then the
 //     figures entered, with the two warnings that they do not follow on from the last issue's (C1-3, C1-4);
-//   - minutes published: each of the report's amounts found or not in their text (C1-2); the one tick, then
+//   - minutes published: where each of the report's amounts appears in their text, the amount marked, or that it is
+//     not seen (C1-2; never "found"); the one tick, then
 //     "Nothing is missing" in one line (C1-1); the Treasurer changes the report and the tick no longer counts;
 //   - the layout page says where each piece prints (C1-7);
 //   - an issue without minutes: the sign-off page asks to wait for them, the freeze page offers "Print without
@@ -24,6 +25,8 @@ test.describe.configure({ mode: 'serial' });
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'wcag2aaa', 'best-practice'];
 const ISSUES = '/officer-area/issues';
+const AMOUNTS_LEAD = 'The site shows where each amount appears; read the sign and the words yourself before you tick.';
+const NOT_SEEN = 'Not seen in the text of the minutes: check by eye.';
 const shots = path.join(process.env['E2E_SHOTS'] ?? 'test-results', 'issue-checks');
 
 let treasurerOffice = '';
@@ -133,17 +136,23 @@ test('the issue page says what is still needed, and warns when the figures do no
   await editor.context.close();
 });
 
-test('minutes in: each amount found or not, the one tick, "Nothing is missing"; a changed report un-ticks it', async ({ browser }) => {
+test('minutes in: where each amount appears, the one tick, "Nothing is missing"; a changed report un-ticks it', async ({ browser }) => {
   const e = ids['e'] as string;
   ids['minutes'] = await published('Made-up minutes', e, ContentKind.MINUTES, 'We began with $1,000.47 and took in **250**.00. Checks came to 1,049.53 in all. We end with $1,200.94.');
   const editor = await person(browser, 'editor');
   const p = editor.page;
   await p.goto(`${ISSUES}/${e}`);
   const table = still(p).getByRole('table', { name: "The Treasurer's report against the minutes" });
-  await expect(table.getByRole('row', { name: /Beginning balance/ })).toContainText('Found in the minutes');
-  await expect(table.getByRole('row', { name: /Deposits/ })).toContainText('Found in the minutes');
-  await expect(table.getByRole('row', { name: /Checks and deductions/ })).toContainText('Not found in the minutes');
-  await expect(table.getByRole('row', { name: /Ending balance/ })).toContainText('Found in the minutes');
+  // Where each amount appears, the amount marked, the words around it shown for the Editor to read; never "found".
+  await expect(still(p).getByText(AMOUNTS_LEAD)).toBeVisible();
+  await expect(table.getByRole('columnheader', { name: 'Where the minutes show it' })).toBeVisible();
+  await expect(table.getByRole('row', { name: /Beginning balance/ }).locator('mark')).toHaveText('1,000.47');
+  await expect(table.getByRole('row', { name: /Beginning balance/ }).getByRole('listitem')).toContainText('We began with $1,000.47 and took in 250.00. Checks came to');
+  await expect(table.getByRole('row', { name: /Deposits/ }).locator('mark')).toHaveText('250.00');
+  await expect(table.getByRole('row', { name: /Checks and deductions/ })).toContainText(NOT_SEEN);
+  await expect(table.getByRole('row', { name: /Checks and deductions/ }).locator('mark')).toHaveCount(0);
+  await expect(table.getByRole('row', { name: /Ending balance/ }).locator('mark')).toHaveText('1,200.94');
+  await expect(table).not.toContainText(/found|match/i);
   await accessible(p, `${ISSUES}/${e}`, 'issue-compare');
   await p.getByRole('button', { name: 'The report agrees with the minutes' }).click();
   await expect(p).toHaveURL(new RegExp(`${ISSUES}/${e}\\?tick=done#still-needed$`));
@@ -207,7 +216,7 @@ test('a newer version of the minutes waits: both pages say the amounts were comp
   await p.goto(`${ISSUES}/${e}`);
   await expect(still(p).getByRole('listitem').first()).toHaveText(`Minutes: in. ${line}`);
   const table = still(p).getByRole('table', { name: "The Treasurer's report against the minutes" });
-  await expect(table.getByRole('row', { name: /Checks and deductions/ })).toContainText('Not found in the minutes');
+  await expect(table.getByRole('row', { name: /Checks and deductions/ })).toContainText(NOT_SEEN);
   await p.goto(`${ISSUES}/${e}/freeze`);
   await expect(p.locator('#newer-minutes')).toHaveText(`${line} The freeze prints the version that is in now.`);
   await accessible(p, `${ISSUES}/${e}/freeze`, 'freeze-newer-minutes');

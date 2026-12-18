@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiNotFound, ApiUnavailable } from '../api/client';
 import { type EditionSummary, type EditorApi, EditorRefused, type IssueChecks, NotAllowed, SignInAgain, VersionChanged } from '../api/editor';
-import { amountRows, balanceLine, membershipLine, minutesWaitLine, newerMinutesLine, runTick, stillNeeded, tickedLine } from './checks';
+import { AMOUNTS_LEAD, NOT_SEEN, WHERE_HEADER, amountRows, balanceLine, membershipLine, minutesWaitLine, newerMinutesLine, runTick, stillNeeded, tickedLine } from './checks';
 
 const E = 'e0000000-0000-4000-8000-00000000000a';
 const edition = (title: string): EditionSummary => ({ id: E, slug: '2030-01', title, volume: 1, issueNumber: 2, status: 'drafting', kind: 'regular' }) as EditionSummary;
@@ -27,7 +27,7 @@ describe('stillNeeded (C1-1)', () => {
       "Treasurer's report: in, not yet compared with the minutes.",
       'Membership figures: in.',
     ]);
-    expect(stillNeeded({ ...base, treasurer: 'in', inMinutes: { found: { beginning: true, deposits: true, checks: true, ending: true }, minutesSha256: HEX, reportSha256: HEX, ticked: false, tickLapsed: true } }).lines).toEqual([
+    expect(stillNeeded({ ...base, treasurer: 'in', inMinutes: { passages: { beginning: [], deposits: [], checks: [], ending: [] }, minutesSha256: HEX, reportSha256: HEX, ticked: false, tickLapsed: true } }).lines).toEqual([
       'Minutes: in.',
       "Treasurer's report: in. It was compared with the minutes, but the minutes or the report changed since: compare them again.",
       'Membership figures: in.',
@@ -50,19 +50,24 @@ describe('stillNeeded (C1-1)', () => {
 });
 
 describe('amountRows (C1-2)', () => {
-  it('shows each amount with found or not found, none without a comparison', () => {
+  it('shows each amount with where the minutes show it, never "found"; none without a comparison', () => {
     expect(amountRows(base)).toEqual([]);
+    const shown = { before: 'We began with $', amount: '1,234.50', after: ' in all.' };
     const checks: IssueChecks = {
       ...base,
       report: { periodLabel: 'P', beginningCents: 123450, depositsCents: 20000, checksCents: 3450, endingCents: -3000 },
-      inMinutes: { found: { beginning: true, deposits: false, checks: true, ending: false }, minutesSha256: HEX, reportSha256: HEX, ticked: false, tickLapsed: false },
+      inMinutes: { passages: { beginning: [shown], deposits: [], checks: [shown, shown], ending: [] }, minutesSha256: HEX, reportSha256: HEX, ticked: false, tickLapsed: false },
     };
     expect(amountRows(checks)).toEqual([
-      { label: 'Beginning balance', amount: '$1,234.50', found: true, words: 'Found in the minutes' },
-      { label: 'Deposits', amount: '$200.00', found: false, words: 'Not found in the minutes' },
-      { label: 'Checks and deductions', amount: '$34.50', found: true, words: 'Found in the minutes' },
-      { label: 'Ending balance', amount: '-$30.00', found: false, words: 'Not found in the minutes' },
+      { label: 'Beginning balance', amount: '$1,234.50', passages: [shown] },
+      { label: 'Deposits', amount: '$200.00', passages: [] },
+      { label: 'Checks and deductions', amount: '$34.50', passages: [shown, shown] },
+      { label: 'Ending balance', amount: '-$30.00', passages: [] },
     ]);
+    expect(AMOUNTS_LEAD).toBe('The site shows where each amount appears; read the sign and the words yourself before you tick.');
+    expect(NOT_SEEN).toBe('Not seen in the text of the minutes: check by eye.');
+    expect(WHERE_HEADER).toBe('Where the minutes show it');
+    expect(`${AMOUNTS_LEAD} ${NOT_SEEN} ${WHERE_HEADER}`).not.toMatch(/found|match/i);
   });
 });
 

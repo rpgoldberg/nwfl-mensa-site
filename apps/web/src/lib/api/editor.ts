@@ -512,9 +512,16 @@ export type MinutesStateName = 'missing' | 'waiting' | 'in';
 export type ReportStateName = 'missing' | 'in' | 'compared';
 export type FiguresStateName = 'missing' | 'in';
 
-/** C1-2: the report's four amounts looked for in the minutes, and the Editor's tick. */
+/** C1-2: a place an amount appears in the minutes: the text before it on its line, the amount as written, the text after. */
+export interface AmountPassage {
+  before: string;
+  amount: string;
+  after: string;
+}
+
+/** C1-2: where each of the report's four amounts appears in the minutes (up to 3 passages each), and the Editor's tick. */
 export interface InMinutes {
-  found: { beginning: boolean; deposits: boolean; checks: boolean; ending: boolean };
+  passages: { beginning: AmountPassage[]; deposits: AmountPassage[]; checks: AmountPassage[]; ending: AmountPassage[] };
   /** What was compared, sent back with the tick: 64 lowercase hex characters each. */
   minutesSha256: string;
   reportSha256: string;
@@ -1354,6 +1361,8 @@ const stateOf = <T>(states: Record<number, T>, value: number, what: string): T =
 };
 
 /** COMPOSE C1: GetIssueChecks' answer as the pages read it. */
+const passageOf = (p: { before: string; amount: string; after: string }): AmountPassage => ({ before: p.before, amount: p.amount, after: p.after });
+
 function checksOf(answer: GetIssueChecksResponse): IssueChecks {
   const m = answer.inMinutes;
   const b = answer.balance;
@@ -1369,7 +1378,7 @@ function checksOf(answer: GetIssueChecksResponse): IssueChecks {
     ...(m
       ? {
           inMinutes: {
-            found: { beginning: m.beginningFound, deposits: m.depositsFound, checks: m.checksFound, ending: m.endingFound },
+            passages: { beginning: m.beginning.map(passageOf), deposits: m.deposits.map(passageOf), checks: m.checks.map(passageOf), ending: m.ending.map(passageOf) },
             minutesSha256: hashOf(m.minutesSha256),
             reportSha256: hashOf(m.reportSha256),
             ticked: m.ticked,

@@ -5,8 +5,9 @@
 //     waiting, whose text is never compared), the Treasurer's report
 //     (missing, in, compared with the minutes) and the membership figures
 //     (missing, in); one line when nothing is missing (C1-1);
-//   - the report's four amounts, each found or not found in the minutes' text
-//     (an aid: the Editor confirms with one tick, C1-2);
+//   - the report's four amounts, each with the passages of the minutes' text
+//     it appears in, the amount marked; the site never says "found": the
+//     Editor reads the sign and the words and confirms with one tick (C1-2);
 //   - two warnings that never block: the beginning balance against the last
 //     report's ending balance (C1-3), and the last total plus who joined, less
 //     who left, against the new total (C1-4);
@@ -15,7 +16,7 @@
 // the two hashes the page was read with, ticks; then back to the issue page.
 // ============================================================================
 import { ApiNotFound, type Reader } from '../api/client';
-import { type EditorApi, EditorRefused, type IssueChecks, type MinutesStateName, NotAllowed, SignInAgain, VersionChanged } from '../api/editor';
+import { type AmountPassage, type EditorApi, EditorRefused, type IssueChecks, type MinutesStateName, NotAllowed, SignInAgain, VersionChanged } from '../api/editor';
 import { countText, dollars } from './figures';
 import { ISSUE_LINKS, editionLabel } from './issue';
 
@@ -49,17 +50,24 @@ export function stillNeeded(checks: IssueChecks): { done?: string; lines: string
   return { lines: [minutes, report, membership] };
 }
 
-/** C1-2: the report's amounts, each with whether the minutes hold it; none without a comparison. */
-export function amountRows(checks: IssueChecks): { label: string; amount: string; found: boolean; words: string }[] {
+/** C1-2: the line above the amounts' table: the site shows, the Editor judges. */
+export const AMOUNTS_LEAD = 'The site shows where each amount appears; read the sign and the words yourself before you tick.';
+/** C1-2: the table's column for the passages. */
+export const WHERE_HEADER = 'Where the minutes show it';
+/** C1-2: an amount whose digits are nowhere in the minutes' text. */
+export const NOT_SEEN = 'Not seen in the text of the minutes: check by eye.';
+
+/** C1-2: the report's amounts, each with the passages of the minutes it appears in; none without a comparison. */
+export function amountRows(checks: IssueChecks): { label: string; amount: string; passages: AmountPassage[] }[] {
   const r = checks.report;
   const m = checks.inMinutes;
   if (r === undefined || m === undefined) return [];
-  const row = (label: string, cents: number, found: boolean) => ({ label, amount: dollars(cents), found, words: found ? 'Found in the minutes' : 'Not found in the minutes' });
+  const row = (label: string, cents: number, passages: AmountPassage[]) => ({ label, amount: dollars(cents), passages });
   return [
-    row('Beginning balance', r.beginningCents, m.found.beginning),
-    row('Deposits', r.depositsCents, m.found.deposits),
-    row('Checks and deductions', r.checksCents, m.found.checks),
-    row('Ending balance', r.endingCents, m.found.ending),
+    row('Beginning balance', r.beginningCents, m.passages.beginning),
+    row('Deposits', r.depositsCents, m.passages.deposits),
+    row('Checks and deductions', r.checksCents, m.passages.checks),
+    row('Ending balance', r.endingCents, m.passages.ending),
   ];
 }
 

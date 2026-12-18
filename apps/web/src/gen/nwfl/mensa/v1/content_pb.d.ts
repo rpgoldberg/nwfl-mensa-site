@@ -3772,32 +3772,64 @@ export declare type GetIssueChecksRequest = Message<"nwfl.mensa.v1.GetIssueCheck
 export declare const GetIssueChecksRequestSchema: GenMessage<GetIssueChecksRequest>;
 
 /**
- * C1-2: the report's four amounts looked for in the text of the minutes in
- * the issue, as the members' copy of the freeze prints them (never a version
- * still waiting for approval). An aid, not proof.
+ * C1-2: a place one of the report's amounts appears in the text of the
+ * minutes the freeze prints: the text before it on its line (about 40
+ * characters), the amount as written there, and the text after it. The site
+ * never judges the sign or the words around it: the Editor reads them.
+ *
+ * @generated from message nwfl.mensa.v1.AmountPassage
+ */
+export declare type AmountPassage = Message<"nwfl.mensa.v1.AmountPassage"> & {
+  /**
+   * @generated from field: string before = 1;
+   */
+  before: string;
+
+  /**
+   * @generated from field: string amount = 2;
+   */
+  amount: string;
+
+  /**
+   * @generated from field: string after = 3;
+   */
+  after: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.AmountPassage.
+ * Use `create(AmountPassageSchema)` to create a new message.
+ */
+export declare const AmountPassageSchema: GenMessage<AmountPassage>;
+
+/**
+ * C1-2: where each of the report's four amounts appears in the text of the
+ * minutes in the issue, as the members' copy of the freeze prints them (never
+ * a version still waiting for approval): up to 3 passages each, none when it
+ * is not seen there. An aid, never a judgement: the Editor reads and ticks.
  *
  * @generated from message nwfl.mensa.v1.ReportInMinutes
  */
 export declare type ReportInMinutes = Message<"nwfl.mensa.v1.ReportInMinutes"> & {
   /**
-   * @generated from field: bool beginning_found = 1;
+   * @generated from field: repeated nwfl.mensa.v1.AmountPassage beginning = 1;
    */
-  beginningFound: boolean;
+  beginning: AmountPassage[];
 
   /**
-   * @generated from field: bool deposits_found = 2;
+   * @generated from field: repeated nwfl.mensa.v1.AmountPassage deposits = 2;
    */
-  depositsFound: boolean;
+  deposits: AmountPassage[];
 
   /**
-   * @generated from field: bool checks_found = 3;
+   * @generated from field: repeated nwfl.mensa.v1.AmountPassage checks = 3;
    */
-  checksFound: boolean;
+  checks: AmountPassage[];
 
   /**
-   * @generated from field: bool ending_found = 4;
+   * @generated from field: repeated nwfl.mensa.v1.AmountPassage ending = 4;
    */
-  endingFound: boolean;
+  ending: AmountPassage[];
 
   /**
    * What was compared, each 64 lowercase hex characters: sent back with the tick.
@@ -5221,7 +5253,7 @@ export declare const ContentService: GenService<{
    * COMPOSE C1: what an issue still needs (the Editor or the Admin): its
    * minutes, the Treasurer's report and whether it was compared with the
    * minutes, and the membership figures. To a caller who reads the members'
-   * copy also the amounts: each of the report's four looked for in the
+   * copy also the amounts: where each of the report's four appears in the
    * minutes' text, and the warnings when this report or these figures do not
    * follow on from the last issue's. Never refused for what is missing.
    *
