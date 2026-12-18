@@ -10,6 +10,7 @@
 //     minutes", a freeze without the box freezes nothing and says so, with it the issue is frozen (C1-6);
 //   - a newer version of the minutes waiting: the issue page and the freeze page say the amounts were compared with
 //     the version that will print, and its text is not compared (C1-2);
+//   - a 120-character token with no space (a link, a path) next to an amount never widens the page at 375 px;
 //   - accessibility of the new parts: axe 0 in light and dark, 18 px body, 44 px targets, no sideways scroll at
 //     375 px, the same controls at 1280 px.
 import AxeBuilder from '@axe-core/playwright';
@@ -101,7 +102,7 @@ const ids: Record<string, string> = {};
 
 // The other specs expect no issue of this one left open (the Send page preselects the one open issue).
 test.afterAll(async () => {
-  for (const key of ['last', 'e']) {
+  for (const key of ['last', 'e', 'long']) {
     const id = ids[key];
     if (id !== undefined) await freezeChecked(id, await tokenFor('editor')).catch(() => undefined);
   }
@@ -224,5 +225,28 @@ test('a newer version of the minutes waits: both pages say the amounts were comp
   await p.goto(`${ISSUES}/${e}/freeze`);
   await expect(p.locator('#newer-minutes')).toHaveText(`${line} The freeze prints the version that is in now.`);
   await accessible(p, `${ISSUES}/${e}/freeze`, 'freeze-newer-minutes');
+  await editor.context.close();
+});
+
+test('a long unbroken token beside an amount never makes the issue page wider than a phone', async ({ browser }) => {
+  const x = await edition('2038-07', 46, 4);
+  ids['long'] = x;
+  await content.saveTreasurerReport({ editionId: x, report: { periodLabel: 'Made-up period', beginningCents: 120094n, depositsCents: 1234n, checksCents: 0n, endingCents: 121328n } }, as(await tokenFor('treasurer')));
+  const token = `example.org/${'statement-of-made-up-accounts-'.repeat(4)}`.slice(0, 120);
+  await published('Made-up minutes', x, ContentKind.MINUTES, `We began with ${token}$1,200.94 and took in $12.34${token} at the meeting.`);
+  const editor = await person(browser, 'editor');
+  const p = editor.page;
+  for (const scheme of ['light', 'dark'] as const) {
+    await p.emulateMedia({ colorScheme: scheme });
+    await p.setViewportSize({ width: 375, height: 900 });
+    await p.goto(`${ISSUES}/${x}`);
+    await expect(still(p).locator('mark').first()).toHaveText('1,200.94');
+    const wide = await p.evaluate(() => {
+      const page = document.scrollingElement as Element;
+      return page.scrollWidth - page.clientWidth;
+    });
+    expect(wide, `sideways at 375 ${scheme}`).toBeLessThanOrEqual(0);
+    await p.screenshot({ path: path.join(shots, `issue-long-token-375-${scheme}.png`), fullPage: true });
+  }
   await editor.context.close();
 });

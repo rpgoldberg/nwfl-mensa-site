@@ -1964,7 +1964,9 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
 .figures.amounts { max-width: 48rem; }
 .figures.amounts th[scope='row'] { vertical-align: top; width: 9.5rem; }
 .figures.amounts .figure { display: block; font-weight: 400; font-variant-numeric: tabular-nums; }
-.figures td.where { text-align: left; overflow-wrap: break-word; }
+/* anywhere, not break-word: only anywhere lets a long unbroken run (a link, a path) shrink the cell, so the table never
+   widens the page. */
+.figures td.where { text-align: left; overflow-wrap: anywhere; min-width: 0; }
 .passages { margin: 0; padding-left: 1.2em; }
 .passages li + li { margin-top: var(--space-1); }
 .passages mark { white-space: nowrap; }
