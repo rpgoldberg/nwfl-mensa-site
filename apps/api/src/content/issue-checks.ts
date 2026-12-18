@@ -42,10 +42,11 @@ import {
   ReportState,
   TreasurerReportSchema,
 } from '../gen/nwfl/mensa/v1/content_pb.js';
-import { type PinnedRow, type ReadAs, editionItems, hiddenFrom, inPrintOrder, itemTree, lensOf, proofItems, readable } from '../newsletter/export.js';
+import type { PinnedRow } from '../newsletter/export.js';
 import { type Figures, figuresOf } from '../render/issue-input.js';
 import { findAmounts, minutesText } from './amounts.js';
 import { EDITION_SELECT, type EditionRow, editionMessages } from './editions.js';
+import { minutesOf, printsMinutes } from './minutes.js';
 import type { Tree } from './tree.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -60,22 +61,6 @@ export const NO_REPORT_TICK = "No Treasurer's report is entered for this issue y
 type Queryable = Pick<Db, 'query'>;
 const invalid = (message: string): ConnectError => new ConnectError(message, Code.InvalidArgument);
 const sha256 = (value: unknown): Buffer => createHash('sha256').update(JSON.stringify(value)).digest();
-
-/** The minutes pieces of an edition as `as` reads it, in print order, as the members' copy prints them (its lens). */
-export async function minutesOf(db: Queryable, edition: EditionRow, as: ReadAs): Promise<{ rows: PinnedRow[]; trees: Tree[] }> {
-  const all = as === 'proof' && OPEN.has(edition.status) ? await proofItems(db, edition) : await editionItems(db, edition, as === 'frozen');
-  const minutes = all.filter((row) => row.kind === 'minutes');
-  const lens = await lensOf(db, 'members', minutes);
-  const rows = inPrintOrder(
-    minutes.filter((row) => readable(row, 'members')).filter((row) => !hiddenFrom(lens, row)),
-    lens,
-  );
-  return { rows, trees: rows.map((row) => itemTree(row, 'members', lens)) };
-}
-
-/** Whether the edition prints minutes as it stands (open: as its freeze would pin it; frozen: its pins). */
-export const printsMinutes = async (db: Queryable, edition: EditionRow): Promise<boolean> =>
-  (await minutesOf(db, edition, OPEN.has(edition.status) ? 'frozen' : 'now')).rows.length > 0;
 
 interface Compared {
   /** The minutes the proof shows (waiting ones included), the minutes the freeze prints, and the report. */

@@ -102,16 +102,19 @@ export const membersSpan = (value: string): unknown => ({ type: 'members', child
  * NEWS-RENDER R3a (S11): the freeze as the Editor makes it: the freeze check first, then the freeze with the input
  * hashes the check gave. R5b-2 (A26 S1): between them, the caller asks for a sign-off of that pair and the made-up
  * Member at Large (mal-token) signs it; a caller who may not ask goes on to the freeze, which refuses them itself.
+ * COMPOSE C1-6: most suites' issues carry no minutes, so the Editor's choice "Print without minutes" is sent unless
+ * `printWithoutMinutes` is false (test/workflow/minutes-freeze.test.ts proves the refusal without it).
  */
 export async function freezeChecked(
   content: Client<typeof ContentService>,
   editionId: string,
   options?: CallOptions,
+  printWithoutMinutes = true,
 ): Promise<FreezeEditionResponse> {
   const check = await content.getFreezeCheck({ editionId }, options);
   const pair = { membersInputSha256: check.membersInputSha256, publicInputSha256: check.publicInputSha256 };
   await signedOff(content, editionId, pair, options);
-  return content.freezeEdition({ editionId, ...pair }, options);
+  return content.freezeEdition({ editionId, ...pair, printWithoutMinutes }, options);
 }
 
 /** R5b-2: asks for a sign-off of `pair` as `options`, and the made-up Member at Large signs it; a refused ask is left to the caller's next step. */

@@ -91,7 +91,8 @@ export async function codeOf(run: () => Promise<unknown>): Promise<string> {
 export async function freezeChecked(editionId: string, token: string): Promise<void> {
   const check = await content.getFreezeCheck({ editionId }, as(token));
   await signOffNow(editionId, token);
-  await content.freezeEdition({ editionId, membersInputSha256: check.membersInputSha256, publicInputSha256: check.publicInputSha256 }, as(token));
+  // COMPOSE C1-6: the seeded issues carry no minutes; the Editor's choice to print without them.
+  await content.freezeEdition({ editionId, membersInputSha256: check.membersInputSha256, publicInputSha256: check.publicInputSha256, printWithoutMinutes: true }, as(token));
 }
 
 /**

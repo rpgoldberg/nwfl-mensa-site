@@ -39,6 +39,7 @@ import { keepFinals } from '../render/finals.js';
 import { NO_PICTURE_STORE } from '../render/issue-input.js';
 import { frozenCopies, keepSnapshot } from '../render/proof.js';
 import { latestFinals, latestProofs } from '../render/proof-jobs.js';
+import { printsMinutes } from './minutes.js';
 import { pinSignoff } from './signoff.js';
 
 const KIND_NAMES = namesOf(EDITION_KINDS);
@@ -46,6 +47,8 @@ const STATUS_NAMES = namesOf(EDITION_STATUSES);
 const OPEN = new Set(['planning', 'collecting', 'drafting']);
 /** S11: the freeze's hashes are not the issue's now. */
 export const STALE_FREEZE = 'The issue changed since you checked it (a figure, a piece or a standing page). Nothing was frozen: check it again, then freeze it.';
+/** COMPOSE C1-6: no minutes print in it, and the Editor did not choose to print it without them. */
+export const NO_MINUTES_FREEZE = 'This issue has no minutes in it. Nothing was frozen. To print it without them, tick "Print without minutes" on the freeze page and freeze it again.';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /**
  * Ticked for the newsletter with no edition: by the version being sent (ready or approved) when there is
@@ -241,6 +244,11 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         const copies = await frozenCopies(client, calendarSource(client, deps.logger), { ...(await load(client, edition.id)), frozen_at: frozenAt });
         const same = (sent: string, now: Buffer): boolean => sent === now.toString('hex');
         if (!same(request.membersInputSha256, copies.members.sha256) || !same(request.publicInputSha256, copies.public.sha256)) throw new ConnectError(STALE_FREEZE, Code.Aborted);
+        // COMPOSE C1-6: an issue that prints no minutes (none pinned, or none its members' copy may read: only waiting
+        // ones are never pinned) is frozen only by the Editor's deliberate choice, checked here, whatever the page sends.
+        // Read from what was just pinned, in this transaction, so it is what the finals print.
+        const withMinutes = await printsMinutes(client, { ...edition, status: 'proof' });
+        if (!withMinutes && !request.printWithoutMinutes) throw new ConnectError(NO_MINUTES_FREEZE, Code.FailedPrecondition);
         // R5b-2 (A26 S1; fix round 1, S-1): the edition's NEWEST sign-off request must be signed for exactly the pair
         // computed here; edition_freeze_signoff checks it in SQL and pins that request with the frozen pair, once. The A26
         // S8 floor and Publish read only the pin. The app role writes neither column itself.
@@ -250,7 +258,7 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         const finals = await keepFinals({ db: client, calendar: calendarSource(client, deps.logger), readImage: NO_PICTURE_STORE }, await load(client, edition.id));
         if (finals.tooLarge.length > 0) throw new ConnectError('the issue is too large to print: nothing was frozen', Code.FailedPrecondition);
         const pinnedItems = pinned.rowCount ?? 0;
-        await recordAudit(client, caller, { action: 'freeze', subjectKind: 'edition', subjectId: edition.id, fromState: edition.status, toState: 'proof', payload: { pinned_items: pinnedItems } });
+        await recordAudit(client, caller, { action: 'freeze', subjectKind: 'edition', subjectId: edition.id, fromState: edition.status, toState: 'proof', payload: { pinned_items: pinnedItems, without_minutes: !withMinutes } });
         const [message] = await editionMessages(client, [await load(client, edition.id)]);
         return { edition: message, pinnedItems };
       });
