@@ -18,7 +18,7 @@ import { apiInterceptors } from '../../src/grpc/interceptors.js';
 import { createGrpcServer } from '../../src/grpc/server.js';
 import { createStructuredLogger } from '../../src/platform/logger.js';
 import type { SearchLimits } from '../../src/search/limits.js';
-import { APP, APP_PW, WORKER, WORKER_PW, dropDatabase, freshDatabase, migrate, urlFor, testPool } from './pg.js';
+import { APP, APP_PW, WORKER, WORKER_PW, dockerExec, dropDatabase, freshDatabase, migrate, treeBelow, urlFor, testPool } from './pg.js';
 import { captureLogs, closeHard, listen } from './servers.js';
 
 export const MEMBER = { headers: { authorization: 'Bearer member-token' } };
@@ -117,6 +117,8 @@ export const fakeVerifier: TokenVerifier = {
 export const as = (token: keyof typeof PEOPLE  ): { headers: Record<string, string> } => ({ headers: { authorization: `Bearer ${token}` } });
 
 export interface Api {
+  /** The database's name. */
+  db: string;
   pool: pg.Pool;
   /** The PDF regeneration worker's connection (0017): only it may run the job. */
   worker: pg.Pool;
@@ -139,6 +141,8 @@ export async function startApi(prefix: string, options: {
     chapterGroup?: string | null;
     /** The search limits to run with, where a suite searches faster than production allows (ARCHIVE-SEARCH S3). */
     search?: Partial<SearchLimits>;
+    /** COMPOSE C1-8: migrate only the files numbered below this one (the suite migrates the rest itself, by `api.db`). */
+    below?: number;
   } = {},): Promise<Api> {
   const now = options.now ?? ((): Date => NOW);
   // As auth/config.ts: switched on, with the chapter's group (it refuses to start without one); off, none.
@@ -147,7 +151,7 @@ export async function startApi(prefix: string, options: {
   const mode: OfficerVerify | null = options.officerVerify === true ? { chapterGroup: chapterGroup as string } : null;
   const db = await freshDatabase(prefix);
   registerDatabase(db);
-  const run = await migrate(db);
+  const run = await migrate(db, options.below === undefined ? undefined : await treeBelow(`${db}-tree`, options.below));
   if (run.code !== 0) throw new Error(`migrate failed: ${run.stderr}`);
   const pool = testPool({ connectionString: urlFor(APP, APP_PW, db), max: 4 });
   const worker = testPool({ connectionString: urlFor(WORKER, WORKER_PW, db), max: 2 });
@@ -166,6 +170,7 @@ export async function startApi(prefix: string, options: {
   const baseUrl = await listen(server);
   const transport = createGrpcTransport({ baseUrl });
   return {
+    db,
     pool,
     worker,
     baseUrl,
@@ -176,6 +181,7 @@ export async function startApi(prefix: string, options: {
       await pool.end();
       await worker.end();
       await dropDatabase(db);
+      if (options.below !== undefined) await dockerExec(['sh', '-c', `rm -rf /tmp/${db}-tree`]);
     },
   };
 }

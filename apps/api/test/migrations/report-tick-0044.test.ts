@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { APP, APP_PW, MIGRATOR, MIGRATOR_PW, WORKER, WORKER_PW, dockerExec, dropDatabase, freshDatabase, live, migrate, sqlstate as clientState, urlFor } from '../helpers/pg.js';
+import { APP, APP_PW, MIGRATOR, MIGRATOR_PW, WORKER, WORKER_PW, dockerExec, dropDatabase, freshDatabase, live, migrate, sqlstate as clientState, treeBelow, urlFor } from '../helpers/pg.js';
 
 const API = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const FILE = '0044_report_tick.sql';
@@ -25,18 +25,6 @@ const sqlstate = (db: pg.Pool | pg.Client, textSql: string, values: unknown[] = 
 export const LISTED_0044: Record<string, string> = {
   issue_report_tick: "the ticking officer's sub, which a failing CHECK names in its DETAIL",
 };
-
-/** A temp copy, inside the database's container, of the migrations numbered below `below`. */
-export async function treeBelow(name: string, below: number): Promise<string> {
-  const dir = `/tmp/${name}`;
-  const run = await dockerExec([
-    'sh',
-    '-c',
-    `rm -rf ${dir} && mkdir -p ${dir} && cp /repo/migrations/*.sql ${dir}/ && for f in ${dir}/*.sql; do n=$(basename "$f"); n=\${n%%_*}; if [ "$n" -ge ${below} ]; then rm "$f"; fi; done`,
-  ]);
-  if (run.code !== 0) throw new Error(`could not copy the migrations: ${run.stderr}`);
-  return dir;
-}
 
 describe('0044 as written', () => {
   const sql = (): string => readFileSync(MIGRATION, 'utf8');
