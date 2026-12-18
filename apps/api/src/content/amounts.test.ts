@@ -131,6 +131,10 @@ describe('amountsIn: a number a reader may read another way is not found', () =>
     expect(found('Total 1\u03362\u03363\u03364\u0336.\u03365\u03360\u0336')).toEqual([]);
     expect(found('Total $1\u0336,234.50')).toEqual([]);
     expect(found('Total \ud835\udfcf234.50')).toEqual([]);
+    // Outside the first plane: a letter, a digit or a mark joined to it spoils it; a currency or a dash before it is
+    // doubtful; any other sign (an emoji) is not part of the number.
+    expect(found('Total \u{1d400}1234.50 and 1234.50\u{1d165} and \u{1e2ff}30.00 and \u{10ead}30.00')).toEqual([]);
+    expect(found('Total \u{1f600}30.00')).toEqual(['3000']);
     expect(found('Total \u0967234.50')).toEqual([]);
     expect(found('Total \uff11\uff12\uff13\uff14\uff0e\uff15\uff10 and \uff04\uff18\uff15 and \uff0d\uff04\uff13\uff10\uff0e\uff10\uff10')).toEqual(['-3000', '123450', '8500']);
   });
