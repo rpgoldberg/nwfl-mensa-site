@@ -270,7 +270,8 @@ export function preferenceHandlers(deps: { db: Db; logger: StructuredLogger }): 
         const next = await nextOpen(client, first);
         if (next !== undefined) await loadEdition(client, next.id, true);
         const { message, was, rows, saved } = await previewOf(client, caller, first, request.change, deps.logger);
-        if (request.previewToken !== message.previewToken) throw new ConnectError(STALE_PREVIEW, Code.Aborted);
+        // The next issue can change again while this waits for its row: only the one locked above was held still.
+        if (request.previewToken !== message.previewToken || message.nextIssue?.edition?.id !== next?.id) throw new ConnectError(STALE_PREVIEW, Code.Aborted);
         // As a save of the layout: never by someone a piece it would move is withheld from. Their preview leaves it out.
         for (const issue of next === undefined ? [first] : [first, next]) {
           if ((await piecesOf(client, caller, (await openPlaces(client, issue.id)).picked)).hidden > 0) throw precondition(WITHHELD_CHOICE);

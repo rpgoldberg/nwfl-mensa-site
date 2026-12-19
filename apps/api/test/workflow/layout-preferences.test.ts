@@ -428,6 +428,8 @@ describe.skipIf(!live)('COMPOSE C2: the choices the Editor keeps for later issue
   describe('RACES (C2-8)', () => {
     const waiting = async (count: number): Promise<void> => {
       for (;;) {
+        // Inside a transaction Postgres keeps the list of connections from the first look: forget it, so a new one is seen.
+        await owner.query(`SELECT pg_stat_clear_snapshot()`);
         const { rows: blocked } = await owner.query(`SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'`, [api.db]);
         if (blocked.length >= count) return;
       }
@@ -458,6 +460,26 @@ describe.skipIf(!live)('COMPOSE C2: the choices the Editor keeps for later issue
         expect([won, lost]).toMatchObject(['frozen', { code: Code.FailedPrecondition, rawMessage: FROZEN_CHOICE }]);
         expect([status, (await rows()).length]).toEqual(['proof', 0]);
       }
+    });
+
+    it('the next issue changing twice, the second time while the save waits: the one checked is the one shown, or nothing is saved', async () => {
+      const [one, between, shown] = [await edition(), await edition(), await edition()];
+      const hidden = await piece(shown, 'announcement', 'A withheld notice', secretary, 'members');
+      await api.client(RedactionPolicyService).addRedactionMark({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: hidden, field: MarkField.UNSPECIFIED, quote: '', category: RedactionCategory.MEMBER_PHONE }, OFFICER);
+      const after = `UPDATE edition b SET period_start = c.period_start + 1, period_end = c.period_end + 1 FROM edition c WHERE b.id = $1 AND c.id = $2`;
+      const before = `UPDATE edition b SET period_start = c.period_start - 1, period_end = c.period_end - 1 FROM edition c WHERE b.id = $1 AND c.id = $2`;
+      await owner.query(after, [between, shown]);
+      const { previewToken, nextIssue } = await preview(one, NOTICES_LAST, LONE_ADMIN);
+      expect(nextIssue?.edition?.id).toBe(shown);
+      await owner.query(before, [between, shown]);
+      // The save finds `between` next and waits for its row; by then `shown` is next again, as the preview said.
+      await owner.query('BEGIN');
+      await owner.query(after, [between, shown]);
+      const saving = content.saveLayoutPreference({ editionId: one, change: ask(NOTICES_LAST), previewToken }, LONE_ADMIN).then(() => 'saved', (error: { code: Code; rawMessage: string }) => error);
+      await waiting(1);
+      await owner.query('COMMIT');
+      expect(await saving).toMatchObject({ code: Code.Aborted, rawMessage: STALE_PREVIEW });
+      expect(await rows()).toEqual([]);
     });
 
     it('two saves of the same preview, and two removals from the same list: one each', async () => {

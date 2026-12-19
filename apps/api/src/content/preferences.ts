@@ -36,9 +36,11 @@ function ranked(rows: readonly ChoiceRow[], key: ChoiceKey, section: Section): {
   const others = rows.filter((row) => !sameKey(row, key));
   const spots: { where: Where; rank: number }[] = [];
   for (const kind of KIND_ORDER) {
-    // A kind whose every piece follows a choice elsewhere has nothing left at its usual place.
-    const all = others.find((row) => row.kind === kind && row.office_id === null);
-    const gone = (kind === key.kind && key.office_id === null) || (all !== undefined && !(all.section === section && atUsual(all)));
+    // A kind whose every piece follows a choice elsewhere has nothing left at its usual place, unless a choice (one
+    // office's, say) is kept there.
+    const ofKind = others.filter((row) => row.kind === kind);
+    const kept = ofKind.some((row) => row.section === section && atUsual(row));
+    const gone = (kind === key.kind && key.office_id === null) || (ofKind.some((row) => row.office_id === null) && !kept);
     if (sectionOf(kind) === section && !gone) spots.push({ where: { at: 'kind', kind }, rank: usualRank(kind) });
   }
   for (const row of others) if (row.section === section && !atUsual(row)) spots.push({ where: { at: 'choice', id: row.id }, rank: row.rank });
