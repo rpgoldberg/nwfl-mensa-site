@@ -5,9 +5,8 @@
 # server and holds no secret: the Job supplies the standard libpq environment
 # (PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD, PGSSLMODE, PGSSLROOTCERT).
 #
-# Base: postgres 17.11 on Alpine 3.24, pinned by tag AND digest, so a retagged
-# upstream image cannot change the runtime under us. The digest matches the
-# one scripts/test-db.sh runs the live suites against.
+# Base: postgres 17.12 on Alpine 3.24, pinned by tag AND digest, so a retagged
+# upstream image cannot change the runtime under us.
 #
 # Runtime contract:
 #   - non-root, numeric uid/gid 10001, so a pod can enforce runAsNonRoot;
