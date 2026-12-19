@@ -97,14 +97,14 @@ test('robots.txt keeps this host out of search engines, and indexes the canonica
   expect(await (await request.get('/robots.txt')).text()).toBe('User-agent: *\nAllow: /calendar.ics\nDisallow: /\n');
   const canonical = await new Promise<string>((resolve, reject) => {
     http
-      .get(`${BACKEND_URL}/robots.txt`, { headers: { host: 'nwflorida.us', 'x-forwarded-proto': 'https' } }, (res) => {
+      .get(`${BACKEND_URL}/robots.txt`, { headers: { host: 'nwflmensa.us', 'x-forwarded-proto': 'https' } }, (res) => {
         let body = '';
         res.on('data', (chunk) => (body += chunk));
         res.on('end', () => resolve(body));
       })
       .on('error', reject);
   });
-  expect(canonical).toContain('Sitemap: https://nwflorida.us/sitemap.xml');
+  expect(canonical).toContain('Sitemap: https://nwflmensa.us/sitemap.xml');
   expect(canonical).toContain('Disallow: /sign-in');
   // LINKS L4: the leaving page is never for a search engine.
   expect(canonical).toContain('Disallow: /out/');
@@ -114,9 +114,9 @@ test('sitemap.xml lists the public pages on the canonical host', async ({ reques
   const res = await request.get('/sitemap.xml');
   expect(res.headers()['content-type']).toMatch(/^application\/xml/);
   const urls = [...(await res.text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
-  expect(urls).toContain('https://nwflorida.us/events');
-  expect(urls).not.toContain('https://nwflorida.us/calendar');
-  expect(urls).not.toContain('https://nwflorida.us/sign-in');
+  expect(urls).toContain('https://nwflmensa.us/events');
+  expect(urls).not.toContain('https://nwflmensa.us/calendar');
+  expect(urls).not.toContain('https://nwflmensa.us/sign-in');
 });
 
 test('the 404 page itself answers 404, never 410', async ({ request }) => {

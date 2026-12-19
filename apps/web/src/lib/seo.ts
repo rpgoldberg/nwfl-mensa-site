@@ -5,7 +5,8 @@
 // blocks); the feed itself carries X-Robots-Tag: noindex.
 import { MORE_PAGES, PRIVACY } from './site';
 
-export const CANONICAL_HOST = 'nwflorida.us';
+/** The site's own address. The old domain, nwflorida.us, is to redirect here. */
+export const CANONICAL_HOST = 'nwflmensa.us';
 
 export function robotsTxt(host: string): string {
   if (host !== CANONICAL_HOST) return 'User-agent: *\nAllow: /calendar.ics\nDisallow: /\n';

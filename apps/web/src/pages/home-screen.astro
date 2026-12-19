@@ -5,6 +5,7 @@
 // without it.
 import AndroidStep from '../components/AndroidStep.astro';
 import Base from '../layouts/Base.astro';
+import { CANONICAL_HOST } from '../lib/seo';
 import { page } from '../lib/site';
 
 const p = page('/home-screen');
@@ -19,7 +20,7 @@ const p = page('/home-screen');
     <ol class="steps">
       <li>
         <AndroidStep step={1} />
-        <p>Open <b>nwflorida.us</b> in Chrome. Tap the menu button: three dots (⋮) at the top right.</p>
+        <p>Open <b>{CANONICAL_HOST}</b> in Chrome. Tap the menu button: three dots (⋮) at the top right.</p>
       </li>
       <li>
         <AndroidStep step={2} />

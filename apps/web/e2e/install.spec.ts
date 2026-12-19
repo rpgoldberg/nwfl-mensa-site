@@ -44,6 +44,9 @@ test.describe('the how-to page', () => {
     const android = page.getByRole('region', { name: 'On an Android phone' });
     const steps = android.getByRole('listitem');
     await expect(steps).toHaveCount(3);
+    // The new site's own address: the old one still opens the old site.
+    await expect(steps.first()).toContainText('Open nwflmensa.us in Chrome.');
+    await expect(page.getByRole('main')).not.toContainText('nwflorida.us');
     for (const step of await steps.all()) {
       await expect(step.getByRole('img')).toHaveCount(1);
       expect((await step.getByRole('img').getAttribute('aria-label'))?.length ?? 0).toBeGreaterThan(20);
