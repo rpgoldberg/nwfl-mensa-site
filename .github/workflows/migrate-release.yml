@@ -1,0 +1,85 @@
+name: migrate-release
+
+# Publishes a migration image from a release/migrate-* branch: a patched rebuild of an image that has
+# already been reviewed, when the reviewed one fails the image scan and develop has moved on. It builds,
+# checks and scans the image exactly as api.yml does, then pushes that same image. It exists only on
+# release/migrate-* branches and never runs on develop, main or a pull request.
+on:
+  push:
+    branches: ['release/migrate-*']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: apps/api
+
+jobs:
+  migrate-release:
+    name: Build, check, scan and publish the migration image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version-file: apps/api/.nvmrc
+
+      - name: Make the checkout look like a umask 077 one
+        run: chmod -R go-rwx .
+
+      - name: Build the migration image
+        run: docker build -f Dockerfile.migrate --build-arg REVISION="$GITHUB_SHA" -t nwfl-mensa-api-migrate:ci .
+
+      - name: The image names its commit and this repository
+        run: node scripts/image-labels.ts local nwfl-mensa-api-migrate:ci "$GITHUB_SHA"
+
+      - name: The image runs as a numeric non-root user
+        run: |
+          user=$(docker inspect nwfl-mensa-api-migrate:ci --format '{{.Config.User}}')
+          echo "image user: ${user}"
+          case "$user" in
+            ''|root|0|0:*) echo "::error::the image runs as root"; exit 1 ;;
+          esac
+
+      - name: It applies every migration on a read-only root filesystem, then applies none
+        run: sh scripts/smoke-migrate-image.sh nwfl-mensa-api-migrate:ci
+
+      - name: No fixed high or critical finding in the image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: 'nwfl-mensa-api-migrate:ci'
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push the checked image itself
+        id: push
+        run: |
+          ref="ghcr.io/rpgoldberg/nwfl-mensa-site/api-migrate:${GITHUB_SHA::7}"
+          docker tag nwfl-mensa-api-migrate:ci "$ref"
+          docker push "$ref"
+          digest=$(docker inspect "$ref" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep '^ghcr.io/rpgoldberg/nwfl-mensa-site/api-migrate@' | head -1)
+          echo "digest=${digest#*@}" >> "$GITHUB_OUTPUT"
+          echo "pushed ${digest}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: The pushed migration image names its commit and this repository
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: node scripts/image-labels.ts registry "ghcr.io/rpgoldberg/nwfl-mensa-site/api-migrate@$DIGEST" "$GITHUB_SHA"

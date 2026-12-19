@@ -21,7 +21,7 @@ function job(text: string, name: string): string {
 
 describe('every workflow', () => {
   it('has the expected set of workflows', () => {
-    expect(files).toEqual(['api-gate.yml', 'api.yml', 'codeql.yml', 'linkcheck.yml', 'secrets.yml', 'security-scan.yml', 'web-long.yml', 'web.yml']);
+    expect(files).toEqual(['api-gate.yml', 'api.yml', 'codeql.yml', 'linkcheck.yml', 'migrate-release.yml', 'secrets.yml', 'security-scan.yml', 'web-long.yml', 'web.yml']);
   });
 
   it('pins every action to a full commit SHA with a version comment', () => {
@@ -64,6 +64,18 @@ describe('every workflow', () => {
     }
     expect(job(read('api.yml'), 'publish')).toMatch(/name: Publish the image \(develop and main\)/);
     expect(job(read('linkcheck.yml'), 'publish')).toMatch(/name: Publish the image \(develop and main\)/);
+  });
+});
+
+describe('migrate-release.yml', () => {
+  const t = read('migrate-release.yml');
+  it('runs only on a push to a release/migrate-* branch, and pushes the image it scanned', () => {
+    expect(t).toMatch(/^on:\n {2}push:\n {4}branches: \['release\/migrate-\*'\]\n\n/m);
+    const on = t.slice(t.indexOf('\non:'), t.indexOf('\npermissions:'));
+    expect(on).toBe("\non:\n  push:\n    branches: ['release/migrate-*']\n");
+    const order = ['smoke-migrate-image.sh', 'exit-code: \'1\'', 'docker push'].map((s) => t.indexOf(s));
+    expect(order.every((i) => i > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 });
 
