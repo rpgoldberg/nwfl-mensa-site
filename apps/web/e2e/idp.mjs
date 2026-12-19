@@ -25,6 +25,8 @@ const env = process.env;
 const port = Number(env['IDP_PORT'] ?? 9090);
 const tls = env['IDP_TLS_KEY'] && env['IDP_TLS_CERT'] ? { key: env['IDP_TLS_KEY'], cert: env['IDP_TLS_CERT'] } : undefined;
 const issuer = `${tls ? 'https' : 'http'}://127.0.0.1:${port}`;
+/** The oidc-provider's end-session route (its default); the one path the cancel view goes on to. */
+const END_SESSION_PATH = '/session/end';
 
 /** The API as a resource: the access token's audience is its client id, as Authentik sets it. */
 const RESOURCE = 'urn:nwfl:api';
@@ -214,18 +216,23 @@ function testControl(req, res, pathname) {
 }
 
 /**
- * SIGNOUT-A: Authentik's cancel view (/flows/-/cancel/), which sign-out passes through. Authentik drops
- * any unfinished flow there and goes on to `next`, decoded once, only when it is relative: a single
- * leading "/", never "//" or "/\\". This one keeps no flows, so it only goes on, and refuses the rest.
+ * SIGNOUT-A: Authentik's cancel view (/flows/-/cancel/), which sign-out passes through. Authentik drops any
+ * unfinished flow there, then goes on to `next`, decoded once, only when it has no host, dropping login_hint;
+ * otherwise it goes to its default sign-out flow. This stand-in keeps no flows and is never more lenient: it
+ * goes on only to its own end-session path, with no space or control character, and sends anything else to
+ * the default sign-out flow.
  * @param {http.ServerResponse} res @param {URL} url
  */
 function cancelFlow(res, url) {
   const next = url.searchParams.get('next') ?? '';
-  if (!next.startsWith('/') || next[1] === '/' || next[1] === '\\') {
-    res.writeHead(400, { 'Content-Type': 'text/plain' }).end('next must be a relative path');
+  const plain = !/\s/.test(next) && ![...next].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f);
+  const target = /^\/[^/\\]/.test(next) && plain ? new URL(next, issuer) : undefined;
+  if (!target || target.origin !== new URL(issuer).origin || target.pathname !== END_SESSION_PATH) {
+    res.writeHead(302, { Location: '/flows/-/default/invalidation/', 'Cache-Control': 'no-store' }).end();
     return;
   }
-  res.writeHead(302, { Location: next, 'Cache-Control': 'no-store' }).end();
+  if (target.searchParams.has('login_hint')) target.searchParams.delete('login_hint');
+  res.writeHead(302, { Location: END_SESSION_PATH + target.search, 'Cache-Control': 'no-store' }).end();
 }
 
 /** @param {http.IncomingMessage} req @param {http.ServerResponse} res */
