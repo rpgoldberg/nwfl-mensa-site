@@ -1154,6 +1154,8 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
 /** @param {{ issues: boolean }} options */
 const adapter = (options) => connectNodeAdapter({ grpc: true, grpcWeb: false, connect: false, routes: routes(options) });
 
-http2.createServer(adapter({ issues: true })).listen(port, '127.0.0.1', () => console.log(JSON.stringify({ msg: 'stand-in API listening', port })));
-http2.createServer(adapter({ issues: false })).listen(noIssuesPort, '127.0.0.1', () => console.log(JSON.stringify({ msg: 'stand-in API with no issue listening', port: noIssuesPort })));
-net.createServer(() => {}).listen(silentPort, '127.0.0.1', () => console.log(JSON.stringify({ msg: 'silent API listening', port: silentPort })));
+/** Listen, and say where: on port 0 the system picks a free one. @param {net.Server} server @param {number} at @param {string} msg */
+const listen = (server, at, msg) => server.listen(at, '127.0.0.1', () => console.log(JSON.stringify({ msg, port: /** @type {net.AddressInfo} */ (server.address()).port })));
+listen(http2.createServer(adapter({ issues: true })), port, 'stand-in API listening');
+listen(http2.createServer(adapter({ issues: false })), noIssuesPort, 'stand-in API with no issue listening');
+listen(net.createServer(() => {}), silentPort, 'silent API listening');

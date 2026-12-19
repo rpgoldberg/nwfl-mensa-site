@@ -10,7 +10,7 @@ import type { RedactRequest } from '../../src/pdf/redact.js';
 import { type Redact, drain, regenerateOne, startRegenerator, sweepCopies } from '../../src/pdf/regenerate.js';
 import { ENGINE_VERSION, inputHash, inputHashV1, inputsFor } from '../../src/pdf/store.js';
 import { ledgerAsOf, renderFile } from '../../src/ledger/ledger.js';
-import { APP, APP_PW, MIGRATOR, MIGRATOR_PW, WORKER, WORKER_PW, dropDatabase, freshDatabase, live, migrate, sqlstate, url, urlFor, testPool } from '../helpers/pg.js';
+import { APP, APP_PW, MIGRATOR, MIGRATOR_PW, WORKER, WORKER_PW, dbMoment, dropDatabase, freshDatabase, live, migrate, sqlstate, url, urlFor, testPool } from '../helpers/pg.js';
 
 const LOADER = 'system:issue-loader';
 const OFFICER = { sub: 'sub-officer', groups: ['nwfl-members', 'nwfl-officers'] };
@@ -68,7 +68,6 @@ describe.skipIf(!live)('LINKS L3: links in the inputs, the kept ids and the boot
     if (inputs?.kind !== 'copy') throw new Error(`expected a copy for ${audience}`);
     return inputs;
   };
-  const nowInDb = async (): Promise<Date> => (await root.query<{ t: Date }>(`SELECT clock_timestamp() AS t`)).rows[0]!.t;
   const queued = async (fileId: string): Promise<boolean> => ((await root.query(`SELECT 1 FROM pdf_regen WHERE file_id = $1`, [fileId])).rowCount ?? 0) > 0;
   const linksOf = async (fileId: string): Promise<string[]> => (await root.query<{ link_id: string }>(`SELECT link_id FROM pdf_copy_link WHERE file_id = $1 ORDER BY link_id`, [fileId])).rows.map((row) => row.link_id);
 
@@ -113,9 +112,9 @@ describe.skipIf(!live)('LINKS L3: links in the inputs, the kept ids and the boot
 
     it('leaves out a disabled link from then on, and reads the link set as it stood at an earlier time', async () => {
       const { file: f } = await file();
-      const before = await nowInDb();
+      const before = await dbMoment(root);
       await attach(f, [web('d', 'd'), web('e', 'e')]);
-      const attached = await nowInDb();
+      const attached = await dbMoment(root);
       const hashAttached = (await copyOf(f, 'public')).hash;
       await app.query(`SELECT pdf_link_disable($1, 'nxdomain', 'svc-nwfl-linkcheck', NULL)`, [id('d')]);
       const now = await copyOf(f, 'public');

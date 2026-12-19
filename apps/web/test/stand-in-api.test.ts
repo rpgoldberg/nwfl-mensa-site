@@ -5,7 +5,8 @@
 // answer as before.
 import { type ChildProcess, spawn } from 'node:child_process';
 import http from 'node:http';
-import net, { type AddressInfo } from 'node:net';
+import type { AddressInfo } from 'node:net';
+import { createInterface } from 'node:readline';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WORKFLOW } from '../e2e/stand-in';
@@ -25,28 +26,17 @@ let jwksServer: http.Server | undefined;
 let apiUrl = '';
 let token: (person: { sub: string; groups: string[] }) => Promise<string>;
 
-/** A port nothing listens on just now. */
-async function freePort(): Promise<number> {
-  const server = net.createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
-}
-
-async function listening(port: number, deadline: number): Promise<void> {
-  while (Date.now() < deadline) {
-    const up = await new Promise<boolean>((resolve) => {
-      const socket = net.connect(port, '127.0.0.1', () => {
-        socket.destroy();
-        resolve(true);
-      });
-      socket.on('error', () => resolve(false));
-    });
-    if (up) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+/**
+ * The port the stand-in's API listens on, as it says itself. It is started on port 0, so the system gives it a free one:
+ * a port picked here first could be taken by another test before the stand-in has it.
+ */
+async function portOf(started: ChildProcess): Promise<number> {
+  const lines = createInterface({ input: started.stdout as NodeJS.ReadableStream });
+  for await (const line of lines) {
+    const said = JSON.parse(line) as { msg: string; port: number };
+    if (said.msg === 'stand-in API listening') return said.port;
   }
-  throw new Error(`nothing listening on ${port}`);
+  throw new Error('the stand-in API ended before it listened');
 }
 
 beforeAll(async () => {
@@ -60,13 +50,11 @@ beforeAll(async () => {
   const issuer = `http://127.0.0.1:${(jwksServer.address() as AddressInfo).port}`;
   token = (person) =>
     new SignJWT({ groups: person.groups }).setProtectedHeader({ alg: 'RS256', kid: 'test' }).setSubject(person.sub).setIssuer(issuer).setAudience('nwfl-site').setIssuedAt().setExpirationTime('10m').sign(privateKey);
-  const [port, silent, noIssues] = [await freePort(), await freePort(), await freePort()];
   child = spawn(process.execPath, ['e2e/api.mjs'], {
-    env: { PATH: process.env['PATH'], API_PORT: String(port), SILENT_API_PORT: String(silent), NO_ISSUES_API_PORT: String(noIssues), IDP_ISSUER: issuer, IDP_JWKS_URL: `${issuer}/jwks` },
-    stdio: ['ignore', 'ignore', 'inherit'],
+    env: { PATH: process.env['PATH'], API_PORT: '0', SILENT_API_PORT: '0', NO_ISSUES_API_PORT: '0', IDP_ISSUER: issuer, IDP_JWKS_URL: `${issuer}/jwks` },
+    stdio: ['ignore', 'pipe', 'inherit'],
   });
-  apiUrl = `http://127.0.0.1:${port}`;
-  await listening(port, Date.now() + 15_000);
+  apiUrl = `http://127.0.0.1:${await portOf(child)}`;
 }, 30_000);
 
 afterAll(async () => {

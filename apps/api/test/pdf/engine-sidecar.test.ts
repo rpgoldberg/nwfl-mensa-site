@@ -365,9 +365,9 @@ describe('UNTRUSTED-PDF-GATE: nothing a copy starts outlives it (M1, fix round 2
     // The kernel's limit alone, without the permission model (fix round 4: the layer behind it).
     const seen = JSON.parse(result.result.reason) as Record<string, unknown>;
     expect(seen).toMatchObject({ spawnSync: 'EAGAIN', execFileSync: 'EAGAIN', spawn: 'EAGAIN', fork: 'EAGAIN', zlib: 1024 * 1024, pbkdf2: 32 });
-    // No thread was started after the limit either: the pool the guard warmed is all it has.
-    expect(seen['threadsAfter']).toBe(seen['threads']);
-    expect(denied['threadsAfter']).toBe(denied['threads']);
+    // No thread was started after the limit either: the pool the guard warmed is all it has. One may have ended by then.
+    expect(seen['threadsAfter']).toBeLessThanOrEqual(seen['threads'] as number);
+    expect(denied['threadsAfter']).toBeLessThanOrEqual(denied['threads'] as number);
   }, 120_000);
 
   it('UNTRUSTED-PDF-GATE sidecar: an engine or gate child cannot write through node:sqlite or V8 flags set at run time, the writers the permission model does not check, though its parent\'s flags turn both on (fix round 5, S2)', async () => {
