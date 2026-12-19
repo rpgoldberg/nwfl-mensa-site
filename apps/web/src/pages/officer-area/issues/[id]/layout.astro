@@ -140,7 +140,8 @@ const sectionWord = (section: string) => (section === NOT_PLACED ? 'Not placed y
   {layout && edition && open && (
     <>
       <p class="lead">Choose where each piece goes in the printed issue, and how big it is. Move a piece up or down within its section with its buttons. Then save.</p>
-      <p>A change is for this issue only, unless you choose "From now on" beside it. The next page then shows what that does, before anything is saved. <a href={KEEP_LINKS.choices}>See your saved choices</a>.</p>
+      <p>A change is for this issue only, unless you choose "From now on" beside it. The next page then shows what that does, before anything is saved.</p>
+      <div class="btns"><a class="button button--secondary" href={KEEP_LINKS.choices}>Your saved choices</a></div>
       <form method="post" action={HERE} class="rule-form layout-form" novalidate>
         <input type="hidden" name="form" value="layout" />
         <input type="hidden" name="token" value={layout.layoutToken} />
