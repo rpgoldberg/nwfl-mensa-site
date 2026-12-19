@@ -76,7 +76,18 @@ describe('Dockerfile.migrate', () => {
     expect(lines.some((line) => /^(EXPOSE|VOLUME|HEALTHCHECK)\s/.test(line))).toBe(false);
   });
 
-  it('runs no server and installs nothing', () => {
-    expect(dockerfile).not.toMatch(/\b(apk|apt-get|curl|wget|npm)\b/);
+  it('runs no server and installs nothing: the one package step only upgrades what the base has', () => {
+    const apk = lines.filter((line) => /\bapk\b/.test(line));
+    expect(apk).toEqual(['RUN apk upgrade --no-cache && rm -f /usr/local/bin/gosu']);
+    expect(dockerfile).not.toMatch(/\b(apt-get|curl|wget|npm)\b/);
+    expect(dockerfile).not.toMatch(/\bapk\s+add\b/);
+  });
+
+  it('patches the base before the copies, as root, and drops gosu, which the Job never runs', () => {
+    const at = (re: RegExp) => lines.findIndex((line) => re.test(line));
+    const upgrade = at(/^RUN apk upgrade --no-cache && rm -f \/usr\/local\/bin\/gosu$/);
+    expect(upgrade).toBeGreaterThan(at(/^FROM\s/));
+    expect(upgrade).toBeLessThan(at(/^COPY\s/));
+    expect(upgrade).toBeLessThan(at(/^USER\s/));
   });
 });
