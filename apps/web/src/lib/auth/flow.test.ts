@@ -625,6 +625,20 @@ describe('signOut', () => {
     expect(out.location).toBe('https://login.nwflorida.us/flows/-/cancel/?next=%2Fend');
   });
 
+  it.each([
+    ['offers no end-session endpoint', async (): Promise<URL | undefined> => undefined, 0],
+    ['cannot be reached', async (): Promise<URL | undefined> => { throw new Error('down'); }, 1],
+  ] as const)('when the provider %s, still takes the tokens and expires the cookies, and lands on /signed-out', async (_, end, warns) => {
+    const d = deps();
+    vi.mocked(d.oidc.endSessionUrl).mockImplementationOnce(end);
+    const session = newSession({ sub: 'u', groups: ['nwfl-members'] }, NOW);
+    d.tokens.put(session.sid, { access_token: 'a', id_token: 'id-9' }, session.exp);
+    const out = await signOut(d, { cookieHeader: sessionSetCookie(session, key, NOW).split(';')[0]! });
+    expect(out).toEqual({ cookies: expired, location: '/signed-out' });
+    expect(d.tokens.get(session.sid, NOW)).toBeUndefined();
+    expect(d.lines).toHaveLength(warns);
+  });
+
   describe('goes through the provider’s cancel view on its way to end-session (SIGNOUT-A)', () => {
     // A realistic ID token: three base64url parts (dots, dashes, underscores), about 1 KB in all.
     const part = (n: number, seed: string) => Array.from({ length: n }, (_, i) => seed[i % seed.length]).join('');
