@@ -2,12 +2,14 @@
 // Drawn pictures of the three Android steps for the home-screen how-to (R27).
 // Inline SVG, so it takes the reader's theme and text size. One picture per
 // step, named for a screen reader; iPhone pictures come later (MB8).
+import { CANONICAL_HOST } from '../lib/seo';
+
 interface Props {
   step: 1 | 2 | 3;
 }
 const { step } = Astro.props;
 const labels = {
-  1: 'A phone showing nwflorida.us in Chrome, with the menu button, three dots at the top right, circled.',
+  1: `A phone showing ${CANONICAL_HOST} in Chrome, with the menu button, three dots at the top right, circled.`,
   2: "Chrome's menu open on the phone, with Add to Home screen circled.",
   3: 'A box on the phone asking to install NW Florida Mensa, with the Install button circled.',
 };
@@ -17,7 +19,7 @@ const labels = {
   <rect class="ph-screen" x="20" y="28" width="160" height="284" rx="6" />
   <rect class="ph-bar" x="20" y="28" width="160" height="34" rx="6" />
   <rect class="ph-field" x="28" y="36" width="118" height="18" rx="9" />
-  <text class="ph-small" x="38" y="49">nwflorida.us</text>
+  <text class="ph-small" x="38" y="49">{CANONICAL_HOST}</text>
   <circle class="ph-dot" cx="164" cy="39" r="2" /><circle class="ph-dot" cx="164" cy="45" r="2" /><circle class="ph-dot" cx="164" cy="51" r="2" />
   <rect class="ph-line" x="32" y="78" width="120" height="8" rx="4" />
   <rect class="ph-line" x="32" y="94" width="96" height="8" rx="4" />
