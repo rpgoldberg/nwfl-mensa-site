@@ -5,7 +5,7 @@
 // are shown one after the other. The saved choices are listed, each with "Remove", on /officer-area/issues/choices.
 // No script: each step is a link or a form. The API decides again who may, and saves only what it last showed.
 import { ApiNotFound, type Reader } from '../api/client';
-import { type ChoiceAsked, type EditorApi, type EditorItem, EditorRefused, type IssueOrderView, type KindName, NotAllowed, type PlacedPiece, type PrintedView, type SavedChoiceView, type SectionName, SignInAgain, type SizeName, type SpotView, VersionChanged } from '../api/editor';
+import { type ChoiceAsked, type ChoicePreview, type EditorApi, type EditorItem, EditorRefused, type IssueOrderView, type KindName, NotAllowed, type PlacedPiece, type PrintedView, type SavedChoiceView, type SectionName, SignInAgain, type SizeName, type SpotView, VersionChanged } from '../api/editor';
 import { ISSUE_LINKS } from './issue';
 import { EDITION_SECTIONS, NOT_PLACED, SECTION_WORDS, SIZES, type SaveOutcome } from './layout';
 
@@ -28,13 +28,15 @@ const MAX_KEPT = 40;
 
 export const KEEP_LINKS = {
   choices: '/officer-area/issues/choices',
-  keep: (editionId: string, pieces: readonly KeptPiece[], chosen?: KeepChoice, saved = false): string => {
+  /** `saved`: something was saved on the way here. `last`: the id of the choice saved just before, in the same set. */
+  keep: (editionId: string, pieces: readonly KeptPiece[], { chosen, saved, last }: { chosen?: KeepChoice; saved?: boolean; last?: string | null } = {}): string => {
     const query = new URLSearchParams(pieces.map((p) => ['piece', `${p.id}.${p.section}.${p.size}`]));
     if (chosen !== undefined) {
       query.set('for', chosen.whose);
       query.set('at', chosen.at);
     }
     if (saved) query.set('saved', '1');
+    if (last) query.set('last', last);
     return `/officer-area/issues/${editionId}/keep?${query.toString()}`;
   },
 };
@@ -116,7 +118,7 @@ export function keepRequest(item: EditorItem, piece: KeptPiece, chosen: KeepChoi
   const [at, what = ''] = chosen.at.split(':');
   let spot: SpotView | undefined;
   if (at === 'usual' || at === 'first') spot = { at };
-  else if (at === 'kind' && what in KINDS) spot = { at, kind: what as KindName };
+  else if (at === 'kind' && Object.hasOwn(KINDS, what)) spot = { at, kind: what as KindName };
   else if (at === 'choice' && UUID.test(what)) spot = { at, id: what, kind: item.kind, officeTitle: '' };
   return { kind: item.kind, officeId: chosen.whose === 'kind' ? '' : item.officeId, section: piece.section, size: piece.size, ...(spot === undefined ? {} : { spot }) };
 }
@@ -141,6 +143,10 @@ export function spotWords(spot: SpotView): string {
 /** A choice in one sentence. */
 export const choiceLine = (choice: Omit<SavedChoiceView, 'id'>): string =>
   `${whoseWords(choice.kind, choice.officeTitle)}: ${SECTION_WORDS[choice.section]}, ${spotWords(choice.spot)}, ${choice.size} size.`;
+
+/** F10: the choice takes the place of the one saved just before it, whose id is `last`. */
+export const replacesLine = (choice: Pick<SavedChoiceView, 'id' | 'kind' | 'officeTitle'>, last: string | null): string | undefined =>
+  choice.id !== '' && choice.id === last ? `This replaces the choice you just saved for ${KINDS[choice.kind].the.replace(/^the (?!President|Treasurer)/, '')}${choice.officeTitle === '' ? '' : ` from the ${choice.officeTitle}`}.` : undefined;
 
 export interface Effect {
   changes: boolean;
@@ -168,15 +174,45 @@ export function effectOf(order: IssueOrderView): Effect {
 
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
+/**
+ * What the choice does (C2-5). F4: when its place in the section is no longer offered, what the page needs to choose
+ * again: the places there are now, for the same pieces, and why (`lost`).
+ */
+export async function lookKeep(api: EditorApi, reader: Reader, editionId: string, item: EditorItem, piece: KeptPiece, chosen: KeepChoice): Promise<{ preview: ChoicePreview; lost?: string }> {
+  try {
+    return { preview: await api.previewLayoutPreference(reader, editionId, keepRequest(item, piece, chosen)) };
+  } catch (error) {
+    if (!(error instanceof EditorRefused) || chosen.at === '') throw error;
+    return { preview: await api.previewLayoutPreference(reader, editionId, keepRequest(item, piece, { ...chosen, at: '' })), lost: error.reason };
+  }
+}
+
+/** F7: the id of the stored choice that is exactly this one, read from the API; none when it cannot be told. */
+async function storedAs(api: EditorApi, reader: Reader, change: ChoiceAsked): Promise<string | undefined> {
+  const { spot } = change;
+  if (spot === undefined) return undefined;
+  try {
+    const { choices } = await api.listLayoutPreferences(reader);
+    return choices.find((c) => c.kind === change.kind && c.officeId === change.officeId && c.section === change.section && c.size === change.size && spotValue(c.spot) === spotValue(spot))?.id;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Saves the choice the page showed, by its token; then the next marked piece, else the layout page, says it is saved. */
 export async function runKeep(api: EditorApi, reader: Reader | undefined, editionId: string, change: ChoiceAsked, token: string, rest: readonly KeptPiece[]): Promise<SaveOutcome> {
   if (reader === undefined) return { status: 401, signIn: true };
+  const on = (last: string, said: 'kept' | 'already') => ({ redirect: rest.length > 0 ? KEEP_LINKS.keep(editionId, rest, { saved: true, last }) : `${ISSUE_LINKS.layout(editionId)}?saved=${said}` });
   try {
-    await api.saveLayoutPreference(reader, editionId, change, token);
-    return { redirect: rest.length > 0 ? KEEP_LINKS.keep(editionId, rest, undefined, true) : `${ISSUE_LINKS.layout(editionId)}?saved=kept` };
+    return on(await api.saveLayoutPreference(reader, editionId, change, token), 'kept');
   } catch (error) {
     if (error instanceof SignInAgain) return { status: 401, signIn: true };
-    if (error instanceof VersionChanged) return { status: 409, notice: 'Nothing is saved yet. Something changed since this page was shown. It now shows what your choice does: look at it, then save.' };
+    if (error instanceof VersionChanged) {
+      // The same form sent twice: the first one saved it.
+      const stored = await storedAs(api, reader, change);
+      if (stored !== undefined) return on(stored, 'already');
+      return { status: 409, notice: 'Nothing is saved yet. Something changed since this page was shown. It now shows what your choice does: look at it, then save.' };
+    }
     if (error instanceof ApiNotFound) return { status: 404, gone: true };
     if (error instanceof NotAllowed) return { status: 403, notice: 'Nothing was saved: only the Newsletter Editor or the Admin can save a choice.' };
     if (error instanceof EditorRefused) return { status: 409, notice: `Nothing was saved: ${sentence(error.reason)}` };
@@ -202,8 +238,12 @@ export async function runRemove(api: EditorApi, reader: Reader | undefined, id: 
 
 /** On the layout page, after a choice is saved. */
 export const keptSaved = (params: URLSearchParams): string | undefined =>
-  params.get('saved') === 'kept' ? 'Saved. The site uses this choice from now on, in every issue not frozen yet.' : undefined;
+  params.get('saved') === 'kept' ? 'Saved. The site uses this choice from now on, in every issue not frozen yet.' : params.get('saved') === 'already' ? 'This choice is already saved.' : undefined;
+
+const SIGN_AGAIN = 'If a signed-off issue changes, it needs a new sign-off.';
+/** F6: before the list of saved choices. */
+export const REMOVE_NOTE = `Removing one changes every issue not frozen yet. ${SIGN_AGAIN}`;
 
 /** On the list, after a removal. */
 export const removedLine = (params: URLSearchParams): string | undefined =>
-  params.get('removed') === '1' ? 'The choice is removed. Its pieces go back to where they printed without it.' : undefined;
+  params.get('removed') === '1' ? `The choice is removed. Its pieces go back to where they printed without it. ${SIGN_AGAIN}` : undefined;

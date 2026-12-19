@@ -32,12 +32,24 @@ export function formOf(issue: NewIssue | undefined): IssueForm {
   return form as IssueForm;
 }
 
+/** F11: the last issue's calendar rows this form has no room for. */
+export function leftOutLine(issue: NewIssue | undefined): string | undefined {
+  const rows = issue?.ranges.length ?? 0;
+  const over = rows - RANGES.length;
+  return over > 0 ? `The last issue has ${rows} calendar rows and this form has ${RANGES.length}, so ${over} ${over === 1 ? 'was' : 'were'} left out.` : undefined;
+}
+
 /** The form as posted, to show again. */
 export const postedForm = (field: Field): IssueForm => Object.fromEntries(Object.keys(formOf(undefined)).map((name) => [name, field(name) ?? ''])) as IssueForm;
 
 const isDay = (value: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
 const DAY = 'Choose a date.';
 const ORDER = 'The last day is before the first day.';
+
+/** The renderer's limit on the calendar (the API's MAX_CALENDAR_MONTHS): the layout, the proof and the freeze refuse more. */
+const MAX_MONTHS = 3;
+/** The calendar months from one day to another, both included (the API's monthsBetween; new-issue.test.ts holds the two together). */
+const monthsOf = (from: string, to: string): number => Number(to.slice(0, 4)) * 12 + Number(to.slice(5, 7)) - (Number(from.slice(0, 4)) * 12 + Number(from.slice(5, 7))) + 1;
 
 /** The form's post: the issue to save, or what is wrong, by field. */
 export function parseNewIssue(field: Field): { ok: true; value: NewIssue } | { ok: false; errors: Partial<Record<IssueField, string>> } {
@@ -52,6 +64,9 @@ export function parseNewIssue(field: Field): { ok: true; value: NewIssue } | { o
   if (bad[0]) errors.volume = 'Type a whole number, like 31.';
   if (bad[1]) errors.number = 'Type a whole number, like 1.';
   if (numbers[0] === '' && numbers[1] !== '' && !bad[1]) errors.volume = 'Type the volume too, or leave both empty.';
+  // F1: the freeze needs both, and no page adds them to an issue later.
+  if (kind === 'regular' && numbers[0] === '') errors.volume = 'A regular issue needs a volume.';
+  if (kind === 'regular' && numbers[1] === '') errors.number = 'A regular issue needs an issue number.';
   const [start, end, deadline] = [value('start'), value('end'), value('deadline')];
   if (!isDay(start)) errors.start = DAY;
   if (!isDay(end)) errors.end = DAY;
@@ -65,6 +80,15 @@ export function parseNewIssue(field: Field): { ok: true; value: NewIssue } | { o
     else if (range.end < range.start) errors[`range-${n}`] = ORDER;
     else if (ranges.some((r) => range.start <= r.end && r.start <= range.end)) errors[`range-${n}`] = 'These dates are already in another row.';
     else ranges.push(range);
+  }
+  // F1: the calendar runs from the first date of the rows to the last, or over the period when there is no row.
+  if (ranges.length > 0) {
+    const months = monthsOf(ranges.map((r) => r.start).sort()[0] as string, ranges.map((r) => r.end).sort().at(-1) as string);
+    const last = RANGES.findLast((n) => value(`range-start-${n}`) !== '') as (typeof RANGES)[number];
+    if (months > MAX_MONTHS) errors[`range-${last}`] ??= `The calendar holds three months at most. From the first date to the last, these rows cover ${months}.`;
+  } else if (errors.start === undefined && errors.end === undefined && !RANGES.some((n) => errors[`range-${n}`] !== undefined)) {
+    const months = monthsOf(start, end);
+    if (months > MAX_MONTHS) errors.end = `The calendar holds three months at most, and these days cover ${months}. Choose an earlier last day, or fill in the calendar rows below.`;
   }
   if (Object.keys(errors).length > 0) return { ok: false, errors };
   return {

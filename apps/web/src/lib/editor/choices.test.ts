@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiNotFound, ApiUnavailable } from '../api/client';
 import { type ChoicePreview, type EditorApi, type EditorItem, EditorRefused, type IssueOrderView, NotAllowed, type PlacedPiece, type PrintedView, type SavedChoiceView, SignInAgain, VersionChanged } from '../api/editor';
-import { KEEP_LINKS, choiceLine, effectOf, keepRequest, keptPieces, keptSaved, parseKeep, removedLine, runKeep, runRemove, splitPost, spotValue, spotWords, whoseWords } from './choices';
+import { KEEP_LINKS, REMOVE_NOTE, choiceLine, effectOf, keepRequest, keptPieces, keptSaved, lookKeep, parseKeep, removedLine, replacesLine, runKeep, runRemove, splitPost, spotValue, spotWords, whoseWords } from './choices';
 import { planLayout } from './layout';
 
 const id = (n: number) => `c0000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -59,8 +59,8 @@ describe('the preview page\'s address and form', () => {
     const url = new URL(KEEP_LINKS.keep(E, asked), 'https://example.org');
     expect(url.pathname).toBe(`/officer-area/issues/${E}/keep`);
     expect(keptPieces(url.searchParams.getAll('piece'))).toEqual(asked);
-    const chosen = new URL(KEEP_LINKS.keep(E, asked, { whose: 'kind', at: 'kind:minutes' }, true), 'https://example.org').searchParams;
-    expect([chosen.get('for'), chosen.get('at'), chosen.get('saved')]).toEqual(['kind', 'kind:minutes', '1']);
+    const chosen = new URL(KEEP_LINKS.keep(E, asked, { chosen: { whose: 'kind', at: 'kind:minutes' }, saved: true, last: id(7) }), 'https://example.org').searchParams;
+    expect([chosen.get('for'), chosen.get('at'), chosen.get('saved'), chosen.get('last')]).toEqual(['kind', 'kind:minutes', '1', id(7)]);
   });
 
   it('refuses an address with no piece, or one it cannot read', () => {
@@ -74,7 +74,8 @@ describe('the preview page\'s address and form', () => {
     expect(keepRequest(item(3), piece, parseKeep(fields({ at: 'usual' }))).spot).toEqual({ at: 'usual' });
     expect(keepRequest(item(3), piece, parseKeep(fields({ at: 'kind:minutes' }))).spot).toEqual({ at: 'kind', kind: 'minutes' });
     expect(keepRequest(item(3), piece, parseKeep(fields({ at: `choice:${id(7)}` }))).spot).toEqual({ at: 'choice', id: id(7), kind: 'announcement', officeTitle: '' });
-    for (const at of ['', 'kind:poem', 'choice:x', 'sideways']) expect(keepRequest(item(3), piece, parseKeep(fields({ at }))).spot, at).toBeUndefined();
+    // F9: a name every object carries is no kind either.
+    for (const at of ['', 'kind:poem', 'choice:x', 'sideways', 'kind:__proto__', 'kind:constructor', 'kind:toString', 'kind:hasOwnProperty']) expect(keepRequest(item(3), piece, parseKeep(fields({ at }))).spot, at).toBeUndefined();
   });
 
   it('writes each spot as the value it reads', () => {
@@ -97,7 +98,9 @@ describe('the words (C2-6, C2-13)', () => {
   it('says what was done after a redirect', () => {
     expect(keptSaved(new URLSearchParams('saved=kept'))).toBe('Saved. The site uses this choice from now on, in every issue not frozen yet.');
     expect(keptSaved(new URLSearchParams('saved=layout'))).toBeUndefined();
-    expect(removedLine(new URLSearchParams('removed=1'))).toBe('The choice is removed. Its pieces go back to where they printed without it.');
+    expect(removedLine(new URLSearchParams('removed=1'))).toBe('The choice is removed. Its pieces go back to where they printed without it. If a signed-off issue changes, it needs a new sign-off.');
+    expect(REMOVE_NOTE).toBe('Removing one changes every issue not frozen yet. If a signed-off issue changes, it needs a new sign-off.');
+    expect(keptSaved(new URLSearchParams('saved=already'))).toBe('This choice is already saved.');
     expect(removedLine(new URLSearchParams())).toBeUndefined();
   });
 });
@@ -134,6 +137,40 @@ describe('effectOf: an issue before and after (C2-5)', () => {
   });
 });
 
+describe('lookKeep: the page never loses its form (F4)', () => {
+  const piece = { id: id(3), section: 'front', size: 'normal' } as const;
+  const seen = { token: 't' } as ChoicePreview;
+  const looking = (...answers: (ChoicePreview | Error)[]) => {
+    const preview = vi.fn(() => {
+      const answer = answers.shift() as ChoicePreview | Error;
+      return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+    });
+    return { api: { previewLayoutPreference: preview } as unknown as EditorApi, preview };
+  };
+  const chosen = { whose: 'kind', at: 'kind:announcement' } as const;
+
+  it('shows the choice as asked', async () => {
+    const { api, preview } = looking(seen);
+    expect(await lookKeep(api, READER, E, item(3), piece, chosen)).toEqual({ preview: seen });
+    expect(preview).toHaveBeenCalledTimes(1);
+  });
+
+  it('when the place is no longer offered: the places there are now, for the same pieces, and why', async () => {
+    const { api, preview } = looking(new EditorRefused('x', 'That place is gone.'), seen);
+    expect(await lookKeep(api, READER, E, item(3), piece, chosen)).toEqual({ preview: seen, lost: 'That place is gone.' });
+    expect(preview).toHaveBeenLastCalledWith(READER, E, { kind: 'announcement', officeId: '', section: 'front', size: 'normal' });
+  });
+
+  it('passes on a refusal that is not about the place, and any other failure', async () => {
+    const frozen = new EditorRefused('x', 'This issue is frozen.');
+    await expect(lookKeep(looking(frozen, frozen).api, READER, E, item(3), piece, chosen)).rejects.toBe(frozen);
+    const plain = looking(frozen);
+    await expect(lookKeep(plain.api, READER, E, item(3), piece, { whose: 'kind', at: '' })).rejects.toBe(frozen);
+    expect(plain.preview).toHaveBeenCalledTimes(1);
+    await expect(lookKeep(looking(new ApiUnavailable('x')).api, READER, E, item(3), piece, chosen)).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+});
+
 describe('saving and removing', () => {
   const change = { kind: 'announcement', officeId: '', section: 'end', size: 'normal' } as const;
   const api = (call: 'saveLayoutPreference' | 'removeLayoutPreference', answer: () => Promise<unknown>) => ({ [call]: vi.fn(answer) }) as unknown as EditorApi;
@@ -145,10 +182,36 @@ describe('saving and removing', () => {
   ] as const;
 
   it('sends the choice with the preview\'s token, then says it is saved, or shows the next one', async () => {
-    const saving = api('saveLayoutPreference', () => Promise.resolve({} as ChoicePreview));
+    const saving = api('saveLayoutPreference', () => Promise.resolve(id(7)));
     expect(await runKeep(saving, READER, E, change, 'tok', [])).toEqual({ redirect: `/officer-area/issues/${E}/layout?saved=kept` });
     expect(saving.saveLayoutPreference).toHaveBeenCalledWith(READER, E, change, 'tok');
-    expect(await runKeep(saving, READER, E, change, 'tok', [{ id: id(1), section: 'front', size: 'normal' }])).toEqual({ redirect: `/officer-area/issues/${E}/keep?piece=${id(1)}.front.normal&saved=1` });
+    expect(await runKeep(saving, READER, E, change, 'tok', [{ id: id(1), section: 'front', size: 'normal' }])).toEqual({ redirect: `/officer-area/issues/${E}/keep?piece=${id(1)}.front.normal&saved=1&last=${id(7)}` });
+  });
+
+  it('the same choice sent twice: the second says it is already saved, only when the API lists exactly that choice (F7)', async () => {
+    const sent = { ...change, spot: { at: 'kind', kind: 'minutes' } } as const;
+    const stored: SavedChoiceView = { ...sent, id: id(7), officeTitle: '' };
+    const twice = (choices: SavedChoiceView[] | Error) =>
+      ({
+        saveLayoutPreference: vi.fn(() => Promise.reject(new VersionChanged('x'))),
+        listLayoutPreferences: vi.fn(() => (choices instanceof Error ? Promise.reject(choices) : Promise.resolve({ choices, token: 't' }))),
+      }) as unknown as EditorApi;
+    expect(await runKeep(twice([stored]), READER, E, sent, 'tok', [])).toEqual({ redirect: `/officer-area/issues/${E}/layout?saved=already` });
+    expect(await runKeep(twice([stored]), READER, E, sent, 'tok', [{ id: id(1), section: 'front', size: 'normal' }])).toEqual({ redirect: `/officer-area/issues/${E}/keep?piece=${id(1)}.front.normal&saved=1&last=${id(7)}` });
+    const others: (SavedChoiceView[] | Error)[] = [
+      [], [{ ...stored, kind: 'article' }], [{ ...stored, officeId: id(90) }], [{ ...stored, section: 'front' }], [{ ...stored, size: 'small' }], [{ ...stored, spot: { at: 'first' } }], [{ ...stored, spot: { at: 'kind', kind: 'page' } }], new ApiUnavailable('x'),
+    ];
+    for (const other of others) expect(await runKeep(twice(other), READER, E, sent, 'tok', []), JSON.stringify(other)).toMatchObject({ status: 409, notice: expect.stringMatching(/^Nothing is saved yet\. Something changed/) as string });
+    // With no place said, nothing can be told to be the same.
+    expect(await runKeep(twice([stored]), READER, E, change, 'tok', [])).toMatchObject({ status: 409 });
+  });
+
+  it('says when a choice takes the place of the one saved just before it (F10)', () => {
+    const now = { id: id(7), kind: 'announcement', officeTitle: 'Events Officer' } as SavedChoiceView;
+    expect(replacesLine(now, id(7))).toBe('This replaces the choice you just saved for announcements from the Events Officer.');
+    expect(replacesLine({ ...now, kind: 'president_report', officeTitle: '' }, id(7))).toBe("This replaces the choice you just saved for the President's report.");
+    for (const last of [null, '', id(8)]) expect(replacesLine(now, last), String(last)).toBeUndefined();
+    expect(replacesLine({ ...now, id: '' }, '')).toBeUndefined();
   });
 
   it('says plainly that nothing was saved, or removed, and why', async () => {

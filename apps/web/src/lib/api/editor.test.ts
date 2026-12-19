@@ -1262,7 +1262,7 @@ describe('grpcEditor: the saved choices and a new issue (COMPOSE C2)', () => {
     expect(await api.previewLayoutPreference(OFFICER, EDITION_ID, { ...CHOICE, spot: READ[0] })).toEqual({ choice: SAVED, spots: READ, thisIssue: VIEW, nextIssue: VIEW, token: 'look-tok' });
     next = false;
     for (const spot of READ.slice(1)) expect((await api.previewLayoutPreference(OFFICER, EDITION_ID, { ...CHOICE, spot })).nextIssue).toBeUndefined();
-    await api.saveLayoutPreference(OFFICER, EDITION_ID, CHOICE, 'look-tok');
+    expect(await api.saveLayoutPreference(OFFICER, EDITION_ID, CHOICE, 'look-tok')).toBe(CHOICE_ID);
     await api.removeLayoutPreference(OFFICER, CHOICE_ID, 'list-tok');
     expect(seen).toEqual([
       ['preview', EDITION_ID, ChoiceWhere.USUAL, ContentKind.UNSPECIFIED, ''],

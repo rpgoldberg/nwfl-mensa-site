@@ -4,7 +4,8 @@
 // shown one at a time. One form, no script: whose pieces the choice is for, and where in the section they go; then this
 // issue and the next open one, as they are and as they would be. "Show what this does" reads the page again; "Save
 // from now on" saves, and only when what is chosen is what the page shows: the API checks its token, so a choice changed
-// without looking, or an issue changed meanwhile, saves nothing and shows the page as it now is.
+// without looking, or an issue changed meanwhile, saves nothing and shows the page as it now is. A place that is no
+// longer offered (F4), or none chosen: the page again with no place chosen, why, and the places there are now.
 // Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). An id that is not one,
 // no such issue, or an address with no piece of it: the plain not-found page. Astro's origin check refuses a cross-site post.
 import PasswordNote from '../../../../components/PasswordNote.astro';
@@ -14,7 +15,7 @@ import { ApiNotFound } from '../../../../lib/api/client';
 import { type ChoicePreview, type EditorItem, EditorRefused, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
-import { KEEP_LINKS, choiceLine, effectOf, keepRequest, keptPieces, parseKeep, runKeep, spotValue, spotWords, whoseWords } from '../../../../lib/editor/choices';
+import { KEEP_LINKS, choiceLine, effectOf, keepRequest, keptPieces, lookKeep, parseKeep, replacesLine, runKeep, spotValue, spotWords, whoseWords } from '../../../../lib/editor/choices';
 import { ISSUE_LINKS, editionLabel, issueGate } from '../../../../lib/editor/issue';
 import { SECTION_WORDS, type SaveOutcome } from '../../../../lib/editor/layout';
 import { readForm } from '../../../../lib/form';
@@ -41,6 +42,9 @@ let outcome: Exclude<SaveOutcome, { redirect: string }> | undefined;
 let preview: ChoicePreview | undefined;
 let item: EditorItem | undefined;
 let officeTitle = '';
+/** F4: why the place must be chosen again. */
+let lost: string | undefined;
+const last = Astro.url.searchParams.get('last');
 let chosen = parseKeep((name) => Astro.url.searchParams.get(name) ?? undefined);
 if (gate === 'forbidden') Astro.response.status = 403;
 else if (pieces !== undefined) {
@@ -57,14 +61,21 @@ else if (pieces !== undefined) {
         const posted = await readForm(Astro.request, FORM_LIMIT);
         if (!posted.ok) return new Response(posted.status === 413 ? 'Too large.' : 'Send the form.', { status: posted.status, headers: posted.status === 413 ? { Connection: 'close' } : {} });
         chosen = parseKeep(posted.field);
-        if (posted.field('do') !== 'save') return Astro.redirect(KEEP_LINKS.keep(id, pieces, chosen), 303);
-        const done = await runKeep(api, reader, id, keepRequest(item, piece, chosen), posted.field('token') ?? '', rest);
+        if (posted.field('do') !== 'save') return Astro.redirect(KEEP_LINKS.keep(id, pieces, { chosen, last }), 303);
+        const asked = keepRequest(item, piece, chosen);
+        if (asked.spot === undefined) lost = 'Choose a place in the section, then show what it does.';
+        const done = asked.spot === undefined ? { status: 400 } : await runKeep(api, reader, id, asked, posted.field('token') ?? '', rest);
         if ('redirect' in done) return Astro.redirect(done.redirect, 303);
         outcome = done;
         Astro.response.status = done.status;
       }
       if (!outcome?.signIn && !outcome?.gone && !outcome?.unavailable) {
-        preview = await api.previewLayoutPreference(reader, id, keepRequest(item, piece, chosen));
+        const look = await lookKeep(api, reader, id, item, piece, chosen);
+        preview = look.preview;
+        if (look.lost !== undefined) {
+          lost = look.lost;
+          if (outcome === undefined) Astro.response.status = 409;
+        }
         officeTitle = preview.choice.officeTitle || (await api.offices().catch(() => [])).find((o) => o.id === item?.officeId)?.title || '';
       }
     } catch (error) {
@@ -82,6 +93,7 @@ if (problem === 'unavailable' || outcome?.unavailable) markUnavailable(Astro.res
 const choice = preview?.choice;
 const whose = choice?.officeId === '' ? 'kind' : 'office';
 const at = choice ? spotValue(choice.spot) : '';
+const replaces = choice && lost === undefined ? replacesLine(choice, last) : undefined;
 const effects = preview ? [preview.thisIssue, ...(preview.nextIssue ? [preview.nextIssue] : [])].map((order) => ({ title: editionLabel(order.edition), ...effectOf(order) })) : [];
 const saved = Astro.url.searchParams.get('saved') === '1';
 const capital = (text: string) => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`;
@@ -105,11 +117,19 @@ const capital = (text: string) => `${text.slice(0, 1).toUpperCase()}${text.slice
   )}
   {refused && <p class="notice" role="alert">Nothing was saved: {refused}{/[.!?]$/.test(refused) ? '' : '.'}</p>}
   {outcome?.notice && <p class="notice" role="alert">{outcome.notice}</p>}
+  {lost && !outcome?.notice && <p class="notice" role="alert">Nothing is saved yet. {lost}</p>}
 
   {preview && choice && item && (
-    <form method="post" action={KEEP_LINKS.keep(id, pieces ?? [])} class="rule-form layout-form" novalidate>
-      <p class="lead">{choiceLine(choice)}</p>
-      <p>Nothing is saved yet. Check the two choices and what they do. Then save.</p>
+    <form method="post" action={KEEP_LINKS.keep(id, pieces ?? [], { last })} class="rule-form layout-form" novalidate>
+      {lost === undefined
+        ? (
+          <>
+            <p class="lead">{choiceLine(choice)}</p>
+            {replaces && <p>{replaces}</p>}
+            <p>Nothing is saved yet. Check the two choices and what they do. Then save.</p>
+          </>
+        )
+        : <p class="lead">{whoseWords(choice.kind, choice.officeTitle)}: {SECTION_WORDS[choice.section]}, {choice.size} size.</p>}
       <input type="hidden" name="token" value={preview.token} />
       <fieldset>
         <legend>Whose pieces</legend>
@@ -126,13 +146,14 @@ const capital = (text: string) => `${text.slice(0, 1).toUpperCase()}${text.slice
         <legend>Where in {SECTION_WORDS[choice.section]}</legend>
         {preview.spots.map((spot) => (
           <div class="choice">
-            <input type="radio" id={`at-${spotValue(spot)}`} name="at" value={spotValue(spot)} checked={spotValue(spot) === at} />
+            <input type="radio" id={`at-${spotValue(spot)}`} name="at" value={spotValue(spot)} checked={lost === undefined && spotValue(spot) === at} />
             <label for={`at-${spotValue(spot)}`}>{capital(spotWords(spot))}</label>
           </div>
         ))}
       </fieldset>
       <div class="btns"><button class="button button--secondary button--wide" type="submit" name="do" value="show">Show what this does</button></div>
 
+      {lost === undefined && (<>
       <h2>What this does</h2>
       {effects.map((effect) => (
         <section>
@@ -155,6 +176,7 @@ const capital = (text: string) => `${text.slice(0, 1).toUpperCase()}${text.slice
       <div class="btns">
         <button class="button button--wide" type="submit" name="do" value="save">Save from now on</button>
       </div>
+      </>)}
     </form>
   )}
   {gate === 'ok' && <div class="btns writer-links"><a class="button button--secondary" href={UUID.test(id) ? LAYOUT : ISSUE_LINKS.list}>Back to the layout without saving</a></div>}

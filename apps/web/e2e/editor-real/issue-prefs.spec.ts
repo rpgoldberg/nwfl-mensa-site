@@ -157,12 +157,42 @@ test('"From now on" shows what it does before it is saved, and both issues then 
     await expect(lists.nth(0).locator('li').filter({ hasText: / (one|two)$/ })).toHaveText([`Report ${name}`, `Notice ${name}`]);
     await expect(lists.nth(1).locator('li').filter({ hasText: / (one|two)$/ })).toHaveText([`Notice ${name}`, `Report ${name}`]);
   }
+  // FIX-1 F4: a place that "every office" no longer offers: the form stays, with no place chosen, and nothing to save.
+  const shown = page.url();
+  await page.goto(`${shown.replace(/&for=.*$/, '')}&for=office&at=kind:announcement`);
+  await expect(page.getByRole('radio', { name: 'After the announcements' })).toBeChecked();
+  await page.getByRole('radio', { name: 'Announcements from every office' }).check();
+  await page.getByRole('button', { name: 'Show what this does' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Nothing is saved yet. That place in the section is no longer there.' })).toBeVisible();
+  await expect(page.getByRole('radio', { name: 'Announcements from every office' })).toBeChecked();
+  await expect(page.getByRole('radio', { name: 'First there' })).toBeVisible();
+  await expect(page.locator('input[name="at"]:checked')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Save from now on' })).toHaveCount(0);
+  await accessible(browser, page.url().replace(EDITOR_REAL.siteUrl, ''), 'keep-no-place');
+  await page.getByRole('radio', { name: 'First there' }).check();
+  await page.getByRole('button', { name: 'Show what this does' }).click();
+  await expect(page).toHaveURL(shown);
+  // F9: a made-up place in the address is an unknown one, never a fault of the site.
+  for (const at of ['kind:__proto__', 'kind:constructor', 'kind:poem']) expect((await context.request.get(`${shown.replace(/&at=.*$/, '')}&at=${at}`)).status(), at).toBe(200);
+
   ids['keep'] = page.url().replace(EDITOR_REAL.siteUrl, '');
   await accessible(browser, ids['keep'], 'keep');
+  const twice = { do: 'save', for: 'kind', at: 'first', token: await page.locator('input[name="token"]').inputValue() };
   await page.getByRole('button', { name: 'Save from now on' }).click();
   await expect(page).toHaveURL(`${EDITOR_REAL.siteUrl}${ISSUES}/${ids['one']}/layout?saved=kept`);
   await expect(page.getByRole('status').filter({ hasText: 'Saved. The site uses this choice from now on' })).toBeVisible();
   await expect(piece(page, 'Notice one').getByText('Placed by your saved choice: it prints in Front pages, 1st there.')).toBeVisible();
+  // FIX-1 F7: the same form again says it is saved; another choice with the same old token is not.
+  const send = (form: Record<string, string>) => context.request.post(ids['keep'] as string, { form, headers: { Origin: EDITOR_REAL.siteUrl }, maxRedirects: 0 });
+  const second = await send(twice);
+  expect([second.status(), second.headers()['location']]).toEqual([303, `${ISSUES}/${ids['one']}/layout?saved=already`]);
+  const other = await send({ ...twice, at: 'kind:minutes' });
+  expect([other.status(), (await other.text()).includes('Nothing is saved yet. Something changed')]).toEqual([409, true]);
+  const none = await send({ do: 'save', for: 'kind', token: twice.token });
+  expect([none.status(), (await none.text()).includes('Choose a place in the section')]).toEqual([400, true]);
+  expect(await choices()).toHaveLength(1);
+  await page.goto(`${ISSUES}/${ids['one']}/layout?saved=already`);
+  await expect(page.getByRole('status').filter({ hasText: 'This choice is already saved.' })).toBeVisible();
   for (const name of ['one', 'two']) {
     const front = (await order(ids[name] as string)).filter((x) => x[1] === LayoutSection.FRONT);
     expect(front).toEqual([[`Notice ${name}`, LayoutSection.FRONT, 1], [`Report ${name}`, LayoutSection.FRONT, 2]]);
@@ -205,9 +235,11 @@ test('the saved choices are listed in plain words, and Remove gives the earlier 
   await page.getByRole('link', { name: 'Your saved choices' }).click();
   const rows = page.locator('.saved-choices li');
   await expect(rows.locator('p')).toHaveText(['Announcements: Front pages, first there, normal size.', /^News articles from the .+: Front pages, after .+, small size\.$/, "The President's report: Filler, first there, normal size."]);
+  // FIX-1 F6.
+  await expect(page.getByText('Removing one changes every issue not frozen yet. If a signed-off issue changes, it needs a new sign-off.')).toBeVisible();
   await accessible(browser, `${ISSUES}/choices`, 'choices');
   await page.getByRole('button', { name: /^Remove ?: News articles/ }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'The choice is removed.' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: /The choice is removed\..*If a signed-off issue changes, it needs a new sign-off\./ })).toBeVisible();
   await page.getByRole('button', { name: /^Remove ?: The President's report/ }).click();
   await page.getByRole('button', { name: /^Remove ?: Announcements/ }).click();
   await expect(page.getByText('You have no saved choices.')).toBeVisible();
@@ -254,6 +286,14 @@ test('a new issue: filled in from the last one, a mistake named beside its field
   await page.getByRole('button', { name: 'Save the new issue' }).click();
   await expect(page.getByText('Problem: The last day is before the first day.')).toBeVisible();
   await expect(field('Title')).toHaveValue('June-July 2050');
+  // FIX-1 F1: more than three months, and no number: each said beside its field, with what was typed kept.
+  await field('Last day it covers').fill('2050-09-01');
+  await field('Issue number').fill('');
+  await page.getByRole('button', { name: 'Save the new issue' }).click();
+  await expect(page.getByText('Problem: The calendar holds three months at most, and these days cover 4.')).toBeVisible();
+  await expect(page.getByText('Problem: A regular issue needs an issue number.')).toBeVisible();
+  await expect(field('Last day it covers')).toHaveValue('2050-09-01');
+  await field('Issue number').fill('3');
   await field('Last day it covers').fill('2050-07-30');
   await field('Title').fill('Made-up summer issue');
   await page.getByRole('button', { name: 'Save the new issue' }).click();
@@ -264,7 +304,7 @@ test('a new issue: filled in from the last one, a mistake named beside its field
   const { editions } = await content.listOpenEditions({}, as(await tokenFor('editor')));
   expect(editions.find((e) => e.id === id)).toMatchObject({ slug: '2050-06', periodEnd: { year: 2050, month: 7, day: 30 } });
   // The same month again: refused in words.
-  const twice = await context.request.post(`${ISSUES}/new`, { form: { title: 'Again', kind: 'regular', volume: '', number: '', start: '2050-06-02', end: '2050-06-03' }, headers: { Origin: EDITOR_REAL.siteUrl }, maxRedirects: 0 });
+  const twice = await context.request.post(`${ISSUES}/new`, { form: { title: 'Again', kind: 'regular', volume: '54', number: '4', start: '2050-06-02', end: '2050-06-03' }, headers: { Origin: EDITOR_REAL.siteUrl }, maxRedirects: 0 });
   expect(twice.status()).toBe(409);
   expect(await twice.text()).toContain('there is already an issue that starts in this month');
   await context.close();

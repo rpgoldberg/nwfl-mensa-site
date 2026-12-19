@@ -692,8 +692,8 @@ export interface EditorApi {
   listLayoutPreferences(as: Reader): Promise<{ choices: SavedChoiceView[]; token: string }>;
   /** C2-5: what a choice would do in this open issue and the next one; saves nothing. */
   previewLayoutPreference(as: Reader, editionId: string, change: ChoiceAsked): Promise<ChoicePreview>;
-  /** C2: saves exactly what was previewed; anything else is VersionChanged. */
-  saveLayoutPreference(as: Reader, editionId: string, change: ChoiceAsked, token: string): Promise<void>;
+  /** C2: saves exactly what was previewed, and gives its id; anything else is VersionChanged. */
+  saveLayoutPreference(as: Reader, editionId: string, change: ChoiceAsked, token: string): Promise<string>;
   /** C2-6: removes one; a list changed since is VersionChanged. */
   removeLayoutPreference(as: Reader, id: string, token: string): Promise<void>;
   /** NEWS-RENDER R5a: queues a proof of one copy (or gives back the one being built). */
@@ -1333,7 +1333,7 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
         editionId,
       ),
     saveLayoutPreference: (as, editionId, change, token) =>
-      call('SaveLayoutPreference', as, async (o) => void (await content.saveLayoutPreference({ editionId, change: choiceOut(change), previewToken: token }, o)), editionId),
+      call('SaveLayoutPreference', as, async (o) => present((await content.saveLayoutPreference({ editionId, change: choiceOut(change), previewToken: token }, o)).preference, 'preference').id, editionId),
     removeLayoutPreference: (as, id, token) => call('RemoveLayoutPreference', as, async (o) => void (await content.removeLayoutPreference({ preferenceId: id, preferencesToken: token }, o)), id),
     buildProof: (as, editionId, audience) =>
       call('BuildProof', as, async (o) => proofOf((await content.buildProof({ editionId, audience: audience === 'members' ? Audience.MEMBERS : Audience.PUBLIC }, o)).job), editionId),

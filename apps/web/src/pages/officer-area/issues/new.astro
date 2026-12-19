@@ -13,7 +13,7 @@ import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
 import { ISSUE_LINKS, editionLabel, issueGate } from '../../../lib/editor/issue';
 import type { SaveOutcome } from '../../../lib/editor/layout';
-import { type IssueField, RANGES, formOf, parseNewIssue, postedForm, runNewIssue } from '../../../lib/editor/new-issue';
+import { type IssueField, RANGES, formOf, leftOutLine, parseNewIssue, postedForm, runNewIssue } from '../../../lib/editor/new-issue';
 import { readForm } from '../../../lib/form';
 
 export const prerender = false;
@@ -32,6 +32,7 @@ let problem: 'sign-in' | undefined;
 let outcome: Exclude<SaveOutcome, { redirect: string }> | undefined;
 let last: EditionSummary | undefined;
 let filled = true;
+let leftOut: string | undefined;
 let values = formOf(undefined);
 let errors: Partial<Record<IssueField, string>> = {};
 if (gate === 'forbidden') Astro.response.status = 403;
@@ -61,6 +62,7 @@ else {
       filled = next !== undefined;
       last = next?.last;
       values = formOf(next?.next);
+      leftOut = leftOutLine(next?.next);
     } catch (error) {
       if (error instanceof SignInAgain) problem = 'sign-in';
       filled = false;
@@ -88,6 +90,7 @@ const describedBy = (...ids: (string | undefined)[]) => ids.filter((x) => x !== 
       {Astro.request.method !== 'POST' && (last
         ? <p class="lead">This is filled in to follow {editionLabel(last)}. Check each field and change what you need. Then save.</p>
         : <p class="lead">{filled ? '' : 'The site could not fill this in from the last issue. '}Fill in the fields, then save.</p>)}
+      {leftOut && <p>{leftOut}</p>}
       <form method="post" action={HERE} class="rule-form event-form" novalidate>
         <div class="field">
           <label for="title">Title</label>

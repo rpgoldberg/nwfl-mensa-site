@@ -95,7 +95,7 @@ else {
         return Astro.redirect(KEEP_LINKS.keep(id, split.keep), 303);
       } else {
         const done = await runLayoutSave(api, reader, id, which === 'standing' ? 'standing' : 'layout', posted.field('token') ?? '', plan.places);
-        if ('redirect' in done) return Astro.redirect(split?.ok && split.keep.length > 0 ? KEEP_LINKS.keep(id, split.keep, undefined, true) : done.redirect, 303);
+        if ('redirect' in done) return Astro.redirect(split?.ok && split.keep.length > 0 ? KEEP_LINKS.keep(id, split.keep, { saved: true }) : done.redirect, 303);
         outcome = done;
         // The page shows the layout as it now is.
         if (!done.signIn) await read();

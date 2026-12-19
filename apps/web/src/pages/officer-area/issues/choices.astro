@@ -10,7 +10,7 @@ import Base from '../../../layouts/Base.astro';
 import { NotAllowed, type SavedChoiceView, SignInAgain, editorApi, editorReader } from '../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
-import { KEEP_LINKS, choiceLine, removedLine, runRemove, whoseWords } from '../../../lib/editor/choices';
+import { KEEP_LINKS, REMOVE_NOTE, choiceLine, removedLine, runRemove, whoseWords } from '../../../lib/editor/choices';
 import { ISSUE_LINKS, issueGate } from '../../../lib/editor/issue';
 import type { SaveOutcome } from '../../../lib/editor/layout';
 import { readForm } from '../../../lib/form';
@@ -76,6 +76,8 @@ const removed = removedLine(Astro.url.searchParams);
       {list.choices.length === 0
         ? <p>You have no saved choices. To make one, choose "From now on" beside a piece on an issue's layout page.</p>
         : (
+          <>
+          <p>{REMOVE_NOTE}</p>
           <ul class="saved-choices">
             {list.choices.map((choice) => (
               <li>
@@ -87,6 +89,7 @@ const removed = removedLine(Astro.url.searchParams);
               </li>
             ))}
           </ul>
+          </>
         )}
     </>
   )}
