@@ -622,7 +622,65 @@ describe('signOut', () => {
     expect(out.cookies).toEqual(expired);
     expect(d.tokens.get(session.sid, NOW)).toBeUndefined();
     expect(d.oidc.endSessionUrl).toHaveBeenCalledWith(cfg, { idToken: 'id-9' });
-    expect(out.location).toBe('https://login.nwflorida.us/end');
+    expect(out.location).toBe('https://login.nwflorida.us/flows/-/cancel/?next=%2Fend');
+  });
+
+  describe('goes through the provider’s cancel view on its way to end-session (SIGNOUT-A)', () => {
+    // A realistic ID token: three base64url parts (dots, dashes, underscores), about 1 KB in all.
+    const part = (n: number, seed: string) => Array.from({ length: n }, (_, i) => seed[i % seed.length]).join('');
+    const idToken = `${part(36, 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9')}.${part(700, 'eyJ-pc3_MiOi-Jod_HRwcz')}.${part(342, 'Sfl-KxwR_JSMeKK-F2QT4_fwpM')}`;
+    const postLogout = 'https://nwflorida.us/signed-out?from=site&lang=en';
+    const state = 'st-AbC_123-xyz';
+    const endOf = () => {
+      const end = new URL('https://login.nwflorida.us/application/o/nwfl-site/end-session/');
+      end.searchParams.set('id_token_hint', idToken);
+      end.searchParams.set('post_logout_redirect_uri', postLogout);
+      end.searchParams.set('state', state);
+      return end;
+    };
+    const signedOutVia = async () => {
+      const d = deps();
+      const session = newSession({ sub: 'u', groups: ['nwfl-members'] }, NOW);
+      d.tokens.put(session.sid, { access_token: 'a', id_token: idToken }, session.exp);
+      vi.mocked(d.oidc.endSessionUrl).mockResolvedValueOnce(endOf());
+      const out = await signOut(d, { cookieHeader: sessionSetCookie(session, key, NOW).split(';')[0]! });
+      expect(d.oidc.endSessionUrl).toHaveBeenCalledWith(cfg, { idToken });
+      expect(out.cookies).toEqual(expired);
+      return out.location;
+    };
+
+    it('sends the reader to the cancel view, on the end-session URL’s own origin', async () => {
+      expect(idToken.length).toBeGreaterThan(1000);
+      const location = new URL(await signedOutVia());
+      expect(location.origin).toBe(endOf().origin);
+      expect(location.pathname).toBe('/flows/-/cancel/');
+      expect([...location.searchParams.keys()]).toEqual(['next']);
+    });
+
+    it('carries the end-session path and query as `next`, encoded once: one decode gives it back byte for byte', async () => {
+      const location = await signedOutVia();
+      const end = endOf();
+      // One decode, as the cancel view's query parsing (Django's QueryDict) does it.
+      const next = new URLSearchParams(location.split('?')[1]).get('next')!;
+      expect(next).toBe(end.pathname + end.search);
+      const ended = new URL(next, end.origin);
+      expect(ended.href).toBe(end.href);
+      expect(ended.searchParams.get('id_token_hint')).toBe(idToken);
+      expect(ended.searchParams.get('post_logout_redirect_uri')).toBe(postLogout);
+      expect(ended.searchParams.get('state')).toBe(state);
+      // The token and state need no escaping, so they appear in the Location as they are, never re-escaped.
+      expect(location).toContain(`id_token_hint%3D${idToken}%26`);
+      expect(location).toContain(`state%3D${state}`);
+      // The return address is escaped once by end-session's own query and once more as part of `next`: no further.
+      expect(location).toContain(`post_logout_redirect_uri%3D${encodeURIComponent(encodeURIComponent(postLogout))}%26`);
+      expect(location).not.toMatch(/%2525/);
+    });
+
+    it('keeps `next` relative: a single leading slash, never "//" or "/\\"', async () => {
+      const next = new URL(await signedOutVia()).searchParams.get('next')!;
+      expect(next[0]).toBe('/');
+      expect(['/', '\\']).not.toContain(next[1]);
+    });
   });
 
   it('kills the session at once: its cookie, kept and sent again, reads as nobody', async () => {
