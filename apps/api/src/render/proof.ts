@@ -121,6 +121,8 @@ interface ProofInput {
   pins: { standing: Pin[]; pieces: Pin[] };
   /** C2: the items that print by a choice. */
   followed: ReadonlySet<string>;
+  /** C2-5: each item's title as this copy reads it, a page printed with none included. */
+  titles: ReadonlyMap<string, string>;
 }
 
 /** Each piece's office title by its pin (the view's roster), '' when it has none. */
@@ -128,6 +130,8 @@ const officesOf = (view: { rows: readonly { item_id: string; office_id: string |
   const title = new Map(view.rows.map((row) => [row.item_id, view.offices.find((office) => office.id === row.office_id)?.title ?? '']));
   return pins.map((pin) => title.get(pin.item) ?? '');
 };
+
+const titlesOf = (view: { rows: readonly { item_id: string }[]; items: readonly { title: string }[] }): Map<string, string> => new Map(view.rows.map((row, i) => [row.item_id, view.items[i]?.title ?? '']));
 
 type PictureFile = { object_key: string; mime_type: string };
 type Box = IssueRenderInput['pieces'][number] | IssueRenderInput['standing'][number];
@@ -181,7 +185,7 @@ async function frozenProof(db: BuildDeps['db'], calendar: BuildDeps['calendar'],
   const { standing, pieces, events } = rows[0]?.pins ?? {};
   if (kept === undefined || standing?.length !== kept.standing.length || pieces?.length !== kept.pieces.length || events?.length !== kept.events.length) {
     const { view, input, pins: made, files, imageAction, followed } = await issueInputFor(db, calendar, edition, audience, 'now', floor);
-    return { input, files, imageAction, notes: [{ code: 'no-snapshot', count: 1 }, ...inputNotes(input)], pieceOffices: officesOf(view, made.pieces), pins: made, followed };
+    return { input, files, imageAction, notes: [{ code: 'no-snapshot', count: 1 }, ...inputNotes(input)], pieceOffices: officesOf(view, made.pieces), pins: made, followed, titles: titlesOf(view) };
   }
   // Never the snapshot raw: its boxes are built again from their pins, as the copy reads them now.
   const now = await issueInputFor(db, NO_CALENDAR, edition, audience, 'now', floor);
@@ -200,6 +204,7 @@ async function frozenProof(db: BuildDeps['db'], calendar: BuildDeps['calendar'],
     pieceOffices: officesOf(now.view, printed.pins),
     pins: { standing: pages.pins, pieces: printed.pins },
     followed: now.followed,
+    titles: titlesOf(now.view),
   };
 }
 
@@ -225,7 +230,7 @@ async function openProof(db: BuildDeps['db'], calendar: BuildDeps['calendar'], e
     pieceOffices.push('');
     notes.push({ code: 'minutes-to-come', count: 1 });
   }
-  return { input, files, imageAction, notes: [...notes, ...sections], pieceOffices, pins, followed };
+  return { input, files, imageAction, notes: [...notes, ...sections], pieceOffices, pins, followed, titles: titlesOf(view) };
 }
 
 /** A box as a proof prints it: its item (none for "Minutes to come"), its turn in its section, its size, and whether it prints by a saved choice (C2). */
@@ -242,12 +247,12 @@ export interface PrintedBox extends Turn {
  * as it would print with these in place of the saved ones (C2-5).
  */
 export async function proofOrder(db: BuildDeps['db'], calendar: BuildDeps['calendar'], edition: EditionRow, audience: ExportAudience, choices?: readonly SavedChoice[]): Promise<PrintedBox[]> {
-  const { input, pins, followed } = isFrozen(edition) ? await frozenProof(db, calendar, edition, audience) : await openProof(db, calendar, edition, audience, choices);
+  const { input, pins, followed, titles } = isFrozen(edition) ? await frozenProof(db, calendar, edition, audience) : await openProof(db, calendar, edition, audience, choices);
   const turns = printTurns(input);
   const printed = (box: Box, turn: Turn | undefined, pin: Pin | undefined): PrintedBox => ({
     ...(turn as Turn),
     item: pin?.item,
-    title: 'title' in box ? box.title : '',
+    title: titles.get(pin?.item ?? '') ?? ('title' in box ? box.title : ''),
     size: box.size,
     byChoice: pin !== undefined && followed.has(pin.item),
   });

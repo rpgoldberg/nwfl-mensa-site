@@ -310,6 +310,9 @@ describe.skipIf(!live)('COMPOSE C2: the choices the Editor keeps for later issue
       await api.pool.query(`INSERT INTO standing_piece (item_id, section, position) VALUES ($1, 'cover', 999)`, [standing]);
       try {
         await piece(one, 'page', 'A picked page');
+        // Both print with no title there; the preview names them all the same.
+        const seen = await preview(one, { kind: ContentKind.PAGE, section: LayoutSection.COVER });
+        expect(order(seen.thisIssue?.after, LayoutSection.COVER)).toEqual(['Standing page', 'A picked page']);
         await save(one, { kind: ContentKind.PAGE, section: LayoutSection.COVER });
         const input = await proof(one);
         expect(input.standing).toMatchObject([{ section: 'cover', position: 999 }, { section: 'cover', position: 1000 }]);
