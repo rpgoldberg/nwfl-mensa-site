@@ -102,10 +102,14 @@ test('signing out expires the session, ends the provider’s session with its ow
     const value = (await r.allHeaders())['clear-site-data'];
     if (value) cleared.push(value);
   });
+  // SIGNOUT-A: through the provider's cancel view first, then on to its end-session endpoint.
+  const cancelled = page.waitForRequest((r) => r.url().startsWith(`${IDP_ORIGIN}/flows/-/cancel/?`));
   const endSession = page.waitForRequest((r) => r.url().startsWith(`${IDP_ORIGIN}/session/end?`));
   await (await signOutButton(page)).click();
+  const cancel = await cancelled;
   const end = await endSession;
   expect(new URL(end.url()).searchParams.get('id_token_hint')).toBeTruthy();
+  expect(`${IDP_ORIGIN}${new URL(cancel.url()).searchParams.get('next')}`).toBe(end.url());
   // The provider got its own session cookie: it asks to end that session (with
   // none, it would skip this page). Chromium reports the header too.
   await expect(page.locator('h1')).toHaveText('Sign out of the provider?');
@@ -127,6 +131,16 @@ test('signing out expires the session, ends the provider’s session with its ow
   // The provider's session ended: signing in asks who you are again.
   await banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true }).click();
   await expect(page.locator('input[name="login"]')).toBeVisible();
+});
+
+test('the stand-in provider’s cancel view goes on only to a relative next, as Authentik’s does', async ({ request }) => {
+  const via = (next: string) => request.get(`${IDP_ORIGIN}/flows/-/cancel/?${new URLSearchParams({ next })}`, { maxRedirects: 0 });
+  const onward = await via('/session/end?state=a%2Fb');
+  expect(onward.status()).toBe(302);
+  expect(onward.headers()['location']).toBe('/session/end?state=a%2Fb');
+  for (const next of ['', 'https://evil.example/', '//evil.example/', '/\\evil.example/', 'session/end']) {
+    expect((await via(next)).status(), next).toBe(400);
+  }
 });
 
 test('a session cookie kept from before sign-out, sent again, reads as nobody', async ({ page, context }) => {
@@ -156,8 +170,15 @@ test('sign-out answers a POST only, and only from this site, with a 303 that cle
   expect(ours.status()).toBe(303);
   // SIGNOUT: no Clear-Site-Data, so never "cache" (it stalled the installed app's navigation).
   expect(ours.headers()['clear-site-data']).toBeUndefined();
-  expect(ours.headers()['location']).toMatch(new RegExp(`^${IDP_ORIGIN.replaceAll('.', '\\.')}/session/end\\?`));
-  expect(new URL(ours.headers()['location']!).searchParams.get('post_logout_redirect_uri')).toBe(`${baseURL}/signed-out`);
+  // SIGNOUT-A: to the provider's cancel view, whose relative `next` is the end-session path and query.
+  const location = new URL(ours.headers()['location']!);
+  expect(`${location.origin}${location.pathname}`).toBe(`${IDP_ORIGIN}/flows/-/cancel/`);
+  expect([...location.searchParams.keys()]).toEqual(['next']);
+  const next = location.searchParams.get('next')!;
+  expect(next).toMatch(/^\/session\/end\?/);
+  const end = new URL(next, IDP_ORIGIN);
+  expect(end.origin).toBe(IDP_ORIGIN);
+  expect(end.searchParams.get('post_logout_redirect_uri')).toBe(`${baseURL}/signed-out`);
   expect(ours.headersArray().filter((h) => h.name.toLowerCase() === 'set-cookie').map((h) => h.value)).toEqual([
     '__Host-nwfl-session=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly; Secure',
     '__Host-nwfl-auth=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly; Secure',

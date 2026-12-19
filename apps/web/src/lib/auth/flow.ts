@@ -331,7 +331,12 @@ export interface SignedOut {
 
 /**
  * Sign out: our own cookies expire by name, the tokens go, and the reader goes
- * on to end the provider's session. No Clear-Site-Data at all (SIGNOUT):
+ * through the provider's cancel view (/flows/-/cancel/, on the end-session
+ * URL's origin) and then to its end-session endpoint. The cancel view drops any
+ * unfinished provider step; with one still stored, the provider answers
+ * end-session with a blank page. It goes on only to a relative `next`, so that
+ * carries the end-session path and query, encoded once (SIGNOUT-A).
+ * No Clear-Site-Data at all (SIGNOUT):
  * "cookies" would clear the whole registered domain, the provider's cookies (on
  * the profile's issuer origin, server/auth-config.mjs) and the reader's text
  * size and theme; "cache" held the installed app's navigation while the browser
@@ -347,7 +352,10 @@ export async function signOut(d: Deps, { cookieHeader }: { cookieHeader: string 
   if (!d.setup.enabled) return done;
   try {
     const end = await d.oidc.endSessionUrl(d.setup.config, { idToken });
-    return end ? { ...done, location: end.href } : done;
+    if (!end) return done;
+    const via = new URL('/flows/-/cancel/', end.origin);
+    via.searchParams.set('next', end.pathname + end.search);
+    return { ...done, location: via.href };
   } catch (error) {
     log(d, 'warn', 'the sign-in provider could not be reached to end its session', providerError(error));
     return done;

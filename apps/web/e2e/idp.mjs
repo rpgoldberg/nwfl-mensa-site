@@ -3,7 +3,8 @@
 // for the club's Authentik: never a shared host. It knows twenty-two made-up
 // people, requires PKCE, takes the client secret in the body
 // (client_secret_post), puts name and groups in the ID token as Authentik does,
-// and offers RP-initiated logout. Consent is skipped for the one client, as a
+// and offers RP-initiated logout, reached through a cancel view as
+// Authentik's is (SIGNOUT-A). Consent is skipped for the one client, as a
 // first-party provider would. Its own pages are plain forms that load nothing
 // from elsewhere (the library's samples import a web font, and WebKit then
 // lost a sign-in now and then). Settings come from the environment.
@@ -212,10 +213,27 @@ function testControl(req, res, pathname) {
   return false;
 }
 
+/**
+ * SIGNOUT-A: Authentik's cancel view (/flows/-/cancel/), which sign-out passes through. Authentik drops
+ * any unfinished flow there and goes on to `next`, decoded once, only when it is relative: a single
+ * leading "/", never "//" or "/\\". This one keeps no flows, so it only goes on, and refuses the rest.
+ * @param {http.ServerResponse} res @param {URL} url
+ */
+function cancelFlow(res, url) {
+  const next = url.searchParams.get('next') ?? '';
+  if (!next.startsWith('/') || next[1] === '/' || next[1] === '\\') {
+    res.writeHead(400, { 'Content-Type': 'text/plain' }).end('next must be a relative path');
+    return;
+  }
+  res.writeHead(302, { Location: next, 'Cache-Control': 'no-store' }).end();
+}
+
 /** @param {http.IncomingMessage} req @param {http.ServerResponse} res */
 async function listener(req, res) {
-  const pathname = new URL(req.url ?? '/', issuer).pathname;
+  const url = new URL(req.url ?? '/', issuer);
+  const pathname = url.pathname;
   if (control && testControl(req, res, pathname)) return;
+  if (pathname === '/flows/-/cancel/') return cancelFlow(res, url);
   const match = /^\/interaction\/([\w-]+)(\/abort)?$/.exec(pathname);
   if (!match) return app(req, res);
   try {
