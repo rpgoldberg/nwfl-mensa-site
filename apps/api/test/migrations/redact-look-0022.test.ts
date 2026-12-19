@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { policyCells } from '../../src/redaction/lens.js';
-import { APP, APP_PW, dockerExec, dropDatabase, freshDatabase, live, migrate, sqlstate, url, urlFor, testPool } from '../helpers/pg.js';
+import { APP, APP_PW, dbMoment, dockerExec, dropDatabase, freshDatabase, live, migrate, sqlstate, url, urlFor, testPool } from '../helpers/pg.js';
 
 const OFFICER = { sub: 'sub-officer-alex-sample', groups: ['nwfl-members', 'nwfl-officers'] };
 const SECOND = { sub: 'sub-officer-jo-ostley', groups: ['nwfl-members', 'nwfl-officers'] };
@@ -121,7 +121,7 @@ describe.skipIf(!live)('0022: the public copy shows member names and pictures (t
       ).rows[0]!.id;
       await db.app.query(`SELECT pdf_original_put($1, $2, $3, $4, NULL)`, [file, bytes, OFFICER.sub, OFFICER.groups]);
       queuedBefore = (await db.owner.query<{ file_id: string; generation: string }>(`SELECT file_id, generation FROM pdf_regen WHERE file_id = $1`, [file])).rows[0]!;
-      before = (await db.owner.query<{ now: Date }>(`SELECT clock_timestamp() AS now`)).rows[0]!.now;
+      before = await dbMoment(db.owner);
       migrated = await migrate(db.name);
     });
 
@@ -199,7 +199,7 @@ describe.skipIf(!live)('0022: the public copy shows member names and pictures (t
     it('keeps the past readable: the public policy as of before 0022 is the 0012 defaults, after it shows', async () => {
       const asOf = async (at: Date) => Object.fromEntries((await policyCells(db.app, 'public', at)).map((c) => [c.category, c.action]));
       expect(await asOf(before)).toMatchObject({ member_name: 'redact', image: 'blur', member_phone: 'redact' });
-      const now = (await db.owner.query<{ now: Date }>(`SELECT clock_timestamp() AS now`)).rows[0]!.now;
+      const now = await dbMoment(db.owner);
       expect(await asOf(now)).toMatchObject({ member_name: 'show', image: 'show', member_phone: 'redact' });
     });
 
