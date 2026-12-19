@@ -200,8 +200,12 @@ describe('startSidecar', () => {
 
   it('makes no copy for a worker that hung up while its request waited its turn', async () => {
     const { socket, logged } = await started({ module: child('slow') });
-    const redact = socketRedact({ path: socket });
-    const first = redact(ONE, REQUEST);
+    // Each request looks at the socket file before it connects, so two sent together can arrive in either order: the
+    // second is sent once the first one's engine process is running.
+    const engines = (): number => process.getActiveResourcesInfo().filter((name) => name === 'ProcessWrap').length;
+    await vi.waitFor(() => expect(engines()).toBe(0), { timeout: 5_000 });
+    const first = socketRedact({ path: socket })(ONE, REQUEST);
+    await vi.waitFor(() => expect(engines()).toBe(1), { timeout: 5_000, interval: 5 });
     const waiting = socketRedact({ path: socket, timeoutMs: 300 })(ONE, REQUEST);
     await expect(waiting).rejects.toBeInstanceOf(RetryableEngineError);
     expect(await first).toEqual({ kind: 'refused', reason: 'slow but done' });
