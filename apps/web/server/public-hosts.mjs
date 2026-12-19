@@ -6,6 +6,19 @@ import { siteProfile } from './auth-config.mjs';
 
 /** @typedef {{ hostname: string, protocol: 'http' | 'https' }} PublicHost */
 
+/**
+ * The site's own address, the one search engines may list (src/lib/seo.ts, siteServer.mjs). The old domain,
+ * nwflorida.us, is to redirect here.
+ */
+export const CANONICAL_HOST = 'nwflmensa.us';
+
+/**
+ * Whether a Host header asks for the site at its own address.
+ *
+ * @param {string | undefined} host
+ */
+export const isCanonicalHost = (host) => host?.toLowerCase() === CANONICAL_HOST;
+
 /** The fallback with no SITE_ORIGIN profile. */
 export const DEFAULT_SITE = 'https://nwflorida.us';
 

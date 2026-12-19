@@ -184,6 +184,41 @@ describe('withSitePolicy', () => {
     error.mockRestore();
   });
 
+  it('asks search engines to list the site at its own address only: every other host answers noindex (HOST-NOINDEX)', async () => {
+    const base = await serve(
+      (req, res) => {
+        if (req.url === '/search') res.setHeader('X-Robots-Tag', 'noindex');
+        if (req.url === '/broken') throw new Error('no');
+        res.writeHead(req.url === '/missing' ? 404 : 200, { 'Content-Type': 'text/html' });
+        res.end('<p>hi</p>');
+      },
+      new Map([['/privacy', '<p>built</p>']]),
+    );
+    const { port } = new URL(base);
+    /** What a reader asking `host` for `path` is told about search engines. */
+    const robots = (host: string, path: string, more: Record<string, string> = {}) =>
+      new Promise<string | undefined>((resolve, reject) => {
+        http
+          .get({ host: '127.0.0.1', port, path, headers: { Host: host, ...more } }, (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.headers['x-robots-tag'] as string | undefined));
+          })
+          .on('error', reject);
+      });
+    const paths = ['/', '/about', '/privacy', '/missing', '/robots.txt'];
+    for (const path of paths) expect(await robots('nwflmensa.us', path), path).toBeUndefined();
+    // A page that asks to stay out keeps asking, at the site's own address too.
+    expect(await robots('NWFLmensa.us', '/search')).toBe('noindex');
+    for (const host of ['canary.nwflmensa.us', 'www.nwflmensa.us', 'nwflorida.us', 'localhost:8080', 'nwflmensa.us.evil.example', 'xnwflmensa.us']) {
+      for (const path of [...paths, '/search']) expect(await robots(host, path), `${host}${path}`).toBe('noindex');
+    }
+    // A forwarded host never makes a copy of the site listable.
+    expect(await robots('canary.nwflmensa.us', '/', { 'X-Forwarded-Host': 'nwflmensa.us' })).toBe('noindex');
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await robots('canary.nwflmensa.us', '/broken')).toBe('noindex');
+    errors.mockRestore();
+  });
+
   it('hands the site the Host the reader asked for: never a forwarded host or port', async () => {
     let seen: { headers: http.IncomingHttpHeaders; raw: string[] } | undefined;
     const base = await serve((req, res) => {
