@@ -74,6 +74,8 @@ test('Sign out, tapped with JavaScript on, goes on at once: no Clear-Site-Data o
   // the cross-site redirect reports the POST as "Frame load interrupted" and the provider's GET as a
   // fresh request, while the page goes on to the provider as it should.
   const posted = page.waitForRequest((r) => new URL(r.url()).pathname === '/sign-out' && r.method() === 'POST');
+  // SIGNOUT-A: through the provider's cancel view first, then on to its end-session endpoint.
+  const cancelled = page.waitForRequest((r) => r.url().startsWith(`${IDP_ORIGIN}/flows/-/cancel/?`));
   const endSession = page.waitForRequest((r) => r.url().startsWith(`${IDP_ORIGIN}/session/end?`));
   // W-LOOK2: below 1200 px Sign out is in the Account menu, so a phone taps that open first.
   const account = accountButton(page);
@@ -87,11 +89,15 @@ test('Sign out, tapped with JavaScript on, goes on at once: no Clear-Site-Data o
   else await button.click();
   const post = await posted;
   // Only the sign-out's answer sends the reader to end the provider's session with this token.
+  const cancel = await cancelled;
   const end = await endSession;
   expect(new URL(end.url()).searchParams.get('id_token_hint')).toBeTruthy();
+  expect(`${IDP_ORIGIN}${new URL(cancel.url()).searchParams.get('next')}`).toBe(end.url());
   if (browserName === 'chromium') {
-    // Chromium reports the hop: this very POST answered 303, with no Clear-Site-Data.
-    expect(`${end.redirectedFrom()?.method()} ${end.redirectedFrom()?.url()}`).toBe(`POST ${post.url()}`);
+    // Chromium reports the hops: this very POST answered 303, with no Clear-Site-Data, to the cancel
+    // view, which went on to end-session.
+    expect(`${cancel.redirectedFrom()?.method()} ${cancel.redirectedFrom()?.url()}`).toBe(`POST ${post.url()}`);
+    expect(end.redirectedFrom()?.url()).toBe(cancel.url());
     const res = await post.response();
     expect(res?.status()).toBe(303);
     expect((await res!.allHeaders())['clear-site-data']).toBeUndefined();
