@@ -11,6 +11,7 @@ import { stampAccount } from './account.mjs';
 import { logEntry } from './log.mjs';
 import { accessPath } from './log-path.mjs';
 import { cacheControl, cdnCacheControl, isHostOnlyCookie, isLeavingPage, isMachinePath, referrerPolicy, securityHeaders } from './policy.mjs';
+import { isCanonicalHost } from './public-hosts.mjs';
 import { readPrefs, stampHtml } from './prefs.mjs';
 import { matchOldUrl, renamedPath } from './redirects.mjs';
 import { readSession } from './session.mjs';
@@ -110,6 +111,9 @@ function applyPolicy(req, res, path, headers, decoded) {
   const served = [decoded, normalisePath(String(req.url).replace(/[?#][\s\S]*$/, ''))];
   // No referrer from it, and a handler's own no-referrer is never loosened, on any path.
   if (isLeavingPage(path, ...served) || referrerPolicy(path, handlerReferrer) === 'no-referrer') res.setHeader('Referrer-Policy', 'no-referrer');
+  // HOST-NOINDEX: only the site's own address may be listed, never the staging copy or another name for it.
+  // robots.txt asks the same, but the edge may add lines of its own above it that allow every crawler.
+  if (!isCanonicalHost(req.headers.host)) res.setHeader('X-Robots-Tag', 'noindex');
   const setsCookie = res.hasHeader('set-cookie');
   if (setsCookie) keepHostOnlyCookies(res, path);
   if (res.hasHeader('clear-site-data')) keepOwnSiteData(res, path);
