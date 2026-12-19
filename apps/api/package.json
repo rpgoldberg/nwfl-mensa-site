@@ -32,12 +32,12 @@
     "@opentelemetry/core": "3.1.2",
     "@opentelemetry/exporter-trace-otlp-grpc": "0.302.0",
     "@opentelemetry/sdk-trace": "3.1.2",
-    "fastify": "5.12.9",
+    "fastify": "5.12.10",
     "jose": "6.3.1",
     "jpeg-js": "0.4.4",
     "pdfjs-dist": "6.4.299",
     "pg": "8.23.1",
-    "tldts": "7.6.8"
+    "tldts": "7.6.9"
   },
   "devDependencies": {
     "@bufbuild/buf": "1.76.0",
