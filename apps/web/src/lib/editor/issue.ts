@@ -14,6 +14,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export const ISSUE_LINKS = {
   list: '/officer-area/issues',
+  // COMPOSE C2-9: a new issue's form.
+  new: '/officer-area/issues/new',
   issue: (id: string) => `/officer-area/issues/${id}`,
   freeze: (id: string) => `/officer-area/issues/${id}/freeze`,
   download: (id: string) => `/officer-area/issues/${id}/download`,

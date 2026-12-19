@@ -82,6 +82,10 @@ export const OFFICER: Readonly<Record<string, readonly string[]>> = {
   '/officer-area/issues/[id]/download': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/download'],
   // NEWS-RENDER R2: the Editor's layout page, read with their own token.
   '/officer-area/issues/[id]/layout': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/layout'],
+  // COMPOSE C2: what a "From now on" choice does, before it is saved; the saved choices; and a new issue.
+  '/officer-area/issues/[id]/keep': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/keep'],
+  '/officer-area/issues/choices': ['/officer-area/issues/choices'],
+  '/officer-area/issues/new': ['/officer-area/issues/new'],
   // NEWS-RENDER R5a: Build proof's post (a GET goes back to the issue), one proof's page, and its PDF, each read
   // with the Editor's own token, private and no-store.
   '/officer-area/issues/[id]/proof': ['/officer-area/issues/e0e20000-0000-4000-8000-000000000001/proof'],

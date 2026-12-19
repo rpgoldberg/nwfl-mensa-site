@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { newSession } from '../../../server/session.mjs';
 import { TokenStore } from '../../../server/token-store.mjs';
 import {
+  ChoiceWhere,
   ContentItemSchema,
   ContentKind,
   ContentService,
@@ -40,6 +41,7 @@ import {
   DraftChanged,
   Duplicate,
   EditorRefused,
+  type NewIssue,
   NotAllowed,
   REASON_MAX,
   SignInAgain,
@@ -570,6 +572,9 @@ describe('grpcEditor: each call, with the officer\'s bearer, read into the edito
   });
 });
 
+const CHOICE = { kind: 'announcement', officeId: OFFICE_ID, section: 'end', size: 'small' } as const;
+const NEW_ISSUE: NewIssue = { title: 'February-March 2042', kind: 'regular', slug: '2042-02', volume: 46, issueNumber: 1, periodStart: '2042-02-01', periodEnd: '2042-03-31', ranges: [{ start: '2042-02-01', end: '2042-03-31' }], deadline: '2042-01-10' };
+
 /** Every call the client makes, by its RPC name, against an API whose every handler refuses alike. */
 const CALLS: Record<string, (api: EditorApi) => Promise<unknown>> = {
   CreateItem: (api) => api.createItem(OFFICER, { kind: 'article', officeId: OFFICE_ID, slug: 'x', title: 'X' }),
@@ -594,6 +599,12 @@ const CALLS: Record<string, (api: EditorApi) => Promise<unknown>> = {
   GetEditionLayout: (api) => api.getEditionLayout(OFFICER, EDITION_ID),
   SaveEditionLayout: (api) => api.saveEditionLayout(OFFICER, EDITION_ID, 'token', []),
   SaveStandingPieces: (api) => api.saveStandingPieces(OFFICER, 'token', []),
+  ListLayoutPreferences: (api) => api.listLayoutPreferences(OFFICER),
+  PreviewLayoutPreference: (api) => api.previewLayoutPreference(OFFICER, EDITION_ID, CHOICE),
+  SaveLayoutPreference: (api) => api.saveLayoutPreference(OFFICER, EDITION_ID, CHOICE, 'token'),
+  RemoveLayoutPreference: (api) => api.removeLayoutPreference(OFFICER, JOB_ID, 'token'),
+  GetNextEdition: (api) => api.getNextEdition(OFFICER),
+  SaveEdition: (api) => api.createEdition(OFFICER, NEW_ISSUE),
   BuildProof: (api) => api.buildProof(OFFICER, EDITION_ID, 'members'),
   GetProof: (api) => api.getProof(OFFICER, EDITION_ID, JOB_ID),
   GetTreasurerReport: (api) => api.getTreasurerReport(OFFICER, EDITION_ID),
@@ -619,7 +630,7 @@ async function refusingServer(code: Code) {
   const refuse = () => {
     throw new ConnectError('SECRET-MESSAGE for officer.tok-en', code);
   };
-  const content = Object.fromEntries(['createItem', 'saveDraft', 'markReady', 'sendBack', 'approve', 'publish', 'getItemLinks', 'confirmLinks', 'withdraw', 'listWorkingItems', 'getWorkingItem', 'listItemHistory', 'previewWorkingItem', 'listOpenEditions', 'getEditionIssue', 'freezeEdition', 'getEditionLayout', 'saveEditionLayout', 'saveStandingPieces', 'getTreasurerReport', 'saveTreasurerReport', 'getMembershipStats', 'saveMembershipStats', 'getFreezeCheck', 'getIssueChecks', 'tickReportCompared', 'buildProof', 'getProof', 'getSignoff', 'openSignoff', 'recordSignoffTold', 'declareSignoffAway', 'signOffEdition', 'sendBackEdition', 'listSignoffWaiting', 'getPublishCheck', 'publishEdition'].map((m) => [m, refuse]));
+  const content = Object.fromEntries(['createItem', 'saveDraft', 'markReady', 'sendBack', 'approve', 'publish', 'getItemLinks', 'confirmLinks', 'withdraw', 'listWorkingItems', 'getWorkingItem', 'listItemHistory', 'previewWorkingItem', 'listOpenEditions', 'getEditionIssue', 'freezeEdition', 'getEditionLayout', 'saveEditionLayout', 'saveStandingPieces', 'listLayoutPreferences', 'previewLayoutPreference', 'saveLayoutPreference', 'removeLayoutPreference', 'getNextEdition', 'saveEdition', 'getTreasurerReport', 'saveTreasurerReport', 'getMembershipStats', 'saveMembershipStats', 'getFreezeCheck', 'getIssueChecks', 'tickReportCompared', 'buildProof', 'getProof', 'getSignoff', 'openSignoff', 'recordSignoffTold', 'declareSignoffAway', 'signOffEdition', 'sendBackEdition', 'listSignoffWaiting', 'getPublishCheck', 'publishEdition'].map((m) => [m, refuse]));
   const events = Object.fromEntries(['saveOccurrence', 'saveSeries', 'saveVenue'].map((m) => [m, refuse]));
   return grpcServer((router) => {
     router.service(ContentService, content);
@@ -1207,6 +1218,116 @@ describe('grpcEditor: the layout (NEWS-RENDER R2)', () => {
     await expect(api.getEditionLayout(OFFICER, EDITION_ID)).rejects.toBeInstanceOf(ApiUnavailable);
     await expect(api.getEditionLayout(OFFICER, EDITION_ID)).rejects.toBeInstanceOf(ApiUnavailable);
     await expect(api.saveEditionLayout(OFFICER, EDITION_ID, 't', [])).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+});
+
+describe('grpcEditor: the saved choices and a new issue (COMPOSE C2)', () => {
+  const EDITION = create(EditionSchema, { id: EDITION_ID, slug: '2027-02', title: 'February-March 2027', volume: 31, issueNumber: 1, status: EditionStatus.COLLECTING, kind: EditionKind.REGULAR });
+  const CHOICE_ID = 'c0000000-0000-4000-8000-0000000000c2';
+  const SPOTS = [
+    { where: ChoiceWhere.USUAL },
+    { where: ChoiceWhere.FIRST },
+    { where: ChoiceWhere.AFTER_KIND, kind: ContentKind.MINUTES },
+    { where: ChoiceWhere.AFTER_CHOICE, kind: ContentKind.ARTICLE, choiceId: CHOICE_ID, officeTitle: 'Secretary' },
+  ];
+  const READ = [{ at: 'usual' }, { at: 'first' }, { at: 'kind', kind: 'minutes' }, { at: 'choice', id: CHOICE_ID, kind: 'article', officeTitle: 'Secretary' }] as const;
+  const PREFERENCE = { id: CHOICE_ID, kind: ContentKind.ANNOUNCEMENT, officeId: OFFICE_ID, officeTitle: 'Secretary', section: LayoutSection.END, size: PieceSize.SMALL, spot: SPOTS[1] };
+  const printed = (title: string, turn: number) => ({ itemId: ITEM_ID, title, kind: ContentKind.ANNOUNCEMENT, officeTitle: 'Secretary', place: { section: LayoutSection.END, turn }, size: PieceSize.LARGE });
+  const ORDER = { edition: EDITION, before: [printed('A', 1)], after: [printed('A', 2)], keepOwnPlace: 1, notShown: 2 };
+  const VIEW = { edition: expect.objectContaining({ id: EDITION_ID }) as unknown, before: [{ itemId: ITEM_ID, title: 'A', section: 'end', turn: 1, size: 'large' }], after: [{ itemId: ITEM_ID, title: 'A', section: 'end', turn: 2, size: 'large' }], keepOwnPlace: 1, notShown: 2 };
+  const SAVED = { id: CHOICE_ID, kind: 'announcement', officeId: OFFICE_ID, officeTitle: 'Secretary', section: 'end', size: 'small', spot: { at: 'first' } };
+
+  it('lists, previews, saves and removes a choice, by name both ways, with each token', async () => {
+    const seen: unknown[] = [];
+    let next = true;
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        listLayoutPreferences: () => ({ preferences: [PREFERENCE], preferencesToken: 'list-tok' }),
+        previewLayoutPreference: (req) => {
+          seen.push(['preview', req.editionId, req.change?.spot?.where, req.change?.spot?.kind, req.change?.spot?.choiceId]);
+          return { preference: PREFERENCE, spots: SPOTS, thisIssue: ORDER, ...(next ? { nextIssue: ORDER } : {}), previewToken: 'look-tok' };
+        },
+        saveLayoutPreference: (req) => {
+          seen.push(['save', req.editionId, req.previewToken, req.change?.kind, req.change?.officeId, req.change?.section, req.change?.size, req.change?.spot]);
+          return { preference: PREFERENCE };
+        },
+        removeLayoutPreference: (req) => {
+          seen.push(['remove', req.preferenceId, req.preferencesToken]);
+          return {};
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect(await api.listLayoutPreferences(OFFICER)).toEqual({ choices: [SAVED], token: 'list-tok' });
+    expect(await api.previewLayoutPreference(OFFICER, EDITION_ID, { ...CHOICE, spot: READ[0] })).toEqual({ choice: SAVED, spots: READ, thisIssue: VIEW, nextIssue: VIEW, token: 'look-tok' });
+    next = false;
+    for (const spot of READ.slice(1)) expect((await api.previewLayoutPreference(OFFICER, EDITION_ID, { ...CHOICE, spot })).nextIssue).toBeUndefined();
+    await api.saveLayoutPreference(OFFICER, EDITION_ID, CHOICE, 'look-tok');
+    await api.removeLayoutPreference(OFFICER, CHOICE_ID, 'list-tok');
+    expect(seen).toEqual([
+      ['preview', EDITION_ID, ChoiceWhere.USUAL, ContentKind.UNSPECIFIED, ''],
+      ['preview', EDITION_ID, ChoiceWhere.FIRST, ContentKind.UNSPECIFIED, ''],
+      ['preview', EDITION_ID, ChoiceWhere.AFTER_KIND, ContentKind.MINUTES, ''],
+      ['preview', EDITION_ID, ChoiceWhere.AFTER_CHOICE, ContentKind.UNSPECIFIED, CHOICE_ID],
+      ['save', EDITION_ID, 'look-tok', ContentKind.ANNOUNCEMENT, OFFICE_ID, LayoutSection.END, PieceSize.SMALL, undefined],
+      ['remove', CHOICE_ID, 'list-tok'],
+    ]);
+  });
+
+  it('marks a piece that prints by a saved choice, and fails a choice or an order it cannot read', async () => {
+    let spot: { where: ChoiceWhere } = { where: 77 as ChoiceWhere };
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        getEditionLayout: () => ({ edition: EDITION, pieces: [{ item: ITEM, printPlace: { section: LayoutSection.END, turn: 1 }, byChoice: true }, { item: ITEM }] }),
+        listLayoutPreferences: () => ({ preferences: [{ ...PREFERENCE, spot }] }),
+        previewLayoutPreference: () => ({ preference: PREFERENCE }),
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect((await api.getEditionLayout(OFFICER, EDITION_ID)).pieces.map((p) => p.byChoice)).toEqual([true, undefined]);
+    await expect(api.listLayoutPreferences(OFFICER)).rejects.toBeInstanceOf(ApiUnavailable);
+    spot = { where: ChoiceWhere.FIRST };
+    expect((await api.listLayoutPreferences(OFFICER)).choices).toHaveLength(1);
+    await expect(api.previewLayoutPreference(OFFICER, EDITION_ID, CHOICE)).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+
+  it('an API from before C2 has none of these calls: unavailable, and the layout still reads and saves (C2-12)', async () => {
+    const server = await grpcServer((router) => router.service(ContentService, { getEditionLayout: () => ({ edition: EDITION }), saveEditionLayout: () => ({ layout: { edition: EDITION } }) }));
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    for (const call of [() => api.listLayoutPreferences(OFFICER), () => api.previewLayoutPreference(OFFICER, EDITION_ID, CHOICE), () => api.saveLayoutPreference(OFFICER, EDITION_ID, CHOICE, 't'), () => api.removeLayoutPreference(OFFICER, CHOICE_ID, 't'), () => api.getNextEdition(OFFICER)]) {
+      await expect(call()).rejects.toBeInstanceOf(ApiUnavailable);
+    }
+    expect((await api.saveEditionLayout(OFFICER, EDITION_ID, 't', [])).edition.id).toBe(EDITION_ID);
+  });
+
+  it('reads the next issue, and sends a new one as typed', async () => {
+    const day = (iso: string) => ({ year: Number(iso.slice(0, 4)), month: Number(iso.slice(5, 7)), day: Number(iso.slice(8)) });
+    const suggested = {
+      slug: '2042-02', title: NEW_ISSUE.title, kind: EditionKind.REGULAR, volume: 46, issueNumber: 1, periodStart: day('2042-02-01'), periodEnd: day('2042-03-31'),
+      calendarRanges: [{ start: day('2042-02-01'), end: day('2042-03-31') }], submissionDeadline: day('2042-01-10'),
+    };
+    const answers = [{ last: EDITION, suggested }, { last: EDITION, suggested: { ...suggested, kind: EditionKind.XTRA, submissionDeadline: undefined } }, {}];
+    const seen: unknown[] = [];
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        getNextEdition: () => answers.shift() ?? {},
+        saveEdition: (req) => {
+          const e = req.edition!;
+          seen.push([e.id, e.slug, e.title, e.kind, e.volume, e.issueNumber, e.status, e.periodStart?.day, e.periodEnd?.month, e.calendarRanges.length, e.submissionDeadline?.day]);
+          return { edition: EDITION };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect(await api.getNextEdition(OFFICER)).toMatchObject({ last: { id: EDITION_ID }, next: NEW_ISSUE });
+    expect((await api.getNextEdition(OFFICER))?.next).toEqual({ ...NEW_ISSUE, kind: 'xtra', deadline: '' });
+    expect(await api.getNextEdition(OFFICER)).toBeUndefined();
+    expect((await api.createEdition(OFFICER, NEW_ISSUE)).id).toBe(EDITION_ID);
+    await api.createEdition(OFFICER, { ...NEW_ISSUE, kind: 'xtra', ranges: [], deadline: '' });
+    expect(seen).toEqual([
+      ['', '2042-02', NEW_ISSUE.title, EditionKind.REGULAR, 46, 1, EditionStatus.UNSPECIFIED, 1, 3, 1, 10],
+      ['', '2042-02', NEW_ISSUE.title, EditionKind.XTRA, 46, 1, EditionStatus.UNSPECIFIED, 1, 3, 0, undefined],
+    ]);
   });
 });
 

@@ -10,7 +10,8 @@
 // FIX-R2-1 S-2: element ids carry their form (lay-, st-): a page both picked and standing sits in both forms.
 // Each post is sent with the token the page was read with: a page opened before someone else's save saves
 // nothing and says so, showing the layout as it now is. A saved form goes back to this page (303) saying
-// so. Once frozen, the layout as the freeze copied it, read only.
+// so. COMPOSE C2: each piece's change is for this issue only (the default), or "From now on": that one goes to the
+// page that shows what it does before it is saved (keep.astro), and leaves this issue's own layout alone. Once frozen, the layout as the freeze copied it, read only.
 // Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). An id that
 // is not one, or no such issue: the plain not-found page. Astro's origin check refuses a cross-site post.
 import PasswordNote from '../../../../components/PasswordNote.astro';
@@ -20,6 +21,7 @@ import { ApiNotFound } from '../../../../lib/api/client';
 import { type EditionLayout, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
+import { KEEP_LINKS, keptSaved, splitPost } from '../../../../lib/editor/choices';
 import { ISSUE_LINKS, editionLabel, issueGate } from '../../../../lib/editor/issue';
 import {
   EDITION_SECTIONS,
@@ -42,8 +44,8 @@ import { readForm } from '../../../../lib/form';
 export const prerender = false;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-/** Two fields a piece, a few hundred pieces at most. */
-const FORM_LIMIT = 32 * 1024;
+/** Three fields a piece, a few hundred pieces at most. */
+const FORM_LIMIT = 48 * 1024;
 
 const id = Astro.params.id ?? '';
 const HERE = ISSUE_LINKS.layout(id);
@@ -80,16 +82,20 @@ else {
       if (!posted.ok) return new Response(posted.status === 413 ? 'Too large.' : 'Send the form.', { status: posted.status, headers: posted.status === 413 ? { Connection: 'close' } : {} });
       const which = posted.field('form');
       const status = layout.edition.status;
+      const split = which === 'layout' ? splitPost(layout.pieces, posted.field) : undefined;
       const plan =
-        which === 'layout' ? planLayout(layout.pieces, posted.field) : which === 'standing' ? planStanding(layout.standing, layout.pageItems, posted.field) : { ok: false as const, error: 'Use the buttons on this page.' };
+        split !== undefined ? (split.ok ? planLayout(layout.pieces, split.field) : split) : which === 'standing' ? planStanding(layout.standing, layout.pageItems, posted.field) : { ok: false as const, error: 'Use the buttons on this page.' };
       if (status === 'proof' || status === 'published') {
         // Frozen: nothing to plan; the API would refuse it too.
         outcome = { status: 409, notice: 'Nothing was saved: this issue is frozen for print, so its layout cannot be changed now.' };
       } else if (!plan.ok) {
         outcome = { status: 400, notice: `Nothing was saved: ${plan.error}` };
+      } else if (split?.ok && split.keep.length > 0 && !split.here) {
+        // C2-1: nothing in it is for this issue alone, so nothing of this issue is saved.
+        return Astro.redirect(KEEP_LINKS.keep(id, split.keep), 303);
       } else {
         const done = await runLayoutSave(api, reader, id, which === 'standing' ? 'standing' : 'layout', posted.field('token') ?? '', plan.places);
-        if ('redirect' in done) return Astro.redirect(done.redirect, 303);
+        if ('redirect' in done) return Astro.redirect(split?.ok && split.keep.length > 0 ? KEEP_LINKS.keep(id, split.keep, undefined, true) : done.redirect, 303);
         outcome = done;
         // The page shows the layout as it now is.
         if (!done.signIn) await read();
@@ -104,7 +110,7 @@ const edition = layout?.edition;
 const open = edition !== undefined && edition.status !== 'proof' && edition.status !== 'published';
 const rows = layout ? layoutRows(layout.pieces) : [];
 const standingRows = layout ? layoutRows(layout.standing) : [];
-const saved = savedLine(Astro.url.searchParams);
+const saved = savedLine(Astro.url.searchParams) ?? keptSaved(Astro.url.searchParams);
 const title = edition ? editionLabel(edition) : 'Issue';
 const sectionWord = (section: string) => (section === NOT_PLACED ? 'Not placed yet' : SECTION_WORDS[section as keyof typeof SECTION_WORDS]);
 ---
@@ -134,6 +140,7 @@ const sectionWord = (section: string) => (section === NOT_PLACED ? 'Not placed y
   {layout && edition && open && (
     <>
       <p class="lead">Choose where each piece goes in the printed issue, and how big it is. Move a piece up or down within its section with its buttons. Then save.</p>
+      <p>A change is for this issue only, unless you choose "From now on" beside it. The next page then shows what that does, before anything is saved. <a href={KEEP_LINKS.choices}>See your saved choices</a>.</p>
       <form method="post" action={HERE} class="rule-form layout-form" novalidate>
         <input type="hidden" name="form" value="layout" />
         <input type="hidden" name="token" value={layout.layoutToken} />
@@ -161,6 +168,15 @@ const sectionWord = (section: string) => (section === NOT_PLACED ? 'Not placed y
                   <div class="choice">
                     <input type="radio" id={`lay-size-${r.id}-${z}`} name={`size-${r.id}`} value={z} checked={r.size === z} />
                     <label for={`lay-size-${r.id}-${z}`}>{SIZE_WORDS[z]}</label>
+                  </div>
+                ))}
+              </fieldset>
+              <fieldset>
+                <legend>Use this choice for</legend>
+                {([['issue', 'This issue only'], ['keep', 'From now on']] as const).map(([value, words]) => (
+                  <div class="choice">
+                    <input type="radio" id={`lay-scope-${r.id}-${value}`} name={`scope-${r.id}`} value={value} checked={value === 'issue'} />
+                    <label for={`lay-scope-${r.id}-${value}`}>{words}</label>
                   </div>
                 ))}
               </fieldset>

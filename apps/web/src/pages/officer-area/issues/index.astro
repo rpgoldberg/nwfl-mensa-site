@@ -9,6 +9,7 @@ import Base from '../../../layouts/Base.astro';
 import { type EditionSummary, SignInAgain, editorApi, editorReader } from '../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
+import { KEEP_LINKS } from '../../../lib/editor/choices';
 import { EDITION_STATUS_WORDS, ISSUE_LINKS, editionLabel, issueGate } from '../../../lib/editor/issue';
 
 export const prerender = false;
@@ -62,5 +63,11 @@ if (problem === 'unavailable') markUnavailable(Astro.response);
         )}
       </>
     )}
+  {gate === 'ok' && (
+    <div class="btns">
+      <a class="button button--wide" href={ISSUE_LINKS.new}>Start a new issue</a>
+      <a class="button button--secondary button--wide" href={KEEP_LINKS.choices}>Your saved choices</a>
+    </div>
+  )}
   <div class="btns writer-links"><a class="button button--secondary" href="/officer-area">Back to the Officer area</a></div>
 </Base>

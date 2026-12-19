@@ -1,0 +1,150 @@
+---
+// COMPOSE C2-9: start a new issue. A GET shows the form filled in as the next issue after the last regular one
+// (ContentService GetNextEdition): period, title, volume and number, calendar and deadline. Every field can be changed,
+// and nothing is saved until the form is posted (SaveEdition), which opens the new issue. With no last issue, or an API
+// that cannot say, the form is empty and says so. A post with a mistake shows it again as typed, with what is wrong
+// beside each field. No script.
+// Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). Astro's origin check
+// refuses a cross-site post.
+import PasswordNote from '../../../components/PasswordNote.astro';
+import Base from '../../../layouts/Base.astro';
+import { type EditionSummary, SignInAgain, editorApi, editorReader } from '../../../lib/api/editor';
+import { markUnavailable, signInFirst } from '../../../lib/api/page';
+import { runtimeDeps } from '../../../lib/auth/flow';
+import { ISSUE_LINKS, editionLabel, issueGate } from '../../../lib/editor/issue';
+import type { SaveOutcome } from '../../../lib/editor/layout';
+import { type IssueField, RANGES, formOf, parseNewIssue, postedForm, runNewIssue } from '../../../lib/editor/new-issue';
+import { readForm } from '../../../lib/form';
+
+export const prerender = false;
+
+/** A title and a dozen short fields. */
+const FORM_LIMIT = 4 * 1024;
+
+const HERE = ISSUE_LINKS.new;
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+const session = Astro.locals.session;
+if (!session) return signInFirst(SIGN_IN);
+const gate = issueGate(session);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+let problem: 'sign-in' | undefined;
+let outcome: Exclude<SaveOutcome, { redirect: string }> | undefined;
+let last: EditionSummary | undefined;
+let filled = true;
+let values = formOf(undefined);
+let errors: Partial<Record<IssueField, string>> = {};
+if (gate === 'forbidden') Astro.response.status = 403;
+else {
+  const api = editorApi();
+  const { reader } = editorReader(session, runtimeDeps());
+  if (Astro.request.method === 'POST') {
+    const posted = await readForm(Astro.request, FORM_LIMIT);
+    if (!posted.ok) return new Response(posted.status === 413 ? 'Too large.' : 'Send the form.', { status: posted.status, headers: posted.status === 413 ? { Connection: 'close' } : {} });
+    values = postedForm(posted.field);
+    const parsed = parseNewIssue(posted.field);
+    if (!parsed.ok) {
+      errors = parsed.errors;
+      outcome = { status: 400, notice: 'Nothing was saved yet. Correct the fields marked "Problem", then save.' };
+    } else if (api === undefined) {
+      outcome = { status: 503, unavailable: true, notice: 'Nothing was saved: the site could not reach its records just now. Try again in a few minutes.' };
+    } else {
+      const done = await runNewIssue(api, reader, parsed.value);
+      if ('redirect' in done) return Astro.redirect(done.redirect, 303);
+      outcome = done;
+    }
+    Astro.response.status = outcome.status;
+  } else if (reader === undefined) problem = 'sign-in';
+  else {
+    try {
+      const next = await api?.getNextEdition(reader);
+      filled = next !== undefined;
+      last = next?.last;
+      values = formOf(next?.next);
+    } catch (error) {
+      if (error instanceof SignInAgain) problem = 'sign-in';
+      filled = false;
+    }
+  }
+}
+if (outcome?.unavailable) markUnavailable(Astro.response);
+
+const errorId = (name: IssueField) => (errors[name] ? `${name}-error` : undefined);
+const invalid = (name: IssueField) => (errors[name] ? 'true' : undefined);
+const describedBy = (...ids: (string | undefined)[]) => ids.filter((x) => x !== undefined).join(' ');
+---
+<Base path={HERE} title="Start a new issue" description="Start the next newsletter issue.">
+  <h1>Start a new issue</h1>
+  {gate === 'forbidden' && <p class="lead">This page is for the Newsletter Editor and the Admin.</p>}
+  {(problem === 'sign-in' || outcome?.signIn) && (
+    <>
+      <p class="notice" role="alert">Your sign-in has run out. Nothing was saved. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>
+      <PasswordNote />
+    </>
+  )}
+  {outcome?.notice && <p class="notice" role="alert">{outcome.notice}</p>}
+  {gate === 'ok' && problem === undefined && (
+    <>
+      {Astro.request.method !== 'POST' && (last
+        ? <p class="lead">This is filled in to follow {editionLabel(last)}. Check each field and change what you need. Then save.</p>
+        : <p class="lead">{filled ? '' : 'The site could not fill this in from the last issue. '}Fill in the fields, then save.</p>)}
+      <form method="post" action={HERE} class="rule-form event-form" novalidate>
+        <div class="field">
+          <label for="title">Title</label>
+          <p class="hint" id="title-hint">The months it covers, as they should print, such as February-March 2027.</p>
+          {errors.title && <p class="error" id="title-error">Problem: {errors.title}</p>}
+          <input type="text" id="title" name="title" maxlength="120" autocomplete="off" required value={values.title} aria-invalid={invalid('title')} aria-describedby={describedBy('title-hint', errorId('title'))} />
+        </div>
+        <fieldset aria-describedby={errorId('kind')}>
+          <legend>Kind of issue</legend>
+          {errors.kind && <p class="error" id="kind-error">Problem: {errors.kind}</p>}
+          <div class="choice"><input type="radio" id="kind-regular" name="kind" value="regular" checked={values.kind === 'regular'} /><label for="kind-regular">Regular issue</label></div>
+          <div class="choice"><input type="radio" id="kind-xtra" name="kind" value="xtra" checked={values.kind === 'xtra'} /><label for="kind-xtra">Extra issue</label></div>
+        </fieldset>
+        <div class="field">
+          <label for="volume">Volume</label>
+          {errors.volume && <p class="error" id="volume-error">Problem: {errors.volume}</p>}
+          <input type="text" inputmode="numeric" id="volume" name="volume" maxlength="4" autocomplete="off" value={values.volume} aria-invalid={invalid('volume')} aria-describedby={errorId('volume')} />
+        </div>
+        <div class="field">
+          <label for="number">Issue number</label>
+          {errors.number && <p class="error" id="number-error">Problem: {errors.number}</p>}
+          <input type="text" inputmode="numeric" id="number" name="number" maxlength="4" autocomplete="off" value={values.number} aria-invalid={invalid('number')} aria-describedby={errorId('number')} />
+        </div>
+        <div class="field">
+          <label for="start">First day it covers</label>
+          {errors.start && <p class="error" id="start-error">Problem: {errors.start}</p>}
+          <input type="date" id="start" name="start" required value={values.start} aria-invalid={invalid('start')} aria-describedby={errorId('start')} />
+        </div>
+        <div class="field">
+          <label for="end">Last day it covers</label>
+          {errors.end && <p class="error" id="end-error">Problem: {errors.end}</p>}
+          <input type="date" id="end" name="end" required value={values.end} aria-invalid={invalid('end')} aria-describedby={errorId('end')} />
+        </div>
+        <div class="field">
+          <label for="deadline">Last day to send pieces in</label>
+          <p class="hint" id="deadline-hint">Leave it empty if there is none.</p>
+          {errors.deadline && <p class="error" id="deadline-error">Problem: {errors.deadline}</p>}
+          <input type="date" id="deadline" name="deadline" value={values.deadline} aria-invalid={invalid('deadline')} aria-describedby={describedBy('deadline-hint', errorId('deadline'))} />
+        </div>
+        {RANGES.map((n) => (
+          <fieldset aria-describedby={describedBy(n === 1 ? 'ranges-hint' : undefined, errorId(`range-${n}`)) || undefined}>
+            <legend>Calendar dates, row {n}</legend>
+            {n === 1 && <p class="hint" id="ranges-hint">The dates the printed calendar shows, three months at most in all. Leave a row empty if you do not need it. With no row, the calendar shows the days the issue covers.</p>}
+            {errors[`range-${n}`] && <p class="error" id={`range-${n}-error`}>Problem: {errors[`range-${n}`]}</p>}
+            <div class="field">
+              <label for={`range-start-${n}`}>From</label>
+              <input type="date" id={`range-start-${n}`} name={`range-start-${n}`} value={values[`range-start-${n}`]} aria-invalid={invalid(`range-${n}`)} />
+            </div>
+            <div class="field">
+              <label for={`range-end-${n}`}>To</label>
+              <input type="date" id={`range-end-${n}`} name={`range-end-${n}`} value={values[`range-end-${n}`]} aria-invalid={invalid(`range-${n}`)} />
+            </div>
+          </fieldset>
+        ))}
+        <div class="btns"><button class="button button--wide" type="submit">Save the new issue</button></div>
+      </form>
+    </>
+  )}
+  <div class="btns writer-links"><a class="button button--secondary" href={ISSUE_LINKS.list}>Back to the issues</a></div>
+</Base>

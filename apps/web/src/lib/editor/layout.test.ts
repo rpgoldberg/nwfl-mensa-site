@@ -54,6 +54,10 @@ describe('layoutRows (the list the page shows)', () => {
 });
 
 describe('C1-7: where each piece prints', () => {
+  it('says when a saved choice places it (C2)', () => {
+    expect(printsLine({ ...loose(1), prints: { section: 'end', turn: 2 }, byChoice: true })).toBe('Placed by your saved choice: it prints in End pages, 2nd there.');
+  });
+
   it('says the turn in plain words', () => {
     expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111].map(turnWord)).toEqual(['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '23rd', '101st', '111th']);
   });
