@@ -293,9 +293,9 @@ function asked(path: string, headers: Record<string, string>): Promise<string> {
 }
 
 test('robots.txt answers for the Host asked for: a forwarded host cannot make the canary indexable', async () => {
-  expect(await asked('/robots.txt', { Host: 'nwflorida.us' })).toContain('Sitemap: https://nwflorida.us/sitemap.xml');
-  for (const spoof of [{ 'X-Forwarded-Host': 'nwflorida.us' }, { 'X-Forwarded-Host': 'nwflorida.us', 'X-Forwarded-Port': '443' }]) {
-    expect(await asked('/robots.txt', { Host: 'canary.nwflorida.us', ...spoof })).toBe('User-agent: *\nAllow: /calendar.ics\nDisallow: /\n');
+  expect(await asked('/robots.txt', { Host: 'nwflmensa.us' })).toContain('Sitemap: https://nwflmensa.us/sitemap.xml');
+  for (const spoof of [{ 'X-Forwarded-Host': 'nwflmensa.us' }, { 'X-Forwarded-Host': 'nwflmensa.us', 'X-Forwarded-Port': '443' }]) {
+    expect(await asked('/robots.txt', { Host: 'canary.nwflmensa.us', ...spoof })).toBe('User-agent: *\nAllow: /calendar.ics\nDisallow: /\n');
   }
 });
 
