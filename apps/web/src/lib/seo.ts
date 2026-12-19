@@ -2,11 +2,12 @@
 // other (www before Cloudflare redirects it, the canary, a local run) asks
 // search engines to stay out, so no copy of the site competes with it. The
 // calendar feed stays fetchable (Google Calendar refuses a feed robots.txt
-// blocks); the feed itself carries X-Robots-Tag: noindex.
+// blocks); the feed itself carries X-Robots-Tag: noindex. A line the edge adds above these can allow what
+// they disallow, so every answer on another host carries that header too (server/siteServer.mjs, HOST-NOINDEX).
+import { CANONICAL_HOST } from '../../server/public-hosts.mjs';
 import { MORE_PAGES, PRIVACY } from './site';
 
-/** The site's own address. The old domain, nwflorida.us, is to redirect here. */
-export const CANONICAL_HOST = 'nwflmensa.us';
+export { CANONICAL_HOST };
 
 export function robotsTxt(host: string): string {
   if (host !== CANONICAL_HOST) return 'User-agent: *\nAllow: /calendar.ics\nDisallow: /\n';
