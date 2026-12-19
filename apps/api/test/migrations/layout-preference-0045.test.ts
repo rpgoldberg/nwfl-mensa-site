@@ -43,11 +43,12 @@ describe('0045 as written', () => {
     expect(executable().trim().split(';')[0]?.trim()).toBe(`SET LOCAL lock_timeout = '5s'`);
   });
 
-  it('adds no trigger, rule, domain, function or ON DELETE / ON UPDATE action, changes no row, and alters edition_item alone', () => {
+  it('adds no trigger, rule, domain, function or ON DELETE / ON UPDATE action, changes no row, and alters edition_item and the audit subjects alone', () => {
     const body = executable();
     expect(body).not.toMatch(/CREATE\s+(OR\s+REPLACE\s+)?(TRIGGER|RULE|DOMAIN|FUNCTION|PROCEDURE)/i);
     expect(body).not.toMatch(/ON\s+(DELETE|UPDATE)\s/i);
-    expect(body).not.toMatch(/ALTER\s+TABLE\s+(?!edition_item\b)/i);
+    expect(body).not.toMatch(/ALTER\s+TABLE\s+(?!(edition_item|audit_event)\b)/i);
+    expect(body.match(/ALTER\s+TABLE\s+audit_event[^;]*/gi)?.every((change) => /CONSTRAINT audit_event_subject_kind_check/.test(change))).toBe(true);
     expect(body).not.toMatch(/\b(UPDATE\s+\w+\s+SET|DELETE\s+FROM|INSERT\s+INTO)\b/i);
   });
 });
@@ -153,8 +154,14 @@ describe.skipIf(!live)('schema after COMPOSE C2 (0045)', () => {
       expect(run.code, run.stderr).toBe(0);
       const client = new pg.Client({ connectionString: urlFor(MIGRATOR, MIGRATOR_PW, at44) });
       await client.connect();
-      const before = new Set(await names(client).finally(() => client.end()));
-      expect((await names(owner)).filter((t) => !before.has(t))).toEqual(Object.keys(NOT_LISTED_0045));
+      try {
+        const before = new Set(await names(client));
+        const to45 = await migrate(at44, await treeBelow(`${at44}-tree45`, 46));
+        expect(to45.code, to45.stderr).toBe(0);
+        expect((await names(client)).filter((t) => !before.has(t))).toEqual(Object.keys(NOT_LISTED_0045));
+      } finally {
+        await client.end();
+      }
     } finally {
       await dockerExec(['sh', '-c', `rm -rf /tmp/${at44}-*`]);
       await dropDatabase(at44);
@@ -207,6 +214,13 @@ describe.skipIf(!live)('schema after COMPOSE C2 (0045)', () => {
     expect(await sqlstate(app, `DELETE FROM layout_preference WHERE office_id IS NULL`)).toBe('ok');
     expect(await sqlstate(app, `TRUNCATE layout_preference`)).toBe(NOT_PERMITTED);
     expect(await sqlstate(worker, `SELECT 1 FROM layout_preference`)).toBe(NOT_PERMITTED);
+  });
+
+  it('audits a saved choice as a subject, every earlier subject still, and nothing else', async () => {
+    const audit = (kind: string) => sqlstate(app, `INSERT INTO audit_event (actor_kind, actor_groups, action, subject_kind, subject_id) VALUES ('system', '{}', 'made_up', $1, 'x')`, [kind]);
+    for (const kind of ['layout_preference', 'content_item', 'content_version', 'stored_file', 'edition', 'event_series', 'event_occurrence', 'venue', 'office', 'office_term', 'member_account', 'signup_request',
+      'redaction_policy', 'redaction_change', 'redaction_mark', 'redaction_mark_removal', 'approval_rule', 'link_list', 'treasurer_report', 'membership_stats']) expect(await audit(kind), kind).toBe('ok');
+    expect(await audit('poem')).toBe(CHECK_VIOLATION);
   });
 
   it('F3: its key NO ACTION both ways, no trigger, rule or domain, created_at now() its only default', async () => {

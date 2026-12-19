@@ -22,7 +22,8 @@
 --     frozen edition an UPDATE of the new columns fails with 55000, and its message names only the edition id. As with
 --     0038's columns, the one UPDATE it lets through is the takedown's, which sets taken_down_at alone.
 --   * Domain CHECKs: no domain is added. The CHECKs are table CHECKs over fixed words, the rank's range, and a pin's
---     choice being whole or absent and never beside its own place.
+--     choice being whole or absent and never beside its own place. audit_event's check of its subjects is 0039's with
+--     one more fixed word, as 0039 added its two; audit_event is LISTED (0037), so a failure there carries no DETAIL.
 --   * Defaults: the only one is created_at DEFAULT now(): it runs in the inserting statement, never inside a key action,
 --     and cannot raise. The new edition_item columns have none, so no pin is rewritten.
 --   Conclusion: nothing here can raise a value-bearing error on a listed table.
@@ -59,3 +60,12 @@ ALTER TABLE edition_item
   ADD COLUMN choice_size    text CONSTRAINT edition_item_choice_size CHECK (choice_size IN ('small', 'normal', 'large')),
   ADD CONSTRAINT edition_item_choice_whole CHECK (num_nonnulls(choice_section, choice_rank, choice_size) IN (0, 3)),
   ADD CONSTRAINT edition_item_choice_or_place CHECK (choice_section IS NULL OR section IS NULL);
+
+-- 3. The audit log: 0039's subjects, plus a saved choice (C2-10).
+ALTER TABLE audit_event DROP CONSTRAINT audit_event_subject_kind_check;
+ALTER TABLE audit_event ADD CONSTRAINT audit_event_subject_kind_check
+  CHECK (subject_kind IN ('content_item', 'content_version', 'stored_file', 'edition',
+                          'event_series', 'event_occurrence', 'venue', 'office', 'office_term',
+                          'member_account', 'signup_request', 'redaction_policy', 'redaction_change',
+                          'redaction_mark', 'redaction_mark_removal', 'approval_rule', 'link_list',
+                          'treasurer_report', 'membership_stats', 'layout_preference'));

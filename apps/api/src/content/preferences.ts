@@ -13,12 +13,8 @@
 // takes one row away and changes no other.
 // ============================================================================
 import { KIND_ORDER } from '../newsletter/export.js';
-import { RANK_STEP, SECTION_OF_KIND, type SavedChoice, type Section, type Size, usualRank } from '../render/issue-input.js';
+import { type ChoiceRow, RANK_STEP, SECTION_OF_KIND, type SavedChoice, type Section, type Size, usualRank } from '../render/issue-input.js';
 
-/** A row of layout_preference. */
-export interface ChoiceRow extends SavedChoice {
-  id: string;
-}
 /** Whose pieces a choice is for. */
 export type ChoiceKey = Pick<SavedChoice, 'kind' | 'office_id'>;
 /** Where in its section: at its kind's usual place, first, after a usual kind, or after another choice. */
@@ -80,6 +76,3 @@ export function withChoice(rows: readonly ChoiceRow[], change: Change, id: strin
   const ranks = new Map([...group.slice(0, turn), mine, ...group.slice(turn)].map((row, i) => [row.id, base + i + 1]));
   return { ok: true, rows: [...others, mine].map((row) => ({ ...row, rank: ranks.get(row.id) ?? row.rank })) };
 }
-
-/** The rows after a removal. */
-export const withoutChoice = (rows: readonly ChoiceRow[], id: string): ChoiceRow[] => rows.filter((row) => row.id !== id);

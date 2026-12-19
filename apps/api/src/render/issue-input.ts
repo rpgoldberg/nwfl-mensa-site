@@ -95,6 +95,10 @@ export interface SavedChoice extends Choice {
   kind: string;
   office_id: string | null;
 }
+/** A saved choice as 0045 layout_preference keeps it. */
+export interface ChoiceRow extends SavedChoice {
+  id: string;
+}
 /** The ranks between one usual kind and the next: room for the choices put after it. */
 export const RANK_STEP = 1000;
 /** A kind's usual place on the scale of ranks: its turn in the kinds' print order. */
@@ -386,7 +390,7 @@ export function printTurns(input: Pick<IssueRenderInput, 'audience' | 'standing'
 }
 
 /** issueRenderInput, with the view's row each box was made from, in the input's order. */
-function inputAndRows(view: IssueView, imageAction: ImageAction, extras: InputExtras): { input: IssueRenderInput; rows: { standing: PinnedRow[]; pieces: PinnedRow[] } } {
+function inputAndRows(view: IssueView, imageAction: ImageAction, extras: InputExtras): { input: IssueRenderInput; rows: { standing: PinnedRow[]; pieces: PinnedRow[] }; followed: Set<string> } {
   const { audience, edition } = view;
   if (extras.proof !== true && (edition.volume === null || edition.issue_number === null)) {
     throw new ConnectError('set the volume and issue number before the issue is built', Code.FailedPrecondition);
@@ -455,7 +459,8 @@ function inputAndRows(view: IssueView, imageAction: ImageAction, extras: InputEx
     puzzle: null,
     ballot: null,
   };
-  return { input, rows: { standing: boxes.map(({ row }) => row), pieces: pieceRows } };
+  const followed = new Set(view.rows.filter((_, i) => placed[i]?.choice !== undefined).map((row) => row.item_id));
+  return { input, rows: { standing: boxes.map(({ row }) => row), pieces: pieceRows }, followed };
 }
 
 /** A stored picture's bytes, by file id (the object store; R5's worker gives the real one). */
@@ -546,6 +551,40 @@ export async function placesOf(db: Queryable, edition: EditionRow, as: ReadAs = 
   return new Map(rows.map((row) => [row.item_id, { section: row.section, position: row.position, size: row.size ?? 'normal' }]));
 }
 
+/** C2: the Editor's saved choices (0045), which an open edition's unplaced pieces follow. */
+export const savedChoices = async (db: Queryable): Promise<ChoiceRow[]> => (await db.query<ChoiceRow>(`SELECT id, kind, office_id, section, rank, size FROM layout_preference ORDER BY id`)).rows;
+
+/**
+ * C2-7: the choice each piece the freeze is about to pin follows, by item id, for the pin to keep (editions.ts); a piece
+ * with a place of its own keeps that instead.
+ */
+export async function choicesToPin(db: Queryable, editionId: string): Promise<{ items: string[]; sections: Section[]; ranks: number[]; sizes: Size[] }> {
+  const choices = await savedChoices(db);
+  const { rows } = choices.length === 0 ? { rows: [] } : await db.query<{ id: string; kind: string; office_id: string }>(`SELECT i.id, i.kind, i.office_id ${PINNABLE}`, [editionId]);
+  const follows = rows.flatMap((row) => {
+    const choice = choiceFor(choices, row.kind, row.office_id);
+    return choice === undefined ? [] : [{ id: row.id, choice }];
+  });
+  return { items: follows.map((f) => f.id), sections: follows.map((f) => f.choice.section), ranks: follows.map((f) => f.choice.rank), sizes: follows.map((f) => f.choice.size) };
+}
+
+/**
+ * C2-3, C2-7: the choice each piece follows while it has no place: a frozen edition's as the freeze copied it into the
+ * pin (none on a pin made before 0045), and never a saved one; an open edition's from `choices`, else the saved ones.
+ */
+async function choicesOf(db: Queryable, edition: EditionRow, choices: readonly SavedChoice[] | undefined): Promise<{ of: (row: PinnedRow) => Choice | undefined; minutes: Choice | undefined }> {
+  if (FROZEN.has(edition.status)) {
+    const { rows } = await db.query<Choice & { item_id: string }>(
+      `SELECT item_id, choice_section AS section, choice_rank AS rank, choice_size AS size FROM edition_item WHERE edition_id = $1 AND choice_section IS NOT NULL`,
+      [edition.id],
+    );
+    const pinned = new Map(rows.map((row) => [row.item_id, row]));
+    return { of: (row) => pinned.get(row.item_id), minutes: undefined };
+  }
+  const saved = choices ?? (await savedChoices(db));
+  return { of: (row) => choiceFor(saved, row.kind, row.office_id), minutes: choiceFor(saved, 'minutes', undefined) };
+}
+
 /** The edition's figures (0039) as stored; each null while none is entered. Amounts are under 10^12 cents: safe as numbers. */
 export async function figuresOf(db: Queryable, editionId: string): Promise<Figures> {
   const t = (
@@ -568,7 +607,8 @@ export async function figuresOf(db: Queryable, editionId: string): Promise<Figur
 /**
  * The issue-render input for `edition` as `audience` reads it, with no role check: the one build the freeze check, the
  * freeze (S11; its snapshot is this same input), the proof and buildIssueRender share. Each box's own pictures are named
- * in it, and its pin beside it. The members' figures are read for the members copy only.
+ * in it, and its pin beside it. The members' figures are read for the members copy only. `followed`: the pieces that
+ * print by a choice (C2). `choices`: an open edition as it would print with these in place of the saved ones (a preview).
  */
 export async function issueInputFor(
   db: Queryable,
@@ -577,17 +617,29 @@ export async function issueInputFor(
   audience: ExportAudience,
   as: ReadAs = 'now',
   floor?: Date,
-): Promise<{ view: IssueView; input: IssueRenderInput; pins: Pins; files: Map<string, { object_key: string; mime_type: string }>; imageAction: ImageAction }> {
+  choices?: readonly SavedChoice[],
+): Promise<{ view: IssueView; input: IssueRenderInput; pins: Pins; files: Map<string, { object_key: string; mime_type: string }>; imageAction: ImageAction; followed: Set<string>; minutesToCome: boolean }> {
   const view = await issueView(db, overlappingCalendar(calendar), edition, audience, as, floor);
   const imageAction = view.lens.action('image') as ImageAction;
   const places = await placesOf(db, edition, as);
   const figures = audience === 'members' ? await figuresOf(db, edition.id) : undefined;
-  const { input, rows } = inputAndRows(view, imageAction, { places, proof: as === 'proof', ...(figures === undefined ? {} : { figures }) });
+  const follows = await choicesOf(db, edition, choices);
+  // C1-5: no minutes in an OPEN issue's proof (none picked, or none this copy may read): the words where they would go.
+  // Only here: the freeze's input, the sign-off copies and the finals are never read as 'proof'.
+  const minutesToCome = as === 'proof' && !FROZEN.has(edition.status) && !view.rows.some((row) => row.kind === 'minutes');
+  const { input, rows, followed } = inputAndRows(view, imageAction, {
+    places,
+    choiceOf: follows.of,
+    proof: as === 'proof',
+    ...(figures === undefined ? {} : { figures }),
+    ...(minutesToCome ? { minutesToCome: { choice: follows.minutes } } : {}),
+  });
   const files = await ownPictures(db, audience, [
     ...input.standing.map((box, i) => ({ box, row: rows.standing[i] as PinnedRow })),
-    ...input.pieces.map((box, i) => ({ box, row: rows.pieces[i] as PinnedRow })),
+    // "Minutes to come", the last piece, has no row and no picture.
+    ...rows.pieces.map((row, i) => ({ box: input.pieces[i] as RenderPiece, row })),
   ]);
-  return { view, input, pins: { standing: rows.standing.map(pinOf), pieces: rows.pieces.map(pinOf), events: view.entries.map((entry) => eventPin(entry, audience, view.eventLens)) }, files, imageAction };
+  return { view, input, pins: { standing: rows.standing.map(pinOf), pieces: rows.pieces.map(pinOf), events: view.entries.map((entry) => eventPin(entry, audience, view.eventLens)) }, files, imageAction, followed, minutesToCome };
 }
 
 /** A view row's pin. */

@@ -33,7 +33,7 @@ import { MethodOptions_IdempotencyLevel as Idempotency, timestampFromDate } from
 import { Code, ConnectError } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
-import { ContentKind, ContentService, ItemVisibility, VersionStatus } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
+import { ContentKind, ContentService, ItemVisibility, LayoutSection, PieceSize, VersionStatus } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { NewsletterService } from '../../src/gen/nwfl/mensa/v1/newsletter_pb.js';
 import { SearchService } from '../../src/gen/nwfl/mensa/v1/search_pb.js';
 import {
@@ -121,6 +121,11 @@ describe.skipIf(!live)('the redaction leak contract', () => {
       // COMPOSE C1: what an issue still needs: states, the figures, found or not, and hashes; the minutes' text is read
       // through the members copy's lens and never given back.
       GetIssueChecks: () => [{ editionId: ids['edition'] }],
+      // COMPOSE C2: the saved choices, and the order of the edition's pieces with the titles the caller's copy gives.
+      ListLayoutPreferences: () => [{}],
+      PreviewLayoutPreference: () => [{ editionId: ids['edition'], change: { kind: ContentKind.ARTICLE, section: LayoutSection.FRONT, size: PieceSize.NORMAL } }],
+      // COMPOSE C2-9: the last issue's dates and numbers, moved on.
+      GetNextEdition: () => [{}],
       // NEWS-RENDER R5b-2: the sign page (its piece list through the members copy's lens, its note to its readers only),
       // the officer home's line, and the publish check.
       GetSignoff: () => [{ editionId: ids['edition'] }],
@@ -229,6 +234,9 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     'ContentService.SaveMembershipStats',
     // COMPOSE C1-2: the Editor's tick; its answer is empty.
     'ContentService.TickReportCompared',
+    // COMPOSE C2: a saved choice; its answer is the choice in fixed words and its office's title. A removal's is empty.
+    'ContentService.SaveLayoutPreference',
+    'ContentService.RemoveLayoutPreference',
     'MembershipService.SubmitSignup',
     'MembershipService.ApproveSignup',
     'MembershipService.RejectSignup',

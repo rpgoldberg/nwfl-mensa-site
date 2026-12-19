@@ -3,8 +3,8 @@
 // site's usual kinds, so a choice moves only its own pieces, and taking it away leaves every other piece in the order it
 // had. With no choice, nothing is sorted: the positions are today's. Every value is made up.
 import { describe, expect, it } from 'vitest';
-import { type SavedChoice, type Section, choiceFor, placeFor, unplacedOrder, usualRank } from '../render/issue-input.js';
-import { type ChoiceRow, type Change, type Where, spotsOf, whereOf, withChoice, withoutChoice } from './preferences.js';
+import { type ChoiceRow, type SavedChoice, type Section, choiceFor, placeFor, unplacedOrder, usualRank } from '../render/issue-input.js';
+import { type Change, type Where, spotsOf, whereOf, withChoice } from './preferences.js';
 
 const SECRETARY = '00000000-0000-4000-8000-0000000000a1';
 const EVENTS = '00000000-0000-4000-8000-0000000000a2';
@@ -19,6 +19,9 @@ const save = (rows: readonly ChoiceRow[], c: Change): ChoiceRow[] => {
   if (!done.ok) throw new Error(done.why);
   return done.rows;
 };
+
+/** A removal: the one row gone, every other as it is. */
+const withoutChoice = (rows: readonly ChoiceRow[], id: string): ChoiceRow[] => rows.filter((row) => row.id !== id);
 
 interface Item {
   name: string;
@@ -150,7 +153,8 @@ describe('taking a choice away (C2-6)', () => {
       expect(whereOf(next, saved)).toEqual(spot);
       // Every other piece keeps its order among the others.
       const own = new Set(items.filter((item) => choiceFor(next, item.kind, item.office) === saved).map((item) => item.name));
-      const others = (all: Record<string, string[]>) => Object.fromEntries(Object.entries(all).map(([s, names]) => [s, names.filter((name) => !own.has(name))]).filter(([, names]) => (names as string[]).length > 0));
+      const others = (all: Record<string, string[]>): [string, string[]][] =>
+        Object.entries(all).map(([s, names]): [string, string[]] => [s, names.filter((name) => !own.has(name))]).filter(([, names]) => names.length > 0).sort(([a], [b]) => (a < b ? -1 : 1));
       expect(others(printed(items, next))).toEqual(others(before));
       // Each rank is one the table takes, and only choices at their kind's usual place may share one.
       for (const row of next) expect(row.rank >= 1 && row.rank <= 7999, `rank ${row.rank}`).toBe(true);

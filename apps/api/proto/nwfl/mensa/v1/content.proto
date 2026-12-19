@@ -478,6 +478,31 @@ service ContentService {
   // the minutes or the report changed since; a later change of either makes
   // it stop counting. Audited with no amount.
   rpc TickReportCompared(TickReportComparedRequest) returns (TickReportComparedResponse);
+  // COMPOSE C2: the layout choices the Editor keeps for later issues (the
+  // Editor or the Admin, as all four). Each is for a kind of piece, or a kind
+  // from one office (the office one wins), and places only the pieces not
+  // placed in an issue; a frozen issue never follows a later change.
+  rpc ListLayoutPreferences(ListLayoutPreferencesRequest) returns (ListLayoutPreferencesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // What a choice would do, before it is saved: the order before and after in
+  // this OPEN issue and in the next open one, in the caller's copy. Saves
+  // nothing.
+  rpc PreviewLayoutPreference(PreviewLayoutPreferenceRequest) returns (PreviewLayoutPreferenceResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Saves exactly what was previewed: refused (ABORTED) when the preview
+  // would not be the same now, and without a preview's token. Audited.
+  rpc SaveLayoutPreference(SaveLayoutPreferenceRequest) returns (SaveLayoutPreferenceResponse);
+  // Takes a choice away: its pieces go back to where they printed without
+  // it. Refused (ABORTED) when the list changed since it was read. Audited.
+  rpc RemoveLayoutPreference(RemoveLayoutPreferenceRequest) returns (RemoveLayoutPreferenceResponse);
+  // COMPOSE C2-9: the next issue as it would follow on from the last regular
+  // one (the Editor or the Admin), for a form to show: nothing is saved until
+  // SaveEdition.
+  rpc GetNextEdition(GetNextEditionRequest) returns (GetNextEditionResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 message ListPublishedItemsRequest {
@@ -1006,6 +1031,8 @@ message LayoutPiece {
   // COMPOSE C1-7: where it prints in the caller's proof (placed or not);
   // unset when that proof does not print it.
   PrintPlace print_place = 3;
+  // COMPOSE C2: it has no place of its own, and prints there by a saved choice.
+  bool by_choice = 4;
 }
 
 // COMPOSE C1-7: where a piece prints: its section, and its turn there, from 1,
@@ -1498,3 +1525,123 @@ message TickReportComparedRequest {
 }
 
 message TickReportComparedResponse {}
+
+// COMPOSE C2: where in its section a saved choice goes.
+enum ChoiceWhere {
+  CHOICE_WHERE_UNSPECIFIED = 0;
+  // Where its kind goes anyway: a change of size alone. Only in the kind's
+  // own section.
+  CHOICE_WHERE_USUAL = 1;
+  CHOICE_WHERE_FIRST = 2;
+  // After the section's pieces of `kind` that follow no choice.
+  CHOICE_WHERE_AFTER_KIND = 3;
+  // After the pieces of the choice `choice_id`.
+  CHOICE_WHERE_AFTER_CHOICE = 4;
+}
+
+message ChoiceSpot {
+  ChoiceWhere where = 1;
+  // AFTER_KIND: the kind. AFTER_CHOICE: that choice's kind (read only).
+  ContentKind kind = 2;
+  string choice_id = 3;
+  // AFTER_CHOICE: that choice's office, empty for every office (read only).
+  string office_title = 4;
+}
+
+// A saved choice: a section, a place in it and a size, for a kind of piece.
+// Never a title, a text, a person or an amount.
+message LayoutPreference {
+  string id = 1;
+  ContentKind kind = 2;
+  // Empty for pieces of the kind from every office.
+  string office_id = 3;
+  string office_title = 4;
+  LayoutSection section = 5;
+  PieceSize size = 6;
+  ChoiceSpot spot = 7;
+}
+
+// A choice to preview or save, in place of the one its kind and office have.
+message LayoutPreferenceChange {
+  ContentKind kind = 1;
+  string office_id = 2;
+  LayoutSection section = 3;
+  PieceSize size = 4;
+  // Unset: where the choice stands now in that section, else the kind's usual
+  // place there, else last.
+  ChoiceSpot spot = 5;
+}
+
+// A piece as an issue prints it, with the title the caller's copy gives it.
+message PrintedPiece {
+  // Empty for "Minutes to come".
+  string item_id = 1;
+  string title = 2;
+  ContentKind kind = 3;
+  string office_title = 4;
+  PrintPlace place = 5;
+  PieceSize size = 6;
+}
+
+message IssueOrder {
+  Edition edition = 1;
+  // In print order.
+  repeated PrintedPiece before = 2;
+  repeated PrintedPiece after = 3;
+  // Pieces this choice is for that keep the place the Editor gave them here.
+  int32 keep_own_place = 4;
+  // Pieces picked for the issue that the caller's copy does not print.
+  int32 not_shown = 5;
+}
+
+message ListLayoutPreferencesRequest {}
+
+message ListLayoutPreferencesResponse {
+  // In print order.
+  repeated LayoutPreference preferences = 1;
+  // Sent back with a removal.
+  string preferences_token = 2;
+}
+
+message PreviewLayoutPreferenceRequest {
+  string edition_id = 1;
+  LayoutPreferenceChange change = 2;
+}
+
+message PreviewLayoutPreferenceResponse {
+  // The choice as it would be saved; its id is empty while it is a new one.
+  LayoutPreference preference = 1;
+  // The places it could go in its section, in print order.
+  repeated ChoiceSpot spots = 2;
+  IssueOrder this_issue = 3;
+  // Unset when no later issue is open.
+  IssueOrder next_issue = 4;
+  // Sent back with the save.
+  string preview_token = 5;
+}
+
+message SaveLayoutPreferenceRequest {
+  string edition_id = 1;
+  LayoutPreferenceChange change = 2;
+  string preview_token = 3;
+}
+
+message SaveLayoutPreferenceResponse {
+  LayoutPreference preference = 1;
+}
+
+message RemoveLayoutPreferenceRequest {
+  string preference_id = 1;
+  string preferences_token = 2;
+}
+
+message RemoveLayoutPreferenceResponse {}
+
+message GetNextEditionRequest {}
+
+message GetNextEditionResponse {
+  // The last regular issue, of any status; both unset when there is none.
+  Edition last = 1;
+  // No id and no status: not an issue yet.
+  Edition suggested = 2;
+}

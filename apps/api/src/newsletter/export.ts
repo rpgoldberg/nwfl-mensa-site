@@ -94,8 +94,6 @@ export const PINNABLE = `FROM content_item i JOIN content_version v ON v.id = i.
    WHERE i.state = 'published' AND ((v.target_newsletter AND v.edition_id = $1) OR (s.item_id IS NOT NULL AND v.visibility <> 'officers'))`;
 const placeOf = (column: 'section' | 'position' | 'size'): string => `CASE WHEN l.item_id IS NOT NULL THEN l.${column} ELSE s.${column} END`;
 /** The place a pin keeps (R2), over PINNABLE: its place in the edition's layout, else its standing place, else none. */
-export const PLACE = `${placeOf('section')}, ${placeOf('position')}, ${placeOf('size')}`;
-/** PLACE, each column named. */
 export const PLACE_NAMED = `${placeOf('section')} AS section, ${placeOf('position')} AS position, ${placeOf('size')} AS size`;
 
 /**

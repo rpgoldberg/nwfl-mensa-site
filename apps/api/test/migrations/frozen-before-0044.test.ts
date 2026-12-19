@@ -1,6 +1,6 @@
 // COMPOSE C1-8: an issue frozen before 0044 is not changed in any way by it, nor by the code that comes with it. Two
-// issues are frozen (signed off, pinned, snapshot kept, finals queued) while the database is at 0043: one without
-// minutes, one with them. Then 0044 is applied under them. Every stored row of both (the edition, its pins, its
+// issues are frozen (signed off, pinned, snapshot kept, finals queued), one without minutes, one with them, and the
+// database is put back to 0043 (test/helpers/undo.ts). Then 0044 and the rest are applied under them. Every stored row of both (the edition, its pins, its
 // snapshot, its sign-off, its jobs and their inputs) is byte for byte what it was; each final's fingerprint is still
 // what its copy builds now (so no final is out of date or made again); a proof of the frozen issue is its final's
 // input and never holds "Minutes to come"; and the new reads (the checks, the layout's print places) answer for them.
@@ -18,6 +18,7 @@ import { frozenFingerprint } from '../../src/render/proof.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
 import { freezeChecked, paragraph, publishItem, text } from '../helpers/content.js';
 import { live, migrate, url } from '../helpers/pg.js';
+import { undoFrom } from '../helpers/undo.js';
 
 const ADMIN = as('admin-token');
 const EDITOR = as('editor-token');
@@ -33,7 +34,8 @@ describe.skipIf(!live)('C1-8: an issue frozen before 0044 is not changed in any 
   /** Every stored row of an issue, as the superuser reads it; jobs other than proofs, with their inputs as stored. */
   const stored = async (editionId: string): Promise<unknown> => ({
     edition: (await owner.query(`SELECT to_jsonb(e) AS row FROM edition e WHERE id = $1`, [editionId])).rows,
-    pins: (await owner.query(`SELECT to_jsonb(i) AS row FROM edition_item i WHERE edition_id = $1 ORDER BY item_id`, [editionId])).rows,
+    // Without 0045's columns, which are none on such a pin (frozen-before-0045.test.ts).
+    pins: (await owner.query(`SELECT to_jsonb(i) - '{choice_section,choice_rank,choice_size}'::text[] AS row FROM edition_item i WHERE edition_id = $1 ORDER BY item_id`, [editionId])).rows,
     snapshot: (await owner.query(`SELECT audience, input::text AS input, encode(input_sha256, 'hex') AS sha, pins::text AS pins FROM edition_snapshot WHERE edition_id = $1 ORDER BY audience`, [editionId])).rows,
     signoff: (await owner.query(`SELECT to_jsonb(r) AS row FROM signoff_request r WHERE edition_id = $1 ORDER BY seq`, [editionId])).rows,
     decisions: (await owner.query(`SELECT to_jsonb(d) AS row FROM signoff_decision d WHERE edition_id = $1`, [editionId])).rows,
@@ -47,13 +49,12 @@ describe.skipIf(!live)('C1-8: an issue frozen before 0044 is not changed in any 
   });
 
   beforeAll(async () => {
-    api = await startApi('nwfl_c1_before44', { below: 44 });
+    api = await startApi('nwfl_c1_before44');
     content = api.client(ContentService);
     const target = new URL(url as string);
     target.pathname = `/${api.db}`;
     owner = new pg.Client({ connectionString: target.toString() });
     await owner.connect();
-    expect((await owner.query(`SELECT max(filename) AS f FROM schema_migrations`)).rows[0]).toEqual({ f: '0043_version_files.sql' });
     const office = await insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('secretary', 'Secretary', 'elected') RETURNING id`);
     for (const [i, minutes] of [false, true].entries()) {
       const id = (
@@ -79,8 +80,10 @@ describe.skipIf(!live)('C1-8: an issue frozen before 0044 is not changed in any 
       await content.saveTreasurerReport({ editionId: id, report: { periodLabel: 'Made-up', beginningCents: 123450n, depositsCents: 0n, checksCents: 0n, endingCents: 123450n } }, TREASURER);
       await freezeChecked(content, id, EDITOR, !minutes);
       issues.push({ id, minutes });
-      before.set(id, await stored(id));
     }
+    await undoFrom(owner, 44);
+    expect((await owner.query(`SELECT max(filename) AS f FROM schema_migrations`)).rows[0]).toEqual({ f: '0043_version_files.sql' });
+    for (const { id } of issues) before.set(id, await stored(id));
     const up = await migrate(api.db);
     if (up.code !== 0) throw new Error(`migrate 0043 -> head failed: ${up.stderr}`);
   }, 180_000);
