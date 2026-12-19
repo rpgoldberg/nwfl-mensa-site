@@ -8,7 +8,7 @@ import { loadLens, stricter } from '../../src/redaction/lens.js';
 import { subjectKey } from '../../src/redaction/render.js';
 import { type Api, insertId, startApi } from '../helpers/api.js';
 import { paragraph, publishItem, text } from '../helpers/content.js';
-import { live, url } from '../helpers/pg.js';
+import { dbMoment, live, url } from '../helpers/pg.js';
 
 describe('stricter (A26 S8)', () => {
   it('keeps the stricter action of a category, and reads anything unknown or missing as hide', () => {
@@ -43,7 +43,6 @@ describe.skipIf(!live)('loadLens with a floor (A26 S8)', () => {
   };
   const shown = async (p: { itemId: string; versionId: string }, audience: string, floor?: Date): Promise<string> =>
     (await loadLens(api.pool, audience, { items: [p.itemId], versions: [p.versionId] }, floor === undefined ? {} : { floor })).text(`Meet at ${SECRET} soon.`, [subjectKey('content_item', p.itemId)]);
-  const dbNow = async (): Promise<Date> => (await owner.query<{ t: Date }>(`SELECT clock_timestamp() AS t`)).rows[0]?.t as Date;
 
   beforeAll(async () => {
     api = await startApi('nwfl_lens_floor');
@@ -63,7 +62,7 @@ describe.skipIf(!live)('loadLens with a floor (A26 S8)', () => {
   it('keeps withholding a mark active at the floor after it is lifted; without a floor it shows again (A21)', async () => {
     const p = await piece();
     const made = await mark(p.itemId);
-    const signedAt = await dbNow();
+    const signedAt = await dbMoment(owner);
     await lift(made.id);
     for (const audience of ['members', 'public']) {
       expect(await shown(p, audience), audience).toContain(SECRET);
@@ -73,7 +72,7 @@ describe.skipIf(!live)('loadLens with a floor (A26 S8)', () => {
 
   it('withholds a mark made after the floor (tightening still reaches the copy)', async () => {
     const p = await piece();
-    const signedAt = await dbNow();
+    const signedAt = await dbMoment(owner);
     await mark(p.itemId);
     expect(await shown(p, 'public', signedAt)).not.toContain(SECRET);
   });
@@ -82,7 +81,7 @@ describe.skipIf(!live)('loadLens with a floor (A26 S8)', () => {
     const p = await piece();
     const made = await mark(p.itemId);
     await lift(made.id);
-    const signedAt = await dbNow();
+    const signedAt = await dbMoment(owner);
     expect(await shown(p, 'public', signedAt)).toContain(SECRET);
   });
 
@@ -97,7 +96,7 @@ describe.skipIf(!live)('loadLens with a floor (A26 S8)', () => {
     // The cell is hide at the sign-off (its strictest), then loosened to show.
     if (was !== 'hide') await change(was, 'hide');
     await set('hide');
-    const signedAt = await dbNow();
+    const signedAt = await dbMoment(owner);
     await change('hide', 'show');
     await set('show');
     try {

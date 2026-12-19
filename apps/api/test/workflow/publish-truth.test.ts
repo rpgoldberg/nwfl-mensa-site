@@ -14,7 +14,7 @@ import { storeOriginal } from '../../src/pdf/store.js';
 import { backfillItems } from '../../src/search/backfill.js';
 import { indexFile } from '../../src/search/pages.js';
 import { type Api, as, dump, insertId, startApi } from '../helpers/api.js';
-import { live } from '../helpers/pg.js';
+import { dbMoment, live } from '../helpers/pg.js';
 import { pagesPdf } from '../search/synthetic.js';
 
 const PUB = as('pub-token');
@@ -215,7 +215,7 @@ describe.skipIf(!live)('PUBLISH-TRUTH: the site shows what the officers chose', 
       await api.pool.query(`SELECT publication_ledger_record('content_version', $1, 'public', $2, $3, 0)`, [version, before.output, before.inputs]);
       await api.pool.query(`SELECT search_item_put($1, 'public', $2, 'Yarrow printing', 'yarrow')`, [version, before.output]);
       expect(await find('yarrow')).toEqual([]);
-      const then = new Date((await api.pool.query<{ at: Date }>(`SELECT clock_timestamp() AS at`)).rows[0]!.at);
+      const then = await dbMoment(api.pool);
       expect(await ledgerAsOf(api.pool, 'content_version', version, 'public', then)).toMatchObject({ matches: true });
       // The officers' row as the api before this rule recorded it re-renders the same way.
       const officers = await renderVersion(api.pool, version, 'officers', { at: new Date(), itemState: 'published', withdrawnAt: null });

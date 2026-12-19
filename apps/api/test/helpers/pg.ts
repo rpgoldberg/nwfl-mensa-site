@@ -111,6 +111,18 @@ export async function dropDatabase(name: string): Promise<void> {
   await asSuper((client) => client.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`));
 }
 
+/**
+ * The database's time now, after everything that ran before it and before whatever runs next. The database keeps
+ * microseconds and a Date whole milliseconds, so a time read right after a change can come out earlier than the change;
+ * a pause on each side keeps the two apart.
+ */
+export async function dbMoment(db: Pick<pg.Pool, 'query'>): Promise<Date> {
+  await db.query(`SELECT pg_sleep(0.002)`);
+  const { rows } = await db.query<{ t: Date }>(`SELECT clock_timestamp() AS t`);
+  await db.query(`SELECT pg_sleep(0.002)`);
+  return rows[0]!.t;
+}
+
 /** The SQLSTATE a statement fails with, or 'ok'. */
 export async function sqlstate(client: pg.Client, text: string, values: unknown[] = []): Promise<string> {
   try {
