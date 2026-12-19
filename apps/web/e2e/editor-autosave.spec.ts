@@ -130,6 +130,7 @@ test.describe('a draft saves itself', () => {
     const id = await createItem(page, titled('Waiting'));
     await textBox(page).fill('Ready to go.');
     await page.getByRole('button', { name: 'Save draft' }).first().click();
+    await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
     await page.goto(`/officer-area/news/${id}/preview`);
     await page.getByRole('button', { name: 'Send for approval' }).click();
     await expect(page).toHaveURL(`${SITE_URL}${LIST}?sent=1`);

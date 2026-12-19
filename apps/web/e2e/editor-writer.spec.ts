@@ -45,6 +45,11 @@ async function rowOf(page: Page, title: string) {
 
 const textBox = (page: Page) => page.getByRole('textbox', { name: 'The text', exact: true });
 const saveTop = (page: Page) => page.getByRole('button', { name: 'Save draft' }).first();
+/** Save the draft and wait until the page says so: a test that leaves at once can stop the browser before it sends the save. */
+async function saved(page: Page): Promise<void> {
+  await saveTop(page).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+}
 const saveBottom = (page: Page) => page.getByRole('button', { name: 'Save draft' }).last();
 
 /** S3: a new item by its kind and title (and office, for someone who holds more than one); on its edit page after. */
@@ -157,7 +162,7 @@ test.describe('writing news, with no script', () => {
     await signIn(page, 'officer');
     const id = await createItem(page, titled('Members bit'));
     await textBox(page).fill('Open words. :members[The gate code is 4321.]');
-    await saveTop(page).click();
+    await saved(page);
     await page.goto(`/officer-area/news/${id}/preview`);
     await expect(page.getByRole('region', { name: 'What the public sees' })).toContainText('Open words.');
     await expect(page.getByRole('region', { name: 'What the public sees' })).not.toContainText('4321');
@@ -165,7 +170,7 @@ test.describe('writing news, with no script', () => {
 
     await page.goto(`/officer-area/news/${id}`);
     await page.getByRole('radio', { name: 'Officers only' }).check();
-    await saveTop(page).click();
+    await saved(page);
     await page.goto(`/officer-area/news/${id}/preview`);
     await expect(page.getByRole('group', { name: 'Show on' }).getByRole('checkbox', { name: 'Also in the newsletter' })).toHaveCount(0);
     await expect(page.getByText('Officers-only items are not printed in the newsletter.')).toBeVisible();
