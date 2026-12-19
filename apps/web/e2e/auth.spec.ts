@@ -133,13 +133,19 @@ test('signing out expires the session, ends the provider’s session with its ow
   await expect(page.locator('input[name="login"]')).toBeVisible();
 });
 
-test('the stand-in provider’s cancel view goes on only to a relative next, as Authentik’s does', async ({ request }) => {
+test('the stand-in provider’s cancel view is never more lenient than Authentik’s', async ({ request }) => {
   const via = (next: string) => request.get(`${IDP_ORIGIN}/flows/-/cancel/?${new URLSearchParams({ next })}`, { maxRedirects: 0 });
-  const onward = await via('/session/end?state=a%2Fb');
-  expect(onward.status()).toBe(302);
-  expect(onward.headers()['location']).toBe('/session/end?state=a%2Fb');
-  for (const next of ['', 'https://evil.example/', '//evil.example/', '/\\evil.example/', 'session/end']) {
-    expect((await via(next)).status(), next).toBe(400);
+  const location = async (next: string) => {
+    const res = await via(next);
+    expect(res.status(), next).toBe(302);
+    return res.headers()['location'];
+  };
+  // Its own end-session path goes on unchanged; login_hint is dropped, as Authentik's cancel view drops it.
+  expect(await location('/session/end?state=a%2Fb')).toBe('/session/end?state=a%2Fb');
+  expect(await location('/session/end?login_hint=someone&state=s')).toBe('/session/end?state=s');
+  // Anything else, some of which Authentik would follow, goes to the default sign-out flow: never more lenient.
+  for (const next of ['', 'https://evil.example/', '//evil.example/', '/\\evil.example/', '/\t/evil.example/', '/%2F/evil.example/', '/a b', 'session/end', '/elsewhere']) {
+    expect(await location(next), next).toBe('/flows/-/default/invalidation/');
   }
 });
 
