@@ -28,7 +28,8 @@ export interface CalendarReader {
 
 const FROZEN = new Set(['proof', 'published']);
 // Print order: the President first, minutes last; by title within a kind, then slug, so it is the same on every export.
-const KIND_ORDER = ['president_report', 'announcement', 'article', 'treasurer_summary', 'document', 'page', 'minutes'];
+/** The kinds in print order. */
+export const KIND_ORDER: readonly string[] = ['president_report', 'announcement', 'article', 'treasurer_summary', 'document', 'page', 'minutes'];
 const PRINT_ORDER = 'ORDER BY array_position($2::text[], i.kind::text), v.title, i.slug';
 
 export interface PinnedRow {
