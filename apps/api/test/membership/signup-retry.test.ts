@@ -282,6 +282,33 @@ describe.skipIf(!live).each([
         else expect([sent, approved, decisions, status]).toEqual(['ok', 'FailedPrecondition', ['rejected', 'pending'], 'pending']);
       }
     });
+
+    // A removal and a grant lock the account first, a retry the sign-up first: the database may end one of the two
+    // (Aborted), and then nothing of it stands. Whatever order they land in, the person has one open sign-up and the
+    // account that goes with it.
+    it.each([
+      ['a rejection', (p: { open: string; sub: string }) => m().rejectSignup({ requestId: p.open }, as('approver'))],
+      ['a removal', (p: { open: string; sub: string }) => m().removeMember({ subject: p.sub }, as('approver'))],
+      ['an affiliate grant', (p: { open: string; sub: string }) => m().grantAffiliate({ subject: p.sub }, as('admin'))],
+    ])('racing %s, ends in one whole state', async (_what, act) => {
+      for (let round = 0; round < 8; round += 1) {
+        const p = await refused(1);
+        const calls = [() => outcomeOf(retry(p, p.open)), () => outcomeOf(act(p))];
+        if (round % 2 === 1) calls.reverse();
+        const got = await Promise.all(calls.map((call) => call()));
+        const [sent, acted] = round % 2 === 1 ? got.reverse() : got;
+        expect(['ok', 'AlreadyExists', 'Aborted']).toContain(sent);
+        expect(['ok', 'FailedPrecondition', 'NotFound', 'Aborted']).toContain(acted);
+        const all = await rows(p.sub);
+        const open = all.filter((r) => r.reopened_by_sub === null);
+        expect(open).toHaveLength(1);
+        expect(all).toHaveLength(sent === 'ok' ? 2 : 1);
+        const status = { pending: 'pending', rejected: 'removed', approved: 'affiliate' }[open[0]?.decision as 'pending' | 'rejected' | 'approved'];
+        expect((await account(p.sub))?.status, `${sent} ${acted}`).toBe(status);
+        // Never both undone: one of the two always stands.
+        expect([sent, acted]).toContain('ok');
+      }
+    });
   });
 
   describe('SR-5: the verifier', () => {
