@@ -22,6 +22,35 @@ import type { Timestamp } from "@bufbuild/protobuf/wkt";
 export declare const file_nwfl_mensa_v1_membership: GenFile;
 
 /**
+ * @generated from message nwfl.mensa.v1.SignupTry
+ */
+export declare type SignupTry = Message<"nwfl.mensa.v1.SignupTry"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.SignupTryState state = 1;
+   */
+  state: SignupTryState;
+
+  /**
+   * With NOT_CONFIRMED only: the sign-up to name in retry_of, and how many
+   * more times the details may be sent.
+   *
+   * @generated from field: string request_id = 2;
+   */
+  requestId: string;
+
+  /**
+   * @generated from field: int32 tries_left = 3;
+   */
+  triesLeft: number;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SignupTry.
+ * Use `create(SignupTrySchema)` to create a new message.
+ */
+export declare const SignupTrySchema: GenMessage<SignupTry>;
+
+/**
  * @generated from message nwfl.mensa.v1.MemberAccount
  */
 export declare type MemberAccount = Message<"nwfl.mensa.v1.MemberAccount"> & {
@@ -170,6 +199,19 @@ export declare type SignupRequest = Message<"nwfl.mensa.v1.SignupRequest"> & {
    * @generated from field: bool fresh_check = 16;
    */
   freshCheck: boolean;
+
+  /**
+   * SIGNUP-RETRY: which of the person's tries this is, from 1, and how many
+   * they have. Both 0 for a fresh check.
+   *
+   * @generated from field: int32 try_number = 17;
+   */
+  tryNumber: number;
+
+  /**
+   * @generated from field: int32 tries_allowed = 18;
+   */
+  triesAllowed: number;
 };
 
 /**
@@ -325,6 +367,13 @@ export declare type MemberProfile = Message<"nwfl.mensa.v1.MemberProfile"> & {
    * @generated from field: string local_group = 4;
    */
   localGroup: string;
+
+  /**
+   * NAME-LOCK: whether UpdateMyProfile would refuse, and why.
+   *
+   * @generated from field: nwfl.mensa.v1.NameLock name_lock = 5;
+   */
+  nameLock: NameLock;
 };
 
 /**
@@ -391,7 +440,8 @@ export declare const MemberSchema: GenMessage<Member>;
 /**
  * PROFILE-ERASE: a decided sign-up as the Admin alone sees it, to erase it at
  * the person's request or to correct its number. Never an erased one: it holds
- * nothing to show.
+ * nothing to show; nor (SIGNUP-RETRY) a try its owner replaced, which no officer
+ * decided: erasing the person erases it too.
  *
  * @generated from message nwfl.mensa.v1.SignupRecord
  */
@@ -482,6 +532,14 @@ export declare type SubmitSignupRequest = Message<"nwfl.mensa.v1.SubmitSignupReq
    * @generated from field: string first_name = 3;
    */
   firstName: string;
+
+  /**
+   * SIGNUP-RETRY: empty for a first sign-up; else the caller's own sign-up this
+   * one replaces, as GetMyAccount signup_try gave it.
+   *
+   * @generated from field: string retry_of = 4;
+   */
+  retryOf: string;
 };
 
 /**
@@ -550,6 +608,13 @@ export declare type GetMyAccountResponse = Message<"nwfl.mensa.v1.GetMyAccountRe
    * @generated from field: nwfl.mensa.v1.OfficerCheck officer_check = 4;
    */
   officerCheck: OfficerCheck;
+
+  /**
+   * SIGNUP-RETRY: while the caller's sign-up waits, what its check came to.
+   *
+   * @generated from field: nwfl.mensa.v1.SignupTry signup_try = 5;
+   */
+  signupTry?: SignupTry | undefined;
 };
 
 /**
@@ -1295,12 +1360,90 @@ export enum OfficerCheck {
 export declare const OfficerCheckSchema: GenEnum<OfficerCheck>;
 
 /**
+ * SIGNUP-RETRY: what a person whose sign-up still waits is told of its check.
+ *
+ * @generated from enum nwfl.mensa.v1.SignupTryState
+ */
+export enum SignupTryState {
+  /**
+   * Nothing to say: the check has not answered, or an approver has the
+   * sign-up (an email mismatch and another local group among them).
+   *
+   * @generated from enum value: SIGNUP_TRY_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The check did not confirm the details; the owner may send them again
+   * (SubmitSignup retry_of). Never which detail, nor why.
+   *
+   * @generated from enum value: SIGNUP_TRY_STATE_NOT_CONFIRMED = 1;
+   */
+  NOT_CONFIRMED = 1,
+
+  /**
+   * The same, with every try used: an officer helps from here.
+   *
+   * @generated from enum value: SIGNUP_TRY_STATE_NO_TRIES_LEFT = 2;
+   */
+  NO_TRIES_LEFT = 2,
+
+  /**
+   * The check could not be completed: there is nothing for the owner to do.
+   *
+   * @generated from enum value: SIGNUP_TRY_STATE_COULD_NOT_COMPLETE = 3;
+   */
+  COULD_NOT_COMPLETE = 3,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.SignupTryState.
+ */
+export declare const SignupTryStateSchema: GenEnum<SignupTryState>;
+
+/**
+ * NAME-LOCK: whether the member may change the names on their own profile.
+ *
+ * @generated from enum nwfl.mensa.v1.NameLock
+ */
+export enum NameLock {
+  /**
+   * They may.
+   *
+   * @generated from enum value: NAME_LOCK_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The membership check confirmed the number and both names.
+   *
+   * @generated from enum value: NAME_LOCK_CONFIRMED = 1;
+   */
+  CONFIRMED = 1,
+
+  /**
+   * A fresh check of these names is asked for, or held for an approver.
+   *
+   * @generated from enum value: NAME_LOCK_BEING_CHECKED = 2;
+   */
+  BEING_CHECKED = 2,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.NameLock.
+ */
+export declare const NameLockSchema: GenEnum<NameLock>;
+
+/**
  * GetSignupRequest: where one sign-up stands.
  *
  * @generated from enum nwfl.mensa.v1.SignupDecision
  */
 export enum SignupDecision {
   /**
+   * SIGNUP-RETRY: also a try its owner replaced by sending the details again,
+   * which no officer decided.
+   *
    * @generated from enum value: SIGNUP_DECISION_UNSPECIFIED = 0;
    */
   UNSPECIFIED = 0,
@@ -1432,7 +1575,15 @@ export declare const MembershipService: GenService<{
    * (sent, it must be the one on file, else INVALID_ARGUMENT). The account
    * keeps its standing meanwhile, and the answer carries the same request_id.
    * While a fresh check runs, and for everyone else with a sign-up on file:
-   * ALREADY_EXISTS, as before.
+   * ALREADY_EXISTS, as before. Names the check already confirmed do not change
+   * here either (NAME-LOCK): sent, they must be the ones on file.
+   *
+   * SIGNUP-RETRY: with retry_of naming the caller's own waiting sign-up, which
+   * the check did not confirm (GetMyAccount signup_try NOT_CONFIRMED), that
+   * sign-up is closed and this one takes its place, under a new request_id.
+   * Three tries in all; an approver's reopening gives three more. Every other
+   * retry_of (another person's, one replaced already, a check still running, no
+   * try left) gets the same ALREADY_EXISTS, and uses no try.
    *
    * @generated from rpc nwfl.mensa.v1.MembershipService.SubmitSignup
    */
@@ -1453,7 +1604,9 @@ export declare const MembershipService: GenService<{
    * PROFILE-ID: an approved member changes their own first and last name. The
    * membership number has no field here and no other way in: a request that
    * carries any other field is INVALID_ARGUMENT, and nothing changes. Anyone
-   * without an approved sign-up: FAILED_PRECONDITION.
+   * without an approved sign-up: FAILED_PRECONDITION. NAME-LOCK (switched on):
+   * names the check confirmed, or is checking, are INVALID_ARGUMENT too, which
+   * a site from before the lock already says as "not saved".
    *
    * @generated from rpc nwfl.mensa.v1.MembershipService.UpdateMyProfile
    */

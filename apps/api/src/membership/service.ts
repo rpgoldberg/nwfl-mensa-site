@@ -33,6 +33,10 @@
 //                       confirmed_warning makes it the sign-up's check
 //                       and RejectSignup declines it; neither touches the
 //                       decision or the account.
+//                       SIGNUP-RETRY, switched on or off (signup-try.ts): with
+//                       retry_of, a person whose waiting sign-up the check did
+//                       not confirm sends their details again, three tries in
+//                       all; any other retry_of gets the ONE answer too.
 //   GetMyAccount        the caller's own account and, for an approved member,
 //                       their profile: the names and the number (PROFILE-ID);
 //                       and whether their officer tools are open or wait for
@@ -42,10 +46,16 @@
 //                       and for an approved account whose tools wait, what
 //                       opens them (officer_check): their details again
 //                       for a fresh check, the check now running, or an
-//                       Admin's grant for a confirmed guest member
+//                       Admin's grant for a confirmed guest member.
+//                       SIGNUP-RETRY: for a sign-up that waits, what its check
+//                       came to, in one answer whatever was wrong
 //   UpdateMyProfile     PROFILE-ID: an approved member changes their first and
 //                       last name; never the number, which no request field
-//                       carries (a request with any other field is refused)
+//                       carries (a request with any other field is refused).
+//                       NAME-LOCK, switched on only: not once the check has
+//                       confirmed the names (standing-policy.ts fullyChecked),
+//                       nor while a fresh check of them is not finished; nor
+//                       does SubmitSignup's fresh check change confirmed ones
 //   ListSignupRequests  approvers and the Admin: the pending sign-ups with
 //                       what they typed (PROFILE-ID: names and number) and the
 //                       verifier's outcome and date. VET: a duplicate claim
@@ -55,10 +65,12 @@
 //                       (fix 1). OFFICER-VERIFY, switched on only: what the
 //                       check said of the first name and the local group, and
 //                       whether the sign-up may be approved by hand (the same
-//                       answer ApproveSignup holds to, local-group.ts)
+//                       answer ApproveSignup holds to, local-group.ts).
+//                       SIGNUP-RETRY: and which of the person's tries it is
 //   GetSignupRequest    approvers and the Admin: one sign-up's decision
 //                       (pending, approved, rejected, reopened), so the site
-//                       says "approved" only when it is
+//                       says "approved" only when it is; unspecified for a try
+//                       its owner replaced, which no officer decided
 //   ApproveSignup /     approvers and the Admin, never on their own sign-up.
 //   RejectSignup        What the sign-up typed is kept (0028). A rejection removes
 //                       the account still waiting on it, in the same
@@ -126,7 +138,9 @@
 //                       refused, never repeated.
 //
 //   ListSignupRecords   PROFILE-ERASE, the Admin alone: the decided sign-ups not
-//                       erased, newest first, never their own
+//                       erased, newest first, never their own, nor a try its
+//                       owner replaced (SIGNUP-RETRY; its person's open or
+//                       decided sign-up stands for it, and erases it too)
 //   EraseSignup         the Admin alone, never on their own: erases a person's
 //                       sign-up record at their request (0036
 //                       signup_request_erase): the display name, the email, the
@@ -172,6 +186,7 @@ import {
   LocalGroupStanding,
   MemberStatus,
   MembershipService,
+  NameLock,
   OfficerCheck,
   OfficerTools,
   RejectedSignupSchema,
@@ -183,6 +198,7 @@ import {
 } from '../gen/nwfl/mensa/v1/membership_pb.js';
 import { approveAccount } from './approve.js';
 import { handApproval, localStanding } from './local-group.js';
+import { MAX_TRIES, REPLACED, TRY_NUMBER, closeTry, openSignup, replaceable, signupTryOf } from './signup-try.js';
 
 export interface MembershipDeps {
   db: Db;
@@ -257,6 +273,9 @@ const INVITE_UNCONFIRMED =
   'an invited sign-up is approved only once the membership check confirmed its number and last name, with no first-name mismatch: reject it, or reopen it for a new check';
 /** OFFICER-VERIFY fix round 3: a fresh check keeps the number on file (0028: a number is never changed). */
 const NUMBER_KEPT = 'the membership number on your account cannot be changed here';
+/** NAME-LOCK: why a name is not changed. INVALID_ARGUMENT: a site from before the lock says "not saved" to it, and nothing untrue. */
+const NAMES_CONFIRMED = 'the membership check confirmed your names: they cannot be changed here';
+const NAMES_BEING_CHECKED = 'a membership check of your names is not finished: they cannot be changed until it is';
 const DECISIONS: Record<string, SignupDecision> = { pending: SignupDecision.PENDING, approved: SignupDecision.APPROVED, rejected: SignupDecision.REJECTED };
 /**
  * PROFILE-ERASE: the most decided sign-ups listed for the Admin, newest first, with no paging. Plenty for
@@ -348,6 +367,17 @@ export function officerCheckOf(row: CheckedRow, chapterGroup: string): OfficerCh
   // A sign-up from before the number was asked of everyone has none to check, and none can be added (0028).
   if (row.membership_number === null) return OfficerCheck.UNSPECIFIED;
   return row.recheck_outcome !== null ? OfficerCheck.NOT_CONFIRMED : OfficerCheck.CONFIRM_DETAILS;
+}
+
+/**
+ * NAME-LOCK (switched on only): whether the member's names are held as they are. Confirmed is the test every officer
+ * power needs (fullyChecked). While a fresh check is asked for or held for an approver its answer is about the names
+ * as sent, so a change then would be vouched for unseen.
+ */
+function nameLockOf(row: Pick<CheckedRow, 'verification' | 'first_name_matched' | 'rechecking' | 'recheck_outcome'>, on: boolean): NameLock {
+  if (!on) return NameLock.UNSPECIFIED;
+  if (fullyChecked({ verification: row.verification, firstNameMatched: row.first_name_matched })) return NameLock.CONFIRMED;
+  return row.rechecking || row.recheck_outcome === 'email_mismatch' ? NameLock.BEING_CHECKED : NameLock.UNSPECIFIED;
 }
 
 /** The columns of CheckedRow, for member_account `a` joined to its open sign-up `s`; $2 is today. */
@@ -492,8 +522,8 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         if (officerVerify !== null && (caller.withheld?.length ?? 0) > 0) {
           const again = await tx(async (client) => {
             const row = (
-              await client.query<CheckedRow & { id: string }>(
-                `SELECT s.id, ${CHECKED_COLUMNS} FROM member_account a
+              await client.query<CheckedRow & TypedRow & { id: string }>(
+                `SELECT s.id, s.first_name, s.last_name, ${CHECKED_COLUMNS} FROM member_account a
                  JOIN signup_request s ON s.sub = a.sub AND s.reopened_at IS NULL AND s.decision = 'approved'
                  WHERE a.sub = $1 FOR UPDATE OF s`,
                 [sub, today()],
@@ -508,6 +538,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             if (number !== '' && number !== row.membership_number) throw invalid(NUMBER_KEPT);
             const lastName = nameOf(request.lastName, 'last name');
             const firstName = nameOf(request.firstName, 'first name');
+            if (nameLockOf(row, true) === NameLock.CONFIRMED && (firstName !== row.first_name || lastName !== row.last_name)) throw invalid(NAMES_CONFIRMED);
             await client.query(`UPDATE signup_request SET first_name = $2, last_name = $3, recheck_requested_at = now(), recheck_outcome = NULL WHERE id = $1`, [
               row.id,
               firstName,
@@ -518,15 +549,19 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
           });
           if (again !== undefined) return { requestId: again };
         }
+        const retryOf = request.retryOf;
+        const onFile = (): ConnectError => new ConnectError(ON_FILE, Code.AlreadyExists);
         // First, so an account already on file gets the one answer whatever else is wrong.
-        const onFile = async (client: Pick<Db, 'query'>): Promise<void> => {
-          const { rows } = await client.query(
+        if (retryOf === '') {
+          const { rows } = await db.query(
             `SELECT 1 FROM signup_request WHERE sub = $1 AND reopened_at IS NULL UNION ALL SELECT 1 FROM member_account WHERE sub = $1 AND status <> 'pending'`,
             [sub],
           );
-          if (rows.length > 0) throw new ConnectError(ON_FILE, Code.AlreadyExists);
-        };
-        await onFile(db);
+          if (rows.length > 0) throw onFile();
+        } else if (!replaceable(await openSignup(db, sub), retryOf, chapterGroup)) {
+          // SIGNUP-RETRY: the same one answer, whoever's sign-up it names.
+          throw onFile();
+        }
         const name = [...(caller.name ?? '').trim()].slice(0, MAX_DISPLAY_NAME).join('');
         const email = (caller.email ?? '').trim();
         if (name === '' || email === '') throw precondition('add your name and email to your account first');
@@ -542,6 +577,13 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         const needsFirstName = officerVerify !== null && route === 'invite';
         const firstName = !needsFirstName && request.firstName.trim() === '' ? null : nameOf(request.firstName, 'first name');
         return tx(async (client) => {
+          let tryNumber = 1;
+          if (retryOf !== '') {
+            // Decided again under the row's lock: a retry, a report or an approver that came first has changed it.
+            const open = await openSignup(client, sub, true);
+            if (!replaceable(open, retryOf, chapterGroup) || !(await closeTry(client, sub, open.id))) throw onFile();
+            tryNumber = open.try_number + 1;
+          }
           // A sign-up racing this one waits here for it, then gets the same one answer.
           const { rows } = await client.query<{ id: string }>(
             `INSERT INTO signup_request (sub, display_name, email, first_name, last_name, membership_number) VALUES ($1, $2, $3, $4, $5, $6)
@@ -549,9 +591,13 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             [sub, name, email, firstName, lastName, number],
           );
           const id = rows[0]?.id;
-          if (id === undefined) throw new ConnectError(ON_FILE, Code.AlreadyExists);
+          if (id === undefined) throw onFile();
           await client.query(`INSERT INTO member_account (sub, status, route) VALUES ($1, 'pending', $2) ON CONFLICT (sub) DO NOTHING`, [sub, route]);
-          await recordAudit(client, caller, { action: 'signup', subjectKind: 'signup_request', subjectId: id });
+          await recordAudit(client, caller, {
+            ...(tryNumber === 1 ? { action: 'signup' } : { action: 'signup_retry', toState: `try_${tryNumber}` }),
+            subjectKind: 'signup_request',
+            subjectId: id,
+          });
           return { requestId: id };
         });
       },
@@ -575,9 +621,12 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         if (row === undefined) return { officerTools };
         // OFFICER-VERIFY, switched on only: the reported local group, and what it makes them, decided now.
         const local = officerVerify !== null && row.profile;
+        // SIGNUP-RETRY: for a sign-up that waits, what its check came to.
+        const signupTry = row.status === 'pending' ? signupTryOf(await openSignup(db, caller.subject as string), chapterGroup) : undefined;
         return {
+          ...(signupTry !== undefined ? { signupTry } : {}),
           account: accountMessage(row, local ? localStanding(row.local_group, row.verification ?? '', chapterGroup) : undefined),
-          ...(row.profile ? { profile: create(MemberProfileSchema, { ...typedFields(row), localGroup: local ? (row.local_group ?? '') : '' }) } : {}),
+          ...(row.profile ? { profile: create(MemberProfileSchema, { ...typedFields(row), localGroup: local ? (row.local_group ?? '') : '', nameLock: nameLockOf(row, officerVerify !== null) }) } : {}),
           officerTools,
           // Fix round 3: for an approved account whose tools wait (never while switched off), what opens them.
           ...(officerVerify !== null && officerTools === OfficerTools.AWAITING_CHECK ? { officerCheck: officerCheckOf(row, officerVerify.chapterGroup) } : {}),
@@ -592,15 +641,19 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         const firstName = nameOf(request.firstName, 'first name');
         const lastName = nameOf(request.lastName, 'last name');
         return tx(async (client) => {
-          const { rows } = await client.query<{ id: string }>(
-            `UPDATE signup_request s SET first_name = $2, last_name = $3
-             FROM member_account a
-             WHERE s.sub = $1 AND s.reopened_at IS NULL AND s.decision = 'approved' AND a.sub = s.sub AND a.status IN ('member', 'affiliate', 'lapsed')
-             RETURNING s.id`,
-            [caller.subject, firstName, lastName],
+          // Locked, so a check's answer that lands first is the one read here.
+          const { rows } = await client.query<CheckedRow & { id: string }>(
+            `SELECT s.id, s.verification, s.first_name_matched, s.recheck_requested_at IS NOT NULL AS rechecking, s.recheck_outcome
+             FROM signup_request s JOIN member_account a ON a.sub = s.sub
+             WHERE s.sub = $1 AND s.reopened_at IS NULL AND s.decision = 'approved' AND a.status IN ('member', 'affiliate', 'lapsed') FOR UPDATE OF s`,
+            [caller.subject],
           );
-          const id = rows[0]?.id;
-          if (id === undefined) throw precondition('only an approved member has a profile to change');
+          const row = rows[0];
+          if (row === undefined) throw precondition('only an approved member has a profile to change');
+          const { id } = row;
+          const lock = nameLockOf(row, officerVerify !== null);
+          if (lock !== NameLock.UNSPECIFIED) throw invalid(lock === NameLock.CONFIRMED ? NAMES_CONFIRMED : NAMES_BEING_CHECKED);
+          await client.query(`UPDATE signup_request SET first_name = $2, last_name = $3 WHERE id = $1`, [id, firstName, lastName]);
           await recordAudit(client, caller, { action: 'profile_update', subjectKind: 'signup_request', subjectId: id });
           return {};
         });
@@ -625,13 +678,14 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             earlier_number: string | null;
             first_name_matched: boolean | null;
             local_group: string | null;
+            try_number: number;
           }
         >(
           // Fix 1 (N2): a rejected (or reopened) earlier sign-up's name stays with the Admin and the
           // Membership Officer (ListRejectedSignups): it is never read here, nor (PROFILE-ID) what it typed.
           // PROFILE-ERASE: an erased earlier sign-up holds no name: it reads as closed too.
           `SELECT s.id, s.display_name, s.email, s.verification, s.verified_on::text AS verified_on, s.created_at, coalesce(a.route, 'signup') AS route,
-             s.first_name, s.last_name, s.membership_number, s.first_name_matched, s.local_group,
+             s.first_name, s.last_name, s.membership_number, s.first_name_matched, s.local_group, ${TRY_NUMBER} AS try_number,
              CASE WHEN c.closed THEN '' ELSE c.display_name END AS earlier_name, c.created_at AS earlier_at, c.closed AS earlier_closed,
              CASE WHEN c.closed THEN NULL ELSE c.first_name END AS earlier_first,
              CASE WHEN c.closed THEN NULL ELSE c.last_name END AS earlier_last,
@@ -661,6 +715,9 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
               createdAt: timestampFromDate(row.created_at),
               route: ROUTES[row.route],
               ...typedFields(row),
+              // SIGNUP-RETRY: "try 2 of 3".
+              tryNumber: row.try_number,
+              triesAllowed: MAX_TRIES,
               // OFFICER-VERIFY, switched on only: what the check said, and what an approver may do by hand.
               ...(officerVerify !== null
                 ? {
@@ -746,12 +803,14 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
       getSignupRequest: async (request, ctx) => {
         requireMembershipApprover(callerIn(ctx));
         const id = requestId(request.requestId);
-        const { rows } = await db.query<{ decision: string; reopened: boolean }>(
-          `SELECT decision, reopened_at IS NOT NULL AS reopened FROM signup_request WHERE id = $1`,
+        const { rows } = await db.query<{ decision: string; reopened: boolean; replaced: boolean }>(
+          `SELECT s.decision, s.reopened_at IS NOT NULL AS reopened, ${REPLACED} AS replaced FROM signup_request s WHERE s.id = $1`,
           [id],
         );
         const row = rows[0];
         if (row === undefined) throw new ConnectError('sign-up not found', Code.NotFound);
+        // SIGNUP-RETRY: no officer decided a try its owner replaced.
+        if (row.replaced) return { decision: SignupDecision.UNSPECIFIED };
         return { decision: row.reopened ? SignupDecision.REOPENED : DECISIONS[row.decision] };
       },
 
@@ -977,7 +1036,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
           `SELECT s.id, s.display_name, s.email, s.first_name, s.last_name, s.membership_number, s.decision, s.reopened_at IS NOT NULL AS reopened, s.decided_at,
              CASE WHEN s.reopened_at IS NULL THEN a.status END AS status
            FROM signup_request s LEFT JOIN member_account a ON a.sub = s.sub
-           WHERE s.decision <> 'pending' AND s.erased_at IS NULL AND s.sub <> $1
+           WHERE s.decision <> 'pending' AND s.erased_at IS NULL AND s.sub <> $1 AND NOT ${REPLACED}
            ORDER BY s.decided_at DESC, s.id DESC LIMIT $2`,
           [caller.subject, MAX_RECORDS_LISTED],
         );
