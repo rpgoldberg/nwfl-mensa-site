@@ -117,6 +117,8 @@ export const fakeVerifier: TokenVerifier = {
 export const as = (token: keyof typeof PEOPLE  ): { headers: Record<string, string> } => ({ headers: { authorization: `Bearer ${token}` } });
 
 export interface Api {
+  /** The database's name. */
+  db: string;
   pool: pg.Pool;
   /** The PDF regeneration worker's connection (0017): only it may run the job. */
   worker: pg.Pool;
@@ -166,6 +168,7 @@ export async function startApi(prefix: string, options: {
   const baseUrl = await listen(server);
   const transport = createGrpcTransport({ baseUrl });
   return {
+    db,
     pool,
     worker,
     baseUrl,
