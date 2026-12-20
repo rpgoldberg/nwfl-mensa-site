@@ -519,7 +519,8 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         requireUser(caller);
         const sub = caller.subject as string;
         // OFFICER-VERIFY fix round 3, switched on: an approved account whose officer tools wait is checked afresh.
-        if (officerVerify !== null && (caller.withheld?.length ?? 0) > 0) {
+        // SIGNUP-RETRY: never by an old retry form, which names a sign-up to replace: it gets the one answer below.
+        if (officerVerify !== null && request.retryOf === '' && (caller.withheld?.length ?? 0) > 0) {
           const again = await tx(async (client) => {
             const row = (
               await client.query<CheckedRow & TypedRow & { id: string }>(
