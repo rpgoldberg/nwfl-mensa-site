@@ -65,12 +65,12 @@ describe.skipIf(!live).each([
   };
   const rowsOf = async (sub: string) =>
     (
-      await app.query(
+      await app.query<Record<string, unknown>>(
         `SELECT id, decision, decided_by_sub, reopened_by_sub, first_name, membership_number, verification FROM signup_request WHERE sub = $1 ORDER BY created_at, id`,
         [sub],
       )
     ).rows;
-  const accountsOf = async (sub: string) => (await app.query(`SELECT status, route FROM member_account WHERE sub = $1`, [sub])).rows;
+  const accountsOf = async (sub: string) => (await app.query<Record<string, unknown>>(`SELECT status, route FROM member_account WHERE sub = $1`, [sub])).rows;
   const releases = async (id: string) => (await app.query<{ kind: string }>(`SELECT kind FROM signup_claim_release WHERE request_id = $1 ORDER BY seq`, [id])).rows.map((r) => r.kind);
 
   it('runs as the application role, under row security', async () => {
