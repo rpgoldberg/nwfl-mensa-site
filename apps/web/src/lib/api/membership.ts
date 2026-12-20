@@ -25,6 +25,9 @@
 // banner; on any failure at all it answers nothing, so no banner is shown. Fix round 3: for an approved
 // account whose tools wait, GetMyAccount's officer_check says what opens them (their details again for a
 // fresh check, a check running, or the Admin's grant); a value the site does not know is left out.
+//
+// SIGNUP-RETRY: GetMyAccount also says what the check of a waiting sign-up came to (signupTry), and SubmitSignup
+// names the sign-up its details replace (retryOf). NAME-LOCK: a profile says when its names are kept.
 import { PUBLIC_ONLY } from 'astro:env/server';
 import { timestampDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
@@ -42,12 +45,15 @@ import {
   LocalGroupStanding,
   MemberStatus,
   MembershipService,
+  NameLock,
   OfficerCheck,
   OfficerTools,
   type RejectedSignup as RejectedSignupMessage,
   SignupDecision,
   type SignupRecord as SignupRecordMessage,
   type SignupRequest,
+  type SignupTry,
+  SignupTryState,
   Verification,
 } from '../../gen/nwfl/mensa/v1/membership_pb.js';
 import { EXPIRY_MARGIN_SECONDS } from '../auth/bearer';
@@ -65,6 +71,10 @@ export type HandApprovalState = 'open' | 'as_guest' | 'needs_check';
 export type OfficerToolsState = 'open' | 'awaiting_check' | 'none';
 /** OFFICER-VERIFY (fix round 3): what opens the officer tools of an approved account while they wait. */
 export type OfficerCheckState = 'confirm_details' | 'running' | 'not_confirmed' | 'needs_grant' | 'awaiting_approver';
+/** SIGNUP-RETRY: what the check of a waiting sign-up came to; never which detail, nor why. */
+export type SignupTryInfo = { state: 'not_confirmed'; requestId: string; triesLeft: number } | { state: 'no_tries_left' } | { state: 'could_not_complete' };
+/** NAME-LOCK: why a member's names are kept as they are. */
+export type NameLockState = 'confirmed' | 'being_checked';
 /** GetSignupRequest: where one sign-up stands. */
 export type Decision = 'pending' | 'approved' | 'rejected' | 'reopened';
 
@@ -91,6 +101,8 @@ export interface Profile {
   membershipNumber: string;
   /** OFFICER-VERIFY: the local group the membership check reported, when it did. */
   localGroup?: string;
+  /** NAME-LOCK: set while the names cannot be changed. */
+  nameLock?: NameLockState;
 }
 
 /** The person's own account; verifiedOn is the day it was last checked, YYYY-MM-DD. */
@@ -110,6 +122,8 @@ export interface MyStanding {
   officerTools: OfficerToolsState;
   /** Fix round 3: for an approved account whose tools wait, what opens them, when the API says. */
   officerCheck?: OfficerCheckState;
+  /** SIGNUP-RETRY: for a sign-up that waits, what its check came to, when there is something to say. */
+  signupTry?: SignupTryInfo;
 }
 
 /** A pending sign-up as an approver sees it, with what it typed (PROFILE-ID). */
@@ -130,6 +144,9 @@ export interface PendingSignup extends Typed {
   localGroupStanding?: LocalGroup;
   /** OFFICER-VERIFY: what an approver may do by hand; absent while switched off (the rule as before). */
   handApproval?: HandApprovalState;
+  /** SIGNUP-RETRY: which of the person's tries this is, of how many; absent for a fresh check. */
+  tryNumber?: number;
+  triesAllowed?: number;
   /** Ruling 3: not a first sign-up but an approved member's fresh check, held for an approver (an email mismatch). */
   freshCheck?: true;
 }
@@ -207,7 +224,8 @@ export interface MembershipApi {
   getMyStanding(as: Reader): Promise<MyStanding>;
   /** One sign-up's decision, for the approvers; undefined on any failure (no banner). Never throws. */
   getSignupDecision(as: Reader, requestId: string): Promise<Decision | undefined>;
-  submitSignup(as: Reader, signup: { firstName: string; lastName: string; membershipNumber: string }): Promise<void>;
+  /** SIGNUP-RETRY: retryOf, the person's own sign-up the check did not confirm, which these details replace. */
+  submitSignup(as: Reader, signup: { firstName: string; lastName: string; membershipNumber: string; retryOf?: string }): Promise<void>;
   /** PROFILE-ID: an approved member's two names; never the number. */
   updateMyProfile(as: Reader, names: { firstName: string; lastName: string }): Promise<void>;
   listSignupRequests(as: Reader): Promise<PendingSignup[]>;
@@ -265,6 +283,8 @@ const OFFICER_CHECK: Partial<Record<OfficerCheck, OfficerCheckState>> = {
   [OfficerCheck.NEEDS_GRANT]: 'needs_grant',
   [OfficerCheck.AWAITING_APPROVER]: 'awaiting_approver',
 };
+/** NAME-LOCK. Read leniently too: the API refuses a change whatever the page shows. */
+const NAME_LOCK: Partial<Record<NameLock, NameLockState>> = { [NameLock.CONFIRMED]: 'confirmed', [NameLock.BEING_CHECKED]: 'being_checked' };
 const DECISION: Record<Decision, SignupDecision> = {
   pending: SignupDecision.PENDING,
   approved: SignupDecision.APPROVED,
@@ -312,6 +332,13 @@ const DECISION_REFUSALS: Partial<Record<Code, DecisionRefused['reason']>> = {
   [Code.InvalidArgument]: 'closed',
 };
 
+/** SIGNUP-RETRY: none from an older API, or for a state the site does not know: the page then says the sign-up waits. */
+function tryOf(message: SignupTry | undefined): SignupTryInfo | undefined {
+  if (message?.state === SignupTryState.NOT_CONFIRMED) return { state: 'not_confirmed', requestId: message.requestId, triesLeft: message.triesLeft };
+  if (message?.state === SignupTryState.NO_TRIES_LEFT) return { state: 'no_tries_left' };
+  return message?.state === SignupTryState.COULD_NOT_COMPLETE ? { state: 'could_not_complete' } : undefined;
+}
+
 /** What was typed, leaving out each value not held. */
 function typedOf(message: Pick<EarlierClaimMessage, 'firstName' | 'lastName' | 'membershipNumber'>): Typed {
   return {
@@ -336,6 +363,7 @@ function pendingOf(request: SignupRequest): PendingSignup {
     ...(request.localGroup !== '' ? { localGroup: request.localGroup } : {}),
     ...(standing !== undefined ? { localGroupStanding: standing } : {}),
     ...(request.handApproval !== HandApproval.UNSPECIFIED ? { handApproval: nameOf(HAND_APPROVAL, request.handApproval) } : {}),
+    ...(request.tryNumber > 0 ? { tryNumber: request.tryNumber, triesAllowed: request.triesAllowed } : {}),
     ...(request.freshCheck ? { freshCheck: true as const } : {}),
     ...(request.earlierClaim
       ? {
@@ -427,11 +455,13 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
 
   const getMyStanding = (as: Reader): Promise<MyStanding> =>
     call('GetMyAccount', as, async (headers) => {
-      const { account, profile, officerTools, officerCheck } = await membership.getMyAccount({}, { headers });
+      const { account, profile, officerTools, officerCheck, signupTry } = await membership.getMyAccount({}, { headers });
       const tools = nameOf(TOOLS, officerTools);
       if (account === undefined) return { officerTools: tools };
       const check = OFFICER_CHECK[officerCheck];
       const group = localGroupOf(account.localGroupStanding);
+      const tried = tryOf(signupTry);
+      const nameLock = profile && NAME_LOCK[profile.nameLock];
       return {
         account: {
           status: nameOf(STANDING, account.status),
@@ -445,12 +475,14 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
                   lastName: profile.lastName,
                   membershipNumber: profile.membershipNumber,
                   ...(profile.localGroup !== '' ? { localGroup: profile.localGroup } : {}),
+                  ...(nameLock !== undefined ? { nameLock } : {}),
                 },
               }
             : {}),
         },
         officerTools: tools,
         ...(check !== undefined ? { officerCheck: check } : {}),
+        ...(tried !== undefined ? { signupTry: tried } : {}),
       };
     });
 
@@ -482,7 +514,7 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
         'SubmitSignup',
         as,
         async (headers) => {
-          await membership.submitSignup({ firstName: signup.firstName, lastName: signup.lastName, membershipNumber: signup.membershipNumber }, { headers });
+          await membership.submitSignup({ firstName: signup.firstName, lastName: signup.lastName, membershipNumber: signup.membershipNumber, retryOf: signup.retryOf ?? '' }, { headers });
         },
         signupRefused,
       ),
