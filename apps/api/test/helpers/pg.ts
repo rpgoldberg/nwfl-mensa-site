@@ -53,6 +53,18 @@ export function migrate(database: string, dir = '/repo/migrations', env: Record<
   });
 }
 
+/** A temp copy, inside the database's container, of the migrations numbered below `below` (a database left before a later file). */
+export async function treeBelow(name: string, below: number): Promise<string> {
+  const dir = `/tmp/${name}`;
+  const run = await dockerExec([
+    'sh',
+    '-c',
+    `rm -rf ${dir} && mkdir -p ${dir} && cp /repo/migrations/*.sql ${dir}/ && for f in ${dir}/*.sql; do n=$(basename "$f"); n=\${n%%_*}; if [ "$n" -ge ${below} ]; then rm "$f"; fi; done`,
+  ]);
+  if (run.code !== 0) throw new Error(`could not copy the migrations: ${run.stderr}`);
+  return dir;
+}
+
 export function urlFor(user: string, password: string, database: string): string {
   const target = new URL(url as string);
   target.username = user;
