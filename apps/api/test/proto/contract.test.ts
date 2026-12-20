@@ -263,18 +263,20 @@ describe(`${PKG}: the membership verifier`, () => {
   it('PROFILE-ID: shows the approvers what each sign-up typed, pending or rejected', () => {
     const message = (name: string) => allMessages().find((m) => m.typeName === `${PKG}.${name}`);
     // OFFICER-VERIFY: then the check's first-name answer and local group, what an approver may do by hand, and
-    // (ruling 3) whether it is an approved member's fresh check held for an approver.
-    expect(fieldNames(message('SignupRequest')).slice(-8)).toEqual(['first_name', 'last_name', 'membership_number', 'first_name_matched', 'local_group', 'local_group_standing', 'hand_approval', 'fresh_check']);
+    // (ruling 3) whether it is an approved member's fresh check held for an approver. SIGNUP-RETRY: which try it is.
+    expect(fieldNames(message('SignupRequest')).slice(-10)).toEqual(['first_name', 'last_name', 'membership_number', 'first_name_matched', 'local_group', 'local_group_standing', 'hand_approval', 'fresh_check', 'try_number', 'tries_allowed']);
     expect(fieldNames(message('RejectedSignup')).slice(-3)).toEqual(['first_name', 'last_name', 'membership_number']);
-    expect(fieldNames(message('SubmitSignupRequest'))).toEqual(['last_name', 'membership_number', 'first_name']);
+    expect(fieldNames(message('SubmitSignupRequest'))).toEqual(['last_name', 'membership_number', 'first_name', 'retry_of']);
+    // SIGNUP-RETRY: the owner learns that a try was not confirmed and how many are left, never which detail or why.
+    expect(fieldNames(message('SignupTry'))).toEqual(['state', 'request_id', 'tries_left']);
   });
 
   it('PROFILE-ID: gives the owner a profile to read, and a change that takes the two names and nothing else', () => {
     const membership = service('MembershipService');
     const mine = membership?.methods.find((m) => m.name === 'GetMyAccount');
     const profile = mine?.output.fields.find((f) => f.name === 'profile');
-    // OFFICER-VERIFY: and the local group the check reported, read only.
-    expect(fieldNames(profile === undefined ? undefined : fieldMessage(profile))).toEqual(['first_name', 'last_name', 'membership_number', 'local_group']);
+    // OFFICER-VERIFY: and the local group the check reported, read only. NAME-LOCK: and whether the names may change.
+    expect(fieldNames(profile === undefined ? undefined : fieldMessage(profile))).toEqual(['first_name', 'last_name', 'membership_number', 'local_group', 'name_lock']);
     const update = membership?.methods.find((m) => m.name === 'UpdateMyProfile');
     expect(update?.idempotency).not.toBe(Idempotency.NO_SIDE_EFFECTS);
     expect(fieldNames(update?.input)).toEqual(['first_name', 'last_name']);
