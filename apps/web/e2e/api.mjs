@@ -70,7 +70,7 @@ import http2 from 'node:http2';
 import net from 'node:net';
 import { ApprovalRule, ApprovalRuleService, ApprovalScope } from '../src/gen/nwfl/mensa/v1/approval_pb.js';
 import { ContentItemSchema, ContentKind, ContentService, ContentVersionSchema, StoredFileSchema, FileAudience, FileRole, ItemState, ItemVisibility, LinkTargetKind, LinkTargetStatus } from '../src/gen/nwfl/mensa/v1/content_pb.js';
-import { AccountRoute, CorrectionReason, HandApproval, LocalGroupStanding, MemberStatus, MembershipService, OfficerCheck, OfficerTools, SignupDecision, Verification } from '../src/gen/nwfl/mensa/v1/membership_pb.js';
+import { AccountRoute, CorrectionReason, HandApproval, LocalGroupStanding, MemberStatus, MembershipService, NameLock, OfficerCheck, OfficerTools, SignupDecision, SignupTryState, Verification } from '../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { Area, EventCategory, EventOccurrenceSchema, EventService, EventVisibility, OccurrenceStatus, VenueKind } from '../src/gen/nwfl/mensa/v1/event_pb.js';
 import { OfficeKind, TermStatus } from '../src/gen/nwfl/mensa/v1/roster_pb.js';
 import { SearchService } from '../src/gen/nwfl/mensa/v1/search_pb.js';
@@ -678,11 +678,40 @@ const CHAPTER = 'Northwest Florida Mensa';
 /** OFFICER-VERIFY fix round 3: approved accounts whose officer tools wait (e2e/idp.mjs officer-recheck, officer-guest). */
 const RECHECK_OFFICER_SUBJECT = '00000000-0000-4000-8000-0000000000fb';
 const GUEST_OFFICER_SUBJECT = '00000000-0000-4000-8000-0000000000fc';
-const WAITING_OFFICERS = new Set([UNVERIFIED_OFFICER_SUBJECT, RECHECK_OFFICER_SUBJECT, GUEST_OFFICER_SUBJECT]);
-/** @type {Record<string, { firstName: string, lastName: string, membershipNumber: string, localGroup: string }>} their profiles, as approved */
+/** SIGNUP-RETRY and NAME-LOCK (e2e/idp.mjs): as their names say. */
+const UNCONFIRMED_SUBJECT = '00000000-0000-4000-8000-000000000101';
+const CHECK_FAILED_SUBJECT = '00000000-0000-4000-8000-000000000102';
+const NAME_CONFIRMED_SUBJECT = '00000000-0000-4000-8000-000000000103';
+const NAME_CHECKING_SUBJECT = '00000000-0000-4000-8000-000000000104';
+const CONFIRMED_OFFICER_SUBJECT = '00000000-0000-4000-8000-000000000105';
+const LOCKED = new Set([NAME_CONFIRMED_SUBJECT, NAME_CHECKING_SUBJECT, CONFIRMED_OFFICER_SUBJECT]);
+/** As e2e/stand-in.ts: a number whose check answers at once, not confirmed. */
+const UNCONFIRMED_NUMBER = '000099999';
+const MAX_TRIES = 3;
+/** @type {Map<string, { id: string, number: number, running: boolean }>} the open try of a sign-in of "unconfirmed", by the token's jti */
+const TRIES = new Map();
+/** @param {string} session */
+const openTry = (session) => {
+  const open = TRIES.get(session) ?? { id: randomUUID(), number: 1, running: false };
+  TRIES.set(session, open);
+  return open;
+};
+/** What the check of a waiting sign-up came to, as the API's signup-try.ts says it. @param {{ sub: string, session: string }} person */
+const signupTryOf = ({ sub, session }) => {
+  if (sub === CHECK_FAILED_SUBJECT) return { state: SignupTryState.COULD_NOT_COMPLETE };
+  if (sub !== UNCONFIRMED_SUBJECT) return undefined;
+  const open = openTry(session);
+  if (open.running) return undefined;
+  return open.number >= MAX_TRIES ? { state: SignupTryState.NO_TRIES_LEFT } : { state: SignupTryState.NOT_CONFIRMED, requestId: open.id, triesLeft: MAX_TRIES - open.number };
+};
+const WAITING_OFFICERS = new Set([UNVERIFIED_OFFICER_SUBJECT, RECHECK_OFFICER_SUBJECT, GUEST_OFFICER_SUBJECT, CONFIRMED_OFFICER_SUBJECT]);
+/** @type {Record<string, { firstName: string, lastName: string, membershipNumber: string, localGroup: string, nameLock?: number }>} their profiles, as approved */
 const WAITING_PROFILES = {
   [RECHECK_OFFICER_SUBJECT]: { firstName: 'Robbie', lastName: 'Placeholder', membershipNumber: '000033011', localGroup: CHAPTER },
   [GUEST_OFFICER_SUBJECT]: { firstName: 'Gale', lastName: 'Placeholder', membershipNumber: '000033012', localGroup: 'Boston Mensa' },
+  [NAME_CONFIRMED_SUBJECT]: { firstName: 'Marley', lastName: 'Madeup', membershipNumber: '000033013', localGroup: CHAPTER, nameLock: NameLock.CONFIRMED },
+  [NAME_CHECKING_SUBJECT]: { firstName: 'Remi', lastName: 'Madeup', membershipNumber: '000033014', localGroup: '', nameLock: NameLock.BEING_CHECKED },
+  [CONFIRMED_OFFICER_SUBJECT]: { firstName: 'Toni', lastName: 'Madeup', membershipNumber: '000033015', localGroup: '', nameLock: NameLock.CONFIRMED },
 };
 /** @type {Set<string>} the sign-ins that asked for a fresh check, by the token's jti */
 const RECHECKS = new Set();
@@ -691,7 +720,7 @@ const holdsPower = (groups) => groups.some((g) => ['nwfl-officers', 'nwfl-admin'
 const CHECKED = { year: 2026, month: 10, day: 20 };
 const SIGNUP_QUEUE = [
   { requestId: 'b1000000-0000-4000-8000-000000000001', firstName: 'Jesse', lastName: 'Example', membershipNumber: '000011001', sub: '00000000-0000-4000-8000-0000000001e1', displayName: 'Jesse Example', email: 'jesse@example.org', route: AccountRoute.INVITE, verification: Verification.VERIFIED_LOCAL, verifiedOn: { year: 2026, month: 11, day: 2 }, createdAt: new Date('2026-11-01T15:00:00Z'), firstNameMatched: true, localGroup: CHAPTER, localGroupStanding: LocalGroupStanding.CHAPTER, handApproval: HandApproval.OPEN },
-  { requestId: 'b1000000-0000-4000-8000-000000000002', firstName: 'Kendall', lastName: 'Sample', membershipNumber: '000011002', sub: '00000000-0000-4000-8000-0000000001e2', displayName: 'Kendall Sample', email: 'kendall@example.org', route: AccountRoute.SIGNUP, verification: Verification.NOT_FOUND, verifiedOn: { year: 2026, month: 11, day: 2 }, createdAt: new Date('2026-11-01T16:00:00Z') },
+  { requestId: 'b1000000-0000-4000-8000-000000000002', firstName: 'Kendall', lastName: 'Sample', membershipNumber: '000011002', sub: '00000000-0000-4000-8000-0000000001e2', displayName: 'Kendall Sample', email: 'kendall@example.org', route: AccountRoute.SIGNUP, verification: Verification.NOT_FOUND, verifiedOn: { year: 2026, month: 11, day: 2 }, createdAt: new Date('2026-11-01T16:00:00Z'), tryNumber: 2, triesAllowed: MAX_TRIES },
   { requestId: 'b1000000-0000-4000-8000-000000000003', firstName: 'Harper', lastName: 'Placeholder', membershipNumber: '000011003', sub: '00000000-0000-4000-8000-0000000001e3', displayName: 'Harper Placeholder', email: 'harper@example.org', route: AccountRoute.SIGNUP, verification: Verification.VERIFIED_OTHER_GROUP, verifiedOn: { year: 2026, month: 11, day: 3 }, createdAt: new Date('2026-11-02T15:00:00Z') },
   { requestId: 'b1000000-0000-4000-8000-000000000004', firstName: 'Blair', lastName: 'Example', membershipNumber: '000011004', sub: APPROVER_SUBJECT, displayName: 'Blair Example', email: 'blair@example.org', route: AccountRoute.SIGNUP, verification: Verification.UNCHECKED, createdAt: new Date('2026-11-03T15:00:00Z') },
   // VET: an email the membership verification service did not confirm, and a number an earlier sign-up (Jordan Firstclaim, approved, no longer queued) claimed first.
@@ -784,6 +813,8 @@ function accountOf({ sub, session }) {
   // OFFICER-VERIFY fix round 3: approved before they held a power; a chapter member, and a guest member.
   if (sub === RECHECK_OFFICER_SUBJECT) return { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP, verifiedOn: CHECKED, localGroupStanding: LocalGroupStanding.CHAPTER };
   if (sub === GUEST_OFFICER_SUBJECT) return { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP, verifiedOn: CHECKED, localGroupStanding: LocalGroupStanding.GUEST };
+  if (sub === UNCONFIRMED_SUBJECT || sub === CHECK_FAILED_SUBJECT) return { status: MemberStatus.PENDING, route: AccountRoute.SIGNUP };
+  if (LOCKED.has(sub)) return { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP, verifiedOn: CHECKED };
   if (sub === ENROLEE_PENDING_SUBJECT) return { status: MemberStatus.PENDING, route: AccountRoute.SIGNUP };
   if (sub === TURNED_DOWN_SUBJECT) return { status: MemberStatus.REMOVED, route: AccountRoute.SIGNUP };
   // REOPEN: rejected and removed until reopened; then no account, as for one who never signed up.
@@ -796,7 +827,7 @@ function accountOf({ sub, session }) {
 const toolsOf = ({ sub, groups }) => (!holdsPower(groups) ? OfficerTools.UNSPECIFIED : WAITING_OFFICERS.has(sub) ? OfficerTools.AWAITING_CHECK : OfficerTools.OPEN);
 /** OFFICER-VERIFY fix round 3: what opens an approved account's waiting tools. @param {{ sub: string, session: string }} person */
 const checkOf = ({ sub, session }) =>
-  sub === GUEST_OFFICER_SUBJECT ? OfficerCheck.NEEDS_GRANT : sub !== RECHECK_OFFICER_SUBJECT ? OfficerCheck.UNSPECIFIED : RECHECKS.has(session) ? OfficerCheck.RUNNING : OfficerCheck.CONFIRM_DETAILS;
+  sub === GUEST_OFFICER_SUBJECT ? OfficerCheck.NEEDS_GRANT : sub !== RECHECK_OFFICER_SUBJECT && sub !== CONFIRMED_OFFICER_SUBJECT ? OfficerCheck.UNSPECIFIED : RECHECKS.has(session) ? OfficerCheck.RUNNING : OfficerCheck.CONFIRM_DETAILS;
 
 
 /** The approvers and the Admin, as requireMembershipApprover. @param {import('@connectrpc/connect').HandlerContext} ctx */
@@ -982,6 +1013,8 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       const account = accountOf(person);
       const officerTools = toolsOf(person);
       if (account === undefined) return { officerTools };
+      const signupTry = signupTryOf(person);
+      if (signupTry !== undefined) return { account, officerTools, signupTry };
       const waiting = WAITING_PROFILES[person.sub];
       if (waiting !== undefined) return { account, profile: { ...waiting, ...RENAMED.get(person.session) }, officerTools, officerCheck: checkOf(person) };
       return person.sub === SUBJECT.member ? { account, profile: { ...MEMBER_PROFILE, ...RENAMED.get(person.session) }, officerTools } : { account, officerTools };
@@ -992,6 +1025,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       const firstName = req.firstName.trim();
       const lastName = req.lastName.trim();
       if (!nameOk(firstName) || !nameOk(lastName)) throw new ConnectError('a name is not allowed', Code.InvalidArgument);
+      if (LOCKED.has(person.sub)) throw new ConnectError('the names cannot be changed here', Code.InvalidArgument);
       if (person.sub !== SUBJECT.member) throw new ConnectError('only an approved member has a profile to change', Code.FailedPrecondition);
       RENAMED.set(person.session, { firstName, lastName });
       return {};
@@ -999,21 +1033,31 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
     submitSignup: async (req, ctx) => {
       const person = await personOf(ctx);
       // OFFICER-VERIFY fix round 3: the names again, with no number, ask for a fresh check; one at a time.
-      if (person.sub === RECHECK_OFFICER_SUBJECT && !RECHECKS.has(person.session)) {
+      if ((person.sub === RECHECK_OFFICER_SUBJECT || person.sub === CONFIRMED_OFFICER_SUBJECT) && !RECHECKS.has(person.session)) {
         if (req.membershipNumber.trim() !== '') throw new ConnectError('the membership number on your account cannot be changed here', Code.InvalidArgument);
         const firstName = req.firstName.trim();
         const lastName = req.lastName.trim();
         if (!nameOk(firstName) || !nameOk(lastName)) throw new ConnectError('a name is needed', Code.InvalidArgument);
+        // NAME-LOCK: confirmed names are sent as they are, or refused.
+        const kept = WAITING_PROFILES[person.sub];
+        if (LOCKED.has(person.sub) && (firstName !== kept?.firstName || lastName !== kept.lastName)) throw new ConnectError('the names cannot be changed here', Code.InvalidArgument);
         RECHECKS.add(person.session);
         RENAMED.set(person.session, { firstName, lastName });
         return { requestId: randomUUID() };
       }
-      if (accountOf(person) !== undefined) throw new ConnectError('a sign-up is already on file for this account', Code.AlreadyExists);
+      // SIGNUP-RETRY: only the person's own open sign-up, not confirmed, with a try left; anything else is the one answer below.
+      const replacing = person.sub === UNCONFIRMED_SUBJECT && req.retryOf !== '' && signupTryOf(person)?.requestId === req.retryOf;
+      if (!replacing && (req.retryOf !== '' || accountOf(person) !== undefined)) throw new ConnectError('a sign-up is already on file for this account', Code.AlreadyExists);
       const number = req.membershipNumber.trim();
       const lastName = req.lastName.trim();
       if (number === '') throw new ConnectError('a membership number is needed', Code.InvalidArgument);
       if (!/^[0-9]{1,12}$/.test(number)) throw new ConnectError('a membership number is 1 to 12 digits', Code.InvalidArgument);
       if (lastName === '' || [...lastName].length > 80) throw new ConnectError('a last name is needed', Code.InvalidArgument);
+      if (replacing) {
+        const id = randomUUID();
+        TRIES.set(person.session, { id, number: openTry(person.session).number + 1, running: number !== UNCONFIRMED_NUMBER });
+        return { requestId: id };
+      }
       // OFFICER-VERIFY: switched on (the one persona), an officer power takes the invite route, which needs the first name.
       const on = person.sub === UNVERIFIED_OFFICER_SUBJECT;
       const route = person.groups.includes('nwfl-invited') || (on && holdsPower(person.groups)) ? AccountRoute.INVITE : AccountRoute.SIGNUP;
@@ -1037,6 +1081,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
           firstName: r.firstName,
           lastName: r.lastName,
           membershipNumber: r.membershipNumber,
+          ...(r.tryNumber !== undefined ? { tryNumber: r.tryNumber, triesAllowed: r.triesAllowed } : {}),
           ...(r.firstNameMatched !== undefined ? { firstNameMatched: r.firstNameMatched } : {}),
           ...(r.localGroup !== undefined ? { localGroup: r.localGroup, localGroupStanding: r.localGroupStanding } : {}),
           ...(r.handApproval !== undefined ? { handApproval: r.handApproval } : {}),

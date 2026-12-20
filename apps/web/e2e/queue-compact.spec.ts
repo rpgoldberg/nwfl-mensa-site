@@ -27,10 +27,12 @@ const PENDING_LABELS = ['First name', 'Last name', 'Membership number', 'How the
 const LATER_CARDS = ['Indy Unconfirmed', 'Lou Unlisted', 'Remy Incomplete'];
 /** SITE-ERROR-CONFIRM: the card measured then with no warning and no box, which has both now. */
 const LATER_WARNING = 'Kendall Sample';
+/** SIGNUP-RETRY: the card that is a person's second try, and says so. */
+const SECOND_TRY = 'Kendall Sample';
 /** OFFICER-VERIFY: a card's labels, with the first-name check and the local group before the check where the API sent them. */
 const pendingLabels = (name: string): string[] => {
   const extra = name in CHECK_FACTS ? CHECK_FACTS[name as keyof typeof CHECK_FACTS].map(([label]) => label) : [];
-  return [...PENDING_LABELS.slice(0, -1), ...extra, 'Membership check'];
+  return [...PENDING_LABELS.slice(0, -1), ...(name === SECOND_TRY ? ['Try'] : []), ...extra, 'Membership check'];
 };
 const REJECTED_LABELS = ['First name', 'Last name', 'Membership number', 'Rejected on', 'Membership check'];
 
@@ -146,7 +148,7 @@ test.describe('QUEUE-C: a compact approvers\' queue', () => {
         expect(firstRow(grid.pairs)).toBeGreaterThanOrEqual(perRow[0]);
       }
       // The ceiling is for QUEUE-C's own fixtures: the cards and the check lines added to the stand-in since
-      // (LATER_CARDS; LATER_WARNING's warning and box; the first-name check and local group pairs) are taken out
+      // (LATER_CARDS; LATER_WARNING's warning and box; the first-name check, local group and try pairs) are taken out
       // before measuring.
       const height = await page.evaluate(({ added, warned }) => {
         for (const card of document.querySelectorAll('.signup-card')) {
@@ -154,7 +156,7 @@ test.describe('QUEUE-C: a compact approvers\' queue', () => {
           if (added.includes(name)) card.remove();
           if (name === warned) for (const el of card.querySelectorAll('.notice, .confirm-warning')) el.remove();
         }
-        for (const dt of document.querySelectorAll('.signup-card dl.facts--grid > div > dt')) if (dt.textContent === 'First name check' || dt.textContent === 'Local group') dt.parentElement?.remove();
+        for (const dt of document.querySelectorAll('.signup-card dl.facts--grid > div > dt')) if (dt.textContent === 'First name check' || dt.textContent === 'Local group' || dt.textContent === 'Try') dt.parentElement?.remove();
         return document.documentElement.scrollHeight;
       }, { added: LATER_CARDS, warned: LATER_WARNING });
       test.info().annotations.push({ type: 'height', description: `${width}: ${height}` });

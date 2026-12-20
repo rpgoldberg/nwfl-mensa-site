@@ -98,6 +98,13 @@ const LOGINS = {
   // confirmed (a fresh check is theirs to ask for), and an approved guest member who waits for the Admin's grant.
   'officer-recheck': { id: '00000000-0000-4000-8000-0000000000fb', name: 'Robbie Placeholder', givenName: 'Robbie', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-secretary'] },
   'officer-guest': { id: '00000000-0000-4000-8000-0000000000fc', name: 'Gale Placeholder', givenName: 'Gale', groups: ['nwfl-members', 'nwfl-officers'] },
+  // SIGNUP-RETRY: a sign-up the check did not confirm, and one whose check could not be completed. NAME-LOCK: a member
+  // whose names the check confirmed, one whose names are being checked, and an officer with confirmed names who may ask for a fresh check.
+  unconfirmed: { id: '00000000-0000-4000-8000-000000000101', name: 'Sunny Madeup', givenName: 'Sunny', groups: ['nwfl-users'] },
+  'check-failed': { id: '00000000-0000-4000-8000-000000000102', name: 'Frankie Madeup', groups: ['nwfl-users'] },
+  'name-confirmed': { id: '00000000-0000-4000-8000-000000000103', name: 'Marley Madeup', groups: ['nwfl-users'] },
+  'name-checking': { id: '00000000-0000-4000-8000-000000000104', name: 'Remi Madeup', groups: ['nwfl-users'] },
+  'officer-confirmed': { id: '00000000-0000-4000-8000-000000000105', name: 'Toni Madeup', groups: ['nwfl-members', 'nwfl-officers'] },
   // PR2a: the Newsletter Editor alone (no Admin), who puts an issue together and freezes it.
   editor: { id: '00000000-0000-4000-8000-0000000000fd', name: 'Ellery Placeholder', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-editor'] },
 };
