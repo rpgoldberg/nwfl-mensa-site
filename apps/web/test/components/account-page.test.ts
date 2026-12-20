@@ -44,7 +44,8 @@ async function send(form: Record<string, string>, standing: object | Error) {
   });
   const html = await res.text();
   const main = /<main[^>]*>([\s\S]*)<\/main>/.exec(html)?.[1] ?? html;
-  const alerts = [...main.matchAll(/<p class="notice" role="alert">([\s\S]*?)<\/p>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, '').replace(/&#39;/g, "'").trim());
+  // As written in the page, tags and all: the expected wording names the one link there is.
+  const alerts = [...main.matchAll(/<p class="notice" role="alert">([\s\S]*?)<\/p>/g)].map((m) => m[1]!.replace(/&#39;/g, "'").trim());
   expect(main).not.toContain(NUMBER);
   return { status: res.status, main, alerts };
 }
@@ -99,7 +100,7 @@ describe('an API that fails while details are sent again', () => {
     fake.submit = () => Promise.reject(new ApiUnavailable('SubmitSignup'));
     const page = await send(retry, left(ID, 2));
     expect(page.status).toBe(503);
-    expect(page.alerts).toEqual([`${RETRY_UNKNOWN} Before you send them again, open this page again to see where your sign-up stands.`]);
+    expect(page.alerts).toEqual([`${RETRY_UNKNOWN} Before you send them again, <a href="/account">open this page again</a> to see where your sign-up stands.`]);
     expect(page.main).toContain('<a href="/account">open this page again</a>');
     expect(page.main).not.toMatch(/no try was used|temporarily unavailable/i);
     expect(page.main).toContain('value="Sunna"');
