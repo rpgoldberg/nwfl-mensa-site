@@ -19,17 +19,23 @@
 // up, officers and the Admin never, unless their tools wait for the check (src/lib/signup.ts
 // firstStop); the header links here for every enrolee.
 //
+// SIGNUP-RETRY: a sign-up the check did not confirm gets the form again, with how many tries are left and never
+// which detail was wrong; with none left, or a check that could not be completed, plain words and no form
+// (the API's signup_try). The form names the sign-up it replaces, so sending it twice uses one try. NAME-LOCK:
+// names the check confirmed, or is checking, are shown as text with no Save, and whom to ask (the API's
+// name_lock); the fresh check is then asked for with the names as they are.
+//
 // Not signed in: sign in first (a 303 never stored, fix 1). It works with no script: the form posts
 // here, answered with this page or a 303 back here. A form with problems opens with a summary at the
 // top that links to each field; public/scripts/error-summary.js moves focus to it (fix 1). Astro's
 // origin check refuses a cross-site post first; the body is capped and must be a form
-// (src/lib/form.ts). The two forms tell themselves apart by a hidden "form" field. A typed number is
+// (src/lib/form.ts). The forms tell themselves apart by a hidden "form" field. A typed number is
 // never given back in the form after a problem, nor logged (D6).
 import PasswordNote from '../components/PasswordNote.astro';
 import SignInLinks from '../components/SignInLinks.astro';
 import Unavailable from '../components/Unavailable.astro';
 import Base from '../layouts/Base.astro';
-import { MembershipSignInAgain, type MyAccount, type OfficerCheckState, type OfficerToolsState, ProfileRefused, SignupRefused, membershipApi, sessionReader } from '../lib/api/membership';
+import { MembershipSignInAgain, type MyAccount, type OfficerCheckState, type OfficerToolsState, ProfileRefused, SignupRefused, type SignupTryInfo, membershipApi, sessionReader } from '../lib/api/membership';
 import { markUnavailable, signInFirst } from '../lib/api/page';
 import { runtimeDeps } from '../lib/auth/flow';
 import { readForm } from '../lib/form';
@@ -41,12 +47,14 @@ import {
   MAX_LAST_NAME,
   MAX_NUMBER_DIGITS,
   MAX_NUMBER_TYPED,
+  NAME_LOCK_TEXT,
   NUMBER_LOCKED,
   PROFILE_REFUSED,
   PROFILE_SAVED,
   type ProfileErrors,
   type ProfileForm,
   REJECTED_CONTACT,
+  RETRY_REFUSED,
   SIGNUP_REFUSED,
   type SignupErrors,
   accountView,
@@ -55,13 +63,16 @@ import {
   formatDay,
   freshCheckErrorSummary,
   mayAskFreshCheck,
+  nameKept,
   maySignUp,
   officerCheckNotice,
   parseProfileForm,
   parseSignupForm,
   prefillFirstName,
   profileErrorSummary,
+  retryOfForm,
   standingText,
+  triesLeftText,
 } from '../lib/signup';
 import { page } from '../lib/site';
 import { accountLinks } from '../../server/account-links.mjs';
@@ -82,7 +93,9 @@ const { reader } = sessionReader(session, runtimeDeps());
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
 let invalid: { errors: SignupErrors; values: { firstName: string; lastName: string } } | undefined;
-let refused: keyof typeof SIGNUP_REFUSED | undefined;
+/** A refusal in words, and the names as typed: the form keeps them when the page shows it again. */
+let refused: string | undefined;
+let typed: { firstName: string; lastName: string } | undefined;
 let profileInvalid: { errors: ProfileErrors; values: ProfileForm } | undefined;
 let profileRefused: keyof typeof PROFILE_REFUSED | undefined;
 // Fix round 3: the fresh check form, with its own problems.
@@ -98,6 +111,9 @@ if (posted) {
   const read = await readForm(Astro.request, MAX_FORM_BYTES);
   if (!read.ok) return new Response(read.status === 413 ? 'Too large.' : 'Send the form.', { status: read.status, headers: read.status === 413 ? { Connection: 'close' } : {} });
   const parsed = parseSignupForm(read.field);
+  // SIGNUP-RETRY: the same three fields, and the sign-up they replace.
+  const retrying = read.field('form') === 'retry';
+  const retryOf = retrying ? retryOfForm(read.field) : undefined;
   if (read.field('form') === 'profile') {
     // PROFILE-ID: an approved member's two names; the API decides whether they have a profile to change.
     const names = parseProfileForm(read.field);
@@ -151,18 +167,24 @@ if (posted) {
     Astro.response.status = 403;
   } else if (!parsed.ok) {
     invalid = parsed;
+    typed = parsed.values;
     Astro.response.status = 400;
+  } else if (retrying && retryOf === undefined) {
+    // Not a form this page made: nothing is sent, so a first sign-up is never made of it.
+    refused = RETRY_REFUSED.on_file;
+    Astro.response.status = 409;
   } else if (api === undefined) {
     problem = 'unavailable';
   } else if (reader === undefined) {
     problem = 'sign-in';
   } else {
     try {
-      await api.submitSignup(reader, parsed.value);
+      await api.submitSignup(reader, { ...parsed.value, ...(retryOf !== undefined ? { retryOf } : {}) });
       return Astro.redirect(`${HERE}?sent=1`, 303);
     } catch (error) {
       if (error instanceof SignupRefused) {
-        refused = error.reason;
+        refused = (retrying ? RETRY_REFUSED : SIGNUP_REFUSED)[error.reason];
+        typed = { firstName: parsed.value.firstName, lastName: parsed.value.lastName };
         Astro.response.status = error.reason === 'invalid' ? 400 : 409;
       } else {
         problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
@@ -174,10 +196,11 @@ if (posted) {
 let account: MyAccount | undefined;
 let officerTools: OfficerToolsState = 'none';
 let officerCheck: OfficerCheckState | undefined;
+let signupTry: SignupTryInfo | undefined;
 let loaded = false;
 if (api !== undefined && reader !== undefined) {
   try {
-    ({ account, officerTools, officerCheck } = await api.getMyStanding(reader));
+    ({ account, officerTools, officerCheck, signupTry } = await api.getMyStanding(reader));
     loaded = true;
   } catch (error) {
     problem ??= error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
@@ -188,15 +211,21 @@ if (api !== undefined && reader !== undefined) {
 if (problem === 'unavailable') markUnavailable(Astro.response);
 
 const view = loaded ? accountView(session, account, officerTools) : undefined;
-const sent = !posted && Astro.url.searchParams.get('sent') === '1' && view === 'waiting';
+const sent = !posted && Astro.url.searchParams.get('sent') === '1' && view === 'waiting' && signupTry === undefined;
+// SIGNUP-RETRY: the details may be sent again.
+const again = view === 'waiting' && signupTry?.state === 'not_confirmed' ? signupTry : undefined;
+const showForm = view === 'form' || again !== undefined;
 const checked = account?.verifiedOn !== undefined && (view === 'member' || view === 'affiliate' || view === 'lapsed') ? formatDay(account.verifiedOn) : undefined;
 const errors = invalid?.errors ?? {};
 const problems = errorSummary(errors);
 // PROFILE-ID: an approved member's profile, with its own problems and its saved line.
 const profile = view === 'member' || view === 'affiliate' || view === 'lapsed' ? account?.profile : undefined;
 const profileErrors = profileInvalid?.errors ?? {};
-const profileProblems = profileErrorSummary(profileErrors);
+const nameLock = profile?.nameLock;
+// Kept names have no field for a problem to point to.
+const profileProblems = nameLock ? [] : profileErrorSummary(profileErrors);
 const profileSaved = !posted && Astro.url.searchParams.get('saved') === '1' && profile !== undefined;
+const [askBefore, askAfter] = nameLock ? NAME_LOCK_TEXT[nameLock].split('Membership Officer') : [];
 // Fix round 3: what the waiting officer tools wait for, and the fresh check when the details are theirs to confirm.
 const officerNotice = loaded ? officerCheckNotice(officerTools, officerCheck, account) : undefined;
 const askAgain = profile !== undefined && mayAskFreshCheck(officerTools, officerCheck);
@@ -216,14 +245,14 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
   )}
   {problem === 'sign-in' && <PasswordNote />}
   {problem === 'unavailable' && <Unavailable what="Your account" />}
-  {refused && <p class="notice" role="alert">{SIGNUP_REFUSED[refused]}</p>}
-  {profileRefused && <p class="notice" role="alert">{PROFILE_REFUSED[profileRefused]}</p>}
+  {refused && <p class="notice" role="alert">{refused}</p>}
+  {profileRefused && <p class="notice" role="alert">{profileRefused === 'invalid' && nameLock ? nameKept(nameLock) : PROFILE_REFUSED[profileRefused]}</p>}
   {sent && <p class="notice" role="status">Thank you. Your sign-up has been sent.</p>}
   {recheckRefused && <p class="notice" role="alert">{FRESH_CHECK_REFUSED[recheckRefused]}</p>}
   {asked && <p class="notice" role="status">{FRESH_CHECK_ASKED}</p>}
   {officerNotice && <p class="notice" role="note" data-officer-check>{officerNotice}</p>}
 
-  {view === 'form' && problems.length > 0 && (
+  {showForm && problems.length > 0 && (
     <>
       {/* Focus, not role="alert": the script moves focus here, and a screen reader reads it once. */}
       <section class="error-summary" aria-labelledby="error-summary-title" tabindex="-1" data-error-summary>
@@ -236,16 +265,24 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
     </>
   )}
 
-  {view === 'form' && (
+  {showForm && (
     <>
-      <p class="lead">Welcome, {session.name}. To read the members' pages, tell us your name and your Mensa membership number. An external membership verification service confirms them, then an officer approves your account.</p>
+      {view === 'form' && <p class="lead">Welcome, {session.name}. To read the members' pages, tell us your name and your Mensa membership number. An external membership verification service confirms them, then an officer approves your account.</p>}
+      {again && view === 'waiting' && (
+        <>
+          <p class="lead">{standingText(view, account, again)}</p>
+          <p class="notice" role="note" data-tries-left><strong>{triesLeftText(again.triesLeft)}</strong> Check your names and your number against your Mensa membership card or renewal email, then send them again below.</p>
+          <p>If they are all correct, do not send them again. Please contact the club's <a href="/officers">Membership Officer</a>.</p>
+        </>
+      )}
       <p><a href="/privacy">What we keep about you, and who can see it</a></p>
       <form method="post" action={HERE} class="rule-form" novalidate>
-        <input type="hidden" name="form" value="signup" />
+        <input type="hidden" name="form" value={again ? 'retry' : 'signup'} />
+        {again && <input type="hidden" name="retryOf" value={again.requestId} />}
         <fieldset>
-          <legend>Your sign-up</legend>
+          <legend>{again ? 'Your details' : 'Your sign-up'}</legend>
           <label for="firstName">First name</label>
-          <p class="hint" id="firstName-hint">Needed.</p>
+          <p class="hint" id="firstName-hint">Needed.{again && ' As it is on your Mensa membership.'}</p>
           {errors.firstName && <p class="error" id="firstName-error">Problem: {errors.firstName}</p>}
           <input
             type="text"
@@ -254,7 +291,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
             autocomplete="given-name"
             maxlength={MAX_FIRST_NAME}
             required
-            value={invalid?.values.firstName ?? prefillFirstName(session)}
+            value={typed?.firstName ?? prefillFirstName(session)}
             aria-invalid={errors.firstName ? 'true' : undefined}
             aria-describedby={describedBy('firstName-hint', errors.firstName && 'firstName-error')}
           />
@@ -268,13 +305,13 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
             autocomplete="family-name"
             maxlength={MAX_LAST_NAME}
             required
-            value={invalid?.values.lastName ?? ''}
+            value={typed?.lastName ?? ''}
             aria-invalid={errors.lastName ? 'true' : undefined}
             aria-describedby={describedBy('lastName-hint', errors.lastName && 'lastName-error')}
           />
           <label for="membershipNumber">Mensa membership number</label>
           <p class="hint" id="membershipNumber-hint">Needed. Up to {MAX_NUMBER_DIGITS} digits; spaces or dashes between them are fine. It is on your membership card and in your renewal email.</p>
-          <p class="hint" id="membershipNumber-locked">{NUMBER_LOCKED.before}<a href={adminHref}>{NUMBER_LOCKED.link}</a>{NUMBER_LOCKED.after}</p>
+          {!again && <p class="hint" id="membershipNumber-locked">{NUMBER_LOCKED.before}<a href={adminHref}>{NUMBER_LOCKED.link}</a>{NUMBER_LOCKED.after}</p>}
           {errors.membershipNumber && <p class="error" id="membershipNumber-error">Problem: {errors.membershipNumber}</p>}
           <input
             type="text"
@@ -285,18 +322,18 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
             maxlength={MAX_NUMBER_TYPED}
             required
             aria-invalid={errors.membershipNumber ? 'true' : undefined}
-            aria-describedby={describedBy('membershipNumber-hint', 'membershipNumber-locked', errors.membershipNumber && 'membershipNumber-error')}
+            aria-describedby={describedBy('membershipNumber-hint', !again && 'membershipNumber-locked', errors.membershipNumber && 'membershipNumber-error')}
           />
-          <div class="btns"><button class="button" type="submit">Send my sign-up</button></div>
+          <div class="btns"><button class="button" type="submit">{again ? 'Send my details again' : 'Send my sign-up'}</button></div>
         </fieldset>
       </form>
-      <p>Once you send it, an officer will look at it. Until then you can read every public page.</p>
+      <p>{again ? 'Once you send them, we check them again.' : 'Once you send it, an officer will look at it.'} Until then you can read every public page.</p>
     </>
   )}
 
-  {view !== undefined && view !== 'form' && (
+  {view !== undefined && view !== 'form' && !showForm && (
     <>
-      <p class="lead">{standingText(view, account)}</p>
+      <p class="lead">{standingText(view, account, signupTry)}</p>
       {checked && <p>It was last confirmed on {checked}.</p>}
       {profile && (
         <section aria-labelledby="profile-title">
@@ -314,10 +351,13 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
             </>
           )}
           <dl class="facts">
+            {nameLock && <div><dt>First name</dt><dd data-first-name>{profile.firstName}</dd></div>}
+            {nameLock && <div><dt>Last name</dt><dd data-last-name>{profile.lastName}</dd></div>}
             <div><dt>Membership number</dt><dd data-membership-number>{profile.membershipNumber === '' ? 'Not on file' : profile.membershipNumber}</dd></div>
             {profile.localGroup !== undefined && <div><dt>Local group</dt><dd data-local-group>{profile.localGroup}</dd></div>}
           </dl>
-          <form method="post" action={HERE} class="rule-form" novalidate>
+          {nameLock && <p data-name-lock>{askBefore}<a href="/officers">Membership Officer</a>{askAfter}</p>}
+          {!nameLock && <form method="post" action={HERE} class="rule-form" novalidate>
             <input type="hidden" name="form" value="profile" />
             <fieldset>
               <legend>Your name</legend>
@@ -349,7 +389,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
               />
               <div class="btns"><button class="button" type="submit">Save</button></div>
             </fieldset>
-          </form>
+          </form>}
         </section>
       )}
       {askAgain && profile && (
@@ -366,8 +406,19 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
               <script is:inline type="module" src="/scripts/error-summary.js"></script>
             </>
           )}
-          <p>The check uses the membership number above and the two names you give here, so give them as they are on your Mensa membership. They become the names on your profile.</p>
-          <form method="post" action={HERE} class="rule-form" novalidate>
+          {nameLock && (
+            <>
+              <p>The check uses the membership number and the names above.</p>
+              <form method="post" action={HERE} class="rule-form">
+                <input type="hidden" name="form" value="recheck" />
+                <input type="hidden" name="firstName" value={profile.firstName} />
+                <input type="hidden" name="lastName" value={profile.lastName} />
+                <div class="btns"><button class="button" type="submit">Check my membership again</button></div>
+              </form>
+            </>
+          )}
+          {!nameLock && <p>The check uses the membership number above and the two names you give here, so give them as they are on your Mensa membership. They become the names on your profile.</p>}
+          {!nameLock && <form method="post" action={HERE} class="rule-form" novalidate>
             <input type="hidden" name="form" value="recheck" />
             <fieldset>
               <legend>Your names for the check</legend>
@@ -399,10 +450,11 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
               />
               <div class="btns"><button class="button" type="submit">Check my membership again</button></div>
             </fieldset>
-          </form>
+          </form>}
         </section>
       )}
-      {view === 'waiting' && <p>Until then you can read every public page. Member access starts as soon as it is approved.</p>}
+      {view === 'waiting' && signupTry?.state === 'no_tries_left' && <p>Please contact the club's <a href="/officers">Membership Officer</a>, who can help. You can still read every public page.</p>}
+      {view === 'waiting' && signupTry?.state !== 'no_tries_left' && <p>Until then you can read every public page. Member access starts as soon as it is approved.</p>}
       {view === 'rejected' && <p>{contactBefore}<a href="/officers">Membership Officer</a>{contactAfter}</p>}
       {view === 'officer' && <p><a href="/officer-area">Go to the officer area</a></p>}
       <p><a href="/privacy">What we keep about you, and who can see it</a></p>

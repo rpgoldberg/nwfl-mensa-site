@@ -5,8 +5,9 @@ import { describe, expect, it } from 'vitest';
 
 const account = readFileSync('src/pages/account.astro', 'utf8');
 const LINK = '<a href="/privacy">';
-const FORM_VIEW = "{view === 'form' && (";
-const STANDING_VIEW = "{view !== undefined && view !== 'form' && (";
+// SIGNUP-RETRY: the form's view is also a sign-up whose details may be sent again (showForm); the other is every other view.
+const FORM_VIEW = '{showForm && (\n';
+const STANDING_VIEW = "{view !== undefined && view !== 'form' && !showForm && (";
 
 /**
  * How deep the privacy link sits inside its view's block, in braces and parentheses: 0 and 0 when it is
@@ -22,7 +23,7 @@ const LINK_LINE = /^ *<p><a href="\/privacy">What we keep about you, and who can
 
 describe('/account', () => {
   it('links to the privacy page beside the sign-up form, before its fields', () => {
-    const form = account.slice(account.indexOf("{view === 'form' && ("), account.indexOf("{view !== undefined && view !== 'form' && ("));
+    const form = account.slice(account.indexOf(FORM_VIEW), account.indexOf(STANDING_VIEW));
     expect(form).toContain(LINK);
     expect(form.indexOf(LINK)).toBeLessThan(form.indexOf('<form'));
     expect(depthIn(form.slice(FORM_VIEW.length))).toEqual([0, 0]);
@@ -30,7 +31,7 @@ describe('/account', () => {
   });
 
   it('links to the privacy page for every other standing, once', () => {
-    const standing = account.slice(account.indexOf("{view !== undefined && view !== 'form' && ("));
+    const standing = account.slice(account.indexOf(STANDING_VIEW));
     expect(standing.split(LINK)).toHaveLength(2);
     expect(depthIn(standing.slice(STANDING_VIEW.length))).toEqual([0, 0]);
     expect(standing).toMatch(LINK_LINE);
