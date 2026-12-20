@@ -1,0 +1,117 @@
+// SIGNUP-RETRY: what the real /account page says at the awkward moments of sending details again, its API scripted:
+// a form the page or the API would not take after the sign-up changed, an old form, and an API that fails midway.
+// Made-up people only. The browser's side is e2e/signup-retry.spec.ts.
+import { experimental_AstroContainer as AstroContainer } from 'astro/container';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const fake = vi.hoisted(() => ({ standing: (): Promise<unknown> => Promise.resolve({}), submit: (): Promise<void> => Promise.resolve() }));
+vi.mock('../../src/lib/auth/flow', async (actual) => ({ ...(await actual<object>()), runtimeDeps: () => ({}) }));
+vi.mock('../../src/lib/api/membership', async (actual) => ({
+  ...(await actual<object>()),
+  sessionReader: () => ({ reader: { bearer: 'x' }, lapsed: false }),
+  membershipApi: () => ({ getMyStanding: () => fake.standing(), submitSignup: () => fake.submit() }),
+}));
+import { ApiUnavailable } from '../../src/lib/api/client';
+import { SignupRefused } from '../../src/lib/api/membership';
+import { RETRY_REFUSED, RETRY_UNKNOWN, SIGNUP_REFUSED } from '../../src/lib/signup';
+import Account from '../../src/pages/account.astro';
+
+const ID = '6a1f0c8e-1b2c-4d3e-8f40-5a6b7c8d9e0f';
+const NEXT = '7b1f0c8e-1b2c-4d3e-8f40-5a6b7c8d9e0f';
+const NUMBER = '000012345';
+const session = { sid: 's', name: 'Sunny Madeup', givenName: 'Sunny', groups: ['nwfl-users'], enrolee: true, officer: false, exp: 4102444800 };
+const retry = { form: 'retry', retryOf: ID, firstName: 'Sunna', lastName: 'Madeup', membershipNumber: NUMBER };
+const first = { ...retry, form: 'signup', retryOf: '' };
+const bad = { membershipNumber: 'zz' };
+
+const waiting = (signupTry?: object) => ({ account: { status: 'pending', route: 'signup' }, officerTools: 'none', ...(signupTry ? { signupTry } : {}) });
+const left = (requestId: string, triesLeft: number) => waiting({ state: 'not_confirmed', requestId, triesLeft });
+const MEMBER = { account: { status: 'member', route: 'signup', verifiedOn: '2026-12-01' }, officerTools: 'none' };
+
+let container: AstroContainer;
+beforeAll(async () => {
+  container = await AstroContainer.create();
+});
+beforeEach(() => {
+  fake.submit = () => Promise.resolve();
+});
+
+async function send(form: Record<string, string>, standing: object | Error) {
+  fake.standing = () => (standing instanceof Error ? Promise.reject(standing) : Promise.resolve(standing));
+  const res = await container.renderToResponse(Account, {
+    request: new Request('https://example.org/account', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form) }),
+    locals: { session } as never,
+  });
+  const html = await res.text();
+  const main = /<main[^>]*>([\s\S]*)<\/main>/.exec(html)?.[1] ?? html;
+  const alerts = [...main.matchAll(/<p class="notice" role="alert">([\s\S]*?)<\/p>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, '').replace(/&#39;/g, "'").trim());
+  expect(main).not.toContain(NUMBER);
+  return { status: res.status, main, alerts };
+}
+const refusing = (reason: 'on_file' | 'invalid' | 'profile') => () => Promise.reject(new SignupRefused(reason));
+
+describe('a form the page did not accept', () => {
+  it.each<[string, object]>([
+    ['while the check runs', waiting()],
+    ['after the last try', waiting({ state: 'no_tries_left' })],
+    ['after a check that could not be completed', waiting({ state: 'could_not_complete' })],
+    ['after an approval', MEMBER],
+    ['after a rejection', { account: { status: 'removed', route: 'signup' }, officerTools: 'none' }],
+    ['after a later try was not confirmed', left(NEXT, 1)],
+  ])('%s: says it was not sent and no try was used', async (_when, standing) => {
+    for (const form of [retry, first]) {
+      const page = await send({ ...form, ...bad }, standing);
+      expect(page.status).toBe(400);
+      expect(page.alerts).toEqual([RETRY_REFUSED.on_file]);
+    }
+  });
+
+  it('while its own sign-up may still be sent: the problem by its field, as before, and no other message', async () => {
+    const again = await send({ ...retry, ...bad }, left(ID, 2));
+    expect(again.alerts).toEqual([]);
+    expect(again.main).toContain('data-error-summary');
+    const fresh = await send({ ...first, ...bad }, { officerTools: 'none' });
+    expect(fresh.alerts).toEqual([]);
+    expect(fresh.main).toContain('data-error-summary');
+  });
+});
+
+describe('an old sign-up form, refused', () => {
+  it('while the details are not confirmed, or no try is left: one message, that agrees with the page', async () => {
+    fake.submit = refusing('on_file');
+    for (const standing of [left(ID, 2), waiting({ state: 'no_tries_left' })]) {
+      const page = await send(first, standing);
+      expect(page.status).toBe(409);
+      expect(page.alerts).toEqual([RETRY_REFUSED.on_file]);
+      expect(page.main).not.toContain('An officer will look at it');
+    }
+  });
+
+  it('while the sign-up only waits: as before', async () => {
+    fake.submit = refusing('on_file');
+    expect((await send(first, waiting())).alerts).toEqual([SIGNUP_REFUSED.on_file]);
+  });
+});
+
+describe('an API that fails while details are sent again', () => {
+  it('says we cannot tell, to open the page again first, and nothing of a try used or not; the names stay', async () => {
+    expect(RETRY_UNKNOWN).toBe('Something went wrong, and we cannot tell whether your details were sent.');
+    fake.submit = () => Promise.reject(new ApiUnavailable('SubmitSignup'));
+    const page = await send(retry, left(ID, 2));
+    expect(page.status).toBe(503);
+    expect(page.alerts).toEqual([`${RETRY_UNKNOWN} Before you send them again, open this page again to see where your sign-up stands.`]);
+    expect(page.main).toContain('<a href="/account">open this page again</a>');
+    expect(page.main).not.toMatch(/no try was used|temporarily unavailable/i);
+    expect(page.main).toContain('value="Sunna"');
+    expect(page.main).toContain('value="Madeup"');
+  });
+
+  it('says the same when the account cannot be read either', async () => {
+    fake.submit = () => Promise.reject(new ApiUnavailable('SubmitSignup'));
+    const page = await send(retry, new ApiUnavailable('GetMyAccount'));
+    expect(page.status).toBe(503);
+    expect(page.alerts).toHaveLength(1);
+    expect(page.alerts[0]).toContain(RETRY_UNKNOWN);
+    expect(page.main).not.toMatch(/no try was used|temporarily unavailable/i);
+  });
+});
