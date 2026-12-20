@@ -21,7 +21,7 @@
 // form again (the API removes the account the rejection closed).
 import type { Session } from '../../server/session.mjs';
 import { isAdmin } from './approval-rules';
-import type { Check, Decision, HandApprovalState, MembershipApi, MyAccount, OfficerCheckState, OfficerToolsState, PendingSignup, RejectedSignup, Route, Typed } from './api/membership';
+import type { Check, Decision, HandApprovalState, MembershipApi, MyAccount, OfficerCheckState, NameLockState, OfficerToolsState, PendingSignup, RejectedSignup, Route, SignupTryInfo, Typed } from './api/membership';
 import { type SessionReaderDeps, sessionReader } from './api/membership';
 import { ZONE } from './calendar';
 
@@ -33,6 +33,35 @@ export const MAX_FIRST_NAME = 80;
 export const MAX_NUMBER_DIGITS = 12;
 
 export const WAITING = 'Your sign-up is waiting for an officer to approve it.';
+
+/**
+ * SIGNUP-RETRY: what the check of a waiting sign-up came to. One line whatever was wrong: never which detail, and
+ * never that a number is already claimed, which would tell a stranger about someone else's sign-up.
+ */
+export const NOT_CONFIRMED = 'We could not confirm the details you sent.';
+export const NO_TRIES_LEFT = 'We could not confirm the details you sent, and you have no tries left.';
+export const CHECK_INCOMPLETE = 'We could not finish checking your details. There is nothing you need to do: an officer will look at your sign-up.';
+const TRY_TEXT: Record<SignupTryInfo['state'], string> = { not_confirmed: NOT_CONFIRMED, no_tries_left: NO_TRIES_LEFT, could_not_complete: CHECK_INCOMPLETE };
+export const triesLeftText = (left: number): string => (left === 1 ? 'You have 1 try left.' : `You have ${left} tries left.`);
+
+/** SIGNUP-RETRY: details sent again that the API would not take. None of them uses a try. */
+export const RETRY_REFUSED: Record<'invalid' | 'on_file' | 'profile', string> = {
+  invalid: 'Your details were not sent, and no try was used. Check your names and membership number, and send them again.',
+  // Sent twice, sent from two places, or decided by an officer meanwhile; an API from before the retry says it too.
+  on_file: 'This form was not sent, and no try was used. Your sign-up has changed since you opened the page: you may have sent it already.',
+  profile: 'Your sign-in account has no name or email address yet, so your details could not be sent. No try was used. Please contact an officer for help.',
+};
+
+/** SIGNUP-RETRY: the API failed while details were sent again. It may have taken them or not, so nothing is said of a try. The page adds what to do. */
+export const RETRY_UNKNOWN = 'Something went wrong, and we cannot tell whether your details were sent.';
+
+/** NAME-LOCK: why a member's names are shown and not asked for, and whom to ask. The page links the officer's title. */
+export const NAME_LOCK_TEXT: Record<NameLockState, string> = {
+  confirmed: "The membership check confirmed your name, so you cannot change it here. If your name has changed, please ask the club's Membership Officer.",
+  being_checked: "Your name is being checked, so you cannot change it just now. If it is wrong, please ask the club's Membership Officer.",
+};
+/** NAME-LOCK: after a change the API refused. */
+export const nameKept = (lock: NameLockState): string => `Your name was not changed. ${lock === 'confirmed' ? 'The membership check has confirmed it.' : 'It is being checked just now.'}`;
 
 export interface SignupForm {
   firstName: string;
@@ -105,6 +134,12 @@ export function parseSignupForm(field: (name: string) => string | undefined): Pa
   return { ok: true, value: { ...names, membershipNumber } };
 }
 
+/** SIGNUP-RETRY: the sign-up the form replaces, by the id the API gave the page; none when it is not one. */
+export function retryOfForm(field: (name: string) => string | undefined): string | undefined {
+  const id = field('retryOf') ?? '';
+  return REQUEST_ID.test(id) ? id : undefined;
+}
+
 /** PROFILE-ID: the profile form's two names, checked as the sign-up's. A number posted with them is never read. */
 export function parseProfileForm(field: (name: string) => string | undefined): ParsedProfile {
   const { names, errors } = namesOf(field);
@@ -165,9 +200,10 @@ export function typedFacts(typed: Typed): Array<[string, string]> {
  * typed, how the person came, and the day they signed up when the API sent it. The membership check
  * follows as its own pair across the card (checkText), so its sentence is never squeezed into a cell.
  */
-export function pendingFacts(signup: Pick<PendingSignup, 'firstName' | 'lastName' | 'membershipNumber' | 'route' | 'createdAt'>): Array<[string, string]> {
+export function pendingFacts(signup: Pick<PendingSignup, 'firstName' | 'lastName' | 'membershipNumber' | 'route' | 'createdAt' | 'tryNumber' | 'triesAllowed'>): Array<[string, string]> {
   const facts: Array<[string, string]> = [...typedFacts(signup), ['How they came', ROUTE_TEXT[signup.route]]];
   if (signup.createdAt) facts.push(['Signed up', formatMoment(signup.createdAt)]);
+  if (signup.tryNumber !== undefined) facts.push(['Try', `${signup.tryNumber} of ${signup.triesAllowed}`]);
   return facts;
 }
 
@@ -290,8 +326,9 @@ export const STANDING_TEXT: Record<Exclude<AccountView, 'form'>, string> = {
   'not-club': 'This sign-in is not one of the group’s accounts, so there is nothing to sign up for here.',
 };
 
-/** The standing line for a view, a guest member's in their own words (OFFICER-VERIFY). */
-export function standingText(view: Exclude<AccountView, 'form'>, account: MyAccount | undefined): string {
+/** The standing line for a view: a guest member's in their own words (OFFICER-VERIFY), a waiting sign-up's by its check (SIGNUP-RETRY). */
+export function standingText(view: Exclude<AccountView, 'form'>, account: MyAccount | undefined, signupTry?: SignupTryInfo): string {
+  if (view === 'waiting' && signupTry !== undefined) return TRY_TEXT[signupTry.state];
   if (view === 'member' && (account?.localGroup === 'guest' || account?.localGroup === 'guest_unlisted')) return GUEST_TEXT;
   return STANDING_TEXT[view];
 }

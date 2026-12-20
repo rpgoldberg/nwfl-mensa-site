@@ -97,8 +97,12 @@ describe('/privacy', () => {
   });
 
   it('says the Your account page shows the name, number and local group, and the name can be corrected there', () => {
-    expect(text).toContain('Once you are approved, the Your account page shows your name, number and local group, and you can correct your name there.');
+    expect(text).toContain('Once you are approved, the Your account page shows your name, number and local group. You can correct your name there until the membership check confirms it.');
     expect(readFileSync('src/pages/account.astro', 'utf8')).toContain('<dt>Local group</dt>');
+  });
+
+  it('SIGNUP-RETRY: says details sent again are kept beside the first', () => {
+    expect(text).toContain('If you send your details again, we keep each set.');
   });
 
   it('OFFICER-VERIFY: says officers pass the same check before their officer tools open (api/src/auth/caller.ts)', () => {
@@ -266,7 +270,8 @@ describe('/privacy', () => {
         'the date you signed up, whether your sign-up was approved, who decided (an officer, or the check) and when;',
         'your local group as the check reports it (it makes you a chapter or a guest member), and whether the check confirmed your first name;',
         'the result of the membership check, and of any new check you ask for, and the date your membership was last confirmed.',
-        'Once you are approved, the Your account page shows your name, number and local group, and you can correct your name there.',
+        'If you send your details again, we keep each set.',
+        'Once you are approved, the Your account page shows your name, number and local group. You can correct your name there until the membership check confirms it.',
         "What we do not keep We never ask for the user name or password you use at American Mensa's website, and we do not keep them. We check your membership with Mensa's own records.",
         "Your password for this site is kept by our sign-in service; the site's own pages never see it. We do not keep your address, phone number or birthday.",
         "Who can see it You. The officers who approve sign-ups, and the site's Admin: what you typed, your email address and the result of the membership check.",

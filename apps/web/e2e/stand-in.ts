@@ -98,7 +98,15 @@ export const ACCOUNTS = {
   'officer-recheck': '00000000-0000-4000-8000-0000000000fb',
   'officer-guest': '00000000-0000-4000-8000-0000000000fc',
   editor: '00000000-0000-4000-8000-0000000000fd',
+  unconfirmed: '00000000-0000-4000-8000-000000000101',
+  'check-failed': '00000000-0000-4000-8000-000000000102',
+  'name-confirmed': '00000000-0000-4000-8000-000000000103',
+  'name-checking': '00000000-0000-4000-8000-000000000104',
+  'officer-confirmed': '00000000-0000-4000-8000-000000000105',
 };
+
+/** SIGNUP-RETRY: numbers the stand-in's check answers at once, not confirmed; any other stays being checked. */
+export const UNCONFIRMED_NUMBER = '000099999';
 
 /**
  * W-SIGNUP: the sign-ups waiting in api.mjs's queue (SIGNUP_QUEUE there), oldest first. The stand-in

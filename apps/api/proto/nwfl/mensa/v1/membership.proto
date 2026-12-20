@@ -99,8 +99,42 @@ enum OfficerCheck {
   OFFICER_CHECK_AWAITING_APPROVER = 5;
 }
 
+// SIGNUP-RETRY: what a person whose sign-up still waits is told of its check.
+enum SignupTryState {
+  // Nothing to say: the check has not answered, or an approver has the
+  // sign-up (an email mismatch and another local group among them).
+  SIGNUP_TRY_STATE_UNSPECIFIED = 0;
+  // The check did not confirm the details; the owner may send them again
+  // (SubmitSignup retry_of). Never which detail, nor why.
+  SIGNUP_TRY_STATE_NOT_CONFIRMED = 1;
+  // The same, with every try used: an officer helps from here.
+  SIGNUP_TRY_STATE_NO_TRIES_LEFT = 2;
+  // The check could not be completed: there is nothing for the owner to do.
+  SIGNUP_TRY_STATE_COULD_NOT_COMPLETE = 3;
+}
+
+message SignupTry {
+  SignupTryState state = 1;
+  // With NOT_CONFIRMED only: the sign-up to name in retry_of, and how many
+  // more times the details may be sent.
+  string request_id = 2;
+  int32 tries_left = 3;
+}
+
+// NAME-LOCK: whether the member may change the names on their own profile.
+enum NameLock {
+  // They may.
+  NAME_LOCK_UNSPECIFIED = 0;
+  // The membership check confirmed the number and both names.
+  NAME_LOCK_CONFIRMED = 1;
+  // A fresh check of these names is asked for, or held for an approver.
+  NAME_LOCK_BEING_CHECKED = 2;
+}
+
 // GetSignupRequest: where one sign-up stands.
 enum SignupDecision {
+  // SIGNUP-RETRY: also a try its owner replaced by sending the details again,
+  // which no officer decided.
   SIGNUP_DECISION_UNSPECIFIED = 0;
   SIGNUP_DECISION_PENDING = 1;
   SIGNUP_DECISION_APPROVED = 2;
@@ -156,6 +190,10 @@ message SignupRequest {
   // officer tools by itself: ApproveSignup with confirmed_warning confirms the
   // check, RejectSignup declines it, and neither changes the account.
   bool fresh_check = 16;
+  // SIGNUP-RETRY: which of the person's tries this is, from 1, and how many
+  // they have. Both 0 for a fresh check.
+  int32 try_number = 17;
+  int32 tries_allowed = 18;
 }
 
 // OFFICER-VERIFY (switched on): what an approver may do with a sign-up by hand.
@@ -214,6 +252,8 @@ message MemberProfile {
   // OFFICER-VERIFY: the local group the membership check reported; empty when
   // none was. Not changed by the member.
   string local_group = 4;
+  // NAME-LOCK: whether UpdateMyProfile would refuse, and why.
+  NameLock name_lock = 5;
 }
 
 // An account as the approvers see it, for removal and the yearly re-check.
@@ -245,7 +285,8 @@ enum CorrectionReason {
 
 // PROFILE-ERASE: a decided sign-up as the Admin alone sees it, to erase it at
 // the person's request or to correct its number. Never an erased one: it holds
-// nothing to show.
+// nothing to show; nor (SIGNUP-RETRY) a try its owner replaced, which no officer
+// decided: erasing the person erases it too.
 message SignupRecord {
   string request_id = 1;
   string display_name = 2;
@@ -277,7 +318,15 @@ service MembershipService {
   // (sent, it must be the one on file, else INVALID_ARGUMENT). The account
   // keeps its standing meanwhile, and the answer carries the same request_id.
   // While a fresh check runs, and for everyone else with a sign-up on file:
-  // ALREADY_EXISTS, as before.
+  // ALREADY_EXISTS, as before. Names the check already confirmed do not change
+  // here either (NAME-LOCK): sent, they must be the ones on file.
+  //
+  // SIGNUP-RETRY: with retry_of naming the caller's own waiting sign-up, which
+  // the check did not confirm (GetMyAccount signup_try NOT_CONFIRMED), that
+  // sign-up is closed and this one takes its place, under a new request_id.
+  // Three tries in all; an approver's reopening gives three more. Every other
+  // retry_of (another person's, one replaced already, a check still running, no
+  // try left) gets the same ALREADY_EXISTS, and uses no try.
   rpc SubmitSignup(SubmitSignupRequest) returns (SubmitSignupResponse);
   rpc GetMyAccount(GetMyAccountRequest) returns (GetMyAccountResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -285,7 +334,9 @@ service MembershipService {
   // PROFILE-ID: an approved member changes their own first and last name. The
   // membership number has no field here and no other way in: a request that
   // carries any other field is INVALID_ARGUMENT, and nothing changes. Anyone
-  // without an approved sign-up: FAILED_PRECONDITION.
+  // without an approved sign-up: FAILED_PRECONDITION. NAME-LOCK (switched on):
+  // names the check confirmed, or is checking, are INVALID_ARGUMENT too, which
+  // a site from before the lock already says as "not saved".
   rpc UpdateMyProfile(UpdateMyProfileRequest) returns (UpdateMyProfileResponse);
   // Approvers only.
   rpc ListSignupRequests(ListSignupRequestsRequest) returns (ListSignupRequestsResponse) {
@@ -367,6 +418,9 @@ message SubmitSignupRequest {
   // the verifier to confirm. Optional on a plain sign-up; REQUIRED on the
   // invite route (an invited person, or one holding an officer power).
   string first_name = 3;
+  // SIGNUP-RETRY: empty for a first sign-up; else the caller's own sign-up this
+  // one replaces, as GetMyAccount signup_try gave it.
+  string retry_of = 4;
 }
 
 message SubmitSignupResponse {
@@ -386,6 +440,8 @@ message GetMyAccountResponse {
   // OFFICER-VERIFY: for an approved account whose officer tools wait, what
   // opens them.
   OfficerCheck officer_check = 4;
+  // SIGNUP-RETRY: while the caller's sign-up waits, what its check came to.
+  SignupTry signup_try = 5;
 }
 
 message GetSignupRequestRequest {

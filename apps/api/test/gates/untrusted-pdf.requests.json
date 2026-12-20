@@ -2438,6 +2438,12 @@
         "number": 3,
         "type": "string",
         "label": "optional"
+      },
+      {
+        "name": "retry_of",
+        "number": 4,
+        "type": "string",
+        "label": "optional"
       }
     ]
   },
