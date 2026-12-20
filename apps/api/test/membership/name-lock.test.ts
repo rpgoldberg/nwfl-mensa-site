@@ -4,12 +4,13 @@
 // Members the check did not confirm change their names as before. OFFICER_VERIFY off: all as before (SR-8).
 // Every name and number here is made up.
 import { Code } from '@connectrpc/connect';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import { MembershipService, NameLock, OfficerCheck } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MembershipVerifierService, VerificationOutcome as O } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { type Api, startApi } from '../helpers/api.js';
-import { live } from '../helpers/pg.js';
+import { APP, APP_PW, live, urlFor } from '../helpers/pg.js';
 import { type Seeded, seedAccount } from '../helpers/standing.js';
 
 const CHAPTER = 'Northwest Florida Mensa';
@@ -103,6 +104,28 @@ describe.skipIf(!live)('NAME-LOCK', () => {
       await expect(m(on).updateMyProfile(NEW, as(p.officer))).rejects.toMatchObject({ rawMessage: BEING_CHECKED });
       await m(on).approveSignup({ requestId: p.id, confirmedWarning: true }, as('approver'));
       expect(await profile(on, p.officer)).toMatchObject({ firstName: 'Pat', lastName: 'Right', nameLock: NameLock.CONFIRMED });
+    });
+
+    it('refuses a change that waited behind a request for a fresh check: the names being checked stay', async () => {
+      const p = await seeded(on, { verification: 'not_found' });
+      const other = new pg.Client({ connectionString: urlFor(APP, APP_PW, on.db) });
+      await other.connect();
+      try {
+        const { rows } = await other.query<{ pid: number }>(`SELECT pg_backend_pid() AS pid`);
+        await other.query('BEGIN');
+        await other.query(`UPDATE signup_request SET first_name = 'Asked', last_name = 'Right', recheck_requested_at = now() WHERE id = $1`, [p.id]);
+        const change = m(on).updateMyProfile(NEW, as(p.member)).then(
+          () => 'changed',
+          (error: unknown) => (error as { rawMessage?: string }).rawMessage,
+        );
+        // Until the change really waits on that row.
+        await expect.poll(async () => (await on.pool.query(`SELECT 1 FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid))`, [rows[0]?.pid])).rowCount, { timeout: 10_000, interval: 20 }).toBe(1);
+        await other.query('COMMIT');
+        expect(await change).toBe(BEING_CHECKED);
+      } finally {
+        await other.end();
+      }
+      expect(await profile(on, p.member)).toMatchObject({ firstName: 'Asked', lastName: 'Right', nameLock: NameLock.BEING_CHECKED });
     });
 
     it('gives the form back when the fresh check does not confirm them', async () => {
