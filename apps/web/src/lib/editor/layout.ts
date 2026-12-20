@@ -80,6 +80,7 @@ export function turnWord(turn: number): string {
 export function printsLine(piece: PlacedPiece): string {
   if (piece.prints === undefined) return 'Not printed in the proof of your copy as it stands.';
   const where = `${SECTION_WORDS[piece.prints.section]}, ${turnWord(piece.prints.turn)} there.`;
+  if (piece.byChoice) return `Placed by your saved choice: it prints in ${where}`;
   return piece.place === undefined ? `Not placed yet: the site prints it in ${where}` : `Prints in ${where}`;
 }
 

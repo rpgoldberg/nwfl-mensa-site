@@ -134,7 +134,10 @@ describe.skipIf(!live)('schema after COMPOSE C1 (0044)', () => {
         const run = await migrate(at43, await treeBelow(`${at43}-tree`, 44));
         expect(run.code, run.stderr).toBe(0);
         const before = new Set(await tables(at43));
-        expect((await tables(fresh)).filter((t) => !before.has(t))).toEqual(Object.keys(LISTED_0044));
+        // 0044 alone, with none of what a later migration adds.
+        const to44 = await migrate(at43, await treeBelow(`${at43}-tree44`, 45));
+        expect(to44.code, to44.stderr).toBe(0);
+        expect((await tables(at43)).filter((t) => !before.has(t))).toEqual(Object.keys(LISTED_0044));
       } finally {
         await dockerExec(['sh', '-c', `rm -rf /tmp/${at43}-*`]);
         await dropDatabase(at43);

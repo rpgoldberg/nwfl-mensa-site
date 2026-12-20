@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
 import { ContentKind, ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
-import { MINUTES_TO_COME } from '../../src/render/proof.js';
+import { MINUTES_TO_COME } from '../../src/render/issue-input.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
 import { signedOff } from '../helpers/content.js';
 import { live, url } from '../helpers/pg.js';

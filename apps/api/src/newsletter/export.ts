@@ -28,7 +28,8 @@ export interface CalendarReader {
 
 const FROZEN = new Set(['proof', 'published']);
 // Print order: the President first, minutes last; by title within a kind, then slug, so it is the same on every export.
-const KIND_ORDER = ['president_report', 'announcement', 'article', 'treasurer_summary', 'document', 'page', 'minutes'];
+/** The kinds in print order. */
+export const KIND_ORDER: readonly string[] = ['president_report', 'announcement', 'article', 'treasurer_summary', 'document', 'page', 'minutes'];
 const PRINT_ORDER = 'ORDER BY array_position($2::text[], i.kind::text), v.title, i.slug';
 
 export interface PinnedRow {
@@ -93,8 +94,6 @@ export const PINNABLE = `FROM content_item i JOIN content_version v ON v.id = i.
    WHERE i.state = 'published' AND ((v.target_newsletter AND v.edition_id = $1) OR (s.item_id IS NOT NULL AND v.visibility <> 'officers'))`;
 const placeOf = (column: 'section' | 'position' | 'size'): string => `CASE WHEN l.item_id IS NOT NULL THEN l.${column} ELSE s.${column} END`;
 /** The place a pin keeps (R2), over PINNABLE: its place in the edition's layout, else its standing place, else none. */
-export const PLACE = `${placeOf('section')}, ${placeOf('position')}, ${placeOf('size')}`;
-/** PLACE, each column named. */
 export const PLACE_NAMED = `${placeOf('section')} AS section, ${placeOf('position')} AS position, ${placeOf('size')} AS size`;
 
 /**

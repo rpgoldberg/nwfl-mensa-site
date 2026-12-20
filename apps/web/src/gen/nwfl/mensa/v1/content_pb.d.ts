@@ -2435,6 +2435,13 @@ export declare type LayoutPiece = Message<"nwfl.mensa.v1.LayoutPiece"> & {
    * @generated from field: nwfl.mensa.v1.PrintPlace print_place = 3;
    */
   printPlace?: PrintPlace | undefined;
+
+  /**
+   * COMPOSE C2: it has no place of its own, and prints there by a saved choice.
+   *
+   * @generated from field: bool by_choice = 4;
+   */
+  byChoice: boolean;
 };
 
 /**
@@ -4079,6 +4086,434 @@ export declare type TickReportComparedResponse = Message<"nwfl.mensa.v1.TickRepo
 export declare const TickReportComparedResponseSchema: GenMessage<TickReportComparedResponse>;
 
 /**
+ * @generated from message nwfl.mensa.v1.ChoiceSpot
+ */
+export declare type ChoiceSpot = Message<"nwfl.mensa.v1.ChoiceSpot"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.ChoiceWhere where = 1;
+   */
+  where: ChoiceWhere;
+
+  /**
+   * AFTER_KIND: the kind. AFTER_CHOICE: that choice's kind (read only).
+   *
+   * @generated from field: nwfl.mensa.v1.ContentKind kind = 2;
+   */
+  kind: ContentKind;
+
+  /**
+   * @generated from field: string choice_id = 3;
+   */
+  choiceId: string;
+
+  /**
+   * AFTER_CHOICE: that choice's office, empty for every office (read only).
+   *
+   * @generated from field: string office_title = 4;
+   */
+  officeTitle: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ChoiceSpot.
+ * Use `create(ChoiceSpotSchema)` to create a new message.
+ */
+export declare const ChoiceSpotSchema: GenMessage<ChoiceSpot>;
+
+/**
+ * A saved choice: a section, a place in it and a size, for a kind of piece.
+ * Never a title, a text, a person or an amount.
+ *
+ * @generated from message nwfl.mensa.v1.LayoutPreference
+ */
+export declare type LayoutPreference = Message<"nwfl.mensa.v1.LayoutPreference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.ContentKind kind = 2;
+   */
+  kind: ContentKind;
+
+  /**
+   * Empty for pieces of the kind from every office.
+   *
+   * @generated from field: string office_id = 3;
+   */
+  officeId: string;
+
+  /**
+   * @generated from field: string office_title = 4;
+   */
+  officeTitle: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.LayoutSection section = 5;
+   */
+  section: LayoutSection;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.PieceSize size = 6;
+   */
+  size: PieceSize;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.ChoiceSpot spot = 7;
+   */
+  spot?: ChoiceSpot | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.LayoutPreference.
+ * Use `create(LayoutPreferenceSchema)` to create a new message.
+ */
+export declare const LayoutPreferenceSchema: GenMessage<LayoutPreference>;
+
+/**
+ * A choice to preview or save, in place of the one its kind and office have.
+ *
+ * @generated from message nwfl.mensa.v1.LayoutPreferenceChange
+ */
+export declare type LayoutPreferenceChange = Message<"nwfl.mensa.v1.LayoutPreferenceChange"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.ContentKind kind = 1;
+   */
+  kind: ContentKind;
+
+  /**
+   * @generated from field: string office_id = 2;
+   */
+  officeId: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.LayoutSection section = 3;
+   */
+  section: LayoutSection;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.PieceSize size = 4;
+   */
+  size: PieceSize;
+
+  /**
+   * Unset: where the choice stands now in that section, else the kind's usual
+   * place there, else last.
+   *
+   * @generated from field: nwfl.mensa.v1.ChoiceSpot spot = 5;
+   */
+  spot?: ChoiceSpot | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.LayoutPreferenceChange.
+ * Use `create(LayoutPreferenceChangeSchema)` to create a new message.
+ */
+export declare const LayoutPreferenceChangeSchema: GenMessage<LayoutPreferenceChange>;
+
+/**
+ * A piece as an issue prints it, with the title the caller's copy gives it.
+ *
+ * @generated from message nwfl.mensa.v1.PrintedPiece
+ */
+export declare type PrintedPiece = Message<"nwfl.mensa.v1.PrintedPiece"> & {
+  /**
+   * Empty for "Minutes to come".
+   *
+   * @generated from field: string item_id = 1;
+   */
+  itemId: string;
+
+  /**
+   * @generated from field: string title = 2;
+   */
+  title: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.ContentKind kind = 3;
+   */
+  kind: ContentKind;
+
+  /**
+   * @generated from field: string office_title = 4;
+   */
+  officeTitle: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.PrintPlace place = 5;
+   */
+  place?: PrintPlace | undefined;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.PieceSize size = 6;
+   */
+  size: PieceSize;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.PrintedPiece.
+ * Use `create(PrintedPieceSchema)` to create a new message.
+ */
+export declare const PrintedPieceSchema: GenMessage<PrintedPiece>;
+
+/**
+ * @generated from message nwfl.mensa.v1.IssueOrder
+ */
+export declare type IssueOrder = Message<"nwfl.mensa.v1.IssueOrder"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Edition edition = 1;
+   */
+  edition?: Edition | undefined;
+
+  /**
+   * In print order.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.PrintedPiece before = 2;
+   */
+  before: PrintedPiece[];
+
+  /**
+   * @generated from field: repeated nwfl.mensa.v1.PrintedPiece after = 3;
+   */
+  after: PrintedPiece[];
+
+  /**
+   * Pieces this choice is for that keep the place the Editor gave them here.
+   *
+   * @generated from field: int32 keep_own_place = 4;
+   */
+  keepOwnPlace: number;
+
+  /**
+   * Pieces picked for the issue that the caller's copy does not print.
+   *
+   * @generated from field: int32 not_shown = 5;
+   */
+  notShown: number;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.IssueOrder.
+ * Use `create(IssueOrderSchema)` to create a new message.
+ */
+export declare const IssueOrderSchema: GenMessage<IssueOrder>;
+
+/**
+ * @generated from message nwfl.mensa.v1.ListLayoutPreferencesRequest
+ */
+export declare type ListLayoutPreferencesRequest = Message<"nwfl.mensa.v1.ListLayoutPreferencesRequest"> & {
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ListLayoutPreferencesRequest.
+ * Use `create(ListLayoutPreferencesRequestSchema)` to create a new message.
+ */
+export declare const ListLayoutPreferencesRequestSchema: GenMessage<ListLayoutPreferencesRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.ListLayoutPreferencesResponse
+ */
+export declare type ListLayoutPreferencesResponse = Message<"nwfl.mensa.v1.ListLayoutPreferencesResponse"> & {
+  /**
+   * In print order.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.LayoutPreference preferences = 1;
+   */
+  preferences: LayoutPreference[];
+
+  /**
+   * Sent back with a removal.
+   *
+   * @generated from field: string preferences_token = 2;
+   */
+  preferencesToken: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.ListLayoutPreferencesResponse.
+ * Use `create(ListLayoutPreferencesResponseSchema)` to create a new message.
+ */
+export declare const ListLayoutPreferencesResponseSchema: GenMessage<ListLayoutPreferencesResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.PreviewLayoutPreferenceRequest
+ */
+export declare type PreviewLayoutPreferenceRequest = Message<"nwfl.mensa.v1.PreviewLayoutPreferenceRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.LayoutPreferenceChange change = 2;
+   */
+  change?: LayoutPreferenceChange | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.PreviewLayoutPreferenceRequest.
+ * Use `create(PreviewLayoutPreferenceRequestSchema)` to create a new message.
+ */
+export declare const PreviewLayoutPreferenceRequestSchema: GenMessage<PreviewLayoutPreferenceRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.PreviewLayoutPreferenceResponse
+ */
+export declare type PreviewLayoutPreferenceResponse = Message<"nwfl.mensa.v1.PreviewLayoutPreferenceResponse"> & {
+  /**
+   * The choice as it would be saved; its id is empty while it is a new one.
+   *
+   * @generated from field: nwfl.mensa.v1.LayoutPreference preference = 1;
+   */
+  preference?: LayoutPreference | undefined;
+
+  /**
+   * The places it could go in its section, in print order.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.ChoiceSpot spots = 2;
+   */
+  spots: ChoiceSpot[];
+
+  /**
+   * @generated from field: nwfl.mensa.v1.IssueOrder this_issue = 3;
+   */
+  thisIssue?: IssueOrder | undefined;
+
+  /**
+   * Unset when no later issue is open.
+   *
+   * @generated from field: nwfl.mensa.v1.IssueOrder next_issue = 4;
+   */
+  nextIssue?: IssueOrder | undefined;
+
+  /**
+   * Sent back with the save.
+   *
+   * @generated from field: string preview_token = 5;
+   */
+  previewToken: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.PreviewLayoutPreferenceResponse.
+ * Use `create(PreviewLayoutPreferenceResponseSchema)` to create a new message.
+ */
+export declare const PreviewLayoutPreferenceResponseSchema: GenMessage<PreviewLayoutPreferenceResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveLayoutPreferenceRequest
+ */
+export declare type SaveLayoutPreferenceRequest = Message<"nwfl.mensa.v1.SaveLayoutPreferenceRequest"> & {
+  /**
+   * @generated from field: string edition_id = 1;
+   */
+  editionId: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.LayoutPreferenceChange change = 2;
+   */
+  change?: LayoutPreferenceChange | undefined;
+
+  /**
+   * @generated from field: string preview_token = 3;
+   */
+  previewToken: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveLayoutPreferenceRequest.
+ * Use `create(SaveLayoutPreferenceRequestSchema)` to create a new message.
+ */
+export declare const SaveLayoutPreferenceRequestSchema: GenMessage<SaveLayoutPreferenceRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.SaveLayoutPreferenceResponse
+ */
+export declare type SaveLayoutPreferenceResponse = Message<"nwfl.mensa.v1.SaveLayoutPreferenceResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.LayoutPreference preference = 1;
+   */
+  preference?: LayoutPreference | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.SaveLayoutPreferenceResponse.
+ * Use `create(SaveLayoutPreferenceResponseSchema)` to create a new message.
+ */
+export declare const SaveLayoutPreferenceResponseSchema: GenMessage<SaveLayoutPreferenceResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.RemoveLayoutPreferenceRequest
+ */
+export declare type RemoveLayoutPreferenceRequest = Message<"nwfl.mensa.v1.RemoveLayoutPreferenceRequest"> & {
+  /**
+   * @generated from field: string preference_id = 1;
+   */
+  preferenceId: string;
+
+  /**
+   * @generated from field: string preferences_token = 2;
+   */
+  preferencesToken: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.RemoveLayoutPreferenceRequest.
+ * Use `create(RemoveLayoutPreferenceRequestSchema)` to create a new message.
+ */
+export declare const RemoveLayoutPreferenceRequestSchema: GenMessage<RemoveLayoutPreferenceRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.RemoveLayoutPreferenceResponse
+ */
+export declare type RemoveLayoutPreferenceResponse = Message<"nwfl.mensa.v1.RemoveLayoutPreferenceResponse"> & {
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.RemoveLayoutPreferenceResponse.
+ * Use `create(RemoveLayoutPreferenceResponseSchema)` to create a new message.
+ */
+export declare const RemoveLayoutPreferenceResponseSchema: GenMessage<RemoveLayoutPreferenceResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetNextEditionRequest
+ */
+export declare type GetNextEditionRequest = Message<"nwfl.mensa.v1.GetNextEditionRequest"> & {
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetNextEditionRequest.
+ * Use `create(GetNextEditionRequestSchema)` to create a new message.
+ */
+export declare const GetNextEditionRequestSchema: GenMessage<GetNextEditionRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetNextEditionResponse
+ */
+export declare type GetNextEditionResponse = Message<"nwfl.mensa.v1.GetNextEditionResponse"> & {
+  /**
+   * The last regular issue, of any status; both unset when there is none.
+   *
+   * @generated from field: nwfl.mensa.v1.Edition last = 1;
+   */
+  last?: Edition | undefined;
+
+  /**
+   * No id and no status: not an issue yet.
+   *
+   * @generated from field: nwfl.mensa.v1.Edition suggested = 2;
+   */
+  suggested?: Edition | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetNextEditionResponse.
+ * Use `create(GetNextEditionResponseSchema)` to create a new message.
+ */
+export declare const GetNextEditionResponseSchema: GenMessage<GetNextEditionResponse>;
+
+/**
  * @generated from enum nwfl.mensa.v1.ContentKind
  */
 export enum ContentKind {
@@ -4738,6 +5173,50 @@ export enum FiguresState {
 export declare const FiguresStateSchema: GenEnum<FiguresState>;
 
 /**
+ * COMPOSE C2: where in its section a saved choice goes.
+ *
+ * @generated from enum nwfl.mensa.v1.ChoiceWhere
+ */
+export enum ChoiceWhere {
+  /**
+   * @generated from enum value: CHOICE_WHERE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Where its kind goes anyway: a change of size alone. Only in the kind's
+   * own section.
+   *
+   * @generated from enum value: CHOICE_WHERE_USUAL = 1;
+   */
+  USUAL = 1,
+
+  /**
+   * @generated from enum value: CHOICE_WHERE_FIRST = 2;
+   */
+  FIRST = 2,
+
+  /**
+   * After the section's pieces of `kind` that follow no choice.
+   *
+   * @generated from enum value: CHOICE_WHERE_AFTER_KIND = 3;
+   */
+  AFTER_KIND = 3,
+
+  /**
+   * After the pieces of the choice `choice_id`.
+   *
+   * @generated from enum value: CHOICE_WHERE_AFTER_CHOICE = 4;
+   */
+  AFTER_CHOICE = 4,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.ChoiceWhere.
+ */
+export declare const ChoiceWhereSchema: GenEnum<ChoiceWhere>;
+
+/**
  * Items, the roster and published editions for the site. Reads return what
  * the caller's token may see; the workflow RPCs need an officer token.
  *
@@ -5290,6 +5769,65 @@ export declare const ContentService: GenService<{
     methodKind: "unary";
     input: typeof TickReportComparedRequestSchema;
     output: typeof TickReportComparedResponseSchema;
+  },
+  /**
+   * COMPOSE C2: the layout choices the Editor keeps for later issues (the
+   * Editor or the Admin, as all four). Each is for a kind of piece, or a kind
+   * from one office (the office one wins), and places only the pieces not
+   * placed in an issue; a frozen issue never follows a later change.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.ListLayoutPreferences
+   */
+  listLayoutPreferences: {
+    methodKind: "unary";
+    input: typeof ListLayoutPreferencesRequestSchema;
+    output: typeof ListLayoutPreferencesResponseSchema;
+  },
+  /**
+   * What a choice would do, before it is saved: the order before and after in
+   * this OPEN issue and in the next open one, in the caller's copy. Saves
+   * nothing.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.PreviewLayoutPreference
+   */
+  previewLayoutPreference: {
+    methodKind: "unary";
+    input: typeof PreviewLayoutPreferenceRequestSchema;
+    output: typeof PreviewLayoutPreferenceResponseSchema;
+  },
+  /**
+   * Saves exactly what was previewed: refused (ABORTED) when the preview
+   * would not be the same now, and without a preview's token. Audited.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.SaveLayoutPreference
+   */
+  saveLayoutPreference: {
+    methodKind: "unary";
+    input: typeof SaveLayoutPreferenceRequestSchema;
+    output: typeof SaveLayoutPreferenceResponseSchema;
+  },
+  /**
+   * Takes a choice away: its pieces go back to where they printed without
+   * it. Refused (ABORTED) when the list changed since it was read. Audited.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.RemoveLayoutPreference
+   */
+  removeLayoutPreference: {
+    methodKind: "unary";
+    input: typeof RemoveLayoutPreferenceRequestSchema;
+    output: typeof RemoveLayoutPreferenceResponseSchema;
+  },
+  /**
+   * COMPOSE C2-9: the next issue as it would follow on from the last regular
+   * one (the Editor or the Admin), for a form to show: nothing is saved until
+   * SaveEdition.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetNextEdition
+   */
+  getNextEdition: {
+    methodKind: "unary";
+    input: typeof GetNextEditionRequestSchema;
+    output: typeof GetNextEditionResponseSchema;
   },
 }>;
 

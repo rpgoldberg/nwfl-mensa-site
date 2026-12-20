@@ -29,14 +29,15 @@ import { type ContentItem, type ContentService, EditionItemSchema } from '../gen
 import type { Date as ProtoDate } from '../gen/nwfl/mensa/v1/common_pb.js';
 import { type Edition, EditionKind, EditionSchema, EditionStatus } from '../gen/nwfl/mensa/v1/edition_pb.js';
 import { CONTRACT_VERSION } from '../newsletter/content-json.js';
-import { PINNABLE, PLACE, contentJsonText, exportAudienceOf, exportContent } from '../newsletter/export.js';
+import { PINNABLE, PLACE_NAMED, contentJsonText, exportAudienceOf, exportContent } from '../newsletter/export.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import { subjectKey } from '../redaction/render.js';
 import { EDITION_KINDS, EDITION_STATUSES, KINDS, namesOf } from './enums.js';
+import { nextEdition } from './next-edition.js';
 import { asLf, refuseHidden } from './save-text.js';
 import { officerItem } from './workflow.js';
 import { keepFinals } from '../render/finals.js';
-import { NO_PICTURE_STORE } from '../render/issue-input.js';
+import { NO_PICTURE_STORE, choicesToPin } from '../render/issue-input.js';
 import { frozenCopies, keepSnapshot } from '../render/proof.js';
 import { latestFinals, latestProofs } from '../render/proof-jobs.js';
 import { printsMinutes } from './minutes.js';
@@ -213,6 +214,32 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
       });
     },
 
+    getNextEdition: async (_request, ctx) => {
+      requireEditor(callerIn(ctx));
+      const last = (await deps.db.query<EditionRow>(`${EDITION_SELECT} WHERE e.kind = 'regular' ORDER BY e.period_start DESC, e.id DESC LIMIT 1`)).rows[0];
+      if (last === undefined) return {};
+      const { rows: ranges } = await deps.db.query<{ start: string; end: string }>(
+        `SELECT starts_on::text AS start, ends_on::text AS end FROM edition_calendar_range WHERE edition_id = $1 ORDER BY starts_on`,
+        [last.id],
+      );
+      const next = nextEdition({ ...last, ranges });
+      const [message] = await editionMessages(deps.db, [last]);
+      return {
+        last: message,
+        suggested: {
+          slug: next.slug,
+          title: next.title,
+          kind: EditionKind.REGULAR,
+          volume: next.volume ?? 0,
+          issueNumber: next.issue_number ?? 0,
+          periodStart: protoDate(next.period_start),
+          periodEnd: protoDate(next.period_end),
+          calendarRanges: next.ranges.map((range) => ({ start: protoDate(range.start), end: protoDate(range.end) })),
+          ...(next.submission_deadline === null ? {} : { submissionDeadline: protoDate(next.submission_deadline) }),
+        },
+      };
+    },
+
     freezeEdition: async (request, ctx) => {
       const caller = callerIn(ctx);
       requireEditor(caller);
@@ -229,9 +256,15 @@ export function editionHandlers(deps: { db: Db; logger: StructuredLogger }): Par
         }
         // Pin while the edition is still open, then freeze it: a frozen edition's pins are frozen (0011). Each pin
         // keeps its place (R2): the layout is copied into it, so what prints no longer follows the layout.
-        const pinned = await client.query(`INSERT INTO edition_item (edition_id, item_id, version_id, section, position, size) SELECT $1, i.id, i.live_version_id, ${PLACE} ${PINNABLE}`, [
-          edition.id,
-        ]);
+        // COMPOSE C2-7: a piece with no place keeps the saved choice it follows now, so no later choice reaches the pin.
+        const kept = await choicesToPin(client, edition.id);
+        const pinned = await client.query(
+          `INSERT INTO edition_item (edition_id, item_id, version_id, section, position, size, choice_section, choice_rank, choice_size)
+           SELECT $1, p.item_id, p.version_id, p.section, p.position, p.size, c.section, c.rank, c.size
+             FROM (SELECT i.id AS item_id, i.live_version_id AS version_id, ${PLACE_NAMED} ${PINNABLE}) p
+             LEFT JOIN unnest($2::uuid[], $3::text[], $4::smallint[], $5::text[]) AS c (item_id, section, rank, size) ON c.item_id = p.item_id AND p.section IS NULL`,
+          [edition.id, kept.items, kept.sections, kept.ranks, kept.sizes],
+        );
         // A38: the app role no longer writes frozen_at; the pin below sets it to this transaction's now(), the time the
         // copies are built as here (item 13: a re-render is identical).
         const { rows: clock } = await client.query<{ now: Date }>(`UPDATE edition SET status = 'proof', updated_at = now() WHERE id = $1 RETURNING now() AS now`, [edition.id]);

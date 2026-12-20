@@ -47,8 +47,7 @@ import {
 } from '../gen/nwfl/mensa/v1/content_pb.js';
 import { calendarSource } from '../events/service.js';
 import type { StructuredLogger } from '../platform/logger.js';
-import type { Turn } from '../render/issue-input.js';
-import { proofTurns } from '../render/proof.js';
+import { type PrintedBox, proofOrder } from '../render/proof.js';
 import { EDITION_SELECT, EDITOR_OFFICE, type EditionRow, editionMessages } from './editions.js';
 import { officerItem } from './workflow.js';
 
@@ -56,7 +55,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const OPEN = new Set(['planning', 'collecting', 'drafting']);
 
 /** The sections, in print order, as stored. COVER to FILLER are an edition's; COVER and BACK the standing pieces'. */
-const SECTION_WORDS: ReadonlyArray<readonly [string, LayoutSection]> = [
+export const SECTION_WORDS: ReadonlyArray<readonly [string, LayoutSection]> = [
   ['cover', LayoutSection.COVER],
   ['front', LayoutSection.FRONT],
   ['column', LayoutSection.COLUMN],
@@ -67,18 +66,18 @@ const SECTION_WORDS: ReadonlyArray<readonly [string, LayoutSection]> = [
   ['filler', LayoutSection.FILLER],
   ['back', LayoutSection.BACK],
 ];
-const SECTION_OF = new Map(SECTION_WORDS);
-const SECTION_NAME = new Map(SECTION_WORDS.map(([word, value]) => [value, word]));
+export const SECTION_OF = new Map(SECTION_WORDS);
+export const SECTION_NAME = new Map(SECTION_WORDS.map(([word, value]) => [value, word]));
 const PRINT_ORDER = SECTION_WORDS.map(([word]) => word);
-const EDITION_SECTIONS = new Set(PRINT_ORDER.filter((word) => word !== 'back'));
+export const EDITION_SECTIONS = new Set(PRINT_ORDER.filter((word) => word !== 'back'));
 const STANDING_SECTIONS = new Set(['cover', 'back']);
 const SIZE_WORDS: ReadonlyArray<readonly [string, PieceSize]> = [
   ['small', PieceSize.SMALL],
   ['normal', PieceSize.NORMAL],
   ['large', PieceSize.LARGE],
 ];
-const SIZE_OF = new Map(SIZE_WORDS);
-const SIZE_NAME = new Map(SIZE_WORDS.map(([word, value]) => [value, word]));
+export const SIZE_OF = new Map(SIZE_WORDS);
+export const SIZE_NAME = new Map(SIZE_WORDS.map(([word, value]) => [value, word]));
 
 /** At most this many places in one save: an issue holds a few dozen pieces. */
 const MAX_PLACES = 500;
@@ -162,7 +161,7 @@ const placeMessage = (row: PlaceRow): LayoutPlace | undefined =>
  * Each row's piece as the caller may see it, in the rows' order, with where it prints (C1-7) when `turns` say;
  * `hidden` counts the pieces the lens withholds.
  */
-async function piecesOf(client: TxClient, caller: Caller, rows: readonly PlaceRow[], turns?: ReadonlyMap<string, Turn>): Promise<{ pieces: LayoutPiece[]; hidden: number }> {
+export async function piecesOf(client: TxClient, caller: Caller, rows: readonly PlaceRow[], turns?: ReadonlyMap<string, PrintedBox>): Promise<{ pieces: LayoutPiece[]; hidden: number }> {
   const pieces: LayoutPiece[] = [];
   let hidden = 0;
   for (const row of rows) {
@@ -174,7 +173,7 @@ async function piecesOf(client: TxClient, caller: Caller, rows: readonly PlaceRo
     const place = placeMessage(row);
     const turn = turns?.get(row.item_id);
     const printPlace = turn === undefined ? undefined : create(PrintPlaceSchema, { section: SECTION_OF.get(turn.section) as LayoutSection, turn: turn.turn });
-    pieces.push(create(LayoutPieceSchema, { item, ...(place !== undefined ? { place } : {}), ...(printPlace !== undefined ? { printPlace } : {}) }));
+    pieces.push(create(LayoutPieceSchema, { item, ...(place !== undefined ? { place } : {}), ...(printPlace !== undefined ? { printPlace } : {}), ...(turn?.byChoice === true ? { byChoice: true } : {}) }));
   }
   return { pieces, hidden };
 }
@@ -186,7 +185,7 @@ async function standingRows(client: TxClient): Promise<PlaceRow[]> {
 }
 
 /** The places of an open edition's picked pieces (none for an unplaced one), and its layout rows. */
-async function openPlaces(client: TxClient, editionId: string): Promise<{ picked: PlaceRow[]; layout: PlaceRow[] }> {
+export async function openPlaces(client: TxClient, editionId: string): Promise<{ picked: PlaceRow[]; layout: PlaceRow[] }> {
   const layout = (await client.query<PlaceRow>(`SELECT item_id, section, position, size FROM edition_layout WHERE edition_id = $1`, [editionId])).rows;
   const ids = (await client.query<{ id: string }>(PICKED, [editionId])).rows.map((r) => r.id);
   const placed = new Map(layout.map((row) => [row.item_id, row]));
@@ -194,12 +193,16 @@ async function openPlaces(client: TxClient, editionId: string): Promise<{ picked
   return { picked, layout };
 }
 
+/** The copy whose proof a caller is shown: the members copy, or the public one for the Admin outside the members group. */
+export const copyOf = (caller: Caller): 'members' | 'public' => (caller.audience === 'public' ? 'public' : 'members');
+
 /**
  * The layout response for an edition, read inside `client`'s transaction. C1-7: each piece says where it prints in the
  * proof of the copy the caller reads (the members copy, or the public one for the Admin outside the members group).
  */
 async function layoutOf(client: TxClient, caller: Caller, edition: EditionRow, logger: StructuredLogger): Promise<GetEditionLayoutResponse> {
-  const turns = await proofTurns(client, calendarSource(client, logger), edition, caller.audience === 'public' ? 'public' : 'members');
+  const printed = await proofOrder(client, calendarSource(client, logger), edition, copyOf(caller));
+  const turns = new Map(printed.flatMap((box) => (box.item === undefined ? [] : [[box.item, box] as const])));
   const open = OPEN.has(edition.status);
   let rows: PlaceRow[];
   let layoutToken = '';
@@ -238,7 +241,7 @@ async function layoutOf(client: TxClient, caller: Caller, edition: EditionRow, l
   });
 }
 
-async function loadEdition(client: TxClient, id: string, lock: boolean): Promise<EditionRow> {
+export async function loadEdition(client: TxClient, id: string, lock: boolean): Promise<EditionRow> {
   if (!UUID.test(id)) throw invalid('edition_id is not an id');
   const { rows } = await client.query<EditionRow>(`${EDITION_SELECT} WHERE e.id = $1${lock ? ' FOR UPDATE OF e' : ''}`, [id]);
   const row = rows[0];

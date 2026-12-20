@@ -1,0 +1,97 @@
+---
+// COMPOSE C2-6: the layout choices kept for later issues (ContentService ListLayoutPreferences,
+// RemoveLayoutPreference), in plain words and print order, each with its own "Remove" form. A removal is sent with the
+// token the list was read with: a list opened before someone else's change removes nothing, and shows it as it now is.
+// Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). Astro's origin check
+// refuses a cross-site post.
+import PasswordNote from '../../../components/PasswordNote.astro';
+import Unavailable from '../../../components/Unavailable.astro';
+import Base from '../../../layouts/Base.astro';
+import { NotAllowed, type SavedChoiceView, SignInAgain, editorApi, editorReader } from '../../../lib/api/editor';
+import { markUnavailable, signInFirst } from '../../../lib/api/page';
+import { runtimeDeps } from '../../../lib/auth/flow';
+import { KEEP_LINKS, REMOVE_NOTE, choiceLine, removedLine, runRemove, whoseWords } from '../../../lib/editor/choices';
+import { ISSUE_LINKS, issueGate } from '../../../lib/editor/issue';
+import type { SaveOutcome } from '../../../lib/editor/layout';
+import { readForm } from '../../../lib/form';
+
+export const prerender = false;
+
+/** Two short fields. */
+const FORM_LIMIT = 1024;
+
+const HERE = KEEP_LINKS.choices;
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+const session = Astro.locals.session;
+if (!session) return signInFirst(SIGN_IN);
+const gate = issueGate(session);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+let problem: 'sign-in' | 'unavailable' | undefined;
+let outcome: Exclude<SaveOutcome, { redirect: string }> | undefined;
+let list: { choices: SavedChoiceView[]; token: string } | undefined;
+if (gate === 'forbidden') Astro.response.status = 403;
+else {
+  const api = editorApi();
+  const { reader } = editorReader(session, runtimeDeps());
+  if (api === undefined) problem = 'unavailable';
+  else if (reader === undefined) problem = 'sign-in';
+  else {
+    if (Astro.request.method === 'POST') {
+      const posted = await readForm(Astro.request, FORM_LIMIT);
+      if (!posted.ok) return new Response(posted.status === 413 ? 'Too large.' : 'Send the form.', { status: posted.status, headers: posted.status === 413 ? { Connection: 'close' } : {} });
+      const done = await runRemove(api, reader, posted.field('remove') ?? '', posted.field('token') ?? '');
+      if ('redirect' in done) return Astro.redirect(done.redirect, 303);
+      outcome = done;
+      Astro.response.status = done.status;
+    }
+    if (!outcome?.signIn) {
+      try {
+        list = await api.listLayoutPreferences(reader);
+      } catch (error) {
+        if (error instanceof NotAllowed) Astro.response.status = 403;
+        else problem = error instanceof SignInAgain ? 'sign-in' : 'unavailable';
+      }
+    }
+  }
+}
+if (problem === 'unavailable' || outcome?.unavailable) markUnavailable(Astro.response);
+const removed = removedLine(Astro.url.searchParams);
+---
+<Base path={HERE} title="Your saved choices" description="The layout choices the site uses in every issue from now on.">
+  <h1>Your saved choices</h1>
+  {(gate === 'forbidden' || Astro.response.status === 403) && !outcome?.notice && <p class="lead">This page is for the Newsletter Editor and the Admin.</p>}
+  {(problem === 'sign-in' || outcome?.signIn) && (
+    <>
+      <p class="notice" role="alert">Your sign-in has run out. Nothing was removed. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>
+      <PasswordNote />
+    </>
+  )}
+  {problem === 'unavailable' && <Unavailable what="The list of saved choices" />}
+  {outcome?.notice && <p class="notice" role="alert">{outcome.notice}</p>}
+  {removed && !outcome && <p class="notice" role="status">{removed}</p>}
+  {list && (
+    <>
+      <p class="lead">The site uses these in every issue not frozen yet, for pieces you have not placed yourself. A choice for one office comes before one for every office.</p>
+      {list.choices.length === 0
+        ? <p>You have no saved choices. To make one, choose "From now on" beside a piece on an issue's layout page.</p>
+        : (
+          <>
+          <p>{REMOVE_NOTE}</p>
+          <ul class="saved-choices">
+            {list.choices.map((choice) => (
+              <li>
+                <p>{choiceLine(choice)}</p>
+                <form method="post" action={HERE} class="btns">
+                  <input type="hidden" name="token" value={list?.token} />
+                  <button class="button button--secondary" type="submit" name="remove" value={choice.id}>Remove<span class="visually-hidden">: {whoseWords(choice.kind, choice.officeTitle)}</span></button>
+                </form>
+              </li>
+            ))}
+          </ul>
+          </>
+        )}
+    </>
+  )}
+  <div class="btns writer-links"><a class="button button--secondary" href={ISSUE_LINKS.list}>Back to the issues</a></div>
+</Base>

@@ -49,11 +49,16 @@ import {
   type ItemLink,
   ItemState,
   ItemVisibility,
+  type ChoiceSpot,
+  ChoiceWhere,
   type GetEditionLayoutResponse,
+  type IssueOrder,
+  type PrintedPiece,
   type MembershipStats,
   type TreasurerReport,
   type LayoutPiece,
   type LayoutPlace,
+  type LayoutPreference,
   LayoutSection,
   MachineVerdict,
   PieceSize,
@@ -66,8 +71,8 @@ import {
   SignoffStatus,
   VersionStatus,
 } from '../../gen/nwfl/mensa/v1/content_pb.js';
-import { Audience } from '../../gen/nwfl/mensa/v1/common_pb.js';
-import { type Edition, EditionStatus } from '../../gen/nwfl/mensa/v1/edition_pb.js';
+import { Audience, type Date as ProtoDate } from '../../gen/nwfl/mensa/v1/common_pb.js';
+import { type Edition, EditionKind, EditionStatus } from '../../gen/nwfl/mensa/v1/edition_pb.js';
 import {
   type EventOccurrence,
   type EventOccurrenceSchema,
@@ -465,6 +470,69 @@ export interface PlacedPiece {
   place?: Place;
   /** COMPOSE C1-7: where it prints in the proof of the reader's copy (placed or not); none when that proof leaves it out. */
   prints?: { section: SectionName; turn: number };
+  /** COMPOSE C2: it has no place of its own, and prints there by a saved choice. */
+  byChoice?: true;
+}
+
+/** COMPOSE C2-9: an issue's own fields, as the new-issue form holds them; every date is YYYY-MM-DD, '' when not set; 0 for no number. */
+export interface NewIssue {
+  title: string;
+  kind: 'regular' | 'xtra';
+  /** The period's name in the issue's address: 2027-02, or 2027-02-xtra. */
+  slug: string;
+  volume: number;
+  issueNumber: number;
+  periodStart: string;
+  periodEnd: string;
+  ranges: { start: string; end: string }[];
+  deadline: string;
+}
+
+/** COMPOSE C2: where in its section a saved choice goes: the kind's usual place, first, after a usual kind, or after another choice. */
+export type SpotView = { at: 'usual' } | { at: 'first' } | { at: 'kind'; kind: KindName } | { at: 'choice'; id: string; kind: KindName; officeTitle: string };
+
+/** C2: a choice to preview or save; an empty officeId is every office, and with no spot the API gives the place. */
+export interface ChoiceAsked {
+  kind: KindName;
+  officeId: string;
+  section: SectionName;
+  size: SizeName;
+  spot?: SpotView;
+}
+
+/** C2: a saved choice. */
+export interface SavedChoiceView extends ChoiceAsked {
+  id: string;
+  /** Empty for every office. */
+  officeTitle: string;
+  spot: SpotView;
+}
+
+/** C2-5: a piece as an issue prints it; an empty itemId is "Minutes to come". */
+export interface PrintedView {
+  itemId: string;
+  title: string;
+  section: SectionName;
+  turn: number;
+  size: SizeName;
+}
+
+/** C2-5: an issue before and after a choice, in the reader's copy. */
+export interface IssueOrderView {
+  edition: EditionSummary;
+  before: PrintedView[];
+  after: PrintedView[];
+  keepOwnPlace: number;
+  notShown: number;
+}
+
+/** C2-5: what a choice would do. */
+export interface ChoicePreview {
+  choice: SavedChoiceView;
+  spots: SpotView[];
+  thisIssue: IssueOrderView;
+  nextIssue?: IssueOrderView;
+  token: string;
 }
 
 /** R2: an edition's layout as GetEditionLayout gives it. Frozen: the pins as copied, and no layout token. */
@@ -606,6 +674,10 @@ export interface EditorApi {
   officeEvents(officeId: string, from: string, to: string): Promise<OfficeEvent[]>;
   /** PR2a: the editions still open, soonest first: the picker's list. */
   listOpenEditions(as: Reader): Promise<EditionSummary[]>;
+  /** C2-9: the next issue as it follows on from the last regular one; none when there is no last one. Saves nothing. */
+  getNextEdition(as: Reader): Promise<{ last: EditionSummary; next: NewIssue } | undefined>;
+  /** C2-9: a new issue, as typed; one for the same month is Duplicate. */
+  createEdition(as: Reader, issue: NewIssue): Promise<EditionSummary>;
   /** PR2a: the Editor's or the Admin's view of one edition, with its JSON for the audience asked (audited by the API). */
   getEditionIssue(as: Reader, editionId: string, audience: IssueAudience): Promise<EditionIssue>;
   /** PR2a: freezes the edition for print; how many pieces it pinned. R3a (S11): with the hashes the freeze check gave. */
@@ -616,6 +688,14 @@ export interface EditorApi {
   saveEditionLayout(as: Reader, editionId: string, layoutToken: string, places: readonly Place[]): Promise<EditionLayout>;
   /** R2: replaces the standing pieces whole; a stale token is VersionChanged. */
   saveStandingPieces(as: Reader, standingToken: string, places: readonly Place[]): Promise<{ standing: PlacedPiece[]; standingToken: string }>;
+  /** COMPOSE C2: the choices kept for later issues, in print order, and their token. */
+  listLayoutPreferences(as: Reader): Promise<{ choices: SavedChoiceView[]; token: string }>;
+  /** C2-5: what a choice would do in this open issue and the next one; saves nothing. */
+  previewLayoutPreference(as: Reader, editionId: string, change: ChoiceAsked): Promise<ChoicePreview>;
+  /** C2: saves exactly what was previewed, and gives its id; anything else is VersionChanged. */
+  saveLayoutPreference(as: Reader, editionId: string, change: ChoiceAsked, token: string): Promise<string>;
+  /** C2-6: removes one; a list changed since is VersionChanged. */
+  removeLayoutPreference(as: Reader, id: string, token: string): Promise<void>;
   /** NEWS-RENDER R5a: queues a proof of one copy (or gives back the one being built). */
   buildProof(as: Reader, editionId: string, audience: IssueAudience): Promise<ProofView>;
   /** R5a: one proof job of the edition. */
@@ -873,7 +953,49 @@ function pieceOf(piece: LayoutPiece): PlacedPiece {
   const place = placeOf(piece.place);
   const at = piece.printPlace;
   const prints = at === undefined || at.section === LayoutSection.UNSPECIFIED ? undefined : { section: nameOf(SECTIONS, at.section), turn: at.turn };
-  return { item: itemOf(piece.item), ...(place === undefined ? {} : { place }), ...(prints === undefined ? {} : { prints }) };
+  return { item: itemOf(piece.item), ...(place === undefined ? {} : { place }), ...(prints === undefined ? {} : { prints }), ...(piece.byChoice ? { byChoice: true as const } : {}) };
+}
+
+/** C2: a spot from the API; one the site cannot read fails the call. */
+function spotOf(spot: ChoiceSpot | undefined): SpotView {
+  const s = present(spot, 'spot');
+  switch (s.where) {
+    case ChoiceWhere.USUAL:
+      return { at: 'usual' };
+    case ChoiceWhere.FIRST:
+      return { at: 'first' };
+    case ChoiceWhere.AFTER_KIND:
+      return { at: 'kind', kind: nameOf(KINDS, s.kind) };
+    case ChoiceWhere.AFTER_CHOICE:
+      return { at: 'choice', id: s.choiceId, kind: nameOf(KINDS, s.kind), officeTitle: s.officeTitle };
+    default:
+      throw new ConnectError('an answer the site cannot read', Code.DataLoss);
+  }
+}
+const spotOut = (spot: SpotView) => {
+  switch (spot.at) {
+    case 'usual':
+      return { where: ChoiceWhere.USUAL };
+    case 'first':
+      return { where: ChoiceWhere.FIRST };
+    case 'kind':
+      return { where: ChoiceWhere.AFTER_KIND, kind: KINDS[spot.kind] };
+    case 'choice':
+      return { where: ChoiceWhere.AFTER_CHOICE, choiceId: spot.id };
+  }
+};
+const choiceOut = (c: ChoiceAsked) => ({ kind: KINDS[c.kind], officeId: c.officeId, section: SECTIONS[c.section], size: SIZES[c.size], ...(c.spot === undefined ? {} : { spot: spotOut(c.spot) }) });
+function choiceOf(preference: LayoutPreference | undefined): SavedChoiceView {
+  const p = present(preference, 'preference');
+  return { id: p.id, kind: nameOf(KINDS, p.kind), officeId: p.officeId, officeTitle: p.officeTitle, section: nameOf(SECTIONS, p.section), size: nameOf(SIZES, p.size), spot: spotOf(p.spot) };
+}
+const printedOf = (p: PrintedPiece): PrintedView => {
+  const at = present(p.place, 'place');
+  return { itemId: p.itemId, title: p.title, section: nameOf(SECTIONS, at.section), turn: at.turn, size: nameOf(SIZES, p.size) };
+};
+function orderOf(order: IssueOrder | undefined): IssueOrderView {
+  const o = present(order, 'issue');
+  return { edition: editionOf(o.edition), before: o.before.map(printedOf), after: o.after.map(printedOf), keepOwnPlace: o.keepOwnPlace, notShown: o.notShown };
 }
 
 const placeOut = (p: Place) => ({ itemId: p.itemId, section: SECTIONS[p.section], position: p.position, size: SIZES[p.size] });
@@ -1123,6 +1245,34 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
       return occurrences.filter((o) => (o.seriesId === '' ? o.ownerOfficeId === officeId : hosted.has(o.seriesId))).flatMap(officeEventOf);
     },
     listOpenEditions: (as) => call('ListOpenEditions', as, async (o) => (await content.listOpenEditions({}, o)).editions.map((e) => editionOf(e))),
+    getNextEdition: (as) =>
+      call('GetNextEdition', as, async (o) => {
+        const { last, suggested } = await content.getNextEdition({}, o);
+        return last === undefined || suggested === undefined ? undefined : { last: editionOf(last), next: newIssueOf(suggested) };
+      }),
+    createEdition: (as, issue) =>
+      call('SaveEdition', as, async (o) =>
+        editionOf(
+          (
+            await content.saveEdition(
+              {
+                edition: {
+                  slug: issue.slug,
+                  title: issue.title,
+                  kind: issue.kind === 'xtra' ? EditionKind.XTRA : EditionKind.REGULAR,
+                  volume: issue.volume,
+                  issueNumber: issue.issueNumber,
+                  periodStart: protoDate(issue.periodStart),
+                  periodEnd: protoDate(issue.periodEnd),
+                  calendarRanges: issue.ranges.map((r) => ({ start: protoDate(r.start), end: protoDate(r.end) })),
+                  ...(issue.deadline === '' ? {} : { submissionDeadline: protoDate(issue.deadline) }),
+                },
+              },
+              o,
+            )
+          ).edition,
+        ),
+      ),
     getEditionIssue: (as, editionId, audience) =>
       call(
         'GetEditionIssue',
@@ -1161,6 +1311,30 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
         const answer = await content.saveStandingPieces({ standingToken, places: places.map(placeOut) }, o);
         return { standing: answer.standing.map(pieceOf), standingToken: answer.standingToken };
       }),
+    listLayoutPreferences: (as) =>
+      call('ListLayoutPreferences', as, async (o) => {
+        const answer = await content.listLayoutPreferences({}, o);
+        return { choices: answer.preferences.map(choiceOf), token: answer.preferencesToken };
+      }),
+    previewLayoutPreference: (as, editionId, change) =>
+      call(
+        'PreviewLayoutPreference',
+        as,
+        async (o) => {
+          const answer = await content.previewLayoutPreference({ editionId, change: choiceOut(change) }, o);
+          return {
+            choice: choiceOf(answer.preference),
+            spots: answer.spots.map(spotOf),
+            thisIssue: orderOf(answer.thisIssue),
+            ...(answer.nextIssue === undefined ? {} : { nextIssue: orderOf(answer.nextIssue) }),
+            token: answer.previewToken,
+          };
+        },
+        editionId,
+      ),
+    saveLayoutPreference: (as, editionId, change, token) =>
+      call('SaveLayoutPreference', as, async (o) => present((await content.saveLayoutPreference({ editionId, change: choiceOut(change), previewToken: token }, o)).preference, 'preference').id, editionId),
+    removeLayoutPreference: (as, id, token) => call('RemoveLayoutPreference', as, async (o) => void (await content.removeLayoutPreference({ preferenceId: id, preferencesToken: token }, o)), id),
     buildProof: (as, editionId, audience) =>
       call('BuildProof', as, async (o) => proofOf((await content.buildProof({ editionId, audience: audience === 'members' ? Audience.MEMBERS : Audience.PUBLIC }, o)).job), editionId),
     remakeFinals: (as, editionId) => call('RemakeFinals', as, async (o) => (await content.remakeFinals({ editionId }, o)).finals.map(proofOf), editionId),
@@ -1394,6 +1568,22 @@ function checksOf(answer: GetIssueChecksResponse): IssueChecks {
   };
 }
 
+/** C2-9: the suggested issue as the form holds it. */
+function newIssueOf(e: Edition): NewIssue {
+  const day = (d: ProtoDate | undefined): string => (d === undefined ? '' : `${String(d.year).padStart(4, '0')}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`);
+  return {
+    title: e.title,
+    kind: e.kind === EditionKind.XTRA ? 'xtra' : 'regular',
+    slug: e.slug,
+    volume: e.volume,
+    issueNumber: e.issueNumber,
+    periodStart: day(e.periodStart),
+    periodEnd: day(e.periodEnd),
+    ranges: e.calendarRanges.map((r) => ({ start: day(r.start), end: day(r.end) })),
+    deadline: day(e.submissionDeadline),
+  };
+}
+
 /** R2: GetEditionLayout's answer as the pages read it. */
 function layoutOf(answer: GetEditionLayoutResponse): EditionLayout {
   return {
@@ -1429,11 +1619,17 @@ export function unavailableEditor(): EditorApi {
     offices: fail('GetRoster'),
     officeEvents: fail('ListOccurrences'),
     listOpenEditions: fail('ListOpenEditions'),
+    getNextEdition: fail('GetNextEdition'),
+    createEdition: fail('SaveEdition'),
     getEditionIssue: fail('GetEditionIssue'),
     freezeEdition: fail('FreezeEdition'),
     getEditionLayout: fail('GetEditionLayout'),
     saveEditionLayout: fail('SaveEditionLayout'),
     saveStandingPieces: fail('SaveStandingPieces'),
+    listLayoutPreferences: fail('ListLayoutPreferences'),
+    previewLayoutPreference: fail('PreviewLayoutPreference'),
+    saveLayoutPreference: fail('SaveLayoutPreference'),
+    removeLayoutPreference: fail('RemoveLayoutPreference'),
     buildProof: fail('BuildProof'),
     getProof: fail('GetProof'),
     remakeFinals: fail('RemakeFinals'),

@@ -12,8 +12,8 @@
  */
 export const ROUTE_WORDS = new Set([
   '404', '500', '500.html', 'about', 'account', 'approval-rules', 'approvals', 'auth', 'autosave', 'calendar',
-  'calendar.ics', 'callback', 'documents', 'download', 'event', 'events', 'events.ics', 'figures', 'finals', 'finances', 'freeze', 'gone', 'governance',
-  'healthz', 'help', 'home-screen', 'issues', 'join', 'layout', 'member-records', 'membership', 'minutes', 'more', 'new', 'news', 'newsletter',
+  'calendar.ics', 'callback', 'choices', 'documents', 'download', 'event', 'events', 'events.ics', 'figures', 'finals', 'finances', 'freeze', 'gone', 'governance',
+  'healthz', 'help', 'home-screen', 'issues', 'join', 'keep', 'layout', 'member-records', 'membership', 'minutes', 'more', 'new', 'news', 'newsletter',
   'officer-area', 'officers', 'out', 'prefs', 'preview', 'privacy', 'proof', 'publish', 'read', 'robots.txt', 'search',
   'series', 'sign', 'sign-in', 'sign-out', 'sign-ups', 'signed-out', 'sitemap.xml', 'take-down', 'tick', 'treasurer',
   '_astro', 'fonts', 'icons', 'licences', 'manifest.webmanifest', 'scripts',
@@ -40,6 +40,8 @@ export const PARAM_ROUTES = Object.freeze({
   '/officer-area/issues/[id]/finals': 'uuid',
   '/officer-area/issues/[id]/freeze': 'uuid',
   '/officer-area/issues/[id]/layout': 'uuid',
+  // COMPOSE C2: what a "From now on" choice does, before it is saved.
+  '/officer-area/issues/[id]/keep': 'uuid',
   '/officer-area/issues/[id]/proof': 'uuid',
   '/officer-area/issues/[id]/proof/[job]': 'uuid',
   '/officer-area/issues/[id]/proof/[job].pdf': 'uuid',

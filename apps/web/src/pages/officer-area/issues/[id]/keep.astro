@@ -1,0 +1,183 @@
+---
+// COMPOSE C2-5: what a "From now on" choice does, before it is saved (ContentService PreviewLayoutPreference,
+// SaveLayoutPreference). The layout page sends the marked pieces here in the address (?piece=<id>.<section>.<size>),
+// shown one at a time. One form, no script: whose pieces the choice is for, and where in the section they go; then this
+// issue and the next open one, as they are and as they would be. "Show what this does" reads the page again; "Save
+// from now on" saves, and only when what is chosen is what the page shows: the API checks its token, so a choice changed
+// without looking, or an issue changed meanwhile, saves nothing and shows the page as it now is. A place that is no
+// longer offered (F4), or none chosen: the page again with no place chosen, why, and the places there are now.
+// Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). An id that is not one,
+// no such issue, or an address with no piece of it: the plain not-found page. Astro's origin check refuses a cross-site post.
+import PasswordNote from '../../../../components/PasswordNote.astro';
+import Unavailable from '../../../../components/Unavailable.astro';
+import Base from '../../../../layouts/Base.astro';
+import { ApiNotFound } from '../../../../lib/api/client';
+import { type ChoicePreview, type EditorItem, EditorRefused, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../../lib/api/editor';
+import { markUnavailable, signInFirst } from '../../../../lib/api/page';
+import { runtimeDeps } from '../../../../lib/auth/flow';
+import { KEEP_LINKS, choiceLine, effectOf, keepRequest, keptPieces, lookKeep, parseKeep, replacesLine, runKeep, spotValue, spotWords, whoseWords } from '../../../../lib/editor/choices';
+import { ISSUE_LINKS, editionLabel, issueGate } from '../../../../lib/editor/issue';
+import { SECTION_WORDS, type SaveOutcome } from '../../../../lib/editor/layout';
+import { readForm } from '../../../../lib/form';
+
+export const prerender = false;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** Four short fields. */
+const FORM_LIMIT = 4 * 1024;
+
+const id = Astro.params.id ?? '';
+const LAYOUT = ISSUE_LINKS.layout(id);
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(LAYOUT)}`;
+const session = Astro.locals.session;
+if (!session) return signInFirst(SIGN_IN);
+const gate = issueGate(session);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+const pieces = keptPieces(Astro.url.searchParams.getAll('piece'));
+if (gate === 'ok' && (!UUID.test(id) || pieces === undefined)) return Astro.rewrite('/404');
+
+let problem: 'sign-in' | 'unavailable' | undefined;
+let refused: string | undefined;
+let outcome: Exclude<SaveOutcome, { redirect: string }> | undefined;
+let preview: ChoicePreview | undefined;
+let item: EditorItem | undefined;
+let officeTitle = '';
+/** F4: why the place must be chosen again. */
+let lost: string | undefined;
+const last = Astro.url.searchParams.get('last');
+let chosen = parseKeep((name) => Astro.url.searchParams.get(name) ?? undefined);
+if (gate === 'forbidden') Astro.response.status = 403;
+else if (pieces !== undefined) {
+  const api = editorApi();
+  const { reader } = editorReader(session, runtimeDeps());
+  const [piece, ...rest] = pieces as [(typeof pieces)[number], ...typeof pieces];
+  if (api === undefined) problem = 'unavailable';
+  else if (reader === undefined) problem = 'sign-in';
+  else {
+    try {
+      item = (await api.getEditionLayout(reader, id)).pieces.find((p) => p.item.id === piece.id)?.item;
+      if (item === undefined) return Astro.rewrite('/404');
+      if (Astro.request.method === 'POST') {
+        const posted = await readForm(Astro.request, FORM_LIMIT);
+        if (!posted.ok) return new Response(posted.status === 413 ? 'Too large.' : 'Send the form.', { status: posted.status, headers: posted.status === 413 ? { Connection: 'close' } : {} });
+        chosen = parseKeep(posted.field);
+        if (posted.field('do') !== 'save') return Astro.redirect(KEEP_LINKS.keep(id, pieces, { chosen, last }), 303);
+        const asked = keepRequest(item, piece, chosen);
+        if (asked.spot === undefined) lost = 'Choose a place in the section, then show what it does.';
+        const done = asked.spot === undefined ? { status: 400 } : await runKeep(api, reader, id, asked, posted.field('token') ?? '', rest);
+        if ('redirect' in done) return Astro.redirect(done.redirect, 303);
+        outcome = done;
+        Astro.response.status = done.status;
+      }
+      if (!outcome?.signIn && !outcome?.gone && !outcome?.unavailable) {
+        const look = await lookKeep(api, reader, id, item, piece, chosen);
+        preview = look.preview;
+        if (look.lost !== undefined) {
+          lost = look.lost;
+          if (outcome === undefined) Astro.response.status = 409;
+        }
+        officeTitle = preview.choice.officeTitle || (await api.offices().catch(() => [])).find((o) => o.id === item?.officeId)?.title || '';
+      }
+    } catch (error) {
+      if (error instanceof ApiNotFound) return Astro.rewrite('/404');
+      if (error instanceof NotAllowed) Astro.response.status = 403;
+      else if (error instanceof EditorRefused) {
+        refused = error.reason;
+        Astro.response.status = 409;
+      } else problem = error instanceof SignInAgain ? 'sign-in' : 'unavailable';
+    }
+  }
+}
+if (problem === 'unavailable' || outcome?.unavailable) markUnavailable(Astro.response);
+
+const choice = preview?.choice;
+const whose = choice?.officeId === '' ? 'kind' : 'office';
+const at = choice ? spotValue(choice.spot) : '';
+const replaces = choice && lost === undefined ? replacesLine(choice, last) : undefined;
+const effects = preview ? [preview.thisIssue, ...(preview.nextIssue ? [preview.nextIssue] : [])].map((order) => ({ title: editionLabel(order.edition), ...effectOf(order) })) : [];
+const saved = Astro.url.searchParams.get('saved') === '1';
+const capital = (text: string) => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`;
+---
+<Base path={LAYOUT} title="From now on" description="What a layout choice does in later issues, before it is saved.">
+  <h1>From now on</h1>
+  {(gate === 'forbidden' || Astro.response.status === 403) && !outcome?.notice && <p class="lead">This page is for the Newsletter Editor and the Admin.</p>}
+  {outcome?.gone && <p class="lead">This issue is no longer there. Nothing was saved.</p>}
+  {(problem === 'sign-in' || outcome?.signIn) && (
+    <>
+      <p class="notice" role="alert">Your sign-in has run out. Nothing was saved. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>
+      <PasswordNote />
+    </>
+  )}
+  {saved && !outcome && <p class="notice" role="status">Your last change is saved. Here is the next one.</p>}
+  {problem === 'unavailable' && (
+    <>
+      <p class="notice" role="alert">The site cannot keep a choice for later issues just now. This choice was not saved. Try again in a few minutes, or use "This issue only" on the layout page.</p>
+      <Unavailable what="This choice" />
+    </>
+  )}
+  {refused && <p class="notice" role="alert">Nothing was saved: {refused}{/[.!?]$/.test(refused) ? '' : '.'}</p>}
+  {outcome?.notice && <p class="notice" role="alert">{outcome.notice}</p>}
+  {lost && !outcome?.notice && <p class="notice" role="alert">Nothing is saved yet. {lost}</p>}
+
+  {preview && choice && item && (
+    <form method="post" action={KEEP_LINKS.keep(id, pieces ?? [], { last })} class="rule-form layout-form" novalidate>
+      {lost === undefined
+        ? (
+          <>
+            <p class="lead">{choiceLine(choice)}</p>
+            {replaces && <p>{replaces}</p>}
+            <p>Nothing is saved yet. Check the two choices and what they do. Then save.</p>
+          </>
+        )
+        : <p class="lead">{whoseWords(choice.kind, choice.officeTitle)}: {SECTION_WORDS[choice.section]}, {choice.size} size.</p>}
+      <input type="hidden" name="token" value={preview.token} />
+      <fieldset>
+        <legend>Whose pieces</legend>
+        <div class="choice">
+          <input type="radio" id="for-office" name="for" value="office" checked={whose === 'office'} />
+          <label for="for-office">{officeTitle === '' ? `${whoseWords(item.kind, '')} from this piece's office only` : `${whoseWords(item.kind, officeTitle)} only`}</label>
+        </div>
+        <div class="choice">
+          <input type="radio" id="for-kind" name="for" value="kind" checked={whose === 'kind'} />
+          <label for="for-kind">{whoseWords(item.kind, '')} from every office</label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Where in {SECTION_WORDS[choice.section]}</legend>
+        {preview.spots.map((spot) => (
+          <div class="choice">
+            <input type="radio" id={`at-${spotValue(spot)}`} name="at" value={spotValue(spot)} checked={lost === undefined && spotValue(spot) === at} />
+            <label for={`at-${spotValue(spot)}`}>{capital(spotWords(spot))}</label>
+          </div>
+        ))}
+      </fieldset>
+      <div class="btns"><button class="button button--secondary button--wide" type="submit" name="do" value="show">Show what this does</button></div>
+
+      {lost === undefined && (<>
+      <h2>What this does</h2>
+      {effects.map((effect) => (
+        <section>
+          <h3>{effect.title}</h3>
+          {!effect.changes && <p>Nothing moves in this issue.</p>}
+          {effect.sections.map((s) => (
+            <div class="effect">
+              <h4>{s.section}</h4>
+              <p>Now:</p>
+              {s.before.length === 0 ? <p>Nothing.</p> : <ol>{s.before.map((line) => <li>{line}</li>)}</ol>}
+              <p>With this choice:</p>
+              {s.after.length === 0 ? <p>Nothing.</p> : <ol>{s.after.map((line) => <li>{line}</li>)}</ol>}
+            </div>
+          ))}
+          {effect.notes.map((note) => <p class="hint">{note}</p>)}
+        </section>
+      ))}
+      {!preview.nextIssue && <p>No later issue is open yet. The site uses this choice when one is.</p>}
+      <p>The choice is for every issue not frozen yet, and each new one. A frozen issue never changes. If an issue was signed off and this moves something in it, it needs a new sign-off.</p>
+      <div class="btns">
+        <button class="button button--wide" type="submit" name="do" value="save">Save from now on</button>
+      </div>
+      </>)}
+    </form>
+  )}
+  {gate === 'ok' && <div class="btns writer-links"><a class="button button--secondary" href={UUID.test(id) ? LAYOUT : ISSUE_LINKS.list}>Back to the layout without saving</a></div>}
+</Base>
