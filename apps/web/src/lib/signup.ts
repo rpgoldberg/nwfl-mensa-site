@@ -52,6 +52,9 @@ export const RETRY_REFUSED: Record<'invalid' | 'on_file' | 'profile', string> = 
   profile: 'Your sign-in account has no name or email address yet, so your details could not be sent. No try was used. Please contact an officer for help.',
 };
 
+/** SIGNUP-RETRY: the API failed while details were sent again. It may have taken them or not, so nothing is said of a try. The page adds what to do. */
+export const RETRY_UNKNOWN = 'Something went wrong, and we cannot tell whether your details were sent.';
+
 /** NAME-LOCK: why a member's names are shown and not asked for, and whom to ask. The page links the officer's title. */
 export const NAME_LOCK_TEXT: Record<NameLockState, string> = {
   confirmed: "The membership check confirmed your name, so you cannot change it here. If your name has changed, please ask the club's Membership Officer.",

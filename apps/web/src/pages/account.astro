@@ -55,6 +55,7 @@ import {
   type ProfileForm,
   REJECTED_CONTACT,
   RETRY_REFUSED,
+  RETRY_UNKNOWN,
   SIGNUP_REFUSED,
   type SignupErrors,
   accountView,
@@ -93,8 +94,12 @@ const { reader } = sessionReader(session, runtimeDeps());
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
 let invalid: { errors: SignupErrors; values: { firstName: string; lastName: string } } | undefined;
-/** A refusal in words, and the names as typed: the form keeps them when the page shows it again. */
-let refused: string | undefined;
+/** A refused sign-up, by the API or by this page, and the names as typed: the form keeps them when the page shows it again. */
+let refused: keyof typeof SIGNUP_REFUSED | undefined;
+/** SIGNUP-RETRY: the sign-up a posted form was for: the one it replaces, '' when it names none, 'first' for a first one. */
+let sentFor: string | undefined;
+/** SIGNUP-RETRY: the API failed while the details were sent again, so the page cannot tell whether they were. */
+let unknown = false;
 let typed: { firstName: string; lastName: string } | undefined;
 let profileInvalid: { errors: ProfileErrors; values: ProfileForm } | undefined;
 let profileRefused: keyof typeof PROFILE_REFUSED | undefined;
@@ -114,6 +119,7 @@ if (posted) {
   // SIGNUP-RETRY: the same three fields, and the sign-up they replace.
   const retrying = read.field('form') === 'retry';
   const retryOf = retrying ? retryOfForm(read.field) : undefined;
+  const formFor = retrying ? (retryOf ?? '') : 'first';
   if (read.field('form') === 'profile') {
     // PROFILE-ID: an approved member's two names; the API decides whether they have a profile to change.
     const names = parseProfileForm(read.field);
@@ -168,10 +174,12 @@ if (posted) {
   } else if (!parsed.ok) {
     invalid = parsed;
     typed = parsed.values;
+    sentFor = formFor;
     Astro.response.status = 400;
   } else if (retrying && retryOf === undefined) {
     // Not a form this page made: nothing is sent, so a first sign-up is never made of it.
-    refused = RETRY_REFUSED.on_file;
+    refused = 'on_file';
+    sentFor = formFor;
     Astro.response.status = 409;
   } else if (api === undefined) {
     problem = 'unavailable';
@@ -182,12 +190,14 @@ if (posted) {
       await api.submitSignup(reader, { ...parsed.value, ...(retryOf !== undefined ? { retryOf } : {}) });
       return Astro.redirect(`${HERE}?sent=1`, 303);
     } catch (error) {
+      typed = { firstName: parsed.value.firstName, lastName: parsed.value.lastName };
       if (error instanceof SignupRefused) {
-        refused = (retrying ? RETRY_REFUSED : SIGNUP_REFUSED)[error.reason];
-        typed = { firstName: parsed.value.firstName, lastName: parsed.value.lastName };
+        refused = error.reason;
+        sentFor = formFor;
         Astro.response.status = error.reason === 'invalid' ? 400 : 409;
       } else {
         problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
+        unknown = retrying && problem === 'unavailable';
       }
     }
   }
@@ -215,6 +225,11 @@ const sent = !posted && Astro.url.searchParams.get('sent') === '1' && view === '
 // SIGNUP-RETRY: the details may be sent again.
 const again = view === 'waiting' && signupTry?.state === 'not_confirmed' ? signupTry : undefined;
 const showForm = view === 'form' || again !== undefined;
+// SIGNUP-RETRY: a form with a problem that is not the one the page shows now: the sign-up changed since it was opened.
+const shownFor = again?.requestId ?? (view === 'form' ? 'first' : undefined);
+const outdated = view !== undefined && invalid !== undefined && sentFor !== shownFor;
+// One message that agrees with the page: wherever tries are spoken of, an old sign-up form is refused in the same words.
+const refusal = outdated ? RETRY_REFUSED.on_file : refused && (sentFor !== 'first' || signupTry !== undefined ? RETRY_REFUSED : SIGNUP_REFUSED)[refused];
 const checked = account?.verifiedOn !== undefined && (view === 'member' || view === 'affiliate' || view === 'lapsed') ? formatDay(account.verifiedOn) : undefined;
 const errors = invalid?.errors ?? {};
 const problems = errorSummary(errors);
@@ -244,8 +259,9 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
     <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>{posted ? ', then send your sign-up again.' : '.'}</p>
   )}
   {problem === 'sign-in' && <PasswordNote />}
-  {problem === 'unavailable' && <Unavailable what="Your account" />}
-  {refused && <p class="notice" role="alert">{refused}</p>}
+  {unknown && <p class="notice" role="alert">{RETRY_UNKNOWN} Before you send them again, <a href={HERE}>open this page again</a> to see where your sign-up stands.</p>}
+  {problem === 'unavailable' && !unknown && <Unavailable what="Your account" />}
+  {refusal && <p class="notice" role="alert">{refusal}</p>}
   {profileRefused && <p class="notice" role="alert">{profileRefused === 'invalid' && nameLock ? nameKept(nameLock) : PROFILE_REFUSED[profileRefused]}</p>}
   {sent && <p class="notice" role="status">Thank you. Your sign-up has been sent.</p>}
   {recheckRefused && <p class="notice" role="alert">{FRESH_CHECK_REFUSED[recheckRefused]}</p>}
