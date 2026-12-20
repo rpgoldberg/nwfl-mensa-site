@@ -32,6 +32,7 @@ const verifier: TokenVerifier = {
     if (known !== undefined) return Promise.resolve(known);
     const [kind, n] = token.split('.');
     if (kind === 'joiner') return Promise.resolve(person(`sub-sr-joiner-${n}`, ['nwfl-pending']));
+    if (kind === 'promoted') return Promise.resolve(person(`sub-sr-joiner-${n}`, ['nwfl-members', 'nwfl-officers']));
     if (kind === 'invitee') return Promise.resolve(person(`sub-sr-invitee-${n}`, ['nwfl-users', 'nwfl-invited']));
     if (kind === 'officer') return Promise.resolve(person(`sub-sr-officer-${n}`, ['nwfl-members', 'nwfl-officers']));
     return Promise.reject(new Error('unknown token'));
@@ -179,6 +180,17 @@ describe.skipIf(!live).each([
     });
   });
 
+  describe('SR-2: whose tries', () => {
+    it('gives nobody else new tries when an officer reopens one person\'s sign-up', async () => {
+      const p = await refused(3);
+      const other = await refused(1);
+      await m().rejectSignup({ requestId: other.open }, as('approver'));
+      await m().reopenSignup({ requestId: other.open }, as('approver'));
+      expect(await tryOf(p.token)).toMatchObject({ state: S.NO_TRIES_LEFT });
+      await expect(retry(p, p.open)).rejects.toMatchObject(ON_FILE);
+    });
+  });
+
   describe('SR-3: not a try, and no form', () => {
     it('a check still running: nothing said, and a retry refused', async () => {
       const p = await signUp();
@@ -198,6 +210,7 @@ describe.skipIf(!live).each([
       ['an email mismatch', O.EMAIL_MISMATCH, { firstNameMatched: false, localGroup: CHAPTER }],
       ['another local group', O.VERIFIED_OTHER_GROUP, { firstNameMatched: false, localGroup: 'Boston Mensa' }],
       ['a local match naming another group', O.VERIFIED_LOCAL, { firstNameMatched: false, localGroup: 'Boston Mensa' }],
+      ['a local match that says nothing of the first name', O.VERIFIED_LOCAL, { localGroup: CHAPTER }],
       ['a full match not approved by itself', O.VERIFIED_LOCAL, { firstNameMatched: true }],
     ])('%s is an approver\'s, invited or not: the same silence as while the check runs', async (_what, outcome, extra) => {
       for (const kind of ['joiner', 'invitee'] as const) {
@@ -241,6 +254,23 @@ describe.skipIf(!live).each([
       await expect(m().submitSignup(details(n, { retryOf: other.open }), as(token))).rejects.toMatchObject(ON_FILE);
       expect(await rows(`sub-sr-joiner-${n}`)).toEqual([]);
       expect(await account(`sub-sr-joiner-${n}`)).toBeUndefined();
+    });
+
+    it.runIf(officerVerify)('refuses any retry_of on an approved account whose officer tools wait: no name changes, no fresh check is asked for', async () => {
+      const p = await refused(1);
+      await m().approveSignup({ requestId: p.open, confirmedWarning: true }, as('approver'));
+      // The same person, given an officer group since, with the old retry form still open.
+      const officer = as(`promoted.${p.i}`);
+      expect((await m().getMyAccount({}, officer)).officerTools).toBe(OfficerTools.AWAITING_CHECK);
+      const held = async () => (await api.pool.query<Record<string, unknown>>(`SELECT first_name, last_name, recheck_requested_at FROM signup_request WHERE id = $1`, [p.open])).rows;
+      for (const retryOf of [p.open, '00000000-0000-4000-8000-000000000000', 'x']) {
+        for (const membershipNumber of [String(7000000 + p.i), '']) {
+          await expect(m().submitSignup({ firstName: 'Other', lastName: 'Person', membershipNumber, retryOf }, officer), retryOf).rejects.toMatchObject(ON_FILE);
+        }
+      }
+      expect(await held()).toEqual([{ first_name: 'Sam', last_name: 'Madeup', recheck_requested_at: null }]);
+      // Without one, the fresh check is theirs to ask for, as before.
+      expect((await m().submitSignup({ firstName: 'Sam', lastName: 'Madeup' }, officer)).requestId).toBe(p.open);
     });
 
     it('uses no try for details it will not take, and leaves the open sign-up as it was', async () => {
