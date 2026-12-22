@@ -171,7 +171,7 @@ const SIGN_PAGES = ['/sign-in', '/sign-out', '/signed-out', '/auth'];
  */
 function signInBack(back: string | null | undefined): string {
   const to = safeBack(back);
-  const route = asRoute(new URL(to, 'http://local').pathname).replace(/(.)\/$/, '$1');
+  const route = asRoute(new URL(to, 'http://local').pathname.replace(/\/+$/, ''));
   return SIGN_PAGES.some((page) => route === page || route.startsWith(`${page}/`)) ? '/' : to;
 }
 
