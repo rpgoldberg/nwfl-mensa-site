@@ -28,6 +28,12 @@
 //
 // SIGNUP-RETRY: GetMyAccount also says what the check of a waiting sign-up came to (signupTry), and SubmitSignup
 // names the sign-up its details replace (retryOf). NAME-LOCK: a profile says when its names are kept.
+//
+// MEMBERS-PAGE: the approvers and the Admin list the members (a name to find and a filter; a list the API
+// refuses is MemberListRefused) and read one by its opaque id, which is never sent unless it is one; a member
+// the API does not give is none. The profile (names and number) comes only when the API sends it: to the Admin
+// and the Membership Officer. Remove, confirm and grant name the account by subject; a refusal is
+// DecisionRefused.
 import { PUBLIC_ONLY } from 'astro:env/server';
 import { timestampDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
@@ -41,6 +47,9 @@ import {
   AccountRoute,
   CorrectionReason,
   type EarlierClaim as EarlierClaimMessage,
+  type Member as MemberMessage,
+  type MemberAccount as MemberAccountMessage,
+  MemberFilter,
   HandApproval,
   LocalGroupStanding,
   MemberStatus,
@@ -174,6 +183,42 @@ export interface SignupRecord extends Typed {
   status?: Standing;
 }
 
+/** MEMBERS-PAGE: which members to list. */
+export type MemberFilterName = 'all' | 'recheck_due' | 'guests';
+
+/** MEMBERS-PAGE: an account as the officers' members page lists it; verifiedOn is YYYY-MM-DD. */
+export interface MemberSummary {
+  /** Opaque, for the page address; never the number. */
+  id: string;
+  /** For remove, confirm and grant; never in an address. */
+  subject: string;
+  /** Empty for an account that never signed up. */
+  displayName: string;
+  email: string;
+  status: Standing;
+  route: Route;
+  verifiedOn?: string;
+  recheckDue: boolean;
+  /** Switched on: what the reported local group makes them, when one was reported. */
+  localGroup?: LocalGroup;
+  /** An approved guest member an Admin granted officer tools. */
+  granted: boolean;
+}
+
+/** MEMBERS-PAGE: one member, and their profile when the API sends it (the Admin and the Membership Officer). */
+export interface MemberDetail {
+  member: MemberSummary;
+  profile?: { firstName: string; lastName: string; membershipNumber: string; localGroup?: string };
+}
+
+/** MEMBERS-PAGE. invalid: a name to find the API would not take; guests_off: the guest filter while the officer check is off. */
+export class MemberListRefused extends Error {
+  constructor(readonly reason: 'invalid' | 'guests_off') {
+    super(`the member list was refused (${reason})`);
+    this.name = 'MemberListRefused';
+  }
+}
+
 /** The person's token was refused, has run out, or is not one to send: sign in again. */
 export class MembershipSignInAgain extends Error {
   constructor(readonly rpc: string) {
@@ -240,6 +285,13 @@ export interface MembershipApi {
   /** The person's decided sign-ups erased (none when already), and whether their member access ended with it. */
   eraseSignup(as: Reader, requestId: string): Promise<{ erased: number; accessEnded: boolean }>;
   correctMembershipNumber(as: Reader, requestId: string, correction: { membershipNumber: string; reason: CorrectionCode }): Promise<void>;
+  /** MEMBERS-PAGE: the approvers and the Admin. */
+  listMembers(as: Reader, options?: { query?: string; filter?: MemberFilterName }): Promise<MemberSummary[]>;
+  /** Undefined: no such member (missing, waiting or removed), or an id that is not one. */
+  getMember(as: Reader, id: string): Promise<MemberDetail | undefined>;
+  removeMember(as: Reader, subject: string): Promise<void>;
+  confirmMember(as: Reader, subject: string): Promise<MyAccount>;
+  grantAffiliate(as: Reader, subject: string): Promise<MyAccount>;
 }
 
 /** PROFILE-ERASE fix 1: a correction's reason, one of three fixed choices, by the code the API keeps. */
@@ -292,6 +344,9 @@ const DECISION: Record<Decision, SignupDecision> = {
   reopened: SignupDecision.REOPENED,
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** MEMBERS-PAGE: a member id as the API makes it. */
+const MEMBER_ID = /^[0-9a-f]{64}$/;
+const FILTER: Record<MemberFilterName, MemberFilter> = { all: MemberFilter.ALL, recheck_due: MemberFilter.RECHECK_DUE, guests: MemberFilter.GUESTS };
 
 /** A reported local group's standing, left out when none was reported. */
 const localGroupOf = (standing: LocalGroupStanding) => (standing === LocalGroupStanding.UNSPECIFIED ? undefined : nameOf(LOCAL_GROUP, standing));
@@ -325,6 +380,12 @@ const CORRECTION_REFUSALS: Partial<Record<Code, CorrectionRefused['reason']>> = 
   [Code.NotFound]: 'closed',
   [Code.AlreadyExists]: 'taken',
 };
+const LIST_REFUSALS: Partial<Record<Code, MemberListRefused['reason']>> = {
+  [Code.InvalidArgument]: 'invalid',
+  [Code.FailedPrecondition]: 'guests_off',
+};
+/** MEMBERS-PAGE: the member asked for is not one the API gives; read as none. */
+class NoMember extends Error {}
 const DECISION_REFUSALS: Partial<Record<Code, DecisionRefused['reason']>> = {
   [Code.PermissionDenied]: 'own',
   [Code.FailedPrecondition]: 'closed',
@@ -403,7 +464,33 @@ function recordOf(record: SignupRecordMessage): SignupRecord {
   };
 }
 
+/** MEMBERS-PAGE: an account as the members page reads it. */
+function memberOf(message: MemberMessage): MemberSummary {
+  const group = localGroupOf(message.localGroupStanding);
+  return {
+    id: message.id,
+    subject: message.subject,
+    displayName: message.displayName,
+    email: message.email,
+    status: nameOf(STANDING, message.status),
+    route: nameOf(ROUTE, message.route),
+    ...day(message.verifiedOn),
+    recheckDue: message.recheckDue,
+    ...(group !== undefined ? { localGroup: group } : {}),
+    granted: message.granted,
+  };
+}
+
+/** An account as a write returns it; none is an answer the site cannot read. */
+function accountOf(message: MemberAccountMessage | undefined): MyAccount {
+  if (message === undefined) throw new ConnectError('no account in the answer', Code.DataLoss);
+  const group = localGroupOf(message.localGroupStanding);
+  return { status: nameOf(STANDING, message.status), route: nameOf(ROUTE, message.route), ...day(message.verifiedOn), ...(group !== undefined ? { localGroup: group } : {}) };
+}
+
 const REFUSED_MSG: Record<string, string> = {
+  ListMembers: 'api refused the member list',
+  GetMember: 'api gave no member',
   SubmitSignup: 'api refused the sign-up',
   UpdateMyProfile: 'api refused the profile change',
   GetSignupRequest: 'api gave no sign-up for the banner',
@@ -452,6 +539,11 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
     const reason = DECISION_REFUSALS[code];
     return reason === undefined ? undefined : new DecisionRefused(reason);
   };
+  const listRefused = (code: Code) => {
+    const reason = LIST_REFUSALS[code];
+    return reason === undefined ? undefined : new MemberListRefused(reason);
+  };
+  const noMember = (code: Code) => (code === Code.NotFound || code === Code.InvalidArgument ? new NoMember() : undefined);
 
   const getMyStanding = (as: Reader): Promise<MyStanding> =>
     call('GetMyAccount', as, async (headers) => {
@@ -567,6 +659,60 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
         },
         correctionRefused,
       ),
+    listMembers: (as, options) =>
+      call(
+        'ListMembers',
+        as,
+        async (headers) => {
+          const filter = FILTER[options?.filter ?? 'all'];
+          // recheck_due_only too, so an API from before the filter lists the same.
+          const request = { query: options?.query ?? '', filter, recheckDueOnly: filter === MemberFilter.RECHECK_DUE };
+          return (await membership.listMembers(request, { headers })).members.map(memberOf);
+        },
+        listRefused,
+      ),
+    getMember: async (as, id) => {
+      // Never sent unless it is one: an address made up, or carrying anything else, reads as none.
+      if (!MEMBER_ID.test(id)) return undefined;
+      try {
+        return await call(
+          'GetMember',
+          as,
+          async (headers) => {
+            const { member, profile } = await membership.getMember({ id }, { headers });
+            if (member === undefined) throw new ConnectError('no member in the answer', Code.DataLoss);
+            return {
+              member: memberOf(member),
+              ...(profile
+                ? {
+                    profile: {
+                      firstName: profile.firstName,
+                      lastName: profile.lastName,
+                      membershipNumber: profile.membershipNumber,
+                      ...(profile.localGroup !== '' ? { localGroup: profile.localGroup } : {}),
+                    },
+                  }
+                : {}),
+            };
+          },
+          noMember,
+        );
+      } catch (error) {
+        if (error instanceof NoMember) return undefined;
+        throw error;
+      }
+    },
+    removeMember: (as, subject) =>
+      call(
+        'RemoveMember',
+        as,
+        async (headers) => {
+          await membership.removeMember({ subject }, { headers });
+        },
+        decisionRefused,
+      ),
+    confirmMember: (as, subject) => call('ConfirmMember', as, async (headers) => accountOf((await membership.confirmMember({ subject }, { headers })).account), decisionRefused),
+    grantAffiliate: (as, subject) => call('GrantAffiliate', as, async (headers) => accountOf((await membership.grantAffiliate({ subject }, { headers })).account), decisionRefused),
   };
 }
 
@@ -587,6 +733,11 @@ export function unavailableMembership(): MembershipApi {
     listSignupRecords: fail('ListSignupRecords'),
     eraseSignup: fail('EraseSignup'),
     correctMembershipNumber: fail('CorrectMembershipNumber'),
+    listMembers: fail('ListMembers'),
+    getMember: fail('GetMember'),
+    removeMember: fail('RemoveMember'),
+    confirmMember: fail('ConfirmMember'),
+    grantAffiliate: fail('GrantAffiliate'),
   };
 }
 

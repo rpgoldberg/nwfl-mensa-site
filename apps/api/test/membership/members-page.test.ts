@@ -1,0 +1,403 @@
+// MEMBERS-PAGE (the API half): what the officers' members page reads and does.
+//   - ListMembers: a name prefix (query) and a filter (everyone, due for the yearly check, guest members);
+//     recheck_due_only still works. Each member carries an opaque id for the page's address (never the
+//     number), whether an Admin granted them officer tools as a guest member, and (switched on) what their
+//     reported local group makes them.
+//   - GetMember: one member by that id, for every caller ListMembers admits; the profile (names, number,
+//     local group) only for the Admin or the Membership Officer's seat, and each such read is audited by
+//     ids alone. A missing, waiting or removed account is one NOT_FOUND.
+//   - RemoveMember refuses the caller's own account; ConfirmMember and GrantAffiliate still do.
+//   The role table: every caller kind x every call x the officer check on and off.
+// Every name, subject and number here is made up.
+import { createHash } from 'node:crypto';
+import { Code, ConnectError } from '@connectrpc/connect';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
+import { AccountRoute, LocalGroupStanding, MemberFilter, MemberStatus, MembershipService } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
+import { type Api, dump, startApi } from '../helpers/api.js';
+import { live } from '../helpers/pg.js';
+
+const CHAPTER = 'Northwest Florida Mensa';
+const OTHER = 'Boston Mensa';
+const person = (subject: string, groups: string[]): VerifiedToken => ({ client: 'site', subject, groups, scopes: [], name: `Sam ${subject}`, email: `${subject}@example.org` });
+const STAFF = {
+  admin: person('sub-mp-admin', ['nwfl-members', 'nwfl-officers', 'nwfl-admin']),
+  // The Membership Officer's seat, who also approves (as the seat does today).
+  seat: person('sub-mp-seat', ['nwfl-members', 'nwfl-officers', 'nwfl-office-membership', 'nwfl-membership-approvers']),
+  approver: person('sub-mp-approver', ['nwfl-members', 'nwfl-membership-approvers']),
+  // The seat without the approvers' group: not one ListMembers admits.
+  seatonly: person('sub-mp-seatonly', ['nwfl-members', 'nwfl-officers', 'nwfl-office-membership']),
+  officer: person('sub-mp-officer', ['nwfl-members', 'nwfl-officers', 'nwfl-office-treasurer']),
+  webmaster: person('sub-mp-webmaster', ['nwfl-members', 'nwfl-officers', 'nwfl-webmaster']),
+  member: person('sub-mp-member', ['nwfl-members']),
+  guest: person('sub-mp-guest', ['nwfl-members']),
+} as const;
+type Who = keyof typeof STAFF | 'anonymous' | 'machine';
+const MACHINE: VerifiedToken = { client: 'verifier', subject: 'svc-nwfl-verifier', groups: [], scopes: ['membership.verify'] };
+const verifier: TokenVerifier = {
+  verify: (token) => {
+    if (token === 'machine') return Promise.resolve(MACHINE);
+    const known = (STAFF as Record<string, VerifiedToken>)[token];
+    return known === undefined ? Promise.reject(new Error('unknown token')) : Promise.resolve(known);
+  },
+};
+const as = (who: Who): { headers: Record<string, string> } => (who === 'anonymous' ? { headers: {} } : { headers: { authorization: `Bearer ${who}` } });
+const code = async (call: Promise<unknown>): Promise<string> =>
+  call.then(
+    () => 'ok',
+    (error: unknown) => Code[ConnectError.from(error).code],
+  );
+/** The page's id for an account, as the API makes it: pinned here, so a change that breaks saved links fails. */
+const idOf = (sub: string): string => createHash('sha256').update(`nwfl-member:${sub}`, 'utf8').digest('hex');
+
+/** What a seeded account is. */
+type Kind = 'chapter' | 'guest' | 'unlisted' | 'granted' | 'invited_affiliate' | 'lapsed' | 'pending' | 'removed' | 'unchecked';
+
+interface Seed {
+  sub: string;
+  id: string;
+  number: string;
+}
+
+describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
+  let on: Api;
+  let off: Api;
+  let n = 0;
+  const next = (): number => (n += 1);
+
+  /** A made-up account of the kind asked, its approved sign-up as the check left it; a number of its own. */
+  const seed = async (api: Api, kind: Kind, options: { verifiedOn?: string | null; first?: string; last?: string; display?: string; sub?: string } = {}): Promise<Seed> => {
+    const i = next();
+    const sub = options.sub ?? `sub-mp-${kind}-${i}`;
+    const number = String(81_000_000 + i);
+    const verifiedOn = options.verifiedOn === undefined ? '2026-10-01' : options.verifiedOn;
+    const status = { chapter: 'member', guest: 'member', unlisted: 'member', granted: 'affiliate', invited_affiliate: 'affiliate', lapsed: 'lapsed', pending: 'pending', removed: 'removed', unchecked: 'member' }[kind];
+    const approved = !['invited_affiliate', 'pending'].includes(kind);
+    const granted = kind === 'granted' || kind === 'invited_affiliate';
+    await api.pool.query(
+      `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on, affiliate_granted_by_sub, affiliate_granted_at, removed_at)
+       VALUES ($1, $2, $3, $4, CASE WHEN $4::text IS NULL THEN NULL ELSE now() END, $5::date, $6, CASE WHEN $6::text IS NULL THEN NULL ELSE now() END,
+               CASE WHEN $2 = 'removed' THEN now() END)`,
+      [sub, status, kind === 'invited_affiliate' ? 'invite' : 'signup', approved ? 'sub-mp-seat' : null, kind === 'pending' ? null : verifiedOn, granted ? 'sub-mp-admin' : null],
+    );
+    const verification = kind === 'chapter' || kind === 'lapsed' || kind === 'removed' ? 'verified_local' : kind === 'unchecked' ? 'unchecked' : 'verified_other_group';
+    const groups: Partial<Record<Kind, string | null>> = { chapter: CHAPTER, lapsed: CHAPTER, removed: CHAPTER, unlisted: 'Madeup Lakes Mensa', unchecked: null };
+    const localGroup = kind in groups ? groups[kind] : OTHER;
+    const first = options.first ?? 'Pat';
+    const last = options.last ?? `Madeup${i}`;
+    await api.pool.query(
+      `INSERT INTO signup_request (sub, display_name, email, first_name, last_name, membership_number, verification, verified_on, local_group, first_name_matched,
+         decision, decided_at, decided_by_sub)
+       VALUES ($1, $2, $1 || '@example.org', $3, $4, $5, $6, CASE WHEN $6 <> 'unchecked' THEN '2026-10-01'::date END, $7, CASE WHEN $6 <> 'unchecked' THEN true END,
+               $8, CASE WHEN $8 <> 'pending' THEN now() END, CASE WHEN $8 <> 'pending' THEN 'sub-mp-seat' END)`,
+      [sub, options.display ?? `${first} ${last}`, first, last, number, verification, localGroup, kind === 'pending' ? 'pending' : 'approved'],
+    );
+    return { sub, id: idOf(sub), number };
+  };
+
+  const accountOf = async (api: Api, sub: string) =>
+    (
+      await api.pool.query<{ status: string; affiliate_granted_by_sub: string | null; affiliate_granted_at: Date | null; approved_by_sub: string | null; verified_on: string | null }>(
+        `SELECT status, affiliate_granted_by_sub, affiliate_granted_at, approved_by_sub, verified_on::text AS verified_on FROM member_account WHERE sub = $1`,
+        [sub],
+      )
+    ).rows[0];
+  const audits = async (api: Api, sub: string, action: string) =>
+    (
+      await api.pool.query<{ actor_sub: string; subject_kind: string; subject_id: string; from_state: string | null; to_state: string | null }>(
+        `SELECT actor_sub, subject_kind, subject_id, from_state, to_state FROM audit_event WHERE subject_id = $1 AND action = $2 ORDER BY at, id`,
+        [sub, action],
+      )
+    ).rows;
+  const m = (api: Api) => api.client(MembershipService);
+
+  beforeAll(async () => {
+    on = await startApi('nwfl_mp_on', { verifier, officerVerify: true });
+    off = await startApi('nwfl_mp_off', { verifier });
+    // The staff are verified chapter members (switched on, a power needs it); the guest is a guest member.
+    for (const api of [on, off]) {
+      for (const [who, token] of Object.entries(STAFF)) await seed(api, who === 'guest' ? 'guest' : 'chapter', { sub: token.subject, first: 'Sam', last: `Staff${who}` });
+    }
+  });
+
+  afterAll(async () => {
+    await on?.close();
+    await off?.close();
+  });
+
+  describe('ListMembers', () => {
+    it('gives each member an opaque id for the address, never the number nor the subject', async () => {
+      const a = await seed(on, 'chapter');
+      const listed = (await m(on).listMembers({}, as('approver'))).members.find((row) => row.subject === a.sub);
+      expect(listed?.id).toBe(a.id);
+      expect(listed?.id).toMatch(/^[0-9a-f]{64}$/);
+      expect(listed?.id).not.toContain(a.number);
+      expect(listed?.id).not.toContain(a.sub);
+    });
+
+    it('says what the reported local group makes each member (switched on), and nothing switched off', async () => {
+      const chapter = await seed(on, 'chapter');
+      const guest = await seed(on, 'guest');
+      const unlisted = await seed(on, 'unlisted');
+      const unchecked = await seed(on, 'unchecked');
+      const rows = new Map((await m(on).listMembers({}, as('approver'))).members.map((row) => [row.subject, row]));
+      expect(rows.get(chapter.sub)?.localGroupStanding).toBe(LocalGroupStanding.CHAPTER);
+      expect(rows.get(guest.sub)?.localGroupStanding).toBe(LocalGroupStanding.GUEST);
+      expect(rows.get(unlisted.sub)?.localGroupStanding).toBe(LocalGroupStanding.GUEST_UNLISTED);
+      expect(rows.get(unchecked.sub)?.localGroupStanding).toBe(LocalGroupStanding.UNSPECIFIED);
+      const offGuest = await seed(off, 'guest');
+      const offRow = (await m(off).listMembers({}, as('approver'))).members.find((row) => row.subject === offGuest.sub);
+      expect(offRow?.localGroupStanding).toBe(LocalGroupStanding.UNSPECIFIED);
+    });
+
+    it('says granted only for a guest member an Admin granted officer tools, not for an invited affiliate', async () => {
+      const granted = await seed(on, 'granted');
+      const invited = await seed(on, 'invited_affiliate');
+      const guest = await seed(on, 'guest');
+      const rows = new Map((await m(on).listMembers({}, as('approver'))).members.map((row) => [row.subject, row]));
+      expect(rows.get(granted.sub)).toMatchObject({ granted: true, status: MemberStatus.AFFILIATE });
+      expect(rows.get(invited.sub)).toMatchObject({ granted: false, status: MemberStatus.AFFILIATE });
+      expect(rows.get(guest.sub)?.granted).toBe(false);
+    });
+
+    it('finds by a name prefix: the first name, the last name or a word of the display name, any case, NFC', async () => {
+      const zoe = await seed(on, 'chapter', { first: 'Zoë', last: 'Quillfeather', display: 'Zoë Quillfeather' });
+      const other = await seed(on, 'chapter', { first: 'Pat', last: 'Quintwood', display: 'Pat Quintwood' });
+      const subjects = async (query: string) => (await m(on).listMembers({ query }, as('approver'))).members.map((row) => row.subject);
+      expect(await subjects('quillf')).toEqual([zoe.sub]);
+      expect(await subjects('QUI')).toEqual(expect.arrayContaining([zoe.sub, other.sub]));
+      // Decomposed (e + combining diaeresis) finds the composed name.
+      expect(await subjects('Zoe\u0308')).toEqual([zoe.sub]);
+      expect(await subjects('  zoë  ')).toEqual([zoe.sub]);
+      // Never inside a word, never by the number.
+      expect(await subjects('illfeather')).toEqual([]);
+      expect(await subjects(zoe.number)).toEqual([]);
+      expect(await subjects(zoe.number.slice(0, 4))).toEqual([]);
+      // Empty is everyone.
+      expect((await subjects('')).length).toBeGreaterThan(2);
+    });
+
+    it('refuses a query over 80 characters or with a hidden character, in words that never echo it', async () => {
+      const long = 'q'.repeat(81);
+      await expect(m(on).listMembers({ query: long }, as('approver'))).rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage: 'a name to find is at most 80 characters' });
+      expect(await code(m(on).listMembers({ query: 'q'.repeat(80) }, as('approver')))).toBe('ok');
+      await expect(m(on).listMembers({ query: 'Pat\u0000' }, as('approver'))).rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage: 'a name to find has a hidden character' });
+      // Composed to NFC before it is counted: 80 decomposed letters are 80, not 160.
+      expect(await code(m(on).listMembers({ query: 'e\u0308'.repeat(80) }, as('approver')))).toBe('ok');
+    });
+
+    it('RECHECK_DUE: verified more than 12 months ago (fixed clock 2026-10-22), the 13th month included, undated too', async () => {
+      const edge = await seed(off, 'chapter', { verifiedOn: '2025-10-22' });
+      const past = await seed(off, 'chapter', { verifiedOn: '2025-10-21' });
+      const graceEnd = await seed(off, 'chapter', { verifiedOn: '2025-09-22' });
+      const lapsed = await seed(off, 'chapter', { verifiedOn: '2025-09-21' });
+      // A lapsed account with no date at all (a member always has one, 0005): due.
+      const undated = await seed(off, 'lapsed', { verifiedOn: null });
+      const due = async (request: object) => new Set((await m(off).listMembers(request, as('approver'))).members.map((row) => row.subject));
+      for (const request of [{ filter: MemberFilter.RECHECK_DUE }, { recheckDueOnly: true }, { recheckDueOnly: true, filter: MemberFilter.ALL }]) {
+        const got = await due(request);
+        expect(got.has(edge.sub), JSON.stringify(request)).toBe(false);
+        for (const seeded of [past, graceEnd, lapsed]) expect(got.has(seeded.sub), JSON.stringify(request)).toBe(true);
+      }
+      const rows = new Map((await m(off).listMembers({ filter: MemberFilter.ALL }, as('approver'))).members.map((row) => [row.subject, row]));
+      expect(rows.get(edge.sub)?.recheckDue).toBe(false);
+      expect(rows.get(past.sub)?.recheckDue).toBe(true);
+      expect(rows.get(lapsed.sub)?.recheckDue).toBe(true);
+      expect(rows.get(undated.sub)?.recheckDue).toBe(true);
+    });
+
+    it('GUESTS: guest standing, listed or not, granted or not; never the chapter, an unchecked or an invited affiliate', async () => {
+      const guest = await seed(on, 'guest');
+      const unlisted = await seed(on, 'unlisted');
+      const granted = await seed(on, 'granted');
+      const chapter = await seed(on, 'chapter');
+      const unchecked = await seed(on, 'unchecked');
+      const got = new Set((await m(on).listMembers({ filter: MemberFilter.GUESTS }, as('approver'))).members.map((row) => row.subject));
+      for (const seeded of [guest, unlisted, granted]) expect(got.has(seeded.sub)).toBe(true);
+      for (const seeded of [chapter, unchecked]) expect(got.has(seeded.sub)).toBe(false);
+      expect(got.has(STAFF.guest.subject)).toBe(true);
+      expect(got.has(STAFF.admin.subject)).toBe(false);
+    });
+
+    it('GUESTS needs the officer check: switched off, FAILED_PRECONDITION; an unknown filter is INVALID_ARGUMENT', async () => {
+      await expect(m(off).listMembers({ filter: MemberFilter.GUESTS }, as('approver'))).rejects.toMatchObject({ code: Code.FailedPrecondition });
+      expect(await code(m(on).listMembers({ filter: 99 as MemberFilter }, as('approver')))).toBe('InvalidArgument');
+    });
+
+    it('combines the name and the filter', async () => {
+      const a = await seed(on, 'guest', { first: 'Ximena', last: 'Vantwell', display: 'Ximena Vantwell' });
+      await seed(on, 'chapter', { first: 'Ximena', last: 'Vantrow', display: 'Ximena Vantrow' });
+      expect((await m(on).listMembers({ query: 'xim', filter: MemberFilter.GUESTS }, as('approver'))).members.map((row) => row.subject)).toEqual([a.sub]);
+    });
+  });
+
+  describe('GetMember', () => {
+    it('gives the member to every caller ListMembers admits, the profile only to the Admin and the seat', async () => {
+      const target = await seed(on, 'guest', { first: 'Rowan', last: 'Testerly' });
+      for (const who of ['admin', 'seat'] as const) {
+        const got = await m(on).getMember({ id: target.id }, as(who));
+        expect(got.member).toMatchObject({ subject: target.sub, id: target.id, status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP, localGroupStanding: LocalGroupStanding.GUEST });
+        expect(got.profile).toMatchObject({ firstName: 'Rowan', lastName: 'Testerly', membershipNumber: target.number, localGroup: OTHER });
+      }
+      const plain = await m(on).getMember({ id: target.id }, as('approver'));
+      expect(plain.member?.subject).toBe(target.sub);
+      expect(plain.profile).toBeUndefined();
+      expect(dump(plain)).not.toContain(target.number);
+    });
+
+    it('switched off, the profile carries no local group, and the member no standing', async () => {
+      const target = await seed(off, 'guest');
+      const got = await m(off).getMember({ id: target.id }, as('admin'));
+      expect(got.profile).toMatchObject({ membershipNumber: target.number, localGroup: '' });
+      expect(got.member?.localGroupStanding).toBe(LocalGroupStanding.UNSPECIFIED);
+    });
+
+    it('audits each profile read as member_viewed by ids alone; a member-only read is not audited', async () => {
+      const target = await seed(on, 'chapter');
+      await m(on).getMember({ id: target.id }, as('approver'));
+      expect(await audits(on, target.sub, 'member_viewed')).toEqual([]);
+      await m(on).getMember({ id: target.id }, as('admin'));
+      await m(on).getMember({ id: target.id }, as('seat'));
+      expect(await audits(on, target.sub, 'member_viewed')).toEqual([
+        { actor_sub: STAFF.admin.subject, subject_kind: 'member_account', subject_id: target.sub, from_state: null, to_state: null },
+        { actor_sub: STAFF.seat.subject, subject_kind: 'member_account', subject_id: target.sub, from_state: null, to_state: null },
+      ]);
+    });
+
+    it('a member with no profile (never signed up): the member, no profile, no audit row', async () => {
+      const sub = `sub-mp-nosignup-${next()}`;
+      await on.pool.query(`INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ($1, 'member', 'invite', 'sub-mp-seat', now(), '2026-10-01')`, [sub]);
+      const got = await m(on).getMember({ id: idOf(sub) }, as('admin'));
+      expect(got.member).toMatchObject({ subject: sub, displayName: '', email: '' });
+      expect(got.profile).toBeUndefined();
+      expect(await audits(on, sub, 'member_viewed')).toEqual([]);
+    });
+
+    it('a profile whose check reported no local group says none', async () => {
+      const target = await seed(on, 'unchecked');
+      const got = await m(on).getMember({ id: target.id }, as('seat'));
+      expect(got.profile).toMatchObject({ membershipNumber: target.number, localGroup: '' });
+      expect(got.member?.localGroupStanding).toBe(LocalGroupStanding.UNSPECIFIED);
+    });
+
+    it('NOT_FOUND alike for a missing, a waiting and a removed account; a malformed id is INVALID_ARGUMENT', async () => {
+      const pending = await seed(on, 'pending');
+      const removed = await seed(on, 'removed');
+      const errors = [];
+      for (const id of [idOf('sub-mp-nobody'), pending.id, removed.id]) {
+        errors.push(await m(on).getMember({ id }, as('admin')).then(() => 'ok', (error: unknown) => {
+          const e = ConnectError.from(error);
+          return `${Code[e.code]}: ${e.rawMessage}`;
+        }));
+      }
+      expect(new Set(errors)).toEqual(new Set(['NotFound: member not found']));
+      for (const id of ['', 'x', idOf('a').toUpperCase(), `${idOf('a')}0`, removed.sub, removed.number]) {
+        expect(await code(m(on).getMember({ id }, as('admin'))), id).toBe('InvalidArgument');
+      }
+      expect(await audits(on, removed.sub, 'member_viewed')).toEqual([]);
+    });
+  });
+
+  describe('RemoveMember', () => {
+    it('refuses the caller\'s own account, in words, and leaves it as it was', async () => {
+      for (const who of ['seat', 'approver', 'admin'] as const) {
+        await expect(m(on).removeMember({ subject: STAFF[who].subject }, as(who))).rejects.toMatchObject({ code: Code.PermissionDenied, rawMessage: 'no one removes their own account' });
+        expect((await accountOf(on, STAFF[who].subject))?.status).toBe('member');
+      }
+    });
+
+    it('a replay is refused: the second removal is FAILED_PRECONDITION', async () => {
+      const target = await seed(on, 'chapter');
+      expect(await code(m(on).removeMember({ subject: target.sub }, as('approver')))).toBe('ok');
+      expect(await code(m(on).removeMember({ subject: target.sub }, as('approver')))).toBe('FailedPrecondition');
+    });
+  });
+
+  describe('ConfirmMember and GrantAffiliate keep their own refusals', () => {
+    it('no one confirms or grants themselves', async () => {
+      expect(await code(m(on).confirmMember({ subject: STAFF.seat.subject }, as('seat')))).toBe('PermissionDenied');
+      expect(await code(m(on).grantAffiliate({ subject: STAFF.admin.subject }, as('admin')))).toBe('PermissionDenied');
+    });
+
+    it('a grant on a chapter member, an already granted guest or an invited affiliate is FAILED_PRECONDITION', async () => {
+      for (const kind of ['chapter', 'granted', 'invited_affiliate'] as const) {
+        const target = await seed(on, kind);
+        expect(await code(m(on).grantAffiliate({ subject: target.sub }, as('admin'))), kind).toBe('FailedPrecondition');
+      }
+    });
+  });
+
+  describe('the role table: every caller x every call x the officer check on and off', () => {
+    // What each call answers: 'ok' or the code. FailedPrecondition/NotFound mean the caller passed the role check.
+    const ALLOWED_LIST = new Set<Who>(['admin', 'seat', 'approver']);
+    const expected = (who: Who, call: string, switchedOn: boolean): string => {
+      if (who === 'anonymous') return 'Unauthenticated';
+      if (call === 'grant') return who === 'admin' || (!switchedOn && who === 'webmaster') ? 'ok' : 'PermissionDenied';
+      return ALLOWED_LIST.has(who) ? 'ok' : 'PermissionDenied';
+    };
+    const WHO: Who[] = ['admin', 'seat', 'approver', 'seatonly', 'officer', 'webmaster', 'member', 'guest', 'anonymous', 'machine'];
+
+    for (const switchedOn of [true, false]) {
+      it(`switched ${switchedOn ? 'on' : 'off'}`, async () => {
+        const api = switchedOn ? on : off;
+        const table: Record<string, Record<string, string>> = {};
+        const wrong: string[] = [];
+        for (const who of WHO) {
+          table[who] = {};
+          const calls: Record<string, () => Promise<unknown>> = {
+            list: async () => m(api).listMembers({}, as(who)),
+            get: async () => m(api).getMember({ id: (await seed(api, 'chapter')).id }, as(who)),
+            remove: async () => m(api).removeMember({ subject: (await seed(api, 'chapter')).sub }, as(who)),
+            confirm: async () => m(api).confirmMember({ subject: (await seed(api, 'chapter', { verifiedOn: '2025-06-01' })).sub }, as(who)),
+            grant: async () => m(api).grantAffiliate({ subject: (await seed(api, switchedOn ? 'guest' : 'lapsed')).sub }, as(who)),
+          };
+          for (const [name, run] of Object.entries(calls)) {
+            const got = await code(run());
+            table[who][name] = got;
+            if (got !== expected(who, name, switchedOn)) wrong.push(`${who} ${name}: ${got}, expected ${expected(who, name, switchedOn)}`);
+          }
+        }
+        expect(wrong, JSON.stringify(table)).toEqual([]);
+      });
+    }
+
+    it('the profile: the Admin and the seat, on and off; never a plain approver', async () => {
+      for (const api of [on, off]) {
+        const target = await seed(api, 'chapter');
+        for (const who of ['admin', 'seat', 'approver'] as const) {
+          const got = await m(api).getMember({ id: target.id }, as(who));
+          expect(got.profile !== undefined, who).toBe(who !== 'approver');
+        }
+      }
+    });
+  });
+
+  describe('the number never leaks', () => {
+    it('not to a plain approver, through the list, a search or a member read', async () => {
+      const target = await seed(on, 'granted');
+      const said = [
+        await m(on).listMembers({}, as('approver')),
+        await m(on).listMembers({ filter: MemberFilter.GUESTS }, as('approver')),
+        await m(on).listMembers({ query: 'Pat' }, as('approver')),
+        await m(on).getMember({ id: target.id }, as('approver')),
+      ];
+      for (const answer of said) expect(dump(answer)).not.toContain(target.number);
+    });
+
+    it('in no error message, audit row or log line, through every call above', async () => {
+      const numbers = (await on.pool.query<{ membership_number: string }>(`SELECT membership_number FROM signup_request WHERE membership_number IS NOT NULL`)).rows.map((r) => r.membership_number);
+      expect(numbers.length).toBeGreaterThan(20);
+      for (const api of [on, off]) {
+        const audit = JSON.stringify((await api.pool.query(`SELECT * FROM audit_event`)).rows);
+        const logged = JSON.stringify(api.logs);
+        for (const number of numbers) {
+          expect(audit).not.toContain(number);
+          expect(logged).not.toContain(number);
+        }
+      }
+      // An id made of a number is refused in words that do not echo it.
+      const error = await m(on).getMember({ id: numbers[0] as string }, as('admin')).catch((e: unknown) => ConnectError.from(e));
+      expect((error as ConnectError).rawMessage).not.toContain(numbers[0]);
+    });
+  });
+});

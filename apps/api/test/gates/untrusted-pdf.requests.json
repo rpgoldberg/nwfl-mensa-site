@@ -2336,6 +2336,17 @@
       }
     ]
   },
+  "MembershipService.GetMember": {
+    "input": "nwfl.mensa.v1.GetMemberRequest",
+    "fields": [
+      {
+        "name": "id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
+  },
   "MembershipService.GetMyAccount": {
     "input": "nwfl.mensa.v1.GetMyAccountRequest",
     "fields": []
@@ -2370,6 +2381,19 @@
         "number": 1,
         "type": "bool",
         "label": "optional"
+      },
+      {
+        "name": "query",
+        "number": 2,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "filter",
+        "number": 3,
+        "type": "enum",
+        "label": "optional",
+        "message": "nwfl.mensa.v1.MemberFilter"
       }
     ]
   },

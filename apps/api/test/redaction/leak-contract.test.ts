@@ -26,7 +26,7 @@
 // The reads are enumerated from the service definitions (every
 // NO_SIDE_EFFECTS method of every served service), and a read with no request
 // here fails the first test, so a new read RPC cannot ship without joining it.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { inflateSync } from 'node:zlib';
 import { type DescMessage, type DescMethod, type MessageInitShape, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { MethodOptions_IdempotencyLevel as Idempotency, timestampFromDate } from '@bufbuild/protobuf/wkt';
@@ -138,6 +138,8 @@ describe.skipIf(!live)('the redaction leak contract', () => {
       // OFFICER-VERIFY: the queue banner's lookup; this database has no sign-up, so a made-up id.
       GetSignupRequest: () => [{ requestId: '6a1f0c8e-0000-4000-8000-0000000000aa' }],
       ListMembers: () => [{}],
+      // MEMBERS-PAGE: one member by id; this database's one member (startApi's sub-member), by the API's id for it.
+      GetMember: () => [{ id: createHash('sha256').update('nwfl-member:sub-member', 'utf8').digest('hex') }],
       ListRejectedSignups: () => [{}],
       // PROFILE-ERASE: the Admin's decided sign-ups.
       ListSignupRecords: () => [{}],

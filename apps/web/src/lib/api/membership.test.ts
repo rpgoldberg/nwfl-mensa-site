@@ -12,10 +12,10 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { newSession } from '../../../server/session.mjs';
 import { TokenStore } from '../../../server/token-store.mjs';
-import { AccountRoute, CorrectionReason, HandApproval, LocalGroupStanding, MemberStatus, MembershipService, OfficerCheck, OfficerTools, RejectedSignupSchema, SignupDecision, SignupRequestSchema, Verification } from '../../gen/nwfl/mensa/v1/membership_pb.js';
+import { AccountRoute, CorrectionReason, HandApproval, LocalGroupStanding, MemberFilter, MemberStatus, MembershipService, OfficerCheck, OfficerTools, RejectedSignupSchema, SignupDecision, SignupRequestSchema, Verification } from '../../gen/nwfl/mensa/v1/membership_pb.js';
 import type { Tokens } from '../auth/oidc';
 import { ApiUnavailable } from './client';
-import { CorrectionRefused, DecisionRefused, MembershipSignInAgain, ProfileRefused, SignupRefused, grpcMembership, membershipApi, membershipFromEnv, sessionReader, unavailableMembership } from './membership';
+import { CorrectionRefused, DecisionRefused, MemberListRefused, MembershipSignInAgain, ProfileRefused, SignupRefused, grpcMembership, membershipApi, membershipFromEnv, sessionReader, unavailableMembership } from './membership';
 
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -929,5 +929,217 @@ describe('grpcMembership: PROFILE-ERASE, the Admin\'s records', () => {
     );
     await expect(grpcMembership(config(down.url), () => {}).eraseSignup(PERSON, ID)).rejects.toBeInstanceOf(ApiUnavailable);
     await expect(grpcMembership(config(down.url), () => {}).correctMembershipNumber(PERSON, ID, { membershipNumber: '1', reason: 'typed_wrong' })).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+});
+
+// MEMBERS-PAGE: the officers' members page reads the member list and one member, and acts on them, with the
+// signed-in person's own token; the API decides who may.
+describe('grpcMembership: MEMBERS-PAGE', () => {
+  const MEMBER_ID = 'a'.repeat(64);
+  const member = {
+    subject: 'sub-made-up',
+    id: MEMBER_ID,
+    displayName: 'Kai Example',
+    email: 'kai@example.org',
+    status: MemberStatus.AFFILIATE,
+    route: AccountRoute.SIGNUP,
+    verifiedOn: { year: 2026, month: 3, day: 3 },
+    recheckDue: false,
+    localGroupStanding: LocalGroupStanding.GUEST,
+    granted: true,
+  };
+  const read = {
+    id: MEMBER_ID,
+    subject: 'sub-made-up',
+    displayName: 'Kai Example',
+    email: 'kai@example.org',
+    status: 'affiliate',
+    route: 'signup',
+    verifiedOn: '2026-03-03',
+    recheckDue: false,
+    localGroup: 'guest',
+    granted: true,
+  };
+
+  it('lists members with the name to find and the filter, by name, with the bearer', async () => {
+    const seen: object[] = [];
+    const server = await grpcServer((router) =>
+      router.service(MembershipService, {
+        listMembers: (req) => {
+          seen.push({ query: req.query, filter: req.filter, recheckDueOnly: req.recheckDueOnly });
+          return { members: [member, { subject: 'sub-b', id: 'b'.repeat(64), status: MemberStatus.LAPSED, route: AccountRoute.INVITE, recheckDue: true }] };
+        },
+      }),
+    );
+    const api = grpcMembership(config(server.url), () => {});
+    expect(await api.listMembers(PERSON, { query: 'Kai', filter: 'guests' })).toEqual([
+      read,
+      { id: 'b'.repeat(64), subject: 'sub-b', displayName: '', email: '', status: 'lapsed', route: 'invite', recheckDue: true, granted: false },
+    ]);
+    await api.listMembers(PERSON);
+    await api.listMembers(PERSON, { filter: 'recheck_due' });
+    await api.listMembers(PERSON, { filter: 'all' });
+    expect(seen).toEqual([
+      { query: 'Kai', filter: MemberFilter.GUESTS, recheckDueOnly: false },
+      { query: '', filter: MemberFilter.ALL, recheckDueOnly: false },
+      // An older API reads recheck_due_only; a newer one the filter: both say the same.
+      { query: '', filter: MemberFilter.RECHECK_DUE, recheckDueOnly: true },
+      { query: '', filter: MemberFilter.ALL, recheckDueOnly: false },
+    ]);
+    expect(server.headers[0]?.['authorization']).toBe('Bearer person.tok-en');
+  });
+
+  it.each([
+    [Code.InvalidArgument, 'invalid'],
+    [Code.FailedPrecondition, 'guests_off'],
+  ] as const)('says a list the API refuses (%s) by kind, never logging the name to find', async (code, reason) => {
+    const lines: string[] = [];
+    const server = await grpcServer((router) =>
+      router.service(MembershipService, {
+        listMembers: () => {
+          throw new ConnectError('refused Zebedee', code);
+        },
+      }),
+    );
+    const error = await grpcMembership(config(server.url), (line) => lines.push(line)).listMembers(PERSON, { query: 'Zebedee' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MemberListRefused);
+    expect((error as MemberListRefused).reason).toBe(reason);
+    expect(JSON.parse(lines[0] as string)).toEqual({ level: 'warn', msg: 'api refused the member list', rpc: 'ListMembers', code: code === Code.InvalidArgument ? 'invalid_argument' : 'failed_precondition' });
+    expect(lines.join('')).not.toContain('Zebedee');
+  });
+
+  it('reads one member by id, and the profile when the API sends it', async () => {
+    const seen: string[] = [];
+    let profile: object | undefined = { firstName: 'Kai', lastName: FAKE_LAST, membershipNumber: FAKE_NUMBER, localGroup: 'Madeup Mensa' };
+    const server = await grpcServer((router) =>
+      router.service(MembershipService, {
+        getMember: (req) => {
+          seen.push(req.id);
+          return profile === undefined ? { member } : { member, profile };
+        },
+      }),
+    );
+    const api = grpcMembership(config(server.url), () => {});
+    expect(await api.getMember(PERSON, MEMBER_ID)).toEqual({ member: read, profile: { firstName: 'Kai', lastName: FAKE_LAST, membershipNumber: FAKE_NUMBER, localGroup: 'Madeup Mensa' } });
+    profile = { firstName: 'Kai', lastName: FAKE_LAST, membershipNumber: FAKE_NUMBER };
+    expect((await api.getMember(PERSON, MEMBER_ID))?.profile).toEqual({ firstName: 'Kai', lastName: FAKE_LAST, membershipNumber: FAKE_NUMBER });
+    profile = undefined;
+    expect(await api.getMember(PERSON, MEMBER_ID)).toEqual({ member: read });
+    expect(seen).toEqual([MEMBER_ID, MEMBER_ID, MEMBER_ID]);
+    expect(server.headers[0]?.['authorization']).toBe('Bearer person.tok-en');
+  });
+
+  it('never sends an id that is not one: none for an address made up or carrying a number', async () => {
+    const server = await grpcServer((router) => router.service(MembershipService, { getMember: () => ({ member }) }));
+    const api = grpcMembership(config(server.url), () => {});
+    for (const id of ['', FAKE_NUMBER, 'A'.repeat(64), `${MEMBER_ID}a`, '../x']) expect(await api.getMember(PERSON, id)).toBeUndefined();
+    expect(server.headers).toEqual([]);
+  });
+
+  it.each([Code.NotFound, Code.InvalidArgument])('reads a member the API does not give (%s) as none, logged as a refusal', async (code) => {
+    const lines: string[] = [];
+    const server = await grpcServer((router) =>
+      router.service(MembershipService, {
+        getMember: () => {
+          throw new ConnectError('gone', code);
+        },
+      }),
+    );
+    expect(await grpcMembership(config(server.url), (line) => lines.push(line)).getMember(PERSON, MEMBER_ID)).toBeUndefined();
+    expect(JSON.parse(lines[0] as string)).toMatchObject({ level: 'warn', msg: 'api gave no member', rpc: 'GetMember' });
+  });
+
+  it('a member answer with no member, or a value the site cannot read, is unavailable', async () => {
+    let answer: object = {};
+    const server = await grpcServer((router) => router.service(MembershipService, { getMember: () => answer }));
+    const api = grpcMembership(config(server.url), () => {});
+    await expect(api.getMember(PERSON, MEMBER_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+    answer = { member: { ...member, status: MemberStatus.UNSPECIFIED } };
+    await expect(api.getMember(PERSON, MEMBER_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+
+  it('removes, confirms and grants by subject, with the bearer, and returns the account', async () => {
+    const seen: string[] = [];
+    const account = { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP, verifiedOn: { year: 2026, month: 10, day: 22 }, localGroupStanding: LocalGroupStanding.GUEST };
+    const server = await grpcServer((router) =>
+      router.service(MembershipService, {
+        removeMember: (req) => {
+          seen.push(`remove ${req.subject}`);
+          return {};
+        },
+        confirmMember: (req) => {
+          seen.push(`confirm ${req.subject}`);
+          return { account };
+        },
+        grantAffiliate: (req) => {
+          seen.push(`grant ${req.subject}`);
+          return { account: { ...account, status: MemberStatus.AFFILIATE } };
+        },
+      }),
+    );
+    const api = grpcMembership(config(server.url), () => {});
+    await api.removeMember(PERSON, 'sub-made-up');
+    expect(await api.confirmMember(PERSON, 'sub-made-up')).toEqual({ status: 'member', route: 'signup', verifiedOn: '2026-10-22', localGroup: 'guest' });
+    expect(await api.grantAffiliate(PERSON, 'sub-made-up')).toMatchObject({ status: 'affiliate' });
+    expect(seen).toEqual(['remove sub-made-up', 'confirm sub-made-up', 'grant sub-made-up']);
+    expect(server.headers.map((h) => h['authorization'])).toEqual(Array(3).fill('Bearer person.tok-en'));
+  });
+
+  it('a write answered with no account is unavailable', async () => {
+    const server = await grpcServer((router) => router.service(MembershipService, { confirmMember: () => ({}), grantAffiliate: () => ({}) }));
+    const api = grpcMembership(config(server.url), () => {});
+    await expect(api.confirmMember(PERSON, 'sub-made-up')).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(api.grantAffiliate(PERSON, 'sub-made-up')).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+
+  it.each([
+    [Code.PermissionDenied, 'own'],
+    [Code.FailedPrecondition, 'closed'],
+    [Code.NotFound, 'closed'],
+    [Code.InvalidArgument, 'closed'],
+  ] as const)('says a write the API refuses (%s) by kind, for each write, logged by call and code only', async (code, reason) => {
+    const lines: string[] = [];
+    const refuse = () => {
+      throw new ConnectError(`secret ${FAKE_NUMBER}`, code);
+    };
+    const server = await grpcServer((router) => router.service(MembershipService, { removeMember: refuse, confirmMember: refuse, grantAffiliate: refuse }));
+    const api = grpcMembership(config(server.url), (line) => lines.push(line));
+    for (const write of [() => api.removeMember(PERSON, 'sub-x'), () => api.confirmMember(PERSON, 'sub-x'), () => api.grantAffiliate(PERSON, 'sub-x')]) {
+      const error = await write().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(DecisionRefused);
+      expect((error as DecisionRefused).reason).toBe(reason);
+    }
+    expect(lines.map((l) => (JSON.parse(l) as { rpc: string }).rpc)).toEqual(['RemoveMember', 'ConfirmMember', 'GrantAffiliate']);
+    expect(lines.join('')).not.toContain(FAKE_NUMBER);
+    expect(lines.join('')).not.toContain('person.tok-en');
+  });
+
+  it('asks to sign in again on a refused token, and is unavailable when the API fails or is set up wrongly', async () => {
+    const refuse = () => {
+      throw new ConnectError('invalid token', Code.Unauthenticated);
+    };
+    const server = await grpcServer((router) =>
+      router.service(MembershipService, { listMembers: refuse, getMember: refuse, removeMember: refuse, confirmMember: refuse, grantAffiliate: refuse }),
+    );
+    const api = grpcMembership(config(server.url), () => {});
+    await expect(api.listMembers(PERSON)).rejects.toBeInstanceOf(MembershipSignInAgain);
+    await expect(api.getMember(PERSON, MEMBER_ID)).rejects.toBeInstanceOf(MembershipSignInAgain);
+    await expect(api.removeMember(PERSON, 'sub-x')).rejects.toBeInstanceOf(MembershipSignInAgain);
+    await expect(api.confirmMember(PERSON, 'sub-x')).rejects.toBeInstanceOf(MembershipSignInAgain);
+    await expect(api.grantAffiliate(PERSON, 'sub-x')).rejects.toBeInstanceOf(MembershipSignInAgain);
+    const boom = () => {
+      throw new ConnectError('boom', Code.Internal);
+    };
+    const down = await grpcServer((router) => router.service(MembershipService, { listMembers: boom, getMember: boom, removeMember: boom }));
+    const failing = grpcMembership(config(down.url), () => {});
+    await expect(failing.listMembers(PERSON)).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(failing.getMember(PERSON, MEMBER_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(failing.removeMember(PERSON, 'sub-x')).rejects.toBeInstanceOf(ApiUnavailable);
+    const unset = unavailableMembership();
+    await expect(unset.listMembers(PERSON)).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(unset.getMember(PERSON, MEMBER_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(unset.removeMember(PERSON, 'sub-x')).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(unset.confirmMember(PERSON, 'sub-x')).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(unset.grantAffiliate(PERSON, 'sub-x')).rejects.toBeInstanceOf(ApiUnavailable);
   });
 });
