@@ -1415,7 +1415,9 @@ export enum NameLock {
   UNSPECIFIED = 0,
 
   /**
-   * The membership check confirmed the number and both names.
+   * The membership check confirmed the number and both names. NAME-FREE: no
+   * longer a lock, and never sent; kept so the contract does not break, and a
+   * site may still meet it from an API of an earlier release.
    *
    * @generated from enum value: NAME_LOCK_CONFIRMED = 1;
    */
@@ -1575,8 +1577,8 @@ export declare const MembershipService: GenService<{
    * (sent, it must be the one on file, else INVALID_ARGUMENT). The account
    * keeps its standing meanwhile, and the answer carries the same request_id.
    * While a fresh check runs, and for everyone else with a sign-up on file:
-   * ALREADY_EXISTS, as before. Names the check already confirmed do not change
-   * here either (NAME-LOCK): sent, they must be the ones on file.
+   * ALREADY_EXISTS, as before. NAME-FREE: names the check confirmed before may
+   * change here too.
    *
    * SIGNUP-RETRY: with retry_of naming the caller's own waiting sign-up, which
    * the check did not confirm (GetMyAccount signup_try NOT_CONFIRMED), that
@@ -1605,8 +1607,9 @@ export declare const MembershipService: GenService<{
    * membership number has no field here and no other way in: a request that
    * carries any other field is INVALID_ARGUMENT, and nothing changes. Anyone
    * without an approved sign-up: FAILED_PRECONDITION. NAME-LOCK (switched on):
-   * names the check confirmed, or is checking, are INVALID_ARGUMENT too, which
-   * a site from before the lock already says as "not saved".
+   * names a check is still checking are INVALID_ARGUMENT too, which a site from
+   * before the lock already says as "not saved". NAME-FREE: names the check
+   * confirmed may change, and the change touches nothing the check said.
    *
    * @generated from rpc nwfl.mensa.v1.MembershipService.UpdateMyProfile
    */

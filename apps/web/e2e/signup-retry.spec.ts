@@ -144,33 +144,30 @@ test('SR-9: an API from before the retry says only that the sign-up waits, and r
   expect(await res.text()).toContain('This form was not sent, and no try was used.');
 });
 
-test('NAME-LOCK: confirmed names are text with no Save, with whom to ask, and a posted change is refused', async ({ page }) => {
+test('NAME-FREE: names the check confirmed have the form, with nothing that says they are kept, and a change is saved', async ({ page }) => {
   await open(page, 'name-confirmed');
-  await expect(page.locator('[data-first-name]')).toHaveText('Marley');
-  await expect(page.locator('[data-last-name]')).toHaveText('Madeup');
-  await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
-  await expect(page.locator('main input:not([type="hidden"])')).toHaveCount(0);
-  await expect(page.locator('[data-name-lock]')).toHaveText("The membership check confirmed your name, so you cannot change it here. If your name has changed, please ask the club's Membership Officer.");
+  await expect(page.getByRole('button', { name: 'Save' })).toBeVisible();
+  await expect(page.locator('[data-name-lock]')).toHaveCount(0);
+  await expect(page.locator('main')).not.toContainText(/confirmed your name|has confirmed it/i);
+  await expect(page.getByLabel('First name')).toHaveValue('Marley');
   await sound(page, 'confirmed-names');
-  for (const lastName of ['Other', '']) {
-    const res = await post(page, { form: 'profile', firstName: 'Other', lastName });
-    expect(res.status()).toBe(400);
-    const html = await res.text();
-    if (lastName !== '') expect(html).toContain('Your name was not changed. The membership check has confirmed it.');
-    expect(html).not.toContain('data-error-summary');
-  }
-  await page.goto(ACCOUNT);
-  await expect(page.locator('[data-first-name]')).toHaveText('Marley');
+  await page.getByLabel('First name').fill('Marlo');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page).toHaveURL(/saved=1/);
+  await expect(page.getByLabel('First name')).toHaveValue('Marlo');
+  await expect(page.getByLabel('Last name')).toHaveValue('Madeup');
 });
 
-test('NAME-LOCK: names being checked are text too, and an officer with confirmed names asks for a fresh check without retyping them', async ({ page, browser }) => {
+test('NAME-LOCK: names being checked are text, and an officer with confirmed names types them for a fresh check (NAME-FREE)', async ({ page, browser }) => {
   await open(page, 'name-checking');
   await expect(page.locator('[data-name-lock]')).toContainText('Your name is being checked, so you cannot change it just now.');
   await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
   const context = await browser.newContext({ ignoreHTTPSErrors: true, baseURL: SITE_URL });
   const officer = await context.newPage();
   await open(officer, 'officer-confirmed');
-  await expect(officer.locator('main input:not([type="hidden"])')).toHaveCount(0);
+  await expect(officer.locator('#recheck-firstName')).toBeVisible();
+  await officer.locator('#recheck-firstName').fill('Antonia');
+  await officer.locator('#recheck-lastName').fill('Madeup');
   await officer.getByRole('button', { name: 'Check my membership again' }).click();
   await expect(officer.getByRole('status')).toHaveText('Thank you. A new membership check has been asked for.');
   await context.close();

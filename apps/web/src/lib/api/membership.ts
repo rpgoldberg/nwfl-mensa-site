@@ -74,7 +74,7 @@ export type OfficerCheckState = 'confirm_details' | 'running' | 'not_confirmed' 
 /** SIGNUP-RETRY: what the check of a waiting sign-up came to; never which detail, nor why. */
 export type SignupTryInfo = { state: 'not_confirmed'; requestId: string; triesLeft: number } | { state: 'no_tries_left' } | { state: 'could_not_complete' };
 /** NAME-LOCK: why a member's names are kept as they are. */
-export type NameLockState = 'confirmed' | 'being_checked';
+export type NameLockState = 'held' | 'being_checked';
 /** GetSignupRequest: where one sign-up stands. */
 export type Decision = 'pending' | 'approved' | 'rejected' | 'reopened';
 
@@ -284,7 +284,9 @@ const OFFICER_CHECK: Partial<Record<OfficerCheck, OfficerCheckState>> = {
   [OfficerCheck.AWAITING_APPROVER]: 'awaiting_approver',
 };
 /** NAME-LOCK. Read leniently too: the API refuses a change whatever the page shows. */
-const NAME_LOCK: Partial<Record<NameLock, NameLockState>> = { [NameLock.CONFIRMED]: 'confirmed', [NameLock.BEING_CHECKED]: 'being_checked' };
+// NAME-FREE: a confirmed name is no longer kept, and the API no longer sends CONFIRMED. One of an earlier release still
+// refuses the change, so its CONFIRMED is read as held: the names as text, with whom to ask.
+const NAME_LOCK: Partial<Record<NameLock, NameLockState>> = { [NameLock.CONFIRMED]: 'held', [NameLock.BEING_CHECKED]: 'being_checked' };
 const DECISION: Record<Decision, SignupDecision> = {
   pending: SignupDecision.PENDING,
   approved: SignupDecision.APPROVED,
