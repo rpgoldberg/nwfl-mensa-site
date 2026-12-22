@@ -188,7 +188,8 @@ the rules a handler cannot be trusted to keep:
 
 Roll order (MEMBERS-PAGE): roll the API before a site that uses ListMembers'
 `query` or `filter`, or a members-page call such as GetMember. An older API
-ignores the two new fields and lists everyone, and answers a call it does not
+ignores the two new fields, so it lists everyone (or, for RECHECK_DUE with
+`recheck_due_only` sent too, everyone due), and answers a call it does not
 have UNIMPLEMENTED.
 
 ## Callers, tokens and the audience

@@ -28,13 +28,19 @@ import { MarkSubjectKind } from '../src/gen/nwfl/mensa/v1/redaction_pb.js';
 import { SearchService } from '../src/gen/nwfl/mensa/v1/search_pb.js';
 import { SERVED_SERVICES } from '../src/grpc/routes.js';
 import { recordAll } from '../src/ledger/ledger.js';
-import { type Api, MEMBER, OFFICER, as, dump, insertId, startApi } from './helpers/api.js';
+import { type Api, MEMBER, OFFICER, as, dump, fakeVerifier, insertId, startApi } from './helpers/api.js';
 import { membersSpan, paragraph, publishItem, text } from './helpers/content.js';
 import { live, url, withClient } from './helpers/pg.js';
 import { drain } from '../src/pdf/regenerate.js';
 import { inputsFor, storeOriginal } from '../src/pdf/store.js';
 import { extractAll } from './pdf/extract.js';
 import { linesPdf } from './pdf/fixtures.js';
+
+/** The shared people, plus a membership approver without the Membership Officer's office. */
+const verifier: typeof fakeVerifier = {
+  verify: (token) => (token === 'plain-approver-token' ? Promise.resolve({ client: 'site', subject: 'sub-canary-approver', groups: ['nwfl-members', 'nwfl-membership-approvers'], scopes: [] }) : fakeVerifier.verify(token)),
+};
+const PLAIN_APPROVER = { headers: { authorization: 'Bearer plain-approver-token' } };
 
 const TOKEN = `canary${randomBytes(8).toString('hex')}`;
 // EDITOR A3b: a members event's own address, a URL-borne secret: GetItemLinks lists the office's events, and the link
@@ -198,7 +204,7 @@ describe.skipIf(!live)('the members-only canary', () => {
 
   beforeAll(async () => {
     // The sweeps search faster than ten a second: a refused search would read as a search that found nothing.
-    api = await startApi('nwfl_canary', { search: { perSecond: 100_000, burst: 100_000 } });
+    api = await startApi('nwfl_canary', { search: { perSecond: 100_000, burst: 100_000 }, verifier });
     const { pool } = api;
     const office = await insertId(pool, `INSERT INTO office (slug, title, kind) VALUES ('publications', 'Publications Officer', 'appointed') RETURNING id`);
     const publicItem = await publishItem(pool, {
@@ -361,15 +367,15 @@ describe.skipIf(!live)('the members-only canary', () => {
       expect(carriers(LAST_NAME)).toEqual(['MembershipService.ListSignupRequests']);
     });
 
-    // MEMBERS-PAGE: an approved member's number and last name reach the Admin and the Membership Officer through
-    // GetMember alone (the positive control that the sweep reads a real member), and no one else at all.
-    it.each(others)('an approved member\'s never reach %s', async (_who, options) => {
+    // MEMBERS-PAGE: an approved member's number and last name reach the Membership Officer through GetMember alone, the
+    // Admin through GetMember and ListSignupRecords (the positive control that the sweep reads a real member), and no
+    // one else at all, an approver without the office included.
+    it.each([...others, ['an approver without the office', PLAIN_APPROVER] as (typeof others)[number]])('an approved member\'s never reach %s', async (_who, options) => {
       const { text: everything } = await sweep(options);
       expect(everything.includes(MEMBER_NUMBER)).toBe(false);
       expect(everything.includes(MEMBER_LAST)).toBe(false);
     });
 
-    // The Admin also reads it in the decided sign-ups (PROFILE-ERASE ListSignupRecords), as before.
     it.each([
       ['the Membership Officer', as('approver-token'), ['MembershipService.GetMember']],
       ['the Admin', as('admin-token'), ['MembershipService.GetMember', 'MembershipService.ListSignupRecords']],

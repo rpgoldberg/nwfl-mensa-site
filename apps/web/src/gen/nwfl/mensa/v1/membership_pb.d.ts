@@ -441,7 +441,7 @@ export declare type Member = Message<"nwfl.mensa.v1.Member"> & {
 
   /**
    * MEMBERS-PAGE (switched on): true exactly where RevokeAffiliate would end
-   * their officer tools: a guest member an Admin's grant gave them to, approved
+   * their officer tools for an Admin other than themselves: a guest member an Admin's grant gave them to, approved
    * as a member first or granted straight from a waiting sign-up an approver
    * could have approved by hand as a guest. False while OFFICER_VERIFY is off,
    * for an affiliate with no sign-up, and for one the check now places in the

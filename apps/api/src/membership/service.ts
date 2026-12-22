@@ -97,8 +97,13 @@
 //   ListMembers         approvers and the Admin: accounts with member-level
 //                       standing or past it, flagged for the yearly re-check
 //                       once verified more than 12 months ago (the 13th month
-//                       is grace; after it standing lapses by itself)
-//   RemoveMember        approvers and the Admin; a sign-up still open for the
+//                       is grace; after it standing lapses by itself).
+//                       MEMBERS-PAGE: by a name to find and a filter (everyone,
+//                       due for the re-check, guest members)
+//   GetMember           MEMBERS-PAGE: approvers and the Admin, one listed account;
+//                       its profile only for the Admin and the Membership
+//                       Officer, each such read audited
+//   RemoveMember        approvers and the Admin, never themselves; a sign-up still open for the
 //                       account is rejected with it, and keeps what was typed.
 //                       PROFILE-ERASE: a member's profile (first name, last name,
 //                       number) is erased with the removal from every decided
@@ -125,6 +130,9 @@
 //                       pending sign-up is granted only as a guest or as
 //                       one the check did not confirm; a check that names
 //                       the chapter's group makes no affiliate but chapter.
+//   RevokeAffiliate     MEMBERS-PAGE, switched on only: the Admin, never for
+//                       themselves, ends the officer tools a grant gave a
+//                       guest member, who is a guest member again
 //   ListRejectedSignups the Admin and the Membership Officer (REOPEN): the
 //                       rejections whose closed account is still closed,
 //                       newest first, never their own, with what they typed
@@ -519,7 +527,7 @@ const MEMBER_FROM = `member_account a LEFT JOIN signup_request s ON s.sub = a.su
 /**
  * MEMBERS-PAGE: whether a name to find starts the display name or any of its later words (so a full name, or its
  * end, finds the person); with `typed` (the Admin and the Membership Officer, who read the profile), also the typed
- * first name, last name or both. Anyone else never matches the typed names: a search would spell them out.
+ * first name, last name or both. Anyone else is matched on the shown name only.
  */
 function namedBy(row: MemberRow, query: string, typed: boolean): boolean {
   if (query === '') return true;

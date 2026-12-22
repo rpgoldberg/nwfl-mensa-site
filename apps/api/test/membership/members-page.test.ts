@@ -384,7 +384,11 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
   describe('RevokeAffiliate', () => {
     it('returns a granted guest member to a guest member: the grant cleared, audited, the 0005 CHECK held', async () => {
       const target = await seed(on, 'granted', { verifiedOn: '2026-09-15' });
+      const approvedAt = async () => (await on.pool.query<{ approved_at: Date }>(`SELECT approved_at FROM member_account WHERE sub = $1`, [target.sub])).rows[0]!.approved_at;
+      await on.pool.query(`UPDATE member_account SET approved_at = '2026-09-15T15:00:00Z' WHERE sub = $1`, [target.sub]);
       const { account } = await m(on).revokeAffiliate({ id: target.id }, as('admin'));
+      // Approved before the grant: that approval stays, its time too.
+      expect((await approvedAt()).toISOString()).toBe('2026-09-15T15:00:00.000Z');
       expect(account).toMatchObject({ status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP, verifiedOn: { year: 2026, month: 9, day: 15 }, localGroupStanding: LocalGroupStanding.GUEST });
       expect(await accountOf(on, target.sub)).toEqual({ status: 'member', affiliate_granted_by_sub: null, affiliate_granted_at: null, approved_by_sub: 'sub-mp-seat', verified_on: '2026-09-15' });
       expect(await audits(on, target.sub, 'affiliate_revoked')).toEqual([
