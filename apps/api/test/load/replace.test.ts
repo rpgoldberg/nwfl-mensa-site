@@ -391,6 +391,7 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
       await refused({ ...at.after, goneMarks: {} }, /marks gone from the public file: approved none, found member_name 1$/);
       await refused({ ...at.after, goneMarks: { member_name: 2, member_phone: 0 } }, /approved member_name 2, found member_name 1$/);
       await refused({ ...at.after, goneMarks: { member_name: 1, member_email: 1 } }, /approved member_email 1, member_name 1, found member_name 1$/);
+      await refused({ ...at.after, goneMarks: { member_address: 1 } }, /approved member_address 1, found member_name 1$/);
     });
 
     it('an added mark the policy withholds and the new public file does not hold, unless it was counted', async () => {
