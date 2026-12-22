@@ -116,7 +116,7 @@ describe('beginSignIn on another of our hosts', () => {
   );
 
   // SIGNIN-RETURN: the header's Sign in returns to the page it is on; on "You're signed out" that page would greet someone signed in.
-  it.each(['/signed-out', '/signed-out/', '/signed-out?state=x', '/Signed-Out.html', '/%73igned-out', '//signed-out', '/sign-out', '/sign-in', '/sign-in?return=%2Fnews', '/auth/callback?code=x&state=y', '/auth'])(
+  it.each(['/signed-out', '/signed-out/', '/signed-out?state=x', '/Signed-Out.html', '/signed-out.html/', '/%73igned-out', '//signed-out', '/sign-out', '/sign-in', '/sign-in?return=%2Fnews', '/auth/callback?code=x&state=y', '/auth'])(
     'returns home, not to %s, a page of signing in or out',
     async (back) => {
       const signedOut = outsideProduction();
