@@ -63,7 +63,7 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
     const period = `${2000 + Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, '0')}`;
     const before: Options = { period, publicPdf: await oldPublic(period), membersPdf: await membersOf(period), marks: FIRST, ...more.before };
     const first = await apply(before);
-    const after: Options = { ...before, publicPdf: await newPublic(period), marks: ALL, reference: 'REDO', revises: hex(before.publicPdf as Uint8Array), ...more.after };
+    const after: Options = { ...before, publicPdf: await newPublic(period), marks: ALL, reference: 'REDO', revises: hex(before.publicPdf as Uint8Array), goneMarks: { member_name: 1 }, ...more.after };
     return { period, slug: `pensa-mensa-${period}`, first, before, after };
   };
   /** The worker: every queued copy made by the real engine, and its text indexed. */
@@ -167,7 +167,7 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
     }, 180_000);
 
     it('reports the new item, the one it replaced and the marks gone from the public file, by category', () => {
-      expect(result).toMatchObject({ status: 'replaced', replacedItemId: it1.first.itemId, marks: ALL.length, gone: { member_name: 1 } });
+      expect(result).toMatchObject({ status: 'replaced', replacedItemId: it1.first.itemId, marks: ALL.length, gone: { member_name: 1 }, notInPublic: {} });
       expect(new Set([result.itemId, result.publicFileId, result.membersFileId, it1.first.itemId, it1.first.publicFileId, it1.first.membersFileId]).size).toBe(6);
     });
 
@@ -193,7 +193,7 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
           approval_kind: 'self_breakglass',
           approval_reason:
             `Issue loader, approved as REDO: marks sha256 ${marksSha256(ALL)}, public inputHash ${publicInputHash(pub, ALL)}, members sha256 ${hex(it1.after.membersPdf as Uint8Array)}` +
-            `, revises public sha256 ${hex(it1.before.publicPdf as Uint8Array)}`,
+            `, revises public sha256 ${hex(it1.before.publicPdf as Uint8Array)}, marks gone from public: member_name 1, added marks not in public: none`,
         },
       ]);
     });
@@ -269,6 +269,17 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
       }
     });
 
+    it('answers false for a live item whose slug was changed, even with a withdrawal row of the loader for it', async () => {
+      const at = await issue();
+      const version = (await api.pool.query<{ v: string }>(`SELECT live_version_id AS v FROM content_item WHERE id = $1`, [at.first.itemId])).rows[0]!.v;
+      await api.pool.query(
+        `INSERT INTO audit_event (actor_kind, actor_sub, action, subject_kind, subject_id, item_id, payload) VALUES ('system', $1, 'withdraw', 'content_item', $2::uuid::text, $2::uuid, $3)`,
+        [LOADER, at.first.itemId, { slug: at.slug }],
+      );
+      await api.pool.query(`UPDATE content_item SET slug = 'changed-by-hand' WHERE id = $1`, [at.first.itemId]);
+      expect(await ledgerAsOf(api.pool, 'content_version', version, 'public', new Date())).toMatchObject({ matches: false });
+    });
+
     it('is unchanged when run again, and the earlier bundle is refused: nothing is rolled back (LR-5)', async () => {
       const before = await snapshot();
       const again = await apply(it1.after);
@@ -277,7 +288,7 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
       await refused(it1.before, /already loaded, and its files, marks or state differ/);
       // The new public file under another approval, or as a first load, is refused as well.
       await refused({ ...it1.after, reference: 'OTHER' }, /already loaded under another approval/);
-      await refused({ ...it1.after, revises: undefined }, /already loaded under another approval/);
+      await refused({ ...it1.after, revises: undefined, goneMarks: undefined }, /already loaded under another approval/);
     });
 
     it('never comes back: restore, save, mark ready, approve and publish refuse it, by the audit row and not the slug', async () => {
@@ -324,7 +335,7 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
   it('replaces an issue twice: each bundle names the one before it, and each old item keeps a slug of its own', async () => {
     const it2 = await issue();
     const second = await apply(it2.after);
-    const third: Options = { ...it2.after, publicPdf: await linesPdf([`Pensa Mensa ${it2.period}, third copy`, ...SHARED]), reference: 'REDO-2', revises: hex(it2.after.publicPdf as Uint8Array) };
+    const third: Options = { ...it2.after, publicPdf: await linesPdf([`Pensa Mensa ${it2.period}, third copy`, ...SHARED]), reference: 'REDO-2', revises: hex(it2.after.publicPdf as Uint8Array), goneMarks: {} };
     // Naming the first file, no longer live, is refused.
     await refused({ ...third, revises: hex(it2.before.publicPdf as Uint8Array) }, /not the sha256 of .*live public original/);
     const last = await apply(third);
@@ -338,12 +349,12 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
 
   describe('refused, with nothing written and the live issue as it was', () => {
     it('an issue that is not loaded', async () => {
-      await refused({ period: '1990-01', revises: 'a'.repeat(64) }, /pensa-mensa-1990-01 is not loaded/);
+      await refused({ period: '1990-01', revises: 'a'.repeat(64), goneMarks: {} }, /pensa-mensa-1990-01 is not loaded/);
     });
 
     it("an item the loader did not write", async () => {
       await api.pool.query(`INSERT INTO content_item (slug, kind, office_id) VALUES ('pensa-mensa-1990-03', 'document', (SELECT id FROM office WHERE slug = 'editor'))`);
-      await refused({ period: '1990-03', revises: 'a'.repeat(64) }, /was not written by the loader/);
+      await refused({ period: '1990-03', revises: 'a'.repeat(64), goneMarks: {} }, /was not written by the loader/);
     });
 
     it('a wrong revises, the members file named as the public one, another members PDF, another office, volume or number', async () => {
@@ -368,6 +379,29 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
       await add(null, null);
       await refused(at.after, /2 of .*active marks/);
     }, 60_000);
+
+    it("an officer's mark on the summary, though the bundle marks the same words", async () => {
+      const at = await issue();
+      await api.pool.query(`SELECT redaction_mark_add('content_item', $1, 'summary', $2, 'member_phone', 'sub-officer', ARRAY['nwfl-officers'], NULL)`, [at.first.itemId, PHONE_2]);
+      await refused(at.after, /1 of .*active marks are not in the bundle/);
+    });
+
+    it('a count of marks gone from the public file other than the approved one, saying both', async () => {
+      const at = await issue();
+      await refused({ ...at.after, goneMarks: {} }, /marks gone from the public file: approved none, found member_name 1$/);
+      await refused({ ...at.after, goneMarks: { member_name: 2, member_phone: 0 } }, /approved member_name 2, found member_name 1$/);
+      await refused({ ...at.after, goneMarks: { member_name: 1, member_email: 1 } }, /approved member_email 1, member_name 1, found member_name 1$/);
+    });
+
+    it('an added mark the policy withholds and the new public file does not hold, unless it was counted', async () => {
+      const at = await issue();
+      const publicPdf = await linesPdf([`Pensa Mensa ${at.period}, new copy`, ...SHARED.filter((line) => !line.includes(PHONE_2))]);
+      const after = { ...at.after, publicPdf };
+      await refused(after, /added marks not in the public file: approved none, found member_phone 1$/);
+      await refused({ ...after, notInPublic: { member_phone: 2 } }, /approved member_phone 2, found member_phone 1$/);
+      await refused({ ...at.after, notInPublic: { member_phone: 1 } }, /approved member_phone 1, found none$/);
+      expect(await apply({ ...after, notInPublic: { member_phone: 1 } })).toMatchObject({ status: 'replaced', gone: { member_name: 1 }, notInPublic: { member_phone: 1 } });
+    });
 
     it('a withheld passage no longer read in the new public file, though the members file still has it', async () => {
       const at = await issue();
@@ -396,6 +430,13 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
       await content.withdraw({ itemId: gone.first.itemId }, WEBMASTER);
       await refused(gone.after, /is not published/);
     });
+  });
+
+  it('replaces an issue with a withheld mark that only ever was in the members file', async () => {
+    const marks: Mark[] = [...FIRST, { quote: '850-555-0123', category: 'member_phone' }];
+    const membersPdf = await linesPdf(['Members', ...SHARED, MINUTES, 'Late: 850-555-0123']);
+    const at = await issue({ before: { marks, membersPdf }, after: { marks: [...marks, ALL.at(-1) as Mark] } });
+    expect(await apply(at.after)).toMatchObject({ status: 'replaced', gone: { member_name: 1 }, notInPublic: {} });
   });
 
   describe('approved links (nwfl-issue/2)', () => {
@@ -444,6 +485,33 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
       };
       return { db: db, hit: () => hits };
     };
+
+    it('anchors the marks, the long part, before it holds the ledger: another writer is not kept waiting', async () => {
+      const at = await issue();
+      const tried: string[] = [];
+      const db = {
+        query: api.pool.query.bind(api.pool),
+        connect: async () => {
+          const client = await api.pool.connect();
+          return {
+            query: async (text: string, values?: unknown[]) => {
+              if (/pdf_original_put|pdf_original_read/.test(text)) {
+                tried.push(
+                  await owner.query(`SELECT 1 FROM publication_ledger_head FOR UPDATE NOWAIT`).then(
+                    () => 'free',
+                    (error: Error) => error.message,
+                  ),
+                );
+              }
+              return client.query(text, values);
+            },
+            release: (destroy?: boolean) => client.release(destroy),
+          };
+        },
+      };
+      expect((await apply(at.after, db)).status).toBe('replaced');
+      expect(tried).toEqual(['free', 'free', 'free']);
+    });
 
     it.each([
       ['after the slug change', /UPDATE content_item SET slug/, false],
@@ -523,7 +591,7 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
     expect(await runLoad(['-'], env, stdinOf(json), (line) => lines.push(line))).toBe(0);
     expect(await runLoad(['-'], env, stdinOf(json), (line) => lines.push(line))).toBe(0);
     const id = '[0-9a-f-]{36}';
-    expect(lines[0]).toMatch(new RegExp(`^replaced: item ${id}, public file ${id}, members file ${id}, 6 marks, in place of item ${at.first.itemId}, 1 member_name marks no longer in the public file$`));
+    expect(lines[0]).toMatch(new RegExp(`^replaced: item ${id}, public file ${id}, members file ${id}, 6 marks, in place of item ${at.first.itemId}, marks gone from the public file: member_name 1, added marks not in it: none$`));
     expect(lines[1]).toMatch(new RegExp(`^unchanged: item ${id}, public file ${id}, members file ${id}, 6 marks$`));
   });
 

@@ -390,9 +390,12 @@ again. Refused, with the live issue untouched: a `revises` that is not the
 live public original; an issue that was edited or withdrawn; a mark missing
 from the bundle or from the members PDF; a mark the public policy withholds
 that the old public PDF held and the new one's text does not; and approved
-links the bundle would lose, or one that was turned off. Marks in a category
-the public is shown may be gone from the public PDF: the command prints how
-many, by category. The new files are "not ready" until the worker has made
+links the bundle would lose, or one that was turned off; and a public PDF
+that is the members PDF. Marks in a category the public is shown may be gone
+from the public PDF, if `approval.goneMarks` gives how many, by category
+(`{"member_name": 4}`, or `{}`). An added mark in a category the policy
+withholds must be in the new public PDF, or be counted the same way in
+`approval.notInPublic`. Other counts are refused, naming both. The new files are "not ready" until the worker has made
 their copies.
 
 The marks are file marks (`0020_file_marks.sql`): each is anchored in the
