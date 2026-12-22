@@ -115,6 +115,23 @@ describe('beginSignIn on another of our hosts', () => {
     },
   );
 
+  // SIGNIN-RETURN: the header's Sign in returns to the page it is on; on "You're signed out" that page would greet someone signed in.
+  it.each(['/signed-out', '/signed-out/', '/signed-out?state=x', '/Signed-Out.html', '/%73igned-out', '//signed-out', '/sign-out', '/sign-in', '/sign-in?return=%2Fnews', '/auth/callback?code=x&state=y', '/auth'])(
+    'returns home, not to %s, a page of signing in or out',
+    async (back) => {
+      const signedOut = outsideProduction();
+      const cookie = (await beginSignIn(signedOut, { cookieHeader: undefined, back }) as { cookies: string[] }).cookies[0]!;
+      expect(openTransaction(cookie.split(';')[0], signedOut.key!, signedOut.now())).toMatchObject({ back: '/' });
+      expect(await beginSignIn(onCanary(), { cookieHeader: undefined, back, host: 'www.nwflmensa.us' })).toMatchObject({ location: 'https://canary.nwflmensa.us/sign-in' });
+    },
+  );
+
+  it.each(['/account', '/officer-area/news', '/signed-out-of-date', '/signings', '/authors', '/news?from=/signed-out'])('still returns to %s', async (back) => {
+    const d = outsideProduction();
+    const cookie = (await beginSignIn(d, { cookieHeader: undefined, back }) as { cookies: string[] }).cookies[0]!;
+    expect(openTransaction(cookie.split(';')[0], d.key!, d.now())).toMatchObject({ back });
+  });
+
   it('keeps a return only when it is a path on this site, sanitised as any return is', async () => {
     const d = onCanary();
     const at = async (back: string | null) => {
