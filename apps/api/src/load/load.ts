@@ -70,13 +70,15 @@
 //     same title and summary; its public original must be the one named and
 //     its members original the approved one; every active mark on it must be
 //     in the bundle (taking a mark off stays two officers' act, 0014), and
-//     links must not be lost, nor one that was turned off come back
-//     (LR-7). Then the issue is loaded as a new item, as a first load is, all
+//     a file that has links must have some in it too (how many is not
+//     compared), nor may one that was turned off come back (LR-7). Then
+//     the issue is loaded as a new item, as a first load is, all
 //     marks anchored in the new files, under a slug of its own until the old
 //     item has taken <slug>-replaced-<its id>, withdrawn by the loader, naming
 //     the new item; it never comes back (content/replaced.ts). The slugs change
 //     and the ledger is locked only once the marks are anchored, the long
-//     part, so no other writer waits for that. The bundle's two PDFs differ.
+//     part, so no other writer of the ledger waits for that; a write to the
+//     live issue itself waits for the run. The bundle's two PDFs differ.
 //     Every mark must be found in the members file, and one the public
 //     policy redacts that was in the old public file must be in the new one.
 //     The other marks gone from the public file, and the marks the bundle

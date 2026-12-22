@@ -389,9 +389,9 @@ item at its usual slug. The old item cannot be restored, edited or published
 again. Refused, with the live issue untouched: a `revises` that is not the
 live public original; an issue that was edited or withdrawn; a mark missing
 from the bundle or from the members PDF; a mark the public policy withholds
-that the old public PDF held and the new one's text does not; and approved
-links the bundle would lose, or one that was turned off; and a public PDF
-that is the members PDF. Marks in a category the public is shown may be gone
+that the old public PDF held and the new one's text does not; a bundle with
+no links for a file that has some (fewer links are not refused: count them),
+or with one that was turned off; and a public PDF that is the members PDF. Marks in a category the public is shown may be gone
 from the public PDF, if `approval.goneMarks` gives how many, by category
 (`{"member_name": 4}`, or `{}`). An added mark in a category the policy
 withholds must be in the new public PDF, or be counted the same way in
