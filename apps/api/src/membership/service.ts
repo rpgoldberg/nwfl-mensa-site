@@ -305,10 +305,12 @@ const ID_PREFIX = 'nwfl-member:';
 const MEMBER_ID_SQL = `encode(sha256(convert_to('${ID_PREFIX}' || a.sub, 'UTF8')), 'hex')`;
 const MEMBER_ID = /^[0-9a-f]{64}$/;
 /**
- * MEMBERS-PAGE: an approved member an Admin granted officer tools (an affiliate who was a member first, so the
- * 0005 CHECK holds when they are one again); never an invited affiliate, whose account was never approved.
+ * MEMBERS-PAGE: an affiliate by an Admin's grant to a person who signed up (not the admin_grant route, an affiliated
+ * officer with no sign-up), and whether the account was approved as a member before it. One granted straight from
+ * a waiting sign-up was not: RevokeAffiliate then records the grant as its approval.
  */
-const GRANTED_SQL = `a.status = 'affiliate' AND a.route <> 'admin_grant' AND a.approved_by_sub IS NOT NULL AND a.approved_at IS NOT NULL AND a.verified_on IS NOT NULL`;
+const BY_GRANT_SQL = `a.status = 'affiliate' AND a.route <> 'admin_grant' AND a.verified_on IS NOT NULL`;
+const WAS_MEMBER_SQL = `a.approved_by_sub IS NOT NULL AND a.approved_at IS NOT NULL`;
 const MEMBER_NOT_FOUND = 'member not found';
 const GUEST_STANDINGS: ReadonlySet<LocalGroupStanding> = new Set([LocalGroupStanding.GUEST, LocalGroupStanding.GUEST_UNLISTED]);
 const FILTERS: ReadonlySet<MemberFilter> = new Set([MemberFilter.UNSPECIFIED, MemberFilter.ALL, MemberFilter.RECHECK_DUE, MemberFilter.GUESTS]);
@@ -497,17 +499,20 @@ interface MemberRow extends AccountRow, TypedRow {
   display_name: string | null;
   email: string | null;
   recheck_due: boolean;
-  granted: boolean;
+  by_grant: boolean;
+  was_member: boolean;
   /** The open sign-up is the approved one: its check says the local group. */
   approved: boolean;
   verification: string | null;
   local_group: string | null;
+  first_name_matched: boolean | null;
 }
 
 /** MEMBERS-PAGE: the columns of MemberRow; $1 is today. The number only where $2 says (GetMember's profile reader). */
 const MEMBER_COLUMNS = `a.sub, ${MEMBER_ID_SQL} AS id, s.display_name, s.email, a.status, a.route, a.verified_on::text AS verified_on,
   coalesce(a.verified_on < $1::date - make_interval(months => ${RECHECK_MONTHS}), true) AS recheck_due,
-  (${GRANTED_SQL}) AS granted, coalesce(s.decision = 'approved', false) AS approved, s.verification, s.local_group,
+  (${BY_GRANT_SQL}) AS by_grant, (${WAS_MEMBER_SQL}) AS was_member, coalesce(s.decision = 'approved', false) AS approved,
+  s.verification, s.local_group, s.first_name_matched,
   s.first_name, s.last_name, CASE WHEN $2::boolean THEN s.membership_number END AS membership_number`;
 const MEMBER_FROM = `member_account a LEFT JOIN signup_request s ON s.sub = a.sub AND s.reopened_at IS NULL`;
 
@@ -582,6 +587,18 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
     localGroup: row.local_group,
   });
 
+  /**
+   * MEMBERS-PAGE: whether RevokeAffiliate ends this account's officer tools (Member granted). Switched on only: an
+   * affiliate by an Admin's grant whose approved sign-up the check placed in another group, and who was approved as a
+   * member first or, granted straight from waiting, is one an approver could approve by hand as a guest (handApproval):
+   * so ending the tools never makes a member of anyone the approvers' rule would hold back.
+   */
+  const revocable = (row: MemberRow): boolean => {
+    if (officerVerify === null || !row.by_grant || !row.approved || row.verification === null) return false;
+    if (groupStanding({ verification: row.verification, localGroup: row.local_group }, officerVerify.chapterGroup) !== 'guest') return false;
+    return row.was_member || handApproval(decidedBy({ route: row.route, verification: row.verification, first_name_matched: row.first_name_matched, local_group: row.local_group }), officerVerify) === HandApproval.AS_GUEST;
+  };
+
   /** MEMBERS-PAGE: an account as the members page reads it; switched on, with what its reported local group makes it. */
   const memberOf = (row: MemberRow) =>
     create(MemberSchema, {
@@ -594,7 +611,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
       ...(row.verified_on !== null ? { verifiedOn: protoDate(row.verified_on) } : {}),
       recheckDue: row.recheck_due,
       localGroupStanding: row.approved ? localStanding(row.local_group, row.verification ?? '', chapterGroup) : LocalGroupStanding.UNSPECIFIED,
-      granted: row.granted,
+      granted: revocable(row),
     });
 
   /** Decides a sign-up. What it typed is kept (0028). */
@@ -1084,22 +1101,17 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         // As no one grants themselves; known from the id alone, before any account is read.
         if (id === memberIdOf(caller.subject as string)) throw new ConnectError('no one revokes their own officer tools', Code.PermissionDenied);
         return tx(async (client) => {
-          const row = (
-            await client.query<AccountRow & { sub: string; granted: boolean; approved: boolean; verification: string | null; local_group: string | null }>(
-              `SELECT a.sub, a.status, a.route, a.verified_on::text AS verified_on, (${GRANTED_SQL}) AS granted, coalesce(s.decision = 'approved', false) AS approved,
-                 s.verification, s.local_group
-               FROM ${MEMBER_FROM} WHERE ${LISTED} AND ${MEMBER_ID_SQL} = $1 FOR UPDATE OF a`,
-              [id],
-            )
-          ).rows[0];
+          const row = (await client.query<MemberRow>(`SELECT ${MEMBER_COLUMNS} FROM ${MEMBER_FROM} WHERE ${LISTED} AND ${MEMBER_ID_SQL} = $3 FOR UPDATE OF a`, [today(), false, id]))
+            .rows[0];
           if (row === undefined) throw new ConnectError(MEMBER_NOT_FOUND, Code.NotFound);
           // Switched off there is no guest member to know, and the grant that made one needs the check (fix round 3).
           if (chapterGroup === null) throw precondition('officer tools are ended here only while the officer check is on');
-          const guest = row.approved && groupStanding({ verification: row.verification ?? '', localGroup: row.local_group }, chapterGroup) === 'guest';
-          if (!row.granted || !guest) throw precondition('only a guest member an Admin granted officer tools has them ended here');
-          // A guest member again: the approval, the date and the route stay; only the grant goes.
+          if (!revocable(row)) throw precondition('only a guest member an Admin granted officer tools has them ended here');
+          // A guest member again: the date and the route stay, and only the grant goes. One granted straight from a
+          // waiting sign-up was approved by that grant (it decided the sign-up), so the grant is kept as the approval.
           const { rows } = await client.query<AccountRow>(
-            `UPDATE member_account SET status = 'member', affiliate_granted_by_sub = NULL, affiliate_granted_at = NULL, updated_at = now()
+            `UPDATE member_account SET status = 'member', approved_by_sub = coalesce(approved_by_sub, affiliate_granted_by_sub),
+               approved_at = coalesce(approved_at, affiliate_granted_at), affiliate_granted_by_sub = NULL, affiliate_granted_at = NULL, updated_at = now()
              WHERE sub = $1 RETURNING status, route, verified_on::text AS verified_on`,
             [row.sub],
           );

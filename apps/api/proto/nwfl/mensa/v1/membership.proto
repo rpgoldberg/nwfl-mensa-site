@@ -273,9 +273,12 @@ message Member {
   // MEMBERS-PAGE (switched on): what the reported local group makes them;
   // unspecified while OFFICER_VERIFY is off, and when none was reported.
   LocalGroupStanding local_group_standing = 8;
-  // MEMBERS-PAGE: an approved member an Admin granted officer tools (an
-  // affiliate who was a member first), whom RevokeAffiliate may return. Never
-  // an invited affiliate.
+  // MEMBERS-PAGE (switched on): true exactly where RevokeAffiliate would end
+  // their officer tools: a guest member an Admin's grant gave them to, approved
+  // as a member first or granted straight from a waiting sign-up an approver
+  // could have approved by hand as a guest. False while OFFICER_VERIFY is off,
+  // for an affiliate with no sign-up, and for one the check now places in the
+  // chapter's own group.
   bool granted = 9;
   // MEMBERS-PAGE: the account's id for a page address, as GetMember takes it:
   // opaque, stable, and never the membership number nor the subject.

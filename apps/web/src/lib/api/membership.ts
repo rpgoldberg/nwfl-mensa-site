@@ -201,7 +201,7 @@ export interface MemberSummary {
   recheckDue: boolean;
   /** Switched on: what the reported local group makes them, when one was reported. */
   localGroup?: LocalGroup;
-  /** An approved guest member an Admin granted officer tools (revokeAffiliate may end them). */
+  /** True exactly where revokeAffiliate would end their officer tools: a guest member an Admin's grant gave them to. */
   granted: boolean;
 }
 

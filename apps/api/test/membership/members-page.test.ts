@@ -16,6 +16,7 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import { AccountRoute, LocalGroupStanding, MemberFilter, MemberStatus, MembershipService } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
+import { MembershipVerifierService, VerificationOutcome } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { type Api, dump, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
 
@@ -39,11 +40,15 @@ const MACHINE: VerifiedToken = { client: 'verifier', subject: 'svc-nwfl-verifier
 const verifier: TokenVerifier = {
   verify: (token) => {
     if (token === 'machine') return Promise.resolve(MACHINE);
+    // joiner.<n> signs up plainly, invitee.<n> by an officer's invitation, officerx.<n> holds an officer power: a fresh person per test.
+    const fresh = /^(joiner|invitee|officerx)\.(\d+)$/.exec(token);
+    const groups = { joiner: ['nwfl-pending'], invitee: ['nwfl-users', 'nwfl-invited'], officerx: ['nwfl-members', 'nwfl-officers'] };
+    if (fresh !== null) return Promise.resolve(person(`sub-mp-${token}`, groups[fresh[1] as keyof typeof groups]));
     const known = (STAFF as Record<string, VerifiedToken>)[token];
     return known === undefined ? Promise.reject(new Error('unknown token')) : Promise.resolve(known);
   },
 };
-const as = (who: Who): { headers: Record<string, string> } => (who === 'anonymous' ? { headers: {} } : { headers: { authorization: `Bearer ${who}` } });
+const as = (who: Who | `joiner.${number}` | `invitee.${number}` | `officerx.${number}`): { headers: Record<string, string> } => (who === 'anonymous' ? { headers: {} } : { headers: { authorization: `Bearer ${who}` } });
 const code = async (call: Promise<unknown>): Promise<string> =>
   call.then(
     () => 'ok',
@@ -53,7 +58,7 @@ const code = async (call: Promise<unknown>): Promise<string> =>
 const idOf = (sub: string): string => createHash('sha256').update(`nwfl-member:${sub}`, 'utf8').digest('hex');
 
 /** What a seeded account is. */
-type Kind = 'chapter' | 'guest' | 'unlisted' | 'granted' | 'invited_affiliate' | 'lapsed' | 'pending' | 'removed' | 'unchecked';
+type Kind = 'rvc' | 'chapter' | 'guest' | 'unlisted' | 'granted' | 'invited_affiliate' | 'lapsed' | 'pending' | 'removed' | 'unchecked';
 
 interface Seed {
   sub: string;
@@ -73,15 +78,17 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
     const sub = options.sub ?? `sub-mp-${kind}-${i}`;
     const number = String(81_000_000 + i);
     const verifiedOn = options.verifiedOn === undefined ? '2026-10-01' : options.verifiedOn;
-    const status = { chapter: 'member', guest: 'member', unlisted: 'member', granted: 'affiliate', invited_affiliate: 'affiliate', lapsed: 'lapsed', pending: 'pending', removed: 'removed', unchecked: 'member' }[kind];
-    const approved = !['invited_affiliate', 'pending'].includes(kind);
-    const granted = kind === 'granted' || kind === 'invited_affiliate';
+    const status = { rvc: 'affiliate', chapter: 'member', guest: 'member', unlisted: 'member', granted: 'affiliate', invited_affiliate: 'affiliate', lapsed: 'lapsed', pending: 'pending', removed: 'removed', unchecked: 'member' }[kind];
+    const approved = !['invited_affiliate', 'pending', 'rvc'].includes(kind);
+    const granted = kind === 'granted' || kind === 'invited_affiliate' || kind === 'rvc';
     await api.pool.query(
       `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on, affiliate_granted_by_sub, affiliate_granted_at, removed_at)
        VALUES ($1, $2, $3, $4, CASE WHEN $4::text IS NULL THEN NULL ELSE now() END, $5::date, $6, CASE WHEN $6::text IS NULL THEN NULL ELSE now() END,
                CASE WHEN $2 = 'removed' THEN now() END)`,
-      [sub, status, kind === 'invited_affiliate' ? 'invite' : 'signup', approved ? 'sub-mp-seat' : null, kind === 'pending' ? null : verifiedOn, granted ? 'sub-mp-admin' : null],
+      [sub, status, kind === 'invited_affiliate' ? 'invite' : kind === 'rvc' ? 'admin_grant' : 'signup', approved ? 'sub-mp-seat' : null, kind === 'pending' ? null : verifiedOn, granted ? 'sub-mp-admin' : null],
     );
+    // An affiliated officer granted with no sign-up at all (the RVC): no profile.
+    if (kind === 'rvc') return { sub, id: idOf(sub), number: '' };
     const verification = kind === 'chapter' || kind === 'lapsed' || kind === 'removed' ? 'verified_local' : kind === 'unchecked' ? 'unchecked' : 'verified_other_group';
     const groups: Partial<Record<Kind, string | null>> = { chapter: CHAPTER, lapsed: CHAPTER, removed: CHAPTER, unlisted: 'Madeup Lakes Mensa', unchecked: null };
     const localGroup = kind in groups ? groups[kind] : OTHER;
@@ -152,14 +159,19 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
       expect(offRow?.localGroupStanding).toBe(LocalGroupStanding.UNSPECIFIED);
     });
 
-    it('says granted only for a guest member an Admin granted officer tools, not for an invited affiliate', async () => {
+    it('says granted exactly where RevokeAffiliate would end the tools: a guest an Admin granted, approved first or straight from waiting', async () => {
       const granted = await seed(on, 'granted');
-      const invited = await seed(on, 'invited_affiliate');
+      const fromWaiting = await seed(on, 'invited_affiliate');
+      const rvc = await seed(on, 'rvc');
       const guest = await seed(on, 'guest');
       const rows = new Map((await m(on).listMembers({}, as('approver'))).members.map((row) => [row.subject, row]));
       expect(rows.get(granted.sub)).toMatchObject({ granted: true, status: MemberStatus.AFFILIATE });
-      expect(rows.get(invited.sub)).toMatchObject({ granted: false, status: MemberStatus.AFFILIATE });
+      expect(rows.get(fromWaiting.sub)).toMatchObject({ granted: true, status: MemberStatus.AFFILIATE });
+      expect(rows.get(rvc.sub)).toMatchObject({ granted: false, status: MemberStatus.AFFILIATE });
       expect(rows.get(guest.sub)?.granted).toBe(false);
+      // Switched off no guest is known, and RevokeAffiliate refuses: never granted.
+      const offGranted = await seed(off, 'granted');
+      expect((await m(off).listMembers({}, as('approver'))).members.find((row) => row.subject === offGranted.sub)?.granted).toBe(false);
     });
 
     it('finds by a name prefix: the first name, the last name or a word of the display name, any case, NFC', async () => {
@@ -389,8 +401,8 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
       expect(await audits(on, target.sub, 'affiliate_revoked')).toHaveLength(1);
     });
 
-    it('refuses everyone but a granted guest: a chapter member, a plain guest, an invited affiliate, a lapsed account', async () => {
-      for (const kind of ['chapter', 'guest', 'unlisted', 'invited_affiliate', 'lapsed', 'unchecked'] as const) {
+    it('refuses everyone but a granted guest: a chapter member, a plain guest, an affiliate with no sign-up, a lapsed account', async () => {
+      for (const kind of ['chapter', 'guest', 'unlisted', 'rvc', 'lapsed', 'unchecked'] as const) {
         const target = await seed(on, kind);
         const before = await accountOf(on, target.sub);
         expect(await code(m(on).revokeAffiliate({ id: target.id }, as('admin'))), kind).toBe('FailedPrecondition');
@@ -398,15 +410,88 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
       }
     });
 
-    it('refuses an affiliate whose account was never approved as a member, so the 0005 CHECK is never reached', async () => {
-      // A guest-looking affiliate whose account lacks the approval: as an invited sign-up granted while waiting.
-      const target = await seed(on, 'granted');
-      await on.pool.query(`UPDATE member_account SET approved_by_sub = NULL, approved_at = NULL WHERE sub = $1`, [target.sub]);
-      expect(await code(m(on).revokeAffiliate({ id: target.id }, as('admin')))).toBe('FailedPrecondition');
-      // And the database itself refuses such a member, as the guard assumes.
+    it('ends the tools of a guest granted straight from a waiting sign-up: the grant recorded as the approval, so the 0005 CHECK holds', async () => {
+      const target = await seed(on, 'invited_affiliate');
+      // The database refuses such an account as a member without an approval: the revoke must record one.
       await expect(on.pool.query(`UPDATE member_account SET status = 'member', affiliate_granted_by_sub = NULL, affiliate_granted_at = NULL WHERE sub = $1`, [target.sub])).rejects.toMatchObject({
         code: '23514',
       });
+      const grantedAt = (await on.pool.query<{ at: Date }>(`SELECT affiliate_granted_at AS at FROM member_account WHERE sub = $1`, [target.sub])).rows[0]?.at;
+      const { account } = await m(on).revokeAffiliate({ id: target.id }, as('admin'));
+      expect(account).toMatchObject({ status: MemberStatus.MEMBER, route: AccountRoute.INVITE, localGroupStanding: LocalGroupStanding.GUEST });
+      const row = (await on.pool.query<{ status: string; approved_by_sub: string; approved_at: Date; g: string | null }>(
+        `SELECT status, approved_by_sub, approved_at, affiliate_granted_by_sub AS g FROM member_account WHERE sub = $1`,
+        [target.sub],
+      )).rows[0];
+      // The Admin whose grant answered the sign-up, at the grant's time.
+      expect(row).toEqual({ status: 'member', approved_by_sub: 'sub-mp-admin', approved_at: grantedAt, g: null });
+      expect(await audits(on, target.sub, 'affiliate_revoked')).toHaveLength(1);
+    });
+
+    it('the real path: a guest the Admin granted from waiting is granted, revoked, and a guest member after', async () => {
+      const token = `joiner.${next()}` as const;
+      const sub = `sub-mp-${token}`;
+      const { requestId } = await m(on).submitSignup({ membershipNumber: String(82_000_000 + next()), lastName: 'Madeup', firstName: 'Pat' }, as(token));
+      await on.client(MembershipVerifierService).reportVerification({ requestId, outcome: VerificationOutcome.VERIFIED_OTHER_GROUP, firstNameMatched: true, localGroup: OTHER }, as('machine'));
+      expect(await code(m(on).grantAffiliate({ subject: sub }, as('admin')))).toBe('ok');
+      const listed = async () => (await m(on).listMembers({ filter: MemberFilter.GUESTS }, as('admin'))).members.find((row) => row.subject === sub);
+      expect(await listed()).toMatchObject({ granted: true, status: MemberStatus.AFFILIATE });
+      expect(await code(m(on).revokeAffiliate({ id: idOf(sub) }, as('admin')))).toBe('ok');
+      expect(await listed()).toMatchObject({ granted: false, status: MemberStatus.MEMBER, localGroupStanding: LocalGroupStanding.GUEST });
+      expect((await accountOf(on, sub))?.approved_by_sub).toBe(STAFF.admin.subject);
+    });
+
+    it('refuses one granted from waiting whom no approver could approve by hand: an invitation whose first name did not match', async () => {
+      const token = `invitee.${next()}` as const;
+      const sub = `sub-mp-${token}`;
+      const { requestId } = await m(on).submitSignup({ membershipNumber: String(82_000_000 + next()), lastName: 'Madeup', firstName: 'Pat' }, as(token));
+      await on.client(MembershipVerifierService).reportVerification({ requestId, outcome: VerificationOutcome.VERIFIED_OTHER_GROUP, firstNameMatched: false, localGroup: OTHER }, as('machine'));
+      expect(await code(m(on).grantAffiliate({ subject: sub }, as('admin')))).toBe('ok');
+      expect((await m(on).getMember({ id: idOf(sub) }, as('admin'))).member?.granted).toBe(false);
+      const before = await accountOf(on, sub);
+      expect(await code(m(on).revokeAffiliate({ id: idOf(sub) }, as('admin')))).toBe('FailedPrecondition');
+      expect(await accountOf(on, sub)).toEqual(before);
+    });
+
+    it('refuses one granted from waiting whom the check did not confirm (not found): no guest standing', async () => {
+      const token = `joiner.${next()}` as const;
+      const sub = `sub-mp-${token}`;
+      const { requestId } = await m(on).submitSignup({ membershipNumber: String(82_000_000 + next()), lastName: 'Madeup', firstName: 'Pat' }, as(token));
+      await on.client(MembershipVerifierService).reportVerification({ requestId, outcome: VerificationOutcome.NOT_FOUND }, as('machine'));
+      expect(await code(m(on).grantAffiliate({ subject: sub }, as('admin')))).toBe('ok');
+      expect((await m(on).getMember({ id: idOf(sub) }, as('admin'))).member?.granted).toBe(false);
+      expect(await code(m(on).revokeAffiliate({ id: idOf(sub) }, as('admin')))).toBe('FailedPrecondition');
+    });
+
+    it('refuses a granted guest whose fresh check now names the chapter (not a guest any more), and says not granted', async () => {
+      // Real calls: an officer confirmed in another group, but not in full (no first-name answer), approved as a guest and
+      // granted; their fresh check then places them in the chapter's own group.
+      const token = `officerx.${next()}` as const;
+      const sub = `sub-mp-${token}`;
+      const number = String(82_000_000 + next());
+      const verify = on.client(MembershipVerifierService);
+      const { requestId } = await m(on).submitSignup({ membershipNumber: number, lastName: 'Madeup', firstName: 'Pat' }, as(token));
+      await verify.reportVerification({ requestId, outcome: VerificationOutcome.VERIFIED_OTHER_GROUP, localGroup: OTHER }, as('machine'));
+      expect(await code(m(on).approveSignup({ requestId }, as('seat')))).toBe('ok');
+      expect(await code(m(on).grantAffiliate({ subject: sub }, as('admin')))).toBe('ok');
+      expect((await m(on).getMember({ id: idOf(sub) }, as('admin'))).member?.granted).toBe(true);
+      expect(await code(m(on).submitSignup({ membershipNumber: number, lastName: 'Madeup', firstName: 'Pat' }, as(token)))).toBe('ok');
+      expect(await code(verify.reportVerification({ requestId, outcome: VerificationOutcome.VERIFIED_LOCAL, firstNameMatched: true, localGroup: CHAPTER }, as('machine')))).toBe('ok');
+      const got = (await m(on).getMember({ id: idOf(sub) }, as('admin'))).member;
+      expect(got).toMatchObject({ granted: false, localGroupStanding: LocalGroupStanding.CHAPTER });
+      const before = await accountOf(on, sub);
+      expect(await code(m(on).revokeAffiliate({ id: idOf(sub) }, as('admin')))).toBe('FailedPrecondition');
+      expect(await accountOf(on, sub)).toEqual(before);
+    });
+
+    it('eight revokes at once: exactly one ends the tools, with one audit row', async () => {
+      for (let round = 0; round < 3; round += 1) {
+        const target = await seed(on, round === 0 ? 'invited_affiliate' : 'granted');
+        const answers = await Promise.all(Array.from({ length: 8 }, () => code(m(on).revokeAffiliate({ id: target.id }, as('admin')))));
+        expect(answers.filter((answer) => answer === 'ok'), JSON.stringify(answers)).toHaveLength(1);
+        expect(answers.filter((answer) => answer !== 'ok').every((answer) => answer === 'FailedPrecondition')).toBe(true);
+        expect(await audits(on, target.sub, 'affiliate_revoked')).toHaveLength(1);
+      }
     });
 
     it('refuses an affiliate on the grant\'s own route (admin_grant), whatever else it holds', async () => {
