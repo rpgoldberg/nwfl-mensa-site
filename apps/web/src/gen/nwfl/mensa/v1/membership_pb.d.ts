@@ -441,7 +441,8 @@ export declare type Member = Message<"nwfl.mensa.v1.Member"> & {
 
   /**
    * MEMBERS-PAGE: an approved member an Admin granted officer tools (an
-   * affiliate who was a member first). Never an invited affiliate.
+   * affiliate who was a member first), whom RevokeAffiliate may return. Never
+   * an invited affiliate.
    *
    * @generated from field: bool granted = 9;
    */
@@ -1000,6 +1001,40 @@ export declare type GrantAffiliateResponse = Message<"nwfl.mensa.v1.GrantAffilia
  * Use `create(GrantAffiliateResponseSchema)` to create a new message.
  */
 export declare const GrantAffiliateResponseSchema: GenMessage<GrantAffiliateResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.RevokeAffiliateRequest
+ */
+export declare type RevokeAffiliateRequest = Message<"nwfl.mensa.v1.RevokeAffiliateRequest"> & {
+  /**
+   * Member id.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.RevokeAffiliateRequest.
+ * Use `create(RevokeAffiliateRequestSchema)` to create a new message.
+ */
+export declare const RevokeAffiliateRequestSchema: GenMessage<RevokeAffiliateRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.RevokeAffiliateResponse
+ */
+export declare type RevokeAffiliateResponse = Message<"nwfl.mensa.v1.RevokeAffiliateResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.MemberAccount account = 1;
+   */
+  account?: MemberAccount | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.RevokeAffiliateResponse.
+ * Use `create(RevokeAffiliateResponseSchema)` to create a new message.
+ */
+export declare const RevokeAffiliateResponseSchema: GenMessage<RevokeAffiliateResponse>;
 
 /**
  * @generated from message nwfl.mensa.v1.ListRejectedSignupsRequest
@@ -1847,6 +1882,20 @@ export declare const MembershipService: GenService<{
     methodKind: "unary";
     input: typeof GrantAffiliateRequestSchema;
     output: typeof GrantAffiliateResponseSchema;
+  },
+  /**
+   * MEMBERS-PAGE (switched on): the Admin only, never on themselves. Ends the
+   * officer tools of a guest member an Admin granted them (Member granted):
+   * they are a guest member again, with member reading, and the grant is
+   * cleared. Anything else, and anything while switched off:
+   * FAILED_PRECONDITION. No such account (or a removed one): NOT_FOUND.
+   *
+   * @generated from rpc nwfl.mensa.v1.MembershipService.RevokeAffiliate
+   */
+  revokeAffiliate: {
+    methodKind: "unary";
+    input: typeof RevokeAffiliateRequestSchema;
+    output: typeof RevokeAffiliateResponseSchema;
   },
   /**
    * REOPEN: the Admin or the Membership Officer only (nwfl-admin, nwfl-office-membership). The

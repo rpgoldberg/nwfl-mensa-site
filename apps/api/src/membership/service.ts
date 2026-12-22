@@ -162,6 +162,7 @@
 // payload (0009): what happened is in its action and states. The number is
 // never logged and never given back in an error.
 // ============================================================================
+import { createHash } from 'node:crypto';
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, type ConnectRouter, type HandlerContext } from '@connectrpc/connect';
@@ -298,7 +299,7 @@ const NUMBER_TAKEN = '23505';
 const LISTED = `a.status IN ('member', 'affiliate', 'lapsed')`;
 /**
  * MEMBERS-PAGE: an account's id for a page address (Member id): the SHA-256 of a fixed prefix and the subject, in
- * hex. Opaque and stable, never the number nor the subject.
+ * hex. Opaque and stable, never the number nor the subject; the same in SQL (for `a`) and here (memberIdOf).
  */
 const ID_PREFIX = 'nwfl-member:';
 const MEMBER_ID_SQL = `encode(sha256(convert_to('${ID_PREFIX}' || a.sub, 'UTF8')), 'hex')`;
@@ -467,7 +468,12 @@ function subjectOf(subject: string): string {
   return subject;
 }
 
-/** MEMBERS-PAGE: an id as GetMember takes it; anything else is refused, never echoed. */
+/** MEMBERS-PAGE: the page id of an account (MEMBER_ID_SQL, the same hash). */
+export function memberIdOf(sub: string): string {
+  return createHash('sha256').update(`${ID_PREFIX}${sub}`, 'utf8').digest('hex');
+}
+
+/** MEMBERS-PAGE: an id as GetMember and RevokeAffiliate take it; anything else is refused, never echoed. */
 function memberId(id: string): string {
   if (!MEMBER_ID.test(id)) throw invalid('id is not a member id');
   return id;
@@ -1062,6 +1068,37 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             toState: 'affiliate',
           });
           return { account: accountMessage(rows[0] as AccountRow) };
+        });
+      },
+
+      revokeAffiliate: async (request, ctx) => {
+        const caller = callerIn(ctx);
+        requireAdmin(caller);
+        const id = memberId(request.id);
+        // As no one grants themselves; known from the id alone, before any account is read.
+        if (id === memberIdOf(caller.subject as string)) throw new ConnectError('no one revokes their own officer tools', Code.PermissionDenied);
+        return tx(async (client) => {
+          const row = (
+            await client.query<AccountRow & { sub: string; granted: boolean; approved: boolean; verification: string | null; local_group: string | null }>(
+              `SELECT a.sub, a.status, a.route, a.verified_on::text AS verified_on, (${GRANTED_SQL}) AS granted, coalesce(s.decision = 'approved', false) AS approved,
+                 s.verification, s.local_group
+               FROM ${MEMBER_FROM} WHERE ${LISTED} AND ${MEMBER_ID_SQL} = $1 FOR UPDATE OF a`,
+              [id],
+            )
+          ).rows[0];
+          if (row === undefined) throw new ConnectError(MEMBER_NOT_FOUND, Code.NotFound);
+          // Switched off there is no guest member to know, and the grant that made one needs the check (fix round 3).
+          if (chapterGroup === null) throw precondition('officer tools are ended here only while the officer check is on');
+          const guest = row.approved && groupStanding({ verification: row.verification ?? '', localGroup: row.local_group }, chapterGroup) === 'guest';
+          if (!row.granted || !guest) throw precondition('only a guest member an Admin granted officer tools has them ended here');
+          // A guest member again: the approval, the date and the route stay; only the grant goes.
+          const { rows } = await client.query<AccountRow>(
+            `UPDATE member_account SET status = 'member', affiliate_granted_by_sub = NULL, affiliate_granted_at = NULL, updated_at = now()
+             WHERE sub = $1 RETURNING status, route, verified_on::text AS verified_on`,
+            [row.sub],
+          );
+          await recordAudit(client, caller, { action: 'affiliate_revoked', subjectKind: 'member_account', subjectId: row.sub, fromState: 'affiliate', toState: 'member' });
+          return { account: accountMessage(rows[0] as AccountRow, localStanding(row.local_group, row.verification ?? '', chapterGroup)) };
         });
       },
 

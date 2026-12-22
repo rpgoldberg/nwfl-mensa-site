@@ -32,8 +32,8 @@
 // MEMBERS-PAGE: the approvers and the Admin list the members (a name to find and a filter; a list the API
 // refuses is MemberListRefused) and read one by its opaque id, which is never sent unless it is one; a member
 // the API does not give is none. The profile (names and number) comes only when the API sends it: to the Admin
-// and the Membership Officer. Remove, confirm and grant name the account by subject; a refusal is
-// DecisionRefused.
+// and the Membership Officer. Remove, confirm and grant name the account by subject, revoke by id; a refusal
+// is DecisionRefused.
 import { PUBLIC_ONLY } from 'astro:env/server';
 import { timestampDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
@@ -201,7 +201,7 @@ export interface MemberSummary {
   recheckDue: boolean;
   /** Switched on: what the reported local group makes them, when one was reported. */
   localGroup?: LocalGroup;
-  /** An approved guest member an Admin granted officer tools. */
+  /** An approved guest member an Admin granted officer tools (revokeAffiliate may end them). */
   granted: boolean;
 }
 
@@ -292,6 +292,7 @@ export interface MembershipApi {
   removeMember(as: Reader, subject: string): Promise<void>;
   confirmMember(as: Reader, subject: string): Promise<MyAccount>;
   grantAffiliate(as: Reader, subject: string): Promise<MyAccount>;
+  revokeAffiliate(as: Reader, id: string): Promise<MyAccount>;
 }
 
 /** PROFILE-ERASE fix 1: a correction's reason, one of three fixed choices, by the code the API keeps. */
@@ -713,6 +714,10 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
       ),
     confirmMember: (as, subject) => call('ConfirmMember', as, async (headers) => accountOf((await membership.confirmMember({ subject }, { headers })).account), decisionRefused),
     grantAffiliate: (as, subject) => call('GrantAffiliate', as, async (headers) => accountOf((await membership.grantAffiliate({ subject }, { headers })).account), decisionRefused),
+    revokeAffiliate: (as, id) => {
+      if (!MEMBER_ID.test(id)) return Promise.reject(new DecisionRefused('closed'));
+      return call('RevokeAffiliate', as, async (headers) => accountOf((await membership.revokeAffiliate({ id }, { headers })).account), decisionRefused);
+    },
   };
 }
 
@@ -738,6 +743,7 @@ export function unavailableMembership(): MembershipApi {
     removeMember: fail('RemoveMember'),
     confirmMember: fail('ConfirmMember'),
     grantAffiliate: fail('GrantAffiliate'),
+    revokeAffiliate: fail('RevokeAffiliate'),
   };
 }
 

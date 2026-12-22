@@ -245,6 +245,8 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     'MembershipService.RemoveMember',
     'MembershipService.ConfirmMember',
     'MembershipService.GrantAffiliate',
+    // MEMBERS-PAGE: the Admin ends a granted guest's officer tools; its answer is the account's standing, no content.
+    'MembershipService.RevokeAffiliate',
     'MembershipService.ReopenSignup',
     // PROFILE-ID: an approved member's own two names; no content, no redacted value.
     'MembershipService.UpdateMyProfile',

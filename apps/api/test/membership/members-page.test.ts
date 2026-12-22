@@ -7,6 +7,8 @@
 //     local group) only for the Admin or the Membership Officer's seat, and each such read is audited by
 //     ids alone. A missing, waiting or removed account is one NOT_FOUND.
 //   - RemoveMember refuses the caller's own account; ConfirmMember and GrantAffiliate still do.
+//   - RevokeAffiliate: the Admin alone, never on themselves, only a guest member an Admin granted officer
+//     tools: back to a guest member, the grant cleared, audited. Anything else FAILED_PRECONDITION.
 //   The role table: every caller kind x every call x the officer check on and off.
 // Every name, subject and number here is made up.
 import { createHash } from 'node:crypto';
@@ -327,11 +329,73 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
     });
   });
 
+  describe('RevokeAffiliate', () => {
+    it('returns a granted guest member to a guest member: the grant cleared, audited, the 0005 CHECK held', async () => {
+      const target = await seed(on, 'granted', { verifiedOn: '2026-09-15' });
+      const { account } = await m(on).revokeAffiliate({ id: target.id }, as('admin'));
+      expect(account).toMatchObject({ status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP, verifiedOn: { year: 2026, month: 9, day: 15 }, localGroupStanding: LocalGroupStanding.GUEST });
+      expect(await accountOf(on, target.sub)).toEqual({ status: 'member', affiliate_granted_by_sub: null, affiliate_granted_at: null, approved_by_sub: 'sub-mp-seat', verified_on: '2026-09-15' });
+      expect(await audits(on, target.sub, 'affiliate_revoked')).toEqual([
+        { actor_sub: STAFF.admin.subject, subject_kind: 'member_account', subject_id: target.sub, from_state: 'affiliate', to_state: 'member' },
+      ]);
+      // The Admin may grant again: the guest path is open once more.
+      expect(await code(m(on).grantAffiliate({ subject: target.sub }, as('admin')))).toBe('ok');
+    });
+
+    it('a replay is FAILED_PRECONDITION and changes nothing', async () => {
+      const target = await seed(on, 'granted');
+      expect(await code(m(on).revokeAffiliate({ id: target.id }, as('admin')))).toBe('ok');
+      expect(await code(m(on).revokeAffiliate({ id: target.id }, as('admin')))).toBe('FailedPrecondition');
+      expect(await audits(on, target.sub, 'affiliate_revoked')).toHaveLength(1);
+    });
+
+    it('refuses everyone but a granted guest: a chapter member, a plain guest, an invited affiliate, a lapsed account', async () => {
+      for (const kind of ['chapter', 'guest', 'unlisted', 'invited_affiliate', 'lapsed', 'unchecked'] as const) {
+        const target = await seed(on, kind);
+        const before = await accountOf(on, target.sub);
+        expect(await code(m(on).revokeAffiliate({ id: target.id }, as('admin'))), kind).toBe('FailedPrecondition');
+        expect(await accountOf(on, target.sub), kind).toEqual(before);
+      }
+    });
+
+    it('refuses an affiliate whose account was never approved as a member, so the 0005 CHECK is never reached', async () => {
+      // A guest-looking affiliate whose account lacks the approval: as an invited sign-up granted while waiting.
+      const target = await seed(on, 'granted');
+      await on.pool.query(`UPDATE member_account SET approved_by_sub = NULL, approved_at = NULL WHERE sub = $1`, [target.sub]);
+      expect(await code(m(on).revokeAffiliate({ id: target.id }, as('admin')))).toBe('FailedPrecondition');
+      // And the database itself refuses such a member, as the guard assumes.
+      await expect(on.pool.query(`UPDATE member_account SET status = 'member', affiliate_granted_by_sub = NULL, affiliate_granted_at = NULL WHERE sub = $1`, [target.sub])).rejects.toMatchObject({
+        code: '23514',
+      });
+    });
+
+    it('refuses an affiliate on the grant\'s own route (admin_grant), whatever else it holds', async () => {
+      const target = await seed(on, 'granted');
+      await on.pool.query(`UPDATE member_account SET route = 'admin_grant' WHERE sub = $1`, [target.sub]);
+      expect(await code(m(on).revokeAffiliate({ id: target.id }, as('admin')))).toBe('FailedPrecondition');
+    });
+
+    it('the Admin never revokes themselves; a missing or removed account is NOT_FOUND; a malformed id INVALID_ARGUMENT', async () => {
+      await expect(m(on).revokeAffiliate({ id: idOf(STAFF.admin.subject) }, as('admin'))).rejects.toMatchObject({ code: Code.PermissionDenied, rawMessage: 'no one revokes their own officer tools' });
+      const removed = await seed(on, 'removed');
+      expect(await code(m(on).revokeAffiliate({ id: idOf('sub-mp-nobody') }, as('admin')))).toBe('NotFound');
+      expect(await code(m(on).revokeAffiliate({ id: removed.id }, as('admin')))).toBe('NotFound');
+      expect(await code(m(on).revokeAffiliate({ id: removed.sub }, as('admin')))).toBe('InvalidArgument');
+    });
+
+    it('switched off: FAILED_PRECONDITION for the Admin (no guest is known), changing nothing', async () => {
+      const target = await seed(off, 'granted');
+      await expect(m(off).revokeAffiliate({ id: target.id }, as('admin'))).rejects.toMatchObject({ code: Code.FailedPrecondition });
+      expect((await accountOf(off, target.sub))?.status).toBe('affiliate');
+    });
+  });
+
   describe('the role table: every caller x every call x the officer check on and off', () => {
     // What each call answers: 'ok' or the code. FailedPrecondition/NotFound mean the caller passed the role check.
     const ALLOWED_LIST = new Set<Who>(['admin', 'seat', 'approver']);
     const expected = (who: Who, call: string, switchedOn: boolean): string => {
       if (who === 'anonymous') return 'Unauthenticated';
+      if (call === 'revoke') return who === 'admin' ? (switchedOn ? 'ok' : 'FailedPrecondition') : 'PermissionDenied';
       if (call === 'grant') return who === 'admin' || (!switchedOn && who === 'webmaster') ? 'ok' : 'PermissionDenied';
       return ALLOWED_LIST.has(who) ? 'ok' : 'PermissionDenied';
     };
@@ -350,6 +414,7 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
             remove: async () => m(api).removeMember({ subject: (await seed(api, 'chapter')).sub }, as(who)),
             confirm: async () => m(api).confirmMember({ subject: (await seed(api, 'chapter', { verifiedOn: '2025-06-01' })).sub }, as(who)),
             grant: async () => m(api).grantAffiliate({ subject: (await seed(api, switchedOn ? 'guest' : 'lapsed')).sub }, as(who)),
+            revoke: async () => m(api).revokeAffiliate({ id: (await seed(api, 'granted')).id }, as(who)),
           };
           for (const [name, run] of Object.entries(calls)) {
             const got = await code(run());

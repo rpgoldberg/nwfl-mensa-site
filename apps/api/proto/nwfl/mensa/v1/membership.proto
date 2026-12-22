@@ -274,7 +274,8 @@ message Member {
   // unspecified while OFFICER_VERIFY is off, and when none was reported.
   LocalGroupStanding local_group_standing = 8;
   // MEMBERS-PAGE: an approved member an Admin granted officer tools (an
-  // affiliate who was a member first). Never an invited affiliate.
+  // affiliate who was a member first), whom RevokeAffiliate may return. Never
+  // an invited affiliate.
   bool granted = 9;
   // MEMBERS-PAGE: the account's id for a page address, as GetMember takes it:
   // opaque, stable, and never the membership number nor the subject.
@@ -409,6 +410,12 @@ service MembershipService {
   // the check confirmed their number, last name and first name. Switched on,
   // the Admin only, and a pending sign-up only as a guest or unconfirmed.
   rpc GrantAffiliate(GrantAffiliateRequest) returns (GrantAffiliateResponse);
+  // MEMBERS-PAGE (switched on): the Admin only, never on themselves. Ends the
+  // officer tools of a guest member an Admin granted them (Member granted):
+  // they are a guest member again, with member reading, and the grant is
+  // cleared. Anything else, and anything while switched off:
+  // FAILED_PRECONDITION. No such account (or a removed one): NOT_FOUND.
+  rpc RevokeAffiliate(RevokeAffiliateRequest) returns (RevokeAffiliateResponse);
   // REOPEN: the Admin or the Membership Officer only (nwfl-admin, nwfl-office-membership). The
   // rejected sign-ups that can be reopened (the account the rejection closed is still closed),
   // newest first, never the caller's own.
@@ -566,6 +573,15 @@ message GrantAffiliateRequest {
 }
 
 message GrantAffiliateResponse {
+  MemberAccount account = 1;
+}
+
+message RevokeAffiliateRequest {
+  // Member id.
+  string id = 1;
+}
+
+message RevokeAffiliateResponse {
   MemberAccount account = 1;
 }
 

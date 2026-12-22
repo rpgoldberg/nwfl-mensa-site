@@ -2442,6 +2442,17 @@
       }
     ]
   },
+  "MembershipService.RevokeAffiliate": {
+    "input": "nwfl.mensa.v1.RevokeAffiliateRequest",
+    "fields": [
+      {
+        "name": "id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
+  },
   "MembershipService.SubmitSignup": {
     "input": "nwfl.mensa.v1.SubmitSignupRequest",
     "fields": [
