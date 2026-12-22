@@ -287,7 +287,8 @@ describe.skipIf(!live)('the issue figures and the freeze bound to them (NEWS-REN
         ['treasurer_report_save', 'treasurer_report', ed, 'sub-treasurer'],
         ['membership_stats_save', 'membership_stats', ed, 'sub-approver'],
       ]);
-      const text = JSON.stringify(rows);
+      // Without the row's own number, time and trace, and the edition's random id: their digits can spell a figure by chance.
+      const text = JSON.stringify(rows.map((row) => ({ ...row, id: '', at: '', trace_id: '' }))).replaceAll(ed, 'EDITION');
       for (const figure of [...AMOUNTS, ...COUNTS, 'Made-up period one']) expect(text).not.toContain(figure);
       expect(rows.map((r) => r['payload'])).toEqual([{}, {}]);
     });
