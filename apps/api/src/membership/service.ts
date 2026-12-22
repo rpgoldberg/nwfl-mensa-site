@@ -52,10 +52,11 @@
 //   UpdateMyProfile     PROFILE-ID: an approved member changes their first and
 //                       last name; never the number, which no request field
 //                       carries (a request with any other field is refused).
-//                       NAME-LOCK, switched on only: not once the check has
-//                       confirmed the names (standing-policy.ts fullyChecked),
-//                       nor while a fresh check of them is not finished; nor
-//                       does SubmitSignup's fresh check change confirmed ones
+//                       NAME-LOCK, switched on only: not while a fresh check
+//                       of them is not finished. NAME-FREE: names the check
+//                       confirmed are the member's to change, here and in
+//                       SubmitSignup's fresh check; a change touches nothing
+//                       the check said, nor the account, nor any power
 //   ListSignupRequests  approvers and the Admin: the pending sign-ups with
 //                       what they typed (PROFILE-ID: names and number) and the
 //                       verifier's outcome and date. VET: a duplicate claim
@@ -274,7 +275,6 @@ const INVITE_UNCONFIRMED =
 /** OFFICER-VERIFY fix round 3: a fresh check keeps the number on file (0028: a number is never changed). */
 const NUMBER_KEPT = 'the membership number on your account cannot be changed here';
 /** NAME-LOCK: why a name is not changed. INVALID_ARGUMENT: a site from before the lock says "not saved" to it, and nothing untrue. */
-const NAMES_CONFIRMED = 'the membership check confirmed your names: they cannot be changed here';
 const NAMES_BEING_CHECKED = 'a membership check of your names is not finished: they cannot be changed until it is';
 const DECISIONS: Record<string, SignupDecision> = { pending: SignupDecision.PENDING, approved: SignupDecision.APPROVED, rejected: SignupDecision.REJECTED };
 /**
@@ -370,13 +370,12 @@ export function officerCheckOf(row: CheckedRow, chapterGroup: string): OfficerCh
 }
 
 /**
- * NAME-LOCK (switched on only): whether the member's names are held as they are. Confirmed is the test every officer
- * power needs (fullyChecked). While a fresh check is asked for or held for an approver its answer is about the names
- * as sent, so a change then would be vouched for unseen.
+ * NAME-LOCK (switched on only): whether the member's names are held as they are. While a fresh check is asked for or
+ * held for an approver its answer is about the names as sent, so a change then would be vouched for unseen.
+ * NAME-FREE (the owner, 12-22): names the check confirmed are not held; CONFIRMED is never sent.
  */
-function nameLockOf(row: Pick<CheckedRow, 'verification' | 'first_name_matched' | 'rechecking' | 'recheck_outcome'>, on: boolean): NameLock {
+function nameLockOf(row: Pick<CheckedRow, 'rechecking' | 'recheck_outcome'>, on: boolean): NameLock {
   if (!on) return NameLock.UNSPECIFIED;
-  if (fullyChecked({ verification: row.verification, firstNameMatched: row.first_name_matched })) return NameLock.CONFIRMED;
   return row.rechecking || row.recheck_outcome === 'email_mismatch' ? NameLock.BEING_CHECKED : NameLock.UNSPECIFIED;
 }
 
@@ -539,7 +538,6 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             if (number !== '' && number !== row.membership_number) throw invalid(NUMBER_KEPT);
             const lastName = nameOf(request.lastName, 'last name');
             const firstName = nameOf(request.firstName, 'first name');
-            if (nameLockOf(row, true) === NameLock.CONFIRMED && (firstName !== row.first_name || lastName !== row.last_name)) throw invalid(NAMES_CONFIRMED);
             await client.query(`UPDATE signup_request SET first_name = $2, last_name = $3, recheck_requested_at = now(), recheck_outcome = NULL WHERE id = $1`, [
               row.id,
               firstName,
@@ -653,7 +651,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
           if (row === undefined) throw precondition('only an approved member has a profile to change');
           const { id } = row;
           const lock = nameLockOf(row, officerVerify !== null);
-          if (lock !== NameLock.UNSPECIFIED) throw invalid(lock === NameLock.CONFIRMED ? NAMES_CONFIRMED : NAMES_BEING_CHECKED);
+          if (lock !== NameLock.UNSPECIFIED) throw invalid(NAMES_BEING_CHECKED);
           await client.query(`UPDATE signup_request SET first_name = $2, last_name = $3 WHERE id = $1`, [id, firstName, lastName]);
           await recordAudit(client, caller, { action: 'profile_update', subjectKind: 'signup_request', subjectId: id });
           return {};
