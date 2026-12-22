@@ -36,6 +36,14 @@ function withPath(json: Record<string, unknown>, path: string[], value: unknown)
   return copy;
 }
 
+it('refuses a bundle that names its own public PDF as the one it replaces, and takes one that names another', async () => {
+  const json = await bundleJson();
+  const own = sha256(Buffer.from((json['pdfs'] as { public: string }).public, 'base64')).toString('hex');
+  expect(() => parseBundle(withPath(json, ['approval', 'revises'], own))).toThrow(/approval\.revises names the bundle's own public PDF/);
+  expect(parseBundle(withPath(json, ['approval', 'revises'], 'a'.repeat(64))).approval.revises).toBe('a'.repeat(64));
+  expect(Object.hasOwn(parseBundle(json).approval, 'revises')).toBe(false);
+});
+
 describe('the source: stdin only', () => {
   it.each([
     ['no argument', []],
@@ -140,6 +148,9 @@ describe('parseBundle', () => {
     ['an input hash that is not hex', (j: Record<string, unknown>) => withPath(j, ['approval', 'publicInputHash'], 'A'.repeat(64)), /approval\.publicInputHash/],
     ['a members hash that is not hex', (j: Record<string, unknown>) => withPath(j, ['approval', 'membersSha256'], 'f'.repeat(63)), /approval\.membersSha256/],
     ['no members hash', (j: Record<string, unknown>) => withPath(j, ['approval', 'membersSha256'], undefined), /approval\.membersSha256/],
+    ['a revises that is not a sha256', (j: Record<string, unknown>) => withPath(j, ['approval', 'revises'], 'A'.repeat(64)), /approval\.revises must be 64 lower-case hex digits/],
+    ['an empty revises', (j: Record<string, unknown>) => withPath(j, ['approval', 'revises'], null), /approval\.revises must be 64/],
+    ['a revises outside the approval', (j: Record<string, unknown>) => ({ ...j, revises: 'a'.repeat(64) }), /unknown field revises/],
     ['an unknown approval field', (j: Record<string, unknown>) => withPath(j, ['approval', 'by'], 'x'), /approval: unknown field by/],
     ['a PDF that is not base64', (j: Record<string, unknown>) => withPath(j, ['pdfs', 'public'], '%PDF-1.7 raw'), /pdfs\.public/],
     ['a PDF that is not a PDF', (j: Record<string, unknown>) => withPath(j, ['pdfs', 'members'], Buffer.from('<html>').toString('base64')), /pdfs\.members.*not a PDF/],
