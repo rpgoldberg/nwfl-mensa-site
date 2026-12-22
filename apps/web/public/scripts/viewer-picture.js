@@ -1,4 +1,4 @@
-// DARKPDF-IMAGES (Ross's request of Tue 12-15; the editor's pick D-1 to D-6): in the dark view the page is
+// DARKPDF-IMAGES (the editor's pick D-1 to D-6): in the dark view the page is
 // recoloured and each picture is laid over it as printed (viewer-tone.js), so a picture whose own pixels carry
 // a white background shows as a bright white block on the dark page. With the site's READER_PICTURES flag on
 // (data-pictures="sort" on the viewer), each picture is sorted once, after its page is drawn, from a sample of
@@ -10,8 +10,8 @@
 //          its ink is changed;
 //   qr     (D-4) anything else with a QR code's finder pattern in it: as printed, so it still scans;
 //   cover  (D-5) a picture drawn at a slant, whose box holds paper too: as printed.
-// What the drawn pixels cannot show (a picture's own transparency, a clip) is left as printed. Anything
-// unsure, any error (a canvas the browser will not read back, no memory) and a slow device: as printed.
+// The drawn pixels do not show a picture's own transparency or a clip: such a picture is sorted by how it looks
+// on the page. Anything unsure, any error (a canvas the browser will not read back, no memory) and a slow device: as printed.
 // site.css applies the looks in the dark tone alone, with Light pages off; light and high contrast are as they
 // were (D-6). With the flag off, nothing here runs.
 
