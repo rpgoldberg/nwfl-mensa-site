@@ -123,8 +123,8 @@ export interface ItemAsOf {
   withdrawnAt: string | null;
 }
 
-/** The slug the item had in that state: the loader changes it as it withdraws an issue it replaces, in one transaction. */
-const slugThen = async (db: Query, item: ItemRow, state: string): Promise<string> => (state === 'published' ? (await setAside(db, item.id))?.slug : undefined) ?? item.slug;
+/** The slug the item had in that state: the loader changes it as it withdraws an issue it replaces, in one transaction. A live item's is as it stands. */
+const slugThen = async (db: Query, item: ItemRow, state: string): Promise<string> => (state === 'published' && item.state === 'withdrawn' ? (await setAside(db, item.id))?.slug : undefined) ?? item.slug;
 
 /** The published item this audience is given for the version: now, or as of a row's time. */
 export async function renderVersion(db: Query, versionId: string, audience: Audience, asOf?: ItemAsOf): Promise<Rendering> {
