@@ -232,4 +232,16 @@ describe('endSessionUrl', () => {
     const url = await endSessionUrl(config(), {});
     expect(url?.searchParams.has('id_token_hint')).toBe(false);
   });
+
+  // SIGNOUT-NOTOKEN: a return address with no ID token is refused by the provider (a 400 page, its session
+  // kept). With none held, the URL names only the client, and the provider shows its own signed-out page.
+  it.each([
+    ['none at all', {}],
+    ['undefined', { idToken: undefined }],
+    ['an empty one', { idToken: '' }],
+  ])('with no ID token (%s), leaves out the return address too, naming only the client', async (_, held) => {
+    const url = await endSessionUrl(config(), held);
+    expect(`${url?.origin}${url?.pathname}`).toBe(`${issuer}/session/end`);
+    expect(Object.fromEntries(url!.searchParams)).toEqual({ client_id: 'nwfl-site' });
+  });
 });

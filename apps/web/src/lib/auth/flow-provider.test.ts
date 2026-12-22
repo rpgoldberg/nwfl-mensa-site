@@ -7,6 +7,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AuthConfig } from '../../../server/auth-config.mjs';
+import { SESSION_COOKIE, newSession, sessionSetCookie } from '../../../server/session.mjs';
 import { TokenStore } from '../../../server/token-store.mjs';
 import { ConsumedStates, beginSignIn, completeSignIn, signOut, type Deps } from './flow';
 import * as realOidc from './oidc';
@@ -143,5 +144,50 @@ describe('real provider errors through the real flow', () => {
     await completeSignIn(d, { url: new URL(`https://site.example.test/auth/callback?error=robin_fakename&error_description=Robin+Fakename&error_uri=https://idp.example/robin&state=${state}`), cookieHeader: jar(begun.cookies) });
     expect(bare(d.raw.at(-1))).toEqual({ level: 'warn', msg: 'sign-in refused', reason: 'failed', error: 'other' });
     expect(d.raw.join('\n')).not.toMatch(LEAK);
+  });
+});
+
+// SIGNOUT-NOTOKEN: the real flow and the real openid-client. The provider accepts a return address only with an
+// ID token, so no sign-out ever sends one without it: with no ID token held (a server restart, a page left open),
+// end-session gets neither, and the provider shows its own page.
+describe('sign-out through the real flow: a return address only with an ID token', () => {
+  const endOf = (location: string) => {
+    const via = new URL(location);
+    expect(`${via.origin}${via.pathname}`).toBe(`${base}/flows/-/cancel/`);
+    const end = new URL(via.searchParams.get('next')!, via.origin);
+    expect(`${end.origin}${end.pathname}`).toBe(`${base}/end`);
+    return Object.fromEntries(end.searchParams);
+  };
+  const signedIn = (d: Deps, idToken?: string) => {
+    const session = newSession({ sub: 'u', groups: ['nwfl-members'] }, d.now());
+    d.tokens.put(session.sid, { access_token: 'a', ...(idToken === undefined ? {} : { id_token: idToken }) }, session.exp);
+    return sessionSetCookie(session, d.key!, d.now()).split(';')[0]!;
+  };
+
+  it('with an ID token: the hint and the return address, as before', async () => {
+    realOidc.forgetDiscovery();
+    mode = 'ok';
+    const d = deps();
+    const out = await signOut(d, { cookieHeader: signedIn(d, 'id-7') });
+    expect(endOf(out.location)).toEqual({ client_id: 'site', post_logout_redirect_uri: 'https://site.example.test/signed-out', id_token_hint: 'id-7' });
+    expect(out.cookies[0]).toMatch(new RegExp(`^${SESSION_COOKIE}=; `));
+  });
+
+  it.each([
+    ['a cookie whose tokens are gone (the server restarted)', (d: Deps) => {
+      const cookie = signedIn(d, 'id-7');
+      d.tokens = new TokenStore(); // a restart: the same key, the memory empty
+      return cookie;
+    }],
+    ['tokens held without an ID token', (d: Deps) => signedIn(d)],
+    ['no session cookie at all', () => undefined],
+  ])('with %s: no return address and no hint, only the client', async (_, cookie) => {
+    realOidc.forgetDiscovery();
+    mode = 'ok';
+    const d = deps();
+    const out = await signOut(d, { cookieHeader: cookie(d) });
+    expect(endOf(out.location)).toEqual({ client_id: 'site' });
+    expect(out.location).not.toMatch(/post_logout_redirect_uri|id_token_hint/);
+    expect(out.cookies[0]).toMatch(new RegExp(`^${SESSION_COOKIE}=; `));
   });
 });
