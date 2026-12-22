@@ -35,6 +35,7 @@
 //               approval waiting to be published is voided
 //   restore     the item's office; a new draft that stays withdrawn until
 //               published
+// An issue the loader replaced (replaced.ts) takes none of these steps again.
 // An edit of a cleared version voids its approval too. Approve and send back
 // record the office the reviewer acts for: one they hold (acting_as_office_id).
 // The officer reads (the queue, an item, its history, its preview) are for an
@@ -69,6 +70,7 @@ import {
 import { FILE_AUDIENCES, FILE_ROLES, ITEM_VISIBILITIES, KINDS, KIND_NAMES, STATES, VERSION_STATUSES, namesOf } from './enums.js';
 import { contentHash } from './hash.js';
 import { NESTED_TOO_DEEPLY, parseMarkup } from './markup.js';
+import { REPLACED, setAside } from './replaced.js';
 import { asLf, refuseHidden } from './save-text.js';
 import { deriveForApproval, normalizeTree, referencedFiles, toProtoDocument } from './tree.js';
 import { bylineFor, itemHidden, slugFor } from './redact.js';
@@ -322,6 +324,7 @@ export async function publishVersion(
   version: VersionRow,
   publication: { backup: boolean },
 ): Promise<void> {
+  await refuseReplaced(client, item.id);
   await client.query(`UPDATE content_version SET status = 'approved', published_at = now(), published_by_sub = $2 WHERE id = $1`, [version.id, caller.subject]);
   // Repoint live first: the old live version cannot be superseded while it is live.
   await client.query(
@@ -340,6 +343,40 @@ export async function publishVersion(
     toState: 'approved',
     payload: { backup: publication.backup, ...(item.state === 'withdrawn' ? { republished_withdrawn: true } : {}) },
   });
+  await recordItems(client, [item.id]);
+}
+
+/** An issue the loader replaced never comes back (replaced.ts), by any step. Asked under the item's lock. */
+async function refuseReplaced(client: TxClient, itemId: string): Promise<void> {
+  if ((await setAside(client, itemId)) !== undefined) throw precondition(REPLACED);
+}
+
+/**
+ * A takedown's writes, once its checks have passed: the item withdrawn (410 to the public at once), out of every
+ * frozen edition it is pinned in, audited, an approval waiting to be published voided, and the ledger recorded.
+ * Shared by Withdraw and the issue loader, which names what replaced the item (`payload`).
+ */
+export async function withdrawItem(
+  client: TxClient,
+  caller: Caller,
+  item: Pick<ItemRow, 'id' | 'working_version_id'>,
+  options: { voidedFor: string | null; payload?: Record<string, unknown> },
+): Promise<void> {
+  await client.query(`UPDATE content_item SET state = 'withdrawn', withdrawn_at = now(), updated_at = now() WHERE id = $1`, [item.id]);
+  // A takedown beats the pin: the item stays out of every frozen edition it is pinned in, even once republished.
+  await client.query(`UPDATE edition_item SET taken_down_at = now() WHERE item_id = $1 AND taken_down_at IS NULL`, [item.id]);
+  await recordAudit(client, caller, {
+    action: 'withdraw',
+    subjectKind: 'content_item',
+    subjectId: item.id,
+    itemId: item.id,
+    fromState: 'published',
+    toState: 'withdrawn',
+    ...(options.payload === undefined ? {} : { payload: options.payload }),
+  });
+  // A change approved and waiting to be published is voided, so no Publish quietly undoes the takedown (S1).
+  const waiting = item.working_version_id === null ? undefined : await loadVersion(client, item.working_version_id);
+  if (waiting?.status === 'cleared') await voidApproval(client, caller, waiting, 'withdraw', options.voidedFor);
   await recordItems(client, [item.id]);
 }
 
@@ -727,6 +764,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
       return tx(async (client) => {
         const item = await loadItemAs(client, caller, request.itemId);
         const { onBehalfOf } = requireOffice(caller, item.office_slug);
+        await refuseReplaced(client, item.id);
         // The data-loss guard (EDITOR E1): a caller who reads this item with anything withheld got no
         // markup, so their save would overwrite the body with what they could not see.
         const base = await loadVersion(client, (item.working_version_id ?? item.live_version_id) as string);
@@ -809,6 +847,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
       return tx(async (client) => {
         const item = await loadItemAs(client, caller, request.itemId);
         requireOffice(caller, item.office_slug);
+        await refuseReplaced(client, item.id);
         if (item.working_version_id === null) throw precondition('there is no draft to mark ready');
         const version = await loadVersion(client, item.working_version_id);
         if (version.status !== 'draft') throw precondition('only a draft can be marked ready');
@@ -870,6 +909,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         const item = await loadItem(client, request.itemId);
         let version = item.working_version_id === null ? undefined : await loadVersion(client, item.working_version_id);
         if (version?.status !== 'ready') throw precondition('only a ready version can be approved');
+        await refuseReplaced(client, item.id);
         await requireWholeView(client, caller, version, 'approve it');
         if (version.content_hash === null || !Buffer.from(request.contentHash).equals(version.content_hash)) {
           throw new ConnectError('the version changed since it was opened; reload it', Code.Aborted);
@@ -985,14 +1025,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         const item = await loadItemAs(client, caller, request.itemId);
         if (!roles.admin && !roles.webmaster && !roles.offices.includes(item.office_slug)) throw new ConnectError('not permitted', Code.PermissionDenied);
         if (item.state !== 'published') throw precondition('only a published item can be withdrawn');
-        await client.query(`UPDATE content_item SET state = 'withdrawn', withdrawn_at = now(), updated_at = now() WHERE id = $1`, [item.id]);
-        // A takedown beats the pin: the item stays out of every frozen edition it is pinned in, even once republished.
-        await client.query(`UPDATE edition_item SET taken_down_at = now() WHERE item_id = $1 AND taken_down_at IS NULL`, [item.id]);
-        await recordAudit(client, caller, { action: 'withdraw', subjectKind: 'content_item', subjectId: item.id, itemId: item.id, fromState: 'published', toState: 'withdrawn' });
-        // A change approved and waiting to be published is voided, so no Publish quietly undoes the takedown (S1).
-        const waiting = item.working_version_id === null ? undefined : await loadVersion(client, item.working_version_id);
-        if (waiting?.status === 'cleared') await voidApproval(client, caller, waiting, 'withdraw', roles.offices.includes(item.office_slug) ? item.office_id : null);
-        await recordItems(client, [item.id]);
+        await withdrawItem(client, caller, item, { voidedFor: roles.offices.includes(item.office_slug) ? item.office_id : null });
         return { item: await officerItem(client, item.id, caller) };
       });
     },
@@ -1003,6 +1036,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         const item = await loadItemAs(client, caller, request.itemId);
         requireOffice(caller, item.office_slug);
         if (item.state !== 'withdrawn') throw precondition('only a withdrawn item can be restored');
+        await refuseReplaced(client, item.id);
         if (item.working_version_id !== null) throw precondition('a restored draft already exists');
         const version = await newVersion(client, item, await loadVersion(client, item.live_version_id as string), caller);
         await recordAudit(client, caller, {

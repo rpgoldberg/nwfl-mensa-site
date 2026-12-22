@@ -17,7 +17,8 @@
 //
 // ledgerAsOf re-renders a row from the kept history: the immutable version,
 // the marks active then and the policy cells then (lens.ts), with the item's
-// state from the row's manifest (items change state in place). A file row
+// state from the row's manifest (items change state in place), and the slug an
+// issue had until the loader replaced it (content/replaced.ts). A file row
 // made before LINKS L3 has no origin: it is rebuilt as it was made, under the
 // engine it names, with no links and input hash v1; a copy no longer kept is
 // made again with the worker's link fallback, and with no links when the row
@@ -31,6 +32,7 @@ import { createHash } from 'node:crypto';
 import { toBinary } from '@bufbuild/protobuf';
 import pg from 'pg';
 import type { Audience } from '../auth/caller.js';
+import { setAside } from '../content/replaced.js';
 import { type ItemRow, itemQuery, publishedItem } from '../content/service.js';
 import type { Db } from '../db/pool.js';
 import { inTransaction } from '../db/tx.js';
@@ -121,6 +123,9 @@ export interface ItemAsOf {
   withdrawnAt: string | null;
 }
 
+/** The slug the item had in that state: the loader changes it as it withdraws an issue it replaces, in one transaction. */
+const slugThen = async (db: Query, item: ItemRow, state: string): Promise<string> => (state === 'published' ? (await setAside(db, item.id))?.slug : undefined) ?? item.slug;
+
 /** The published item this audience is given for the version: now, or as of a row's time. */
 export async function renderVersion(db: Query, versionId: string, audience: Audience, asOf?: ItemAsOf): Promise<Rendering> {
   const query = itemQuery(audience, 'any');
@@ -132,7 +137,7 @@ export async function renderVersion(db: Query, versionId: string, audience: Audi
       ? found
       : asOf.itemState === null
         ? undefined
-        : { ...found, state: asOf.itemState, withdrawn_at: asOf.withdrawnAt === null ? null : new Date(asOf.withdrawnAt) };
+        : { ...found, slug: await slugThen(db, found, asOf.itemState), state: asOf.itemState, withdrawn_at: asOf.withdrawnAt === null ? null : new Date(asOf.withdrawnAt) };
   const base = { v: 1, engine: TEXT_ENGINE, version_id: versionId };
   if (row === undefined) return { output: null, withheld: 0, inputs: { ...base, item_state: null } };
   const at = asOf?.at;
