@@ -31,3 +31,7 @@ export const SIGN_IN_OFF_URL = `http://127.0.0.1:${SIGN_IN_OFF_PORT}`;
 
 /** PASSKEY-NOTE: the main site's Change password link (a made-up stage id; nothing ever goes there in a test). */
 export const PASSWORD_CHANGE_URL = 'https://login.nwflmensa.us/flows/-/configure/0b9f3c2e-6a1d-4e8b-9c3f-2d7a5e1b4c60/';
+
+/** DARKPDF-IMAGES: the same site and API with the reader's picture sorting on (READER_PICTURES=sort), reached directly. */
+export const PICTURES_PORT = Number(process.env['E2E_PICTURES_PORT'] ?? 8091);
+export const PICTURES_URL = `http://127.0.0.1:${PICTURES_PORT}`;
