@@ -1110,6 +1110,33 @@ describe('READER2', () => {
         expect(old!.classes.has(INK)).toBe(false);
       });
 
+      it('without performance.now it times by the clock; an error in a turn ends it quietly, leaving the picture as it is', async () => {
+        const queued = timers();
+        Object.assign(win, { performance: undefined });
+        const { io, pages } = await open({ images: { 1: [...upright, ...upright] } }, (view) => Object.assign(view.root.dataset, { pictures: 'sort' }));
+        io.near(1);
+        await flush();
+        const [first, second] = photosOf(pages, 0);
+        // Small, so sorting stays far under SLOW_MS by the coarse clock, even under coverage.
+        Object.assign(first!, { pixels: lineArt(), width: 60, height: 45 });
+        Object.assign(second!, { pixels: lineArt(), width: 60, height: 45 });
+        first!.classList.add = () => {
+          throw new Error('no classes here');
+        };
+        let thrown = 0;
+        const add = first!.classList.add;
+        first!.classList.add = (...names: string[]) => {
+          thrown++;
+          add(...names);
+        };
+        queued.shift()!();
+        await vi.waitFor(() => expect(thrown).toBe(1));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        // The turn that failed queued no next one: the second picture is left as printed.
+        expect(queued).toEqual([]);
+        expect(second!.className).toBe('viewer-photo');
+      });
+
       it('with no timers (an old browser) or no pictures, nothing is sorted', async () => {
         const { io, pages } = await open({ images: { 1: upright } }, (view) => Object.assign(view.root.dataset, { pictures: 'sort' }));
         io.near(1, 2);

@@ -102,7 +102,6 @@ describe('turnedFlags', () => {
 });
 
 describe('cutout', () => {
-  const DARK = 15;
   // The cut-out is opaque, laid over the badge as printed: what shows is what it holds, never the drawing under it
   // (in the dark view that drawing is recoloured, and its badge would show through as a pale rim).
   const PAGE = [15, 15, 15];
@@ -149,7 +148,7 @@ describe('cutout', () => {
     // Between the page's dark and the navy: blends, not a step.
     const between = [];
     for (let i = 0; i < out.length; i += 4) {
-      const [r, g, b] = rgb(out, i);
+      const b = rgb(out, i)[2];
       if (b! > 20 && b! < 85 && rgb(px.data, i).join() !== '20,30,90') between.push(i);
     }
     expect(between.length).toBeGreaterThan(50);
@@ -257,7 +256,9 @@ describe('lookPhotos', () => {
     // 1000 x 800 pixels drawn at 4 pixels a point: SAMPLE a side would be 1.54 a point, so 384 stays;
     // drawn at 1.5 a point, 1.25 a point needs 417; a huge one is held to SAMPLE_MAX.
     for (const [w, h, scale, side] of [[1000, 800, 4, SAMPLE], [500, 400, 1.5, 417], [4000, 3000, 1.5, SAMPLE_MAX], [1200, 900, 2, 750]] as const) {
-      const { doc, photos } = setup(photo(w, h));
+      // A canvas of that size; its pixels come from a small photo (the fake reads them back at any size).
+      const { doc, photos } = setup(photo(40, 30));
+      Object.assign(photos[0]!, { width: w, height: h });
       lookPhotos(doc, photos, [false], [], () => 0, scale);
       const sample = doc.created.find((c) => (c.drawn[0]?.[0] as FakeEl | undefined) === photos[0])!;
       expect(Math.max(sample.width, sample.height), `${w} at ${scale}`).toBe(side);
