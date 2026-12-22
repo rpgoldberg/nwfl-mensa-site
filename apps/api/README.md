@@ -186,6 +186,11 @@ the rules a handler cannot be trusted to keep:
 - no message has a phone, birthday or home-address field, and the membership
   messages have no free-text note.
 
+Roll order (MEMBERS-PAGE): roll the API before a site that uses ListMembers'
+`query` or `filter`, or a members-page call such as GetMember. An older API
+ignores the two new fields and lists everyone, and answers a call it does not
+have UNIMPLEMENTED.
+
 ## Callers, tokens and the audience
 
 A bearer token is verified with jose against the JWKS of the client it names

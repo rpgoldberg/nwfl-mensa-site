@@ -511,10 +511,15 @@ const MEMBER_COLUMNS = `a.sub, ${MEMBER_ID_SQL} AS id, s.display_name, s.email, 
   s.first_name, s.last_name, CASE WHEN $2::boolean THEN s.membership_number END AS membership_number`;
 const MEMBER_FROM = `member_account a LEFT JOIN signup_request s ON s.sub = a.sub AND s.reopened_at IS NULL`;
 
-/** MEMBERS-PAGE: whether a name to find starts the first name, the last name or a word of the display name. */
-function namedBy(row: MemberRow, query: string): boolean {
+/**
+ * MEMBERS-PAGE: whether a name to find starts the display name or any of its later words (so a full name, or its
+ * end, finds the person); with `typed` (the Admin and the Membership Officer, who read the profile), also the typed
+ * first name, last name or both. Anyone else never matches the typed names: a search would spell them out.
+ */
+function namedBy(row: MemberRow, query: string, typed: boolean): boolean {
   if (query === '') return true;
-  const names = [row.first_name ?? '', row.last_name ?? '', ...(row.display_name ?? '').split(/\s+/u)];
+  const shown = (row.display_name ?? '').trim().split(/\s+/u);
+  const names = [...shown.map((_, i) => shown.slice(i).join(' ')), ...(typed ? [row.first_name ?? '', row.last_name ?? '', `${row.first_name ?? ''} ${row.last_name ?? ''}`] : [])];
   return names.some((name) => name !== '' && folded(name).startsWith(query));
 }
 
@@ -923,7 +928,8 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
       },
 
       listMembers: async (request, ctx) => {
-        requireMembershipApprover(callerIn(ctx));
+        const caller = callerIn(ctx);
+        requireMembershipApprover(caller);
         if (!FILTERS.has(request.filter)) throw invalid('choose one of the filters');
         // MEMBERS-PAGE: guest members are known by the reported local group, read only while switched on.
         const guests = request.filter === MemberFilter.GUESTS;
@@ -936,7 +942,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
            ORDER BY coalesce(s.display_name, ''), a.sub`,
           [today(), false, due],
         );
-        const members = rows.filter((row) => namedBy(row, query)).map(memberOf);
+        const members = rows.filter((row) => namedBy(row, query, isSignupReopener(caller))).map(memberOf);
         return { members: guests ? members.filter((member) => GUEST_STANDINGS.has(member.localGroupStanding)) : members };
       },
 

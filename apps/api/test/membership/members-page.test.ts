@@ -226,6 +226,46 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
       expect(await code(m(on).listMembers({ filter: 99 as MemberFilter }, as('approver')))).toBe('InvalidArgument');
     });
 
+    it('matches the typed first and last name only for the Admin and the Membership Officer; anyone else, the shown name alone', async () => {
+      // Shown as one name, typed as another: the typed one is the profile's, which a plain approver never reads.
+      const hidden = await seed(on, 'chapter', { first: 'Wilhelmina', last: 'Quennellby', display: 'Bobby Shown' });
+      const found = async (who: 'admin' | 'seat' | 'approver', query: string) =>
+        (await m(on).listMembers({ query }, as(who))).members.some((row) => row.subject === hidden.sub);
+      for (const query of ['w', 'wil', 'Wilhelmina', 'q', 'quenn', 'Quennellby', 'Wilhelmina Quennellby', 'Wilhelmina Q']) {
+        expect(await found('approver', query), query).toBe(false);
+        for (const who of ['admin', 'seat'] as const) expect(await found(who, query), `${who} ${query}`).toBe(true);
+      }
+      // The shown name finds them for everyone.
+      for (const who of ['admin', 'seat', 'approver'] as const) {
+        expect(await found(who, 'bobby'), who).toBe(true);
+        expect(await found(who, 'shown'), who).toBe(true);
+        expect(await found(who, 'Bobby Shown'), who).toBe(true);
+      }
+    });
+
+    it('finds by a full name, or its end, as people type it', async () => {
+      const dorothea = await seed(on, 'chapter', { first: 'Dorothea', last: 'Van Der Kelm', display: 'Dorothea Van Der Kelm' });
+      const subjects = async (query: string) => (await m(on).listMembers({ query }, as('approver'))).members.map((row) => row.subject);
+      for (const query of ['Dorothea', 'Dorothea Van', 'Dorothea Van Der Kelm', 'dorothea van der k', 'Van Der Kelm', 'van der', 'der kelm', 'Kelm']) {
+        expect(await subjects(query), query).toContain(dorothea.sub);
+      }
+      // Still the start of a word, never the inside of one.
+      expect(await subjects('orothea')).not.toContain(dorothea.sub);
+      expect(await subjects('Dorothea Kelm')).not.toContain(dorothea.sub);
+    });
+
+    it('counts the 80 characters as characters: 80 emoji are a name to find, 81 are not', async () => {
+      expect(await code(m(on).listMembers({ query: '\u{1F600}'.repeat(80) }, as('approver')))).toBe('ok');
+      expect(await code(m(on).listMembers({ query: '\u{1F600}'.repeat(81) }, as('approver')))).toBe('InvalidArgument');
+    });
+
+    it('lists by shown name, then by subject', async () => {
+      const b = await seed(off, 'chapter', { display: 'Ordertest Bravo', sub: 'sub-mp-order-a' });
+      const a = await seed(off, 'chapter', { display: 'Ordertest Alpha', sub: 'sub-mp-order-b' });
+      const a2 = await seed(off, 'chapter', { display: 'Ordertest Alpha', sub: 'sub-mp-order-0' });
+      expect((await m(off).listMembers({ query: 'ordertest' }, as('approver'))).members.map((row) => row.subject)).toEqual([a2.sub, a.sub, b.sub]);
+    });
+
     it('combines the name and the filter', async () => {
       const a = await seed(on, 'guest', { first: 'Ximena', last: 'Vantwell', display: 'Ximena Vantwell' });
       await seed(on, 'chapter', { first: 'Ximena', last: 'Vantrow', display: 'Ximena Vantrow' });

@@ -16,7 +16,7 @@
 // The list of reads is not hand-kept: it is every NO_SIDE_EFFECTS method of
 // every served service, and a read without a request here fails the test, so
 // a new read RPC cannot ship without passing the canary.
-import { randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import type { DescMessage, DescMethod, MessageInitShape } from '@bufbuild/protobuf';
 import { MethodOptions_IdempotencyLevel as Idempotency } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError } from '@connectrpc/connect';
@@ -43,6 +43,10 @@ const EVENT_TOKEN = `canaryevent${randomBytes(8).toString('hex')}`;
 // What a member typed at sign-up: shown to the verifier and the approvers (PROFILE-ID), to no one else.
 const NUMBER = String(randomInt(100_000_000_000, 999_999_999_999));
 const LAST_NAME = `Canary${randomBytes(4).toString('hex')}`;
+// MEMBERS-PAGE: an approved member's own profile, which GetMember gives the Admin and the Membership Officer alone.
+const MEMBER_SUB = 'sub-canary-approved';
+const MEMBER_NUMBER = String(randomInt(100_000_000_000, 999_999_999_999));
+const MEMBER_LAST = `Approved${randomBytes(4).toString('hex')}`;
 // LINKS L4: a link on the members PDF, in its members copy, whose target holds the token.
 const LINK_ID = 'canarylinkqqqqqqqqqqqqqqqq';
 const RANGE = { from: { year: 2026, month: 10, day: 22 }, to: { year: 2027, month: 1, day: 31 } };
@@ -111,6 +115,8 @@ describe.skipIf(!live)('the members-only canary', () => {
       // OFFICER-VERIFY: one sign-up's decision state, for the queue's banner.
       GetSignupRequest: () => [{ requestId: ids['signup'] }],
       ListMembers: () => [{}, { recheckDueOnly: true }],
+      // MEMBERS-PAGE: one approved member, by the API's id for them (seeded below with a profile of its own).
+      GetMember: () => [{ id: createHash('sha256').update(`nwfl-member:${MEMBER_SUB}`, 'utf8').digest('hex') }],
       ListRejectedSignups: () => [{}],
       // PROFILE-ERASE: the Admin's decided sign-ups.
       ListSignupRecords: () => [{}],
@@ -272,6 +278,15 @@ describe.skipIf(!live)('the members-only canary', () => {
       [LAST_NAME, NUMBER],
     );
     ids['signup'] = rows[0]!.id;
+    await api.pool.query(
+      `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ($1, 'member', 'signup', 'sub-approver', now(), '2026-10-01')`,
+      [MEMBER_SUB],
+    );
+    await api.pool.query(
+      `INSERT INTO signup_request (sub, display_name, email, first_name, last_name, membership_number, verification, verified_on, decision, decided_at, decided_by_sub)
+       VALUES ($1, 'Canary Approved', 'approved@example.org', 'Canary', $2, $3, 'verified_local', '2026-10-01', 'approved', now(), 'sub-approver')`,
+      [MEMBER_SUB, MEMBER_LAST, MEMBER_NUMBER],
+    );
   });
 
   it('has a request for every read RPC the port serves', () => {
@@ -344,6 +359,24 @@ describe.skipIf(!live)('the members-only canary', () => {
       const { carriers } = await sweep(options);
       expect(carriers(NUMBER)).toEqual(['MembershipService.ListSignupRequests']);
       expect(carriers(LAST_NAME)).toEqual(['MembershipService.ListSignupRequests']);
+    });
+
+    // MEMBERS-PAGE: an approved member's number and last name reach the Admin and the Membership Officer through
+    // GetMember alone (the positive control that the sweep reads a real member), and no one else at all.
+    it.each(others)('an approved member\'s never reach %s', async (_who, options) => {
+      const { text: everything } = await sweep(options);
+      expect(everything.includes(MEMBER_NUMBER)).toBe(false);
+      expect(everything.includes(MEMBER_LAST)).toBe(false);
+    });
+
+    // The Admin also reads it in the decided sign-ups (PROFILE-ERASE ListSignupRecords), as before.
+    it.each([
+      ['the Membership Officer', as('approver-token'), ['MembershipService.GetMember']],
+      ['the Admin', as('admin-token'), ['MembershipService.GetMember', 'MembershipService.ListSignupRecords']],
+    ])('an approved member\'s reach %s through GetMember (and the Admin\'s records)', async (_who, options, places) => {
+      const { carriers } = await sweep(options);
+      expect(carriers(MEMBER_NUMBER)).toEqual(places);
+      expect(carriers(MEMBER_LAST)).toEqual(places);
     });
 
     it('reach the verifier, through its one read: the positive control', async () => {

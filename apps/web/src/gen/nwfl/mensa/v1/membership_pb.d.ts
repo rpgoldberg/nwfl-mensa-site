@@ -826,9 +826,11 @@ export declare type ListMembersRequest = Message<"nwfl.mensa.v1.ListMembersReque
   recheckDueOnly: boolean;
 
   /**
-   * MEMBERS-PAGE: the start of a first name, a last name or a word of the
-   * display name, in any case; at most 80 characters (NFC), no control
-   * character. Empty: everyone. Never matched against the number.
+   * MEMBERS-PAGE: the start of the display name or of any of its later words,
+   * so a full name or its end finds the person; for the Admin and the
+   * Membership Officer, also the start of the typed first name, last name or
+   * both. Any case; at most 80 characters (NFC), no control character. Empty:
+   * everyone. Never matched against the number.
    *
    * @generated from field: string query = 2;
    */
