@@ -94,7 +94,7 @@ test('/calendar and /newsletter answer 301 to /events and /news, the query kept;
 });
 
 test('robots.txt keeps this host out of search engines, and indexes the canonical host', async ({ request }) => {
-  expect(await (await request.get('/robots.txt')).text()).toBe('User-agent: *\nAllow: /calendar.ics\nDisallow: /\n');
+  expect(await (await request.get('/robots.txt')).text()).toBe('User-agent: *\nAllow: /calendar.ics\nDisallow: /\nDisallow: /prefs\nDisallow: /sign-in\nDisallow: /sign-out\nDisallow: /signed-out\nDisallow: /auth/\nDisallow: /officer-area\nDisallow: /account\nDisallow: /out/\n');
   const canonical = await new Promise<string>((resolve, reject) => {
     http
       .get(`${BACKEND_URL}/robots.txt`, { headers: { host: 'nwflmensa.us', 'x-forwarded-proto': 'https' } }, (res) => {
