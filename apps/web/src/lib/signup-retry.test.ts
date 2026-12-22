@@ -129,7 +129,7 @@ describe('the API\'s answers', () => {
     expect(seen).toEqual(['', ID]);
   });
 
-  it('reads why the names are kept, and that they are not', async () => {
+  it('reads why the names are kept, and that they are not; NAME-FREE: CONFIRMED, from an API of an earlier release, is only held', async () => {
     let nameLock = NameLock.UNSPECIFIED;
     const api = await apiOf((router) =>
       router.service(MembershipService, { getMyAccount: () => ({ account: { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP }, profile: { firstName: 'Jordan', lastName: 'Example', membershipNumber: '7', nameLock } }) }),
@@ -138,7 +138,7 @@ describe('the API\'s answers', () => {
       nameLock = wire;
       return (await api.getMyStanding(PERSON)).account?.profile?.nameLock;
     };
-    expect(await lock(NameLock.CONFIRMED)).toBe('confirmed');
+    expect(await lock(NameLock.CONFIRMED)).toBe('held');
     expect(await lock(NameLock.BEING_CHECKED)).toBe('being_checked');
     expect(await lock(NameLock.UNSPECIFIED)).toBeUndefined();
   });
@@ -146,11 +146,12 @@ describe('the API\'s answers', () => {
 
 describe('SR-7: the kept names', () => {
   it('says why they cannot be changed, whom to ask, and that a refused change changed nothing', () => {
+    // NAME-FREE: nothing says a confirmed name cannot change; held (an API of an earlier release) only says whom to ask.
     expect(NAME_LOCK_TEXT).toEqual({
-      confirmed: "The membership check confirmed your name, so you cannot change it here. If your name has changed, please ask the club's Membership Officer.",
+      held: "If your name is wrong, please ask the club's Membership Officer.",
       being_checked: "Your name is being checked, so you cannot change it just now. If it is wrong, please ask the club's Membership Officer.",
     });
-    expect(nameKept('confirmed')).toBe('Your name was not changed. The membership check has confirmed it.');
+    expect(nameKept('held')).toBe("Your name was not changed. Please ask the club's Membership Officer.");
     expect(nameKept('being_checked')).toBe('Your name was not changed. It is being checked just now.');
   });
 });
