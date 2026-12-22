@@ -85,6 +85,13 @@ test('an officer gets the Officer area; a member is told it is not theirs', asyn
   await other.close();
 });
 
+test('signing in from the signed-out page goes to the home page', async ({ page }) => {
+  await page.goto('/signed-out');
+  await signIn(page, 'member');
+  await expect(page).toHaveURL(/^https?:\/\/[^/]+\/$/);
+  await expect(page.locator('h1')).not.toHaveText("You're signed out");
+});
+
 test('the Officer area sends someone not signed in to sign in first', async ({ page }) => {
   await page.goto('/officer-area');
   await expect(page).toHaveURL(AT_PROVIDER);
