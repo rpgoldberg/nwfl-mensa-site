@@ -13,12 +13,31 @@
 import { createHash } from 'node:crypto';
 import { logEntry } from '../../server/log.mjs';
 import { ApiBusy, ApiUnavailable, type FileRead, type HeadRead } from './api/client';
-import { type Asker, FileRoom, type Stay } from './file-room';
+import { type Asker, FileRoom, ROOM, type Stay } from './file-room';
 
 /** How long a reader waits for their turn, the API's busy moments included. */
 export const WAIT_MS = 45_000;
 /** Between two asks of a busy API: uneven, so that two sites do not keep in step. */
 const pause = () => new Promise((resolve) => setTimeout(resolve, 500 + Math.random() * 2_500));
+
+/**
+ * Large files come from the API one after another, as each on its way takes more memory for a moment than its own
+ * size. One that has not come after this long lets the next begin: a slow one keeps nobody waiting for long.
+ */
+export const ALONE_MS = 4_000;
+let turn: Promise<void> = Promise.resolve();
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const before = turn;
+  let next = () => {};
+  turn = new Promise((resolve) => (next = resolve));
+  return before.then(() => {
+    const timer = setTimeout(next, ALONE_MS);
+    return work().finally(() => {
+      clearTimeout(timer);
+      next();
+    });
+  });
+}
 
 export interface FileSource {
   /** Which copy the reader is served now. */
@@ -49,8 +68,9 @@ class Copy {
   #source: ReadableStreamDefaultReader<Uint8Array> | undefined;
   readonly #ready: Promise<boolean | Error>;
 
-  constructor(named: Pick<Named, 'size'> & Partial<Named>, read: () => Promise<FileRead>, until: number) {
-    this.#ready = this.#load(named, read, until).then(
+  constructor(named: Pick<Named, 'size'> & Partial<Named>, read: () => Promise<FileRead>, until: number, alone = named.size > ROOM.small.size) {
+    const load = () => this.#load(named, read, until);
+    this.#ready = (alone ? inTurn(load) : load()).then(
       (whole) => (this.whole = whole && !this.#dropped),
       (error: unknown) => (error instanceof ApiUnavailable && !(error instanceof ApiBusy) ? false : (error as Error)),
     );
@@ -62,6 +82,7 @@ class Copy {
   }
 
   async #load(named: Pick<Named, 'size'> & Partial<Named>, read: () => Promise<FileRead>, until: number): Promise<boolean> {
+    if (this.#dropped) return false;
     const file = await patiently(read, until, () => this.#dropped);
     if (file.kind !== 'pdf') return false;
     const letGo = () => file.body.cancel().catch(() => undefined);
@@ -188,7 +209,7 @@ export async function openOwn(file: Extract<FileRead, { kind: 'pdf' }>, asker: A
   counts.asked++;
   sayLater();
   const { size, filename } = file;
-  const stay = await room.enter(asker, `own ${++alone}`, size, () => new Copy(file, () => Promise.resolve(file), 0), 0, gone);
+  const stay = await room.enter(asker, `own ${++alone}`, size, () => new Copy(file, () => Promise.resolve(file), 0, false), 0, gone);
   if (stay === undefined) {
     await file.body.cancel().catch(() => undefined);
     if (gone?.aborted) return { kind: 'left' };

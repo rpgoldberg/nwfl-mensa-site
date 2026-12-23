@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiBusy, ApiUnavailable, type AudienceRead, type FileRead, type HeadRead, type Reader } from './api/client';
 import { serveFile } from './files';
-import { sharedFiles } from './shared-files';
+import { ALONE_MS, openFile, openOwn, sharedFiles } from './shared-files';
 
 const FILE = '00000000-0000-4000-8000-000000000001';
 const MEMBER: Reader = { bearer: 'member-token', enrolee: true };
@@ -276,5 +276,110 @@ describe('a copy on its way', () => {
     expect(await text(first)).toBe(COPY.members);
     expect(await text(second)).toBe(COPY.members);
     expect(of.reads()).toEqual(['read member-token', 'read other-token']);
+  });
+});
+
+describe('large files on their way from the API', () => {
+  const LARGE = 2 * 1024 * 1024;
+  /** A file of its own; its bytes come when `come` is called. */
+  const source = (name: string, log: string[], size = LARGE) => {
+    const bytes = Buffer.alloc(size, name);
+    const named = { filename: `${name}.pdf`, size, sha256: createHash('sha256').update(bytes).digest('hex'), audience: 'public' as const };
+    let come = () => {};
+    const there = new Promise<void>((resolve) => (come = resolve));
+    const body = () =>
+      new ReadableStream<Uint8Array>({
+        async pull(c) {
+          await there;
+          c.enqueue(bytes);
+          c.close();
+        },
+      }, { highWaterMark: 0 });
+    return {
+      come,
+      head: () => Promise.resolve({ kind: 'pdf' as const, ...named, token: false }),
+      read: () => (log.push(name), Promise.resolve({ kind: 'pdf' as const, ...named, body: body() })),
+    };
+  };
+  const person = (n: string) => ({ who: `person ${n}`, signedIn: true });
+  afterEach(() => void vi.useRealTimers());
+
+  it('come one at a time, in the order they were asked for, and small ones do not wait for them', async () => {
+    const log: string[] = [];
+    const files = ['a', 'b', 'c'].map((name) => source(name, log));
+    const all = files.map((file, n) => openFile(file, person(String(n))));
+    await settle();
+    // One that is on its way already, as a proof is, does not wait either.
+    const own = await openOwn({ kind: 'pdf', filename: 'own.pdf', size: LARGE, body: new Blob([Buffer.alloc(LARGE)]).stream() }, person('own'));
+    const small = source('small', log, 1000);
+    small.come();
+    const one = await openFile(small, person('small'));
+    expect(one.kind).toBe('pdf');
+    await settle();
+    expect(log).toEqual(['a', 'small']);
+    files[0]?.come();
+    await all[0];
+    await settle();
+    expect(log).toEqual(['a', 'small', 'b']);
+    for (const file of files) file.come();
+    for (const opened of [own, one, ...(await Promise.all(all))]) if (opened.kind === 'pdf') opened.leave();
+    expect(log).toEqual(['a', 'small', 'b', 'c']);
+  });
+
+  it('do not wait longer than a few seconds for one that does not come', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const log: string[] = [];
+    const [stuck, next] = [source('stuck', log), source('next', log)];
+    const first = openFile(stuck, person('1'));
+    next.come();
+    const second = openFile(next, person('2'));
+    await settle();
+    await vi.advanceTimersByTimeAsync(ALONE_MS - 1);
+    await settle();
+    expect(log).toEqual(['stuck']);
+    await vi.advanceTimersByTimeAsync(1);
+    const opened = await second;
+    expect(opened.kind).toBe('pdf');
+    stuck.come();
+    for (const one of [opened, await first]) if (one.kind === 'pdf') one.leave();
+    // Ten that do not come leave time for an eleventh within a reader's wait.
+    expect(10 * ALONE_MS).toBeLessThan(45_000);
+  });
+
+  it('are not asked for when their reader left before their turn', async () => {
+    const log: string[] = [];
+    const [first, left, last] = [source('first', log), source('left', log), source('last', log)];
+    const gone = new AbortController();
+    const one = openFile(first, person('1'));
+    const two = openFile(left, person('2'), gone.signal);
+    const three = openFile(last, person('3'));
+    await settle();
+    gone.abort();
+    expect(await two).toEqual({ kind: 'left' });
+    first.come();
+    last.come();
+    for (const opened of await Promise.all([one, three])) if (opened.kind === 'pdf') opened.leave();
+    expect(log).toEqual(['first', 'last']);
+  });
+});
+
+describe('a hash the API had wrong', () => {
+  it('keeps no reader from the file: the API puts it right as it reads, and is asked once more', async () => {
+    const text = 'the members copy';
+    const size = text.length;
+    let known = sha256('another copy');
+    const calls: string[] = [];
+    const live = {
+      fileHead: (): Promise<HeadRead> => (calls.push('head'), Promise.resolve({ kind: 'pdf', filename: 'sample.pdf', size, sha256: known, audience: 'members', token: true })),
+      file: (): Promise<FileRead> => {
+        calls.push('read');
+        known = sha256(text);
+        return Promise.resolve({ kind: 'pdf', filename: 'sample.pdf', size, sha256: known, audience: 'members', body: new Blob([text]).stream() });
+      },
+    };
+    const all = await Promise.all(Array.from({ length: 5 }, (_, n) => serveFile(live, FILE, MEMBER, { person: `p${n}` })));
+    expect(all.map((res) => res.status)).toEqual(Array(5).fill(200));
+    expect(await Promise.all(all.map((res) => res.text()))).toEqual(Array(5).fill(text));
+    expect(calls.filter((call) => call === 'read')).toHaveLength(2);
   });
 });
