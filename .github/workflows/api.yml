@@ -1,4 +1,4 @@
-name: api
+name: api  # scratch
 
 # The API (apps/api). The secret scan, MT-06 and the made-up people guard run
 # once for the whole repository, in secrets.yml.
