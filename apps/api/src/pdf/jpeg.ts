@@ -40,8 +40,8 @@ function scanEnd(bytes: Uint8Array, from: number): number {
   throw new Error(UNREADABLE);
 }
 
-/** The JPEG with only its drawing segments. Throws when it cannot be read to its end. */
-export function stripJpeg(bytes: Uint8Array): Uint8Array {
+/** The JPEG with only its drawing segments; what is left out is added to `dropped`. Throws when it cannot be read to its end. */
+export function stripJpeg(bytes: Uint8Array, dropped: Uint8Array[] = []): Uint8Array {
   if (bytes[0] !== 0xff || bytes[1] !== SOI) throw new Error(UNREADABLE);
   const out: Uint8Array[] = [bytes.subarray(0, 2)];
   let at = 2;
@@ -54,6 +54,7 @@ export function stripJpeg(bytes: Uint8Array): Uint8Array {
     const marker = bytes[at + 1] as number;
     if (marker === EOI) {
       out.push(bytes.subarray(at, at + 2));
+      if (at + 2 < bytes.length) dropped.push(bytes.subarray(at + 2));
       return new Uint8Array(Buffer.concat(out));
     }
     if (standalone(marker)) {
@@ -64,7 +65,7 @@ export function stripJpeg(bytes: Uint8Array): Uint8Array {
     const end = at + 2 + (((bytes[at + 2] ?? 0) << 8) | (bytes[at + 3] ?? 0));
     if (at + 4 > bytes.length || end > bytes.length) throw new Error(UNREADABLE);
     const segment = bytes.subarray(at, end);
-    if (kept(marker, segment)) out.push(segment);
+    (kept(marker, segment) ? out : dropped).push(segment);
     at = end;
     if (marker === SOS) {
       const stop = scanEnd(bytes, at);

@@ -491,8 +491,8 @@ pictures by their content in the same way. `cuts` holds:
   An area that was one colour before proves nothing and is refused. The area must
   be one colour on the page as it is drawn too, apart from words there. The
   picture as it was may stand on no page of the public PDF. A picture with a mask
-  of any kind, its own or one the page sets, cannot be claimed so: take it out
-  whole.
+  of any kind, its own or one the page sets, cannot be claimed so, nor any picture
+  on a page with one in an annotation: take it out whole.
 - `{"page": 9, "noWords": true}`: that page has no word in one of the PDFs, or in
   both, and a person has looked at it. Every such page needs this. Where both
   pages are one picture and the members page has no word, it may be another one: a
@@ -511,9 +511,24 @@ With nothing cut, in one PDF for both or in two, `approval.nothingCut` must be
 A marked passage that is not claimed must still be readable as that passage in
 the public PDF, not only as the same words.
 
-The loader cannot see whether a painted area covers all it should, what a scan
-painted over shows, words drawn as lines and shapes, or a passage nobody claimed
-and nobody cut. So people look at the pages before a bundle is made.
+The same holds for what the public PDF only stores, whether a page shows it or
+not: a form, a pattern, an annotation, an object nothing refers to. Every picture
+in it is one the members PDF has, or the new one of a painted claim or a painted
+scan. A picture that was taken out or painted is stored nowhere, nor is anything
+it brings along: its masks, its alternates, the soft mask it is drawn under. It
+may stay where the members PDF draws it and nobody claims it, as a logo does on
+another page (`src/load/pictures.ts`).
+
+A picture is compared by its pixels' data, not by its packing: a JPEG without its
+notes is the same picture, and so is a fax written as plain dots. Notes that the
+members picture does not have are refused.
+
+What the loader cannot see, so people look at the pages before a bundle is made:
+
+- whether a painted area covers all it should, and what a painted scan shows;
+- words drawn as lines and shapes, or as a shading;
+- a passage nobody claimed and nobody cut, and a picture that stays on one page
+  though it was taken out of another.
 
 ### Replacing an issue
 
