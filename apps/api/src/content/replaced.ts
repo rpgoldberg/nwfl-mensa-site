@@ -1,6 +1,7 @@
 // ============================================================================
 // An issue the loader set aside (LOAD-REVISE): when a bundle replaces a loaded
 // issue's files (load/load.ts), the item that held them is withdrawn for good
+// (one an officer took down already is set aside the same way, by a row of its own)
 // and a new item takes its slug. Nothing brings the old one back: restore,
 // save, mark ready, approve and publish all refuse it (workflow.ts).
 //

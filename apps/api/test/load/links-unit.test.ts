@@ -503,7 +503,7 @@ describe('parseBundle, nwfl-issue/2', () => {
     const bundle = parseBundle(await bundleJson({ format: 'nwfl-issue/2' }));
     expect(bundle.format).toBe('nwfl-issue/2');
     expect(bundle.links).toEqual(LINKS);
-    expect(bundle.approval.linksSha256).toBe(linksSha256({ public: sha256(bundle.pdfs.public).toString('hex'), members: sha256(bundle.pdfs.members).toString('hex') }, LINKS));
+    expect(bundle.approval.linksSha256).toBe(linksSha256({ public: sha256(bundle.pdfs.public as Uint8Array).toString('hex'), members: sha256(bundle.pdfs.members).toString('hex') }, LINKS));
   });
 
   it('still reads nwfl-issue/1, with no links', async () => {
@@ -521,7 +521,7 @@ describe('parseBundle, nwfl-issue/2', () => {
     ['a links hash that is not hex', { format: 'nwfl-issue/2' }, (j: Record<string, unknown>) => withPath(j, ['approval', 'linksSha256'], 'Z'.repeat(64)), /approval\.linksSha256/],
     ['a link with the wrong scheme', { format: 'nwfl-issue/2' }, (j: Record<string, unknown>) => withPath(j, ['links', 'public', 0, 'url'], 'http://example.org/games/1'), /links\.public\[0\]\.url/],
     ['an unknown link field', { format: 'nwfl-issue/2' }, (j: Record<string, unknown>) => withPath(j, ['links', 'members', 0, 'text'], 'Game night'), /links\.members\[0\]: unknown field text/],
-    ['a third format', { format: 'nwfl-issue/2' }, (j: Record<string, unknown>) => withPath(j, ['format'], 'nwfl-issue/3'), /the bundle's format must be nwfl-issue\/1 or nwfl-issue\/2/],
+    ['a fourth format', { format: 'nwfl-issue/2' }, (j: Record<string, unknown>) => withPath(j, ['format'], 'nwfl-issue/4'), /the bundle's format must be nwfl-issue\/1, nwfl-issue\/2 or nwfl-issue\/3/],
   ] as const)('refuses %s', async (_label, options, change, message) => {
     const json = change(await bundleJson(options));
     expect(() => parseBundle(json)).toThrow(LoadError);
@@ -552,6 +552,11 @@ describe('parseLinksBundle, nwfl-links/1', () => {
       links: LINKS,
       approval: { reference: 'LINKS', linksSha256: linksSha256(FILES, LINKS), publicInputHash: 'd'.repeat(64) },
     });
+  });
+
+  it("takes the slug of a month's extra, and no other ending", () => {
+    for (const slug of ['pensa-mensa-2015-03', 'pensa-mensa-2015-03-flyer', 'pensa-mensa-2015-03-special-edition-2']) expect(parseLinksBundle(withPath(json(), ['issue'], slug)).slug).toBe(slug);
+    for (const slug of ['pensa-mensa-2015-03-flyer-1', 'pensa-mensa-2015-03-party', `pensa-mensa-2015-03-replaced-${'a'.repeat(8)}`]) expect(() => parseLinksBundle(withPath(json(), ['issue'], slug))).toThrow(/issue must be an issue's slug/);
   });
 
   it.each([
