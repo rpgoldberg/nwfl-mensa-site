@@ -6,8 +6,7 @@ import { LoadError, type LoadResult, runLoad } from '../../src/load/load.js';
 import { as } from '../helpers/api.js';
 import { APP, APP_PW, live, url, urlFor } from '../helpers/pg.js';
 import { tlsPg } from '../helpers/tls-pg.js';
-import { linesPdf } from '../pdf/fixtures.js';
-import { MARKS, type V3Options, membersPdf, publicPdf, sha256, stdinOf, v3Json } from './bundle.js';
+import { MARKS, type V3Options, membersPdf, publicPdf, resaved, sha256, stdinOf, v3Json } from './bundle.js';
 import { type IssueDb, issueDb } from './issue-db.js';
 
 const ADMIN = as('admin-token');
@@ -40,9 +39,9 @@ describe.skipIf(!live)('an older issue, all or nothing', () => {
     }
     const first = await db.apply({ period, ...files });
     const named = { state: 'live', public: hex(files.publicPdf), members: hex(files.membersPdf) };
-    if (way === 'another members PDF') return { slug, first, bundle: { period, ...files, membersPdf: await membersPdf(`${period}, again`), replaces: named } };
+    if (way === 'another members PDF') return { slug, first, bundle: { period, ...files, membersPdf: resaved(files.membersPdf), replaces: named } };
     await db.content.withdraw({ itemId: first.itemId }, WEBMASTER);
-    return { slug, first, bundle: { period, ...files, publicPdf: await publicPdf(`${period}, corrected`), replaces: { ...named, state: 'withdrawn' } } };
+    return { slug, first, bundle: { period, ...files, publicPdf: resaved(files.publicPdf), replaces: { ...named, state: 'withdrawn' } } };
   };
 
   /** The app's pool, whose connections fail at the first statement `at` matches: once it has run, or in its place. */
@@ -108,7 +107,7 @@ describe.skipIf(!live)('an older issue, all or nothing', () => {
 
     it('run at once with a bundle that differs: one wins, the other is refused, and one issue is live', async () => {
       const { slug, bundle } = await prepare(way);
-      const other: V3Options = { ...bundle, reference: 'OTHER', marks: MARKS, membersPdf: await linesPdf(['Other', 'Quillon Brask', '850-555-0142', '12 Example Lane', 'q.brask@example.org']) };
+      const other: V3Options = { ...bundle, reference: 'OTHER', marks: MARKS, membersPdf: resaved(bundle.membersPdf as Uint8Array) };
       const runs = await Promise.allSettled([db.apply(bundle), db.apply(other)]);
       expect(runs.map((run) => run.status).sort()).toEqual(['fulfilled', 'rejected']);
       const lost = runs.find((run) => run.status === 'rejected') as PromiseRejectedResult;
@@ -141,6 +140,19 @@ describe.skipIf(!live)('an older issue, all or nothing', () => {
       expect(await against(`UPDATE content_item SET state = 'withdrawn', withdrawn_at = now() WHERE id = $1`, first!.itemId, bundle)).toMatch(/is withdrawn, and approval\.replaces\.state says live/);
     });
 
+    it('gives the address to another item first: the run waits, then is refused for what holds it now', async () => {
+      const { slug, bundle, first } = await prepare('another members PDF');
+      const holder = await db.api.pool.connect();
+      await holder.query('BEGIN');
+      await holder.query(`UPDATE content_item SET slug = slug || '-moved' WHERE id = $1`, [first!.itemId]);
+      await holder.query(`INSERT INTO content_item (slug, kind, office_id) VALUES ($1, 'document', (SELECT id FROM office WHERE slug = 'editor'))`, [slug]);
+      const run = db.apply(bundle).then((result) => result.status, (error: Error) => error.message);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await holder.query('COMMIT');
+      holder.release();
+      expect(await run).toMatch(/already exists and was not written by the loader/);
+    });
+
     it('restores a withdrawn issue first: its correction is refused; after it, the restore is refused', async () => {
       const one = await prepare('the correction of a withdrawn issue');
       const [run, restored] = await Promise.allSettled([db.apply(one.bundle), db.content.restore({ itemId: one.first!.itemId }, ADMIN)]);
@@ -148,6 +160,20 @@ describe.skipIf(!live)('an older issue, all or nothing', () => {
       const lost = (run.status === 'rejected' ? run.reason : (restored as PromiseRejectedResult).reason) as Error;
       expect(lost.message).toMatch(/edited after loading|This issue was replaced by a newer copy/);
     });
+  });
+
+  it('says in its own words that a run failed when its connection is lost between two statements', async () => {
+    const { bundle } = await prepare('a first load for members only');
+    const before = await db.snapshot();
+    const lines: string[] = [];
+    const env = { DATABASE_URL: `${urlFor(APP, APP_PW, db.api.db)}?application_name=lost` };
+    const run = runLoad(['-'], env, stdinOf(JSON.stringify(await v3Json(bundle))), (line) => lines.push(line));
+    // The server ends its connection while the run is between two statements, reading a PDF.
+    await expect.poll(async () => (await db.owner.query(`SELECT pg_terminate_backend(pid) AS ended FROM pg_stat_activity WHERE application_name = 'lost' AND query ~ 'stored_file|pdf_original|redaction_mark|content_version' AND state = 'idle in transaction'`)).rowCount, { interval: 1, timeout: 20_000 }).toBe(1);
+    expect(await run).toBe(1);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^load failed, nothing applied: (error|57P01)$/);
+    expect(await db.snapshot()).toEqual(before);
   });
 
   it('prints ids and counts only, for a replacement as for a refusal', async () => {
@@ -162,7 +188,7 @@ describe.skipIf(!live)('an older issue, all or nothing', () => {
     expect(await send(bundle)).toBe(0);
     expect(await send({ ...bundle, reference: 'OTHER' })).toBe(1);
     const id = '[0-9a-f-]{36}';
-    expect(lines[0]).toMatch(new RegExp(`^replaced: item ${id}, public file ${id}, members file ${id}, 4 marks, in place of item ${first!.itemId}, marks gone from the public file: none, marks not in it: none$`));
+    expect(lines[0]).toMatch(new RegExp(`^replaced: item ${id}, public file ${id}, members file ${id}, 4 marks, in place of item ${first!.itemId}, marks gone from the public file: none, marks not in it: none, cuts: ranges of words 1, in pictures 0, pages with no word 0$`));
     expect(lines[1]).toMatch(new RegExp(`^unchanged: item ${id}, public file ${id}, members file ${id}, 4 marks$`));
     expect(lines[2]).toMatch(/^load refused, nothing applied: pensa-mensa-[0-9-]{7} has a public original, and approval\.replaces\.public does not name it: nothing is replaced$/);
   });

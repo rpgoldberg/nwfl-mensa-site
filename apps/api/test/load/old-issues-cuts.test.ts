@@ -1,0 +1,325 @@
+// What the loader itself finds in the two PDFs, whatever the bundle says of them: on every page the public
+// words are the members words without exactly the claimed cuts; and a bundle never undoes a later one.
+// On a migrated database, each refusal with nothing written. Every person and number here is made up.
+import { PDFDocument, PDFName } from '@cantoo/pdf-lib';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { NOTHING_CUT } from '../../src/load/load.js';
+import { as } from '../helpers/api.js';
+import { live } from '../helpers/pg.js';
+import { linesPdf } from '../pdf/fixtures.js';
+import { ADDRESS, EMAIL, KEPT, MARKS, MEMBERS_ONLY, NAME, PHONE, type V3Options, bundleJson, claimOf, membersPdf, publicPdf, resaved, sha256 } from './bundle.js';
+import { type IssueDb, issueDb } from './issue-db.js';
+
+const WEBMASTER = as('webmaster-token');
+const hex = (bytes: Uint8Array): string => sha256(bytes).toString('hex');
+const SHARED = [`Game night host: ${NAME}`, `Rides: call ${PHONE} by Friday.`, `Potluck at ${ADDRESS} on Sunday.`, `Write to ${EMAIL} to join.`, KEPT];
+const SECTION = ['Treasurer report', 'Balance is four hundred dollars', 'Dues owed by Tamsin Oakhollow', 'Call Tamsin at 850-555-0177'];
+const LAST = ['Games on Friday at the library.'];
+/** What the cutting tool writes where a section was. */
+const NOTE = 'For members only. Sign in to the site to read this report.';
+const pages = async (...all: string[][]): Promise<Uint8Array> => {
+  const doc = await PDFDocument.create({ updateMetadata: false });
+  for (const lines of all) {
+    const [page] = await doc.copyPages(await PDFDocument.load(await linesPdf(lines)), [0]);
+    doc.addPage(page);
+  }
+  return doc.save({ useObjectStreams: false });
+};
+
+/** The PDF with a small picture drawn on this page (from 0). */
+const pictured = async (pdf: Uint8Array, index: number): Promise<Uint8Array> => {
+  const doc = await PDFDocument.load(pdf);
+  const samples = Uint8Array.from({ length: 4096 }, (_v, i) => (i * 37) % 251);
+  const page = doc.getPage(index);
+  page.node.setXObject(PDFName.of('Im1'), doc.context.register(doc.context.flateStream(samples, { Type: 'XObject', Subtype: 'Image', Width: 64, Height: 64, ColorSpace: 'DeviceGray', BitsPerComponent: 8 })));
+  page.node.addContentStream(doc.context.register(doc.context.stream('q 200 0 0 40 60 300 cm /Im1 Do Q')));
+  return doc.save({ useObjectStreams: false });
+};
+
+describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
+  let db: IssueDb;
+  let made = 0;
+  const month = (): string => {
+    const n = made++;
+    return `${1990 + Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, '0')}`;
+  };
+  beforeAll(async () => {
+    db = await issueDb('nwfl_old_cuts');
+  }, 60_000);
+  afterAll(() => db?.close());
+
+  /** An issue of three pages with a section cut from the second, and its claim. */
+  const issue = async (period = month()) => {
+    const publicPdf = await pages([`Pensa Mensa ${period}`, ...SHARED], ['Letters', NOTE], LAST);
+    const membersPdf = await pages([`Pensa Mensa ${period}`, ...SHARED], ['Letters', ...SECTION], LAST);
+    return { period, publicPdf, membersPdf, cuts: [(await claimOf(membersPdf, SECTION.join(' ')))!], captions: 1 };
+  };
+  /** The same with another public file: this page in place of the one that is there. */
+  const shown = async (good: Awaited<ReturnType<typeof issue>>, page: 1 | 2 | 3, lines: string[]) => {
+    const all = [[`Pensa Mensa ${good.period}`, ...SHARED], ['Letters', NOTE], LAST];
+    all[page - 1] = lines;
+    return { ...good, publicPdf: await pages(...all) };
+  };
+
+  it('loads an issue whose public words are the members words without the claimed ones, and says how many cuts', async () => {
+    const good = await issue();
+    const result = await db.apply(good);
+    expect(result).toMatchObject({ status: 'loaded', cuts: { ranges: 1, pictures: 0, noWords: 0 }, notInPublic: {} });
+    expect((await db.version(result.itemId)).approval_reason).toMatch(/, cuts sha256 [0-9a-f]{64} \(ranges of words 1, in pictures 0, pages with no word 0\), captions 1$/);
+    expect((await db.apply(good)).status).toBe('unchanged');
+  });
+
+  it('loads one whose words are read in another order, or with other punctuation beside a cut', async () => {
+    const good = await issue();
+    expect((await db.apply(await shown(good, 2, [NOTE, 'Letters:', '.']))).status).toBe('loaded');
+  });
+
+  it('loads a cut in the middle of a line, two cuts on a page, and words that also stand elsewhere', async () => {
+    const period = month();
+    const line = 'Treasurer: ask Tamsin Oakhollow or the editor. Treasurer again.';
+    const membersPdf = await linesPdf([`Pensa Mensa ${period}`, ...SHARED, line]);
+    const publicPdf = await linesPdf([`Pensa Mensa ${period}`, ...SHARED, 'Treasurer: ask            or the editor.']);
+    const cuts = [(await claimOf(membersPdf, 'Tamsin Oakhollow'))!, (await claimOf(membersPdf, 'Treasurer again'))!];
+    expect(await db.apply({ period, publicPdf, membersPdf, cuts })).toMatchObject({ status: 'loaded', cuts: { ranges: 2 } });
+  });
+
+  describe('refuses, with nothing written', () => {
+    const more = (page: number, n: number) => new RegExp(`^page ${page} of the public PDF has ${n} words? that the members page without its cuts does not have$`);
+    const fewer = (page: number, n: number) => new RegExp(`^page ${page} of the public PDF lacks ${n} words? of the members page that no cut claims$`);
+
+    it('the two PDFs swapped before the hashes were made', async () => {
+      const good = await issue();
+      const swapped = { ...good, publicPdf: good.membersPdf, membersPdf: good.publicPdf };
+      await db.refused(swapped, /^cuts\[0\]: page 2 of the members PDF has 13 words, and the cut goes to word \d+$/);
+      await db.refused({ ...swapped, cuts: null, captions: 0, nothingCut: NOTHING_CUT }, more(2, 17));
+    });
+    it('the members PDF with one more byte as the public one', async () => {
+      const good = await issue();
+      await db.refused({ ...good, publicPdf: resaved(good.membersPdf) }, more(2, 18));
+      await db.refused({ ...good, publicPdf: resaved(good.membersPdf), cuts: null }, /says of nothing that it was cut/);
+    });
+    it('the members PDF with one word more', async () => {
+      const good = await issue();
+      const publicPdf = await pages([`Pensa Mensa ${good.period}`, ...SHARED], ['Letters', ...SECTION], [...LAST, 'Public']);
+      await db.refused({ ...good, publicPdf }, more(2, 18));
+      await db.refused({ ...good, publicPdf, cuts: null, captions: 0, nothingCut: NOTHING_CUT }, more(3, 1));
+    });
+    it("another issue's file, and a page of one behind the right pages", async () => {
+      const good = await issue();
+      await db.refused({ ...good, publicPdf: await pages(['Pensa Mensa April 2015', ...SHARED], ['Dues owed by Corwin Thistledown'], ['Call 850-555-0188']) }, more(1, 2));
+      const behind = await pages([`Pensa Mensa ${good.period}`, ...SHARED], ['Letters', NOTE], LAST, ['Call Corwin at 850-555-0188']);
+      await db.refused({ ...good, publicPdf: behind }, /^the public PDF has 4 pages and the members PDF 3$/);
+    });
+    it('a claimed cut done but for its last line, or one word of it', async () => {
+      const good = await issue();
+      await db.refused(await shown(good, 2, ['Letters', NOTE, SECTION.at(-1)!]), more(2, 6));
+      await db.refused(await shown(good, 2, ['Letters', NOTE, 'Oakhollow']), more(2, 1));
+    });
+    it('a claimed cut that was not done, with a word that reads otherwise', async () => {
+      const good = await issue();
+      await db.refused(await shown(good, 2, ['Letters', NOTE, SECTION[0]!, 'Balance is four hun- dred dollars', ...SECTION.slice(2)]), more(2, 19));
+    });
+    it('the cut words on another page', async () => {
+      const good = await issue();
+      await db.refused(await shown(good, 3, [...LAST, ...SECTION]), more(3, 18));
+    });
+    it('a marked number torn apart, counted or not, with new words between or in another order', async () => {
+      const period = month();
+      const lines = [`Pensa Mensa ${period}`, ...SHARED.filter((text) => !text.includes(PHONE))];
+      const membersPdf = await linesPdf([...lines, `Rides: call ${PHONE} now`, MEMBERS_ONLY]);
+      for (const notInPublic of [{}, { member_phone: 1 }]) {
+        await db.refused({ period, membersPdf, publicPdf: await linesPdf([...lines, 'Rides: call 850-555, then 0142 now']), notInPublic }, more(1, 1));
+        await db.refused({ period, membersPdf, publicPdf: await linesPdf([...lines, 'Rides: 850-555, call 0142 now']), notInPublic }, /^page 1 of the public PDF has 3 words of a marked passage, and not as that passage$/);
+      }
+    });
+    it('a cut that nobody claimed', async () => {
+      const good = await issue();
+      await db.refused(await shown(good, 3, ['Games']), fewer(3, 5));
+    });
+    it('a claim that goes past the end of its page, or names a page that is not there', async () => {
+      const good = await issue();
+      await db.refused({ ...good, cuts: [...good.cuts, { page: 3, start: 5, words: 2 }] }, /^cuts\[1\]: page 3 of the members PDF has 6 words, and the cut goes to word 7$/);
+      await db.refused({ ...good, cuts: [...good.cuts, { page: 4, picture: true }] }, /^cuts\[1\]: the members PDF has no page 4$/);
+    });
+    it("lines of the cutting tool that the approval does not count, and the tool's words in other lines", async () => {
+      const good = await issue();
+      await db.refused({ ...good, captions: 0 }, /^lines of the cutting tool in the public PDF: approved 0, found 1$/);
+      await db.refused({ ...good, captions: 2 }, /approved 2, found 1$/);
+      await db.refused(await shown(good, 2, ['Letters', 'For members only. Sign in here.']), more(2, 3));
+    });
+    it('a PDF that does not open, and two PDFs of different length', async () => {
+      const good = await issue();
+      const junk = new Uint8Array(Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(3000, 0x41)]));
+      await db.refused({ ...good, publicPdf: junk }, /^the public PDF cannot be opened$/);
+      await db.refused({ ...good, membersPdf: junk }, /^the members PDF cannot be opened$/);
+      await db.refused({ period: good.period, audience: 'members', membersPdf: junk }, /^the members PDF cannot be opened$/);
+      await db.refused({ ...good, publicPdf: await pages([`Pensa Mensa ${good.period}`, ...SHARED]) }, /^the public PDF has 1 page and the members PDF 3$/);
+    });
+    it('a public page that is only a picture, or one with no word, unless the bundle says so', async () => {
+      const good = await issue();
+      await db.refused(await withPicture(good, 3, []), /^page 3 has no word in one of the PDFs, and no cut says so \(noWords\)$/);
+      await db.refused({ ...(await withPicture(good, 3, [])), cuts: [...good.cuts, { page: 3, noWords: true }] }, fewer(3, 6));
+      await db.refused({ ...good, cuts: [...good.cuts, { page: 3, noWords: true }] }, /^cuts\[1\]: page 3 has words in both PDFs$/);
+    });
+    it('a cut in a picture on a page that has none', async () => {
+      const good = await issue();
+      await db.refused({ ...good, cuts: [...good.cuts, { page: 3, picture: true }] }, /^cuts\[1\]: page 3 of the members PDF has no picture$/);
+    });
+  });
+
+  /** The bundle with a picture on this page of both files, over these lines. */
+  const withPicture = async (good: Awaited<ReturnType<typeof issue>>, page: 1 | 2 | 3, publicLines: string[], membersLines = LAST) => {
+    const first = [`Pensa Mensa ${good.period}`, ...SHARED];
+    return {
+      ...good,
+      publicPdf: await pictured(await pages(first, ['Letters', NOTE], publicLines), page - 1),
+      membersPdf: await pictured(await pages(first, ['Letters', ...SECTION], membersLines), page - 1),
+    };
+  };
+
+  it('loads a cut in a picture and a page with no word, counts each, and says so', async () => {
+    const good = await issue();
+    const cuts = [...good.cuts, { page: 3, picture: true as const }];
+    expect(await db.apply({ ...(await withPicture(good, 3, LAST)), cuts })).toMatchObject({ status: 'loaded', cuts: { ranges: 1, pictures: 1, noWords: 0 } });
+    const other = await issue();
+    const scan = await db.apply({ ...(await withPicture(other, 3, [], [])), cuts: [...other.cuts, { page: 3, noWords: true }] });
+    expect(scan).toMatchObject({ status: 'loaded', cuts: { ranges: 1, pictures: 0, noWords: 1 } });
+    expect((await db.version(scan.itemId)).approval_reason).toContain('(ranges of words 1, in pictures 0, pages with no word 1)');
+  });
+
+  describe('what it cannot see, and does not claim to', () => {
+    it('cut words that are kept as a picture beside the text', async () => {
+      const good = await issue();
+      expect((await db.apply({ ...good, publicPdf: await pictured(good.publicPdf, 1) })).status).toBe('loaded');
+    });
+    it('a passage nobody claimed and nobody cut', async () => {
+      const { period } = await issue();
+      const last = [...LAST, 'Call Corwin at 850-555-0188'];
+      const membersPdf = await pages([`Pensa Mensa ${period}`, ...SHARED], ['Letters', ...SECTION], last);
+      const publicPdf = await pages([`Pensa Mensa ${period}`, ...SHARED], ['Letters', NOTE], last);
+      expect((await db.apply({ period, membersPdf, publicPdf, cuts: [(await claimOf(membersPdf, SECTION.join(' ')))!], captions: 1 })).status).toBe('loaded');
+    });
+  });
+
+  describe('two files with nothing cut', () => {
+    it('are loaded when the approval says so and every page has the same words, as one PDF or two', async () => {
+      const period = month();
+      const membersPdf = await pages([`Pensa Mensa ${period}`, ...SHARED, NOTE], LAST);
+      const said = { period, membersPdf, nothingCut: NOTHING_CUT };
+      await db.refused({ ...said, publicPdf: await pages([`Pensa Mensa ${period}`, ...SHARED, NOTE], ['Games on Friday']) }, /^page 2 of the public PDF lacks 3 words of the members page that no cut claims$/);
+      const result = await db.apply({ ...said, publicPdf: resaved(membersPdf) });
+      expect((await db.version(result.itemId)).approval_reason).toContain(`, ${NOTHING_CUT}`);
+      const one = await issue();
+      expect((await db.apply({ period: one.period, membersPdf: one.membersPdf, publicPdf: one.membersPdf, nothingCut: NOTHING_CUT })).status).toBe('loaded');
+    });
+  });
+
+  describe('a marked passage that was cut, on a first load', () => {
+    const cut = async (quote: string) => {
+      const period = month();
+      const lines = [`Pensa Mensa ${period}`, ...SHARED];
+      const membersPdf = await linesPdf(lines);
+      return { period, membersPdf, publicPdf: await linesPdf(lines.filter((text) => !text.includes(quote))), cuts: [(await claimOf(membersPdf, lines.find((text) => text.includes(quote))!))!] };
+    };
+    it('is refused until the approval counts it, when the public policy withholds it', async () => {
+      const options: V3Options = await cut(PHONE);
+      await db.refused(options, /marks not in the public file: approved none, found member_phone 1$/);
+      await db.refused({ ...options, notInPublic: { member_phone: 2 } }, /approved member_phone 2, found member_phone 1$/);
+      const result = await db.apply({ ...options, notInPublic: { member_phone: 1 } });
+      expect(result).toMatchObject({ status: 'loaded', notInPublic: { member_phone: 1 } });
+      expect((await db.version(result.itemId)).approval_reason).toContain(', marks not in public: member_phone 1');
+    });
+    it('is not counted when the public may read it: a name', async () => {
+      expect(await db.apply(await cut(NAME))).toMatchObject({ status: 'loaded', notInPublic: {} });
+    });
+  });
+
+  describe('a PDF an item at another address already holds', () => {
+    it('is refused, live or taken down, as either file; the set-aside items of its own address do not count', async () => {
+      const good = await issue();
+      const first = await db.apply(good);
+      const elsewhere = /the (public|members) PDF is already stored at another address: pensa-mensa-[0-9-]{7}$/;
+      await db.refused({ ...good, period: month() }, elsewhere);
+      await db.refused({ ...good, extra: { kind: 'flyer' } }, elsewhere);
+      await db.refused({ period: month(), audience: 'members', membersPdf: good.publicPdf }, elsewhere);
+      await db.content.withdraw({ itemId: first.itemId }, WEBMASTER);
+      await db.refused({ ...good, period: month() }, elsewhere);
+      const marks = [...MARKS, { quote: KEPT, category: 'member_name' as const }];
+      const replaces = { state: 'withdrawn', public: hex(good.publicPdf), members: hex(good.membersPdf) };
+      const second = await db.apply({ ...good, marks, replaces });
+      expect(second).toMatchObject({ status: 'replaced', replacedItemId: first.itemId });
+      expect(await db.apply({ ...good, marks, reference: 'BACK', publicPdf: resaved(good.publicPdf), replaces: { ...replaces, state: 'live' } })).toMatchObject({ status: 'replaced' });
+    });
+    it('is refused to the second of two runs at once', async () => {
+      const good = await issue();
+      const runs = await Promise.allSettled([db.apply(good), db.apply({ ...good, period: month() })]);
+      expect(runs.map((run) => run.status).sort()).toEqual(['fulfilled', 'rejected']);
+    });
+  });
+
+  describe('an earlier correction, run again after a later one went back to the first file', () => {
+    const files = async (period: string) => {
+      const lines = [`Pensa Mensa ${period}`, ...SHARED];
+      const shown = 'A line that must not be public.';
+      const members = await linesPdf([...lines, shown, MEMBERS_ONLY]);
+      return { a: await linesPdf(lines), b: await linesPdf([...lines, shown]), members, both: [(await claimOf(members, `${shown} ${MEMBERS_ONLY}`))!] };
+    };
+    const notPublic = async (period: string): Promise<void> => {
+      await db.work();
+      const { item } = await db.content.getPublishedItem({ slug: `pensa-mensa-${period}` }, {});
+      expect(await db.textOf(item!.live!.files[0]!.id)).not.toContain('must not be public');
+    };
+    it('is refused: all in nwfl-issue/3', async () => {
+      const period = month();
+      const { a, b, members, both } = await files(period);
+      const second: V3Options = { period, publicPdf: b, membersPdf: members, replaces: { state: 'live', public: hex(a), members: hex(members) } };
+      await db.apply({ period, publicPdf: a, membersPdf: members, cuts: both });
+      await db.apply(second);
+      await db.apply({ period, publicPdf: a, membersPdf: members, cuts: both, reference: 'BACK', replaces: { state: 'live', public: hex(b), members: hex(members) } });
+      await db.refused(second, /this bundle was loaded before/);
+      await notPublic(period);
+    }, 60_000);
+    it('is refused: the first two in nwfl-issue/1', async () => {
+      const period = month();
+      const { a, b, members, both } = await files(period);
+      const first = await bundleJson({ period, publicPdf: a, membersPdf: members });
+      const second = await bundleJson({ period, publicPdf: b, membersPdf: members, revises: hex(a), goneMarks: {} });
+      // As the loader before this one left it: the correction live.
+      const done = await db.loadOld(second);
+      await db.apply({ period, months: 2, volume: 30, number: 5, publicPdf: a, membersPdf: members, cuts: both, reference: 'BACK', replaces: { state: 'live', public: hex(b), members: hex(members) } });
+      for (const json of [first, second]) await db.refused({ json }, /this format is no longer loaded: make the bundle in nwfl-issue\/3$/);
+      expect((await db.item(done.itemId)).state).toBe('withdrawn');
+      await notPublic(period);
+    }, 60_000);
+  });
+
+  describe('a bundle in an earlier format', () => {
+    const OLD = /^this format is no longer loaded: make the bundle in nwfl-issue\/3$/;
+    it.each(['nwfl-issue/1', 'nwfl-issue/2'] as const)('%s: unchanged when it is exactly what is live, else refused', async (format) => {
+      const period = month();
+      const files = { publicPdf: await publicPdf(period), membersPdf: await membersPdf(period) };
+      const links = { public: [], members: [{ id: (format === 'nwfl-issue/1' ? 'b' : 'c').repeat(26), page: 1, rect: [72, 100, 300, 114] as const, url: 'https://example.org/games', kind: 'web' as const, confirm: false }] };
+      const options = { format, period, links, ...files };
+      await db.refused({ json: await bundleJson(options) }, OLD);
+      const loaded = await db.loadOld(await bundleJson(options));
+      const before = await db.snapshot();
+      expect(await db.load(await bundleJson(options))).toMatchObject({ status: 'unchanged', itemId: loaded.itemId });
+      expect(await db.snapshot()).toEqual(before);
+      for (const other of [
+        { publicPdf: resaved(files.publicPdf) },
+        { membersPdf: resaved(files.membersPdf) },
+        { publicPdf: files.membersPdf },
+        { publicPdf: resaved(files.publicPdf), revises: hex(files.publicPdf), goneMarks: {} },
+        { marks: MARKS.slice(1) },
+        { reference: 'OTHER' },
+        { number: 6 },
+        { office: 'publications' },
+        { period: month() },
+      ]) {
+        await db.refused({ json: await bundleJson({ ...options, ...other }) }, OLD);
+      }
+      await db.content.withdraw({ itemId: loaded.itemId }, WEBMASTER);
+      await db.refused({ json: await bundleJson(options) }, OLD);
+    }, 60_000);
+  });
+});

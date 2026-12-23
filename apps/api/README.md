@@ -381,18 +381,38 @@ approves and publishes in its one transaction, the only way `0029` lets an
 approver publish their own break-glass approval. No token may carry a
 `system:` subject.
 
-The bundle is JSON: `format` (`nwfl-issue/1`), `issue` (`period` YYYY-MM,
-`volume`, `number`), `office` (a slug), `approval` (`reference` such as
-`PUBCOPY`, `marksSha256`, `publicInputHash`, `membersSha256`), `pdfs`
-(`public`, `members`, base64, 10 MiB each at most) and `marks` (`quote`,
-`category`). It is refused, with nothing applied, when:
+The bundle is JSON, in the format `nwfl-issue/3`:
 
-- it has no marks, or a mark's category is not a personal-data category;
-- the marks' hash is not `approval.marksSha256` (`marksSha256` in
-  `src/load/load.ts`), or the members PDF's sha256 is not
-  `approval.membersSha256`;
-- a mark's quote is in the text layer of neither PDF (named by its place in
-  the list, never its text);
+- `issue`: `period` (the first month, YYYY-MM), `months` (1 or 2), and only
+  where the issue prints them `volume` and `number`, as printed. `extra`
+  (`{"kind": "flyer", "n": 2}`) is a second document of the same period:
+  `calendar`, `errata`, `flyer`, `party-notice`, `proposed-bylaws` or
+  `special-edition`, with `n` from the second of its kind on. `Pensa Mensa,
+  March 2015` is at `pensa-mensa-2015-03` and `Pensa Mensa, March 2015: Flyer 2`
+  at `pensa-mensa-2015-03-flyer-2`: every address starts with the period.
+- `audience`: `everyone`, or `members`. For members only, leave out
+  `pdfs.public`, `approval.publicInputHash`, `cuts` and `links`. The public is
+  told nothing of such an issue; its address answers as one that never existed.
+- `office` (a slug), `pdfs` (`public`, `members`, base64, 10 MiB each at most)
+  and `marks` (`quote`, `category`).
+- `cuts`: what was cut from the public PDF (next section).
+- `links`, with `approval.linksSha256`: both or neither.
+- `approval`: `reference` such as `PUBCOPY`, `marksSha256`, `publicInputHash`,
+  `membersSha256`, and with cuts `cutsSha256` and `captions`. With no marks,
+  `nothingToMark` must be `every page was read and nothing needs a mark`.
+  `notInPublic` gives how many marks the public policy withholds the public PDF
+  does not hold, by category (`{"member_phone": 1}`); left out, there are none.
+
+It is refused, with nothing applied, when:
+
+- it has no marks and does not say so, or a mark's category is not a
+  personal-data category;
+- a hash is not the approved one, or a count is not the one the loader finds;
+- a mark's quote is not in the text layer of the members PDF (named by its place
+  in the list, never its text);
+- a PDF does not open, the two have different numbers of pages, or a page breaks
+  the rule of the next section;
+- an item at another address already holds one of the PDFs, live or taken down;
 - the public copy's input hash, computed in the database, is not
   `approval.publicInputHash`. The refusal prints the computed hash.
 
@@ -402,49 +422,57 @@ same one under another approval, is refused for an issue already loaded, and
 so is any run once the issue was edited or withdrawn after loading. The
 command prints ids and counts only.
 
-To replace a loaded issue's files, the bundle names the live public original
-it replaces: `approval.revises`, its sha256. The members PDF stays the live
-one, and every active mark on the live issue must be in the bundle. In one
-transaction the old item is withdrawn, under the slug
-`pensa-mensa-2026-10-replaced-<its id>`, and the issue is loaded as a new
-item at its usual slug. The old item cannot be restored, edited or published
-again. Refused, with the live issue untouched: a `revises` that is not the
-live public original; an issue that was edited or withdrawn; a mark missing
-from the bundle or from the members PDF; a mark the public policy withholds
-that the old public PDF held and the new one's text does not; a bundle with
-no links for a file that has some (fewer links are not refused: count them),
-or with one that was turned off; and a public PDF that is the members PDF. Marks in a category the public is shown may be gone
-from the public PDF, if `approval.goneMarks` gives how many, by category
-(`{"member_name": 4}`, or `{}`). An added mark in a category the policy
-withholds must be in the new public PDF, or be counted the same way in
-`approval.notInPublic`. Other counts are refused, naming both. The new files are "not ready" until the worker has made
-their copies.
+The earlier formats, `nwfl-issue/1` and `/2`, are no longer loaded: such a
+bundle is `unchanged` when it is exactly what is live, and refused otherwise.
+Images up to the build of commit `bc3d347c` still load them; every image with
+this section does not.
 
-### Older issues (`nwfl-issue/3`)
+### What was cut from the public PDF
 
-The earlier formats load as before. This one is for the older issues, and says
-more:
+On every page, the public words must be the members words without exactly the
+claimed cuts: nothing else missing, nothing new. The loader reads both PDFs and
+compares each page's words by how often they occur, in any order. `cuts` holds:
 
-- `issue`: `period`, `months` (1 or 2), and only where the issue prints them
-  `volume` and `number`, as printed. `extra` (`{"kind": "flyer", "n": 2}`) is a
-  second document of the same period: `calendar`, `errata`, `flyer`,
-  `party-notice`, `proposed-bylaws` or `special-edition`, with `n` from the
-  second of its kind on. `Pensa Mensa, March 2015` is at `pensa-mensa-2015-03`
-  and `Pensa Mensa, March 2015: Flyer 2` at `pensa-mensa-2015-03-flyer-2`:
-  every address starts with the period.
-- `audience`: `everyone`, or `members`. For members only, leave out
-  `pdfs.public`, `approval.publicInputHash` and `links`. The public is told
-  nothing of such an issue; its address answers as one that never existed.
-- With no marks, `approval.nothingToMark` must be `every page was read and
-  nothing needs a mark`. With one PDF as both files, `approval.nothingCut` must
-  be `the public PDF is the whole issue: nothing was cut from it`.
-- `links` and `approval.linksSha256` as in `nwfl-issue/2`, both or neither.
+- `{"page": 3, "start": 57, "words": 120}`: that many words of the members page,
+  from that word on. Pages count from 1, words from 0. A word is a run of letters
+  and digits. `readPages` in `src/load/files.ts` gives each page's words in the
+  order they count in, with their places on the page. Ranges do not overlap.
+- `{"page": 5, "picture": true}`: something was cut in a picture on that page.
+- `{"page": 9, "noWords": true}`: that page has no word in one of the PDFs, or in
+  both, and a person has looked at it. Every such page needs this.
+
+The claims come from the cutting tool's own list, never from comparing the two
+files: a claim made from the difference proves nothing.
+
+`approval.cutsSha256` is the SHA-256 of `{"cuts":[...],"v":1}` with sorted keys
+and no spaces, the cuts sorted by page, then ranges by `start`, then `picture`,
+then `noWords`. `approval.captions` is how many of the cutting tool's own lines
+("For members only." and the others in `src/load/files.ts`) the public PDF has.
+With nothing cut, in one PDF for both or in two, `approval.nothingCut` must be
+`the public PDF is the whole issue: nothing was cut from it`.
+
+A marked passage that is not claimed must still be readable as that passage in
+the public PDF, not only as the same words.
+
+Two things the loader cannot see, so people look at the pages before a bundle is
+made: words kept in a picture, and a passage nobody claimed and nobody cut.
+
+### Replacing an issue
 
 `approval.replaces` names the issue the bundle replaces: `state` (`live` or
 `withdrawn`), and the sha256 of its originals, `members` and, where it has one,
-`public`. With it come `goneMarks` and `notInPublic`, as above. It loads the full
-issue in place of one for members only, another members PDF, or a correction.
-The title, number and office stay, and every active mark stays.
+`public`. It loads the full issue in place of one for members only, other PDFs,
+or a correction. The title, number and office stay, and every active mark stays.
+In one transaction the old item is withdrawn, under the slug
+`pensa-mensa-2026-10-replaced-<its id>`, and the issue is loaded as a new item
+at its usual slug. The old item cannot be restored, edited or published again.
+
+A mark the public policy withholds that the old public PDF held must be in the
+new one. Marks the public may see can be gone from it, if `approval.goneMarks`
+gives how many, by category (`{"member_name": 4}`, or `{}`). A bundle with no
+links for a file that has some is refused (fewer links are not: count them), and
+so is one with a link that was turned off. The new files are "not ready" until
+the worker has made their copies.
 
 To correct an issue:
 
@@ -458,7 +486,7 @@ To correct an issue:
 A bundle is loaded once. After what it loaded was taken down or replaced, it is
 refused, so running an old bundle again puts nothing back.
 
-Limits, both on purpose:
+Limits, all on purpose:
 
 - A correction that cuts out a section holding a marked passage the public
   policy withholds (a phone number, an email, an address) is refused. Two
@@ -467,6 +495,10 @@ Limits, both on purpose:
 - Once an officer edited an issue, or pressed Restore on one taken down, the
   loader never replaces it. A withdrawn issue stays down until a person deals
   with it by hand.
+- An issue that had approved links cannot be loaded for members only after it
+  was taken down: links are approved for two files. Correct it as a full issue.
+- PDFs loaded under a wrong month stay tied to that address. Make the files
+  again to load them under the right one.
 
 The marks are file marks (`0020_file_marks.sql`): each is anchored in the
 PDFs whose text layer holds its quote, so the issue is listed for everyone
@@ -478,7 +510,7 @@ redacts any category.
 
 ### Approved links (LINKS)
 
-An `nwfl-issue/2` bundle is `nwfl-issue/1` plus `links` (`public` and
+A bundle may carry `links` (`public` and
 `members`, each a list of the checker's approved links: `id`, `page`, `rect`,
 `url`, `kind`, `confirm`) and `approval.linksSha256`. The links' hash covers
 the links and both PDFs' sha256, so links approved for one issue never attach
@@ -494,7 +526,7 @@ anywhere, base64 and base64url, NFKC-folded, with any separator; `targetHolds`
 lists them). One still decoding after eight passes, or decoding to more than
 256 forms, is refused too. The links are attached as the loader in the same
 transaction, before the public input hash is checked. A repeated run compares
-the links too. `nwfl-issue/1` bundles load and repeat as before.
+the links too.
 
 For an issue already loaded, the links command attaches its links and
 nothing else:

@@ -1,7 +1,7 @@
-// LINKS L2, on the database: the issue loader's nwfl-issue/2 bundle attaches each file's approved
-// links in the load's one transaction (before the public input hash is checked), its approval
-// reason names the links hash, and a repeated run compares the links too. nwfl-issue/1 loads and
-// repeats as before, even once links were attached later. The links command (nwfl-links/1)
+// LINKS L2, on the database: the issue loader attaches each file's approved links in the load's one
+// transaction (before the public input hash is checked), its approval reason names the links hash,
+// and a repeated run compares the links too. An issue loaded as nwfl-issue/1 is still found
+// unchanged once links were attached later. The links command (nwfl-links/1)
 // attaches links to an issue already loaded, and nothing else: no content version, file or mark
 // changes. Every URL is under a reserved example name; every person is made up.
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
@@ -13,7 +13,8 @@ import { type Api, as, insertId, startApi } from '../helpers/api.js';
 import { APP, APP_PW, urlFor, live, url } from '../helpers/pg.js';
 import { tlsPg } from '../helpers/tls-pg.js';
 import { linesPdf } from '../pdf/fixtures.js';
-import { EMAIL, LINKS, MARKS, bundleJson, linksBundleJson, mailLink, membersPdf, publicInputHash, publicPdf, sha256, stdinOf, webLink } from './bundle.js';
+import { EMAIL, LINKS, MARKS, MEMBERS_ONLY, bundleJson, cutsHash, linesCut, issueJson, linksBundleJson, mailLink, membersPdf, publicInputHash, publicPdf, repeated, sha256, stdinOf, webLink } from './bundle.js';
+import { loadOld } from './issue-db.js';
 
 const ADMIN = as('admin-token');
 /** The links command's own links: an id is attached once in the whole database, so not LINKS, which the nwfl-issue/2 loads hold. */
@@ -59,7 +60,7 @@ describe.skipIf(!live)('approved links, through the loader and the links command
   /** An issue that also names the withheld venue, with its marks. */
   const venueIssue = async (period: string) => {
     const lines = ['Game night host: Quillon Brask', 'Rides: call 850-555-0142 by Friday.', 'Potluck at 12 Example Lane on Sunday.', `Write to ${EMAIL} to join.`, `Party at ${VENUE} on Saturday.`];
-    return { period, publicPdf: await linesPdf([`Pensa Mensa ${period}`, ...lines]), membersPdf: await linesPdf([`Pensa Mensa ${period}`, ...lines, 'Members only: the board meets Tuesday.']), marks: VENUE_MARKS };
+    return { period, publicPdf: await linesPdf([`Pensa Mensa ${period}`, ...lines]), membersPdf: await linesPdf([`Pensa Mensa ${period}`, ...lines, MEMBERS_ONLY]), marks: VENUE_MARKS };
   };
   /** Both files' sha256, as the links hash binds them. */
   const filesOf = (loaded: Issue) => ({ public: sha256(loaded.publicPdf).toString('hex'), members: sha256(loaded.membersPdf).toString('hex') });
@@ -86,12 +87,12 @@ describe.skipIf(!live)('approved links, through the loader and the links command
     await api?.close();
   });
 
-  describe('nwfl-issue/2', () => {
+  describe('an issue with links', () => {
     let first: Issue;
     let loading: Promise<LoadResult>;
     beforeAll(async () => {
       first = await issue('2026-10');
-      loading = bundleJson({ ...first, format: 'nwfl-issue/2' }).then((json) => applyBundle(api.pool, parseBundle(json)));
+      loading = issueJson({ ...first, links: LINKS }).then((json) => applyBundle(api.pool, parseBundle(json)));
       await loading.catch(() => undefined);
     });
 
@@ -113,40 +114,40 @@ describe.skipIf(!live)('approved links, through the loader and the links command
       ]);
     });
 
-    it('names the links hash in the approval reason, after the three hashes of nwfl-issue/1', async () => {
+    it('names the links hash in the approval reason, after the other hashes', async () => {
       const loaded = await loading;
       expect(await reasonOf(loaded.itemId)).toBe(
-        `Issue loader, approved as PUBCOPY: marks sha256 ${parseBundle(await bundleJson(first)).approval.marksSha256}, public inputHash ${publicInputHash(first.publicPdf, MARKS, LINKS.public)}, members sha256 ${sha256(first.membersPdf).toString('hex')}, links sha256 ${linksSha256(filesOf(first), LINKS)}`,
+        `Issue loader, approved as PUBCOPY for everyone: Pensa Mensa, October-November 2026 (Volume 30, Number 5), posted as editor: marks sha256 ${parseBundle(await issueJson(first)).approval.marksSha256}, public inputHash ${publicInputHash(first.publicPdf, MARKS, LINKS.public)}, members sha256 ${sha256(first.membersPdf).toString('hex')}, cuts sha256 ${cutsHash(await linesCut(first.membersPdf))} (ranges of words 1, in pictures 0, pages with no word 0), captions 0, links sha256 ${linksSha256(filesOf(first), LINKS)}`,
       );
     });
 
     it('changes nothing on a repeated run, with the links in any order', async () => {
       const loaded = await loading;
       const before = await counts();
-      expect(await applyBundle(api.pool, parseBundle(await bundleJson({ ...first, format: 'nwfl-issue/2' })))).toEqual({ ...loaded, status: 'unchanged' });
+      expect(await applyBundle(api.pool, parseBundle(await issueJson({ ...first, links: LINKS })))).toEqual(repeated(loaded));
       const reordered = { public: [...LINKS.public].reverse(), members: [...LINKS.members].reverse() };
-      expect((await applyBundle(api.pool, parseBundle(await bundleJson({ ...first, format: 'nwfl-issue/2', links: reordered })))).status).toBe('unchanged');
+      expect((await applyBundle(api.pool, parseBundle(await issueJson({ ...first, links: reordered })))).status).toBe('unchanged');
       expect(await counts()).toEqual(before);
     });
 
-    it('refuses a repeated run with other links, and one in nwfl-issue/1, never revising the issue', async () => {
+    it('refuses a repeated run with other links, and one with none, never revising the issue', async () => {
       await loading;
       const before = await counts();
       const other = { public: [webLink(1, 'https://example.org/games/other')], members: LINKS.members };
-      await expect(applyBundle(api.pool, parseBundle(await bundleJson({ ...first, format: 'nwfl-issue/2', links: other })))).rejects.toThrow(
+      await expect(applyBundle(api.pool, parseBundle(await issueJson({ ...first, links: other })))).rejects.toThrow(
         /^pensa-mensa-2026-10 is already loaded with other links: the loader never revises an issue$/,
       );
-      await expect(applyBundle(api.pool, parseBundle(await bundleJson(first)))).rejects.toThrow(/already loaded under another approval/);
+      await expect(applyBundle(api.pool, parseBundle(await issueJson(first)))).rejects.toThrow(/already loaded under another approval/);
       expect(await counts()).toEqual(before);
     });
 
     it('loads an issue whose public file has no links, attaching the members file\'s alone', async () => {
       const next = await issue('2026-08');
       const links = { public: [], members: [webLink(11), mailLink(12)] };
-      const loaded = await applyBundle(api.pool, parseBundle(await bundleJson({ ...next, format: 'nwfl-issue/2', links })));
+      const loaded = await applyBundle(api.pool, parseBundle(await issueJson({ ...next, links })));
       expect(await linkRows(loaded.publicFileId)).toEqual([]);
       expect((await linkRows(loaded.membersFileId)).map((row) => row.id)).toEqual(links.members.map((link) => link.id));
-      expect((await applyBundle(api.pool, parseBundle(await bundleJson({ ...next, format: 'nwfl-issue/2', links })))).status).toBe('unchanged');
+      expect((await applyBundle(api.pool, parseBundle(await issueJson({ ...next, links })))).status).toBe('unchanged');
     });
 
     it('applies nothing when a link is refused in the database: an id another issue already holds', async () => {
@@ -154,7 +155,7 @@ describe.skipIf(!live)('approved links, through the loader and the links command
       const next = await issue('2026-06');
       const before = await counts();
       const reused = { public: [webLink(21)], members: [LINKS.members[0]!] };
-      await expect(applyBundle(api.pool, parseBundle(await bundleJson({ ...next, format: 'nwfl-issue/2', links: reused })))).rejects.toMatchObject({ code: '23505' });
+      await expect(applyBundle(api.pool, parseBundle(await issueJson({ ...next, links: reused })))).rejects.toMatchObject({ code: '23505' });
       expect(await counts()).toEqual(before);
       expect((await api.pool.query(`SELECT 1 FROM content_item WHERE slug = 'pensa-mensa-2026-06'`)).rowCount).toBe(0);
     });
@@ -162,7 +163,7 @@ describe.skipIf(!live)('approved links, through the loader and the links command
     it("refuses a link whose target holds a passage the public policy withholds, on either file, applying nothing (CONTRACT item 5)", async () => {
       const next = await issue('2023-04');
       const before = await counts();
-      const load = async (links: IssueLinks) => applyBundle(api.pool, parseBundle(await bundleJson({ ...next, format: 'nwfl-issue/2', links })));
+      const load = async (links: IssueLinks) => applyBundle(api.pool, parseBundle(await issueJson({ ...next, links })));
       await expect(load({ public: [webLink(81), mailLink(82, 'mailto:q.brask@example.org')], members: [] })).rejects.toThrow(
         /^links\.public\[1\]: its target holds a passage the public policy withholds$/,
       );
@@ -177,17 +178,17 @@ describe.skipIf(!live)('approved links, through the loader and the links command
       const next = await venueIssue('2022-03');
       const before = await counts();
       for (const [n, target] of ENCODED_TARGETS.entries()) {
-        const bundle = parseBundle(await bundleJson({ ...next, format: 'nwfl-issue/2', links: { public: [webLink(101), webLink(102 + n, target)], members: [] } }));
+        const bundle = parseBundle(await issueJson({ ...next, links: { public: [webLink(101), webLink(102 + n, target)], members: [] } }));
         await expect(applyBundle(api.pool, bundle)).rejects.toThrow(/^links\.public\[1\]: its target holds a passage the public policy withholds$/);
       }
       expect(await counts()).toEqual(before);
-      expect((await applyBundle(api.pool, parseBundle(await bundleJson({ ...next, format: 'nwfl-issue/2', links: { public: [webLink(101)], members: [] } })))).status).toBe('loaded');
+      expect((await applyBundle(api.pool, parseBundle(await issueJson({ ...next, links: { public: [webLink(101)], members: [] } })))).status).toBe('loaded');
     });
 
     it('still checks the public input hash, after the links are in', async () => {
       const next = await issue('2026-04');
       const before = await counts();
-      await expect(applyBundle(api.pool, parseBundle(await bundleJson({ ...next, format: 'nwfl-issue/2', links: { public: [webLink(31)], members: [] }, publicInputHash: 'e'.repeat(64) })))).rejects.toThrow(
+      await expect(applyBundle(api.pool, parseBundle(await issueJson({ ...next, links: { public: [webLink(31)], members: [] }, publicInputHash: 'e'.repeat(64) })))).rejects.toThrow(
         /the public copy's inputs are not the approved ones/,
       );
       expect(await counts()).toEqual(before);
@@ -199,7 +200,7 @@ describe.skipIf(!live)('approved links, through the loader and the links command
     let loaded: LoadResult;
     beforeAll(async () => {
       loadedIssue = await issue('2025-10');
-      loaded = await applyBundle(api.pool, parseBundle(await bundleJson(loadedIssue)));
+      loaded = await loadOld(api.pool, await bundleJson(loadedIssue));
     });
 
     it('attaches the links, as the loader, and touches no content version, file, mark or approval', async () => {
@@ -224,7 +225,7 @@ describe.skipIf(!live)('approved links, through the loader and the links command
         status: 'unchanged',
         links: { public: 2, members: 3 },
       });
-      expect(await applyBundle(api.pool, parseBundle(await bundleJson(loadedIssue)))).toEqual({ ...loaded, status: 'unchanged' });
+      expect(await applyBundle(api.pool, parseBundle(await bundleJson(loadedIssue)))).toEqual(repeated(loaded));
       expect(await counts()).toEqual(before);
     });
 
@@ -261,12 +262,12 @@ describe.skipIf(!live)('approved links, through the loader and the links command
         const draft = (itemId: string, title: string) =>
           api.client(ContentService).saveDraft({ itemId, title, summary: 'Volume 30, Number 5', visibility: ItemVisibility.PUBLIC, bodyMarkup: '' }, ADMIN);
         const waiting = await issue('2024-06');
-        const one = await applyBundle(api.pool, parseBundle(await bundleJson(waiting)));
+        const one = await applyBundle(api.pool, parseBundle(await issueJson(waiting)));
         await draft(one.itemId, 'Pensa Mensa (corrected)');
         await refused(linksFor(waiting), /^pensa-mensa-2024-06 was edited or withdrawn after loading: links are attached only to an issue as loaded$/);
 
         const approved = await issue('2024-07');
-        const two = await applyBundle(api.pool, parseBundle(await bundleJson(approved)));
+        const two = await applyBundle(api.pool, parseBundle(await issueJson(approved)));
         await draft(two.itemId, 'Pensa Mensa (corrected)');
         const content = api.client(ContentService);
         const hash = (await content.markReady({ itemId: two.itemId, targets: { website: true, newsletter: false, email: false } }, ADMIN)).item?.working?.contentHash as Uint8Array;
@@ -275,14 +276,14 @@ describe.skipIf(!live)('approved links, through the loader and the links command
         await refused(linksFor(approved), /^pensa-mensa-2024-07 was edited or withdrawn after loading/);
 
         const withdrawn = await issue('2024-08');
-        const three = await applyBundle(api.pool, parseBundle(await bundleJson(withdrawn)));
+        const three = await applyBundle(api.pool, parseBundle(await issueJson(withdrawn)));
         await content.withdraw({ itemId: three.itemId }, WEBMASTER);
         await refused(linksFor(withdrawn), /^pensa-mensa-2024-08 was edited or withdrawn after loading/);
       });
 
       it("refuses links approved for another issue: its hash names that issue's files (CONTRACT item 4)", async () => {
         const other = await issue('2023-06');
-        await applyBundle(api.pool, parseBundle(await bundleJson(other)));
+        await applyBundle(api.pool, parseBundle(await issueJson(other)));
         // The other issue's own files, with this issue's approved hash: refused before the database.
         expect(() => linksFor(other, { linksSha256: linksSha256(filesOf(loadedIssue), CLI_LINKS) })).toThrow(/^the links are not the approved ones/);
         // This issue's files and hash, named as the other issue: its files are not the bundle's.
@@ -291,13 +292,13 @@ describe.skipIf(!live)('approved links, through the loader and the links command
 
       it('refuses a link whose target holds a passage the public policy withholds (CONTRACT item 5)', async () => {
         const fresh = await issue('2023-08');
-        await applyBundle(api.pool, parseBundle(await bundleJson(fresh)));
+        await applyBundle(api.pool, parseBundle(await issueJson(fresh)));
         await refused(linksFor(fresh, { links: { public: [webLink(86)], members: [webLink(87, 'https://12.example.lane.example.org/')] } }), /^links\.members\[0\]: its target holds a passage the public policy withholds$/);
       });
 
       it('refuses a withheld quote in a nested, base64 or deeply escaped target (CONTRACT item 9)', async () => {
         const fresh = await venueIssue('2022-05');
-        await applyBundle(api.pool, parseBundle(await bundleJson(fresh)));
+        await applyBundle(api.pool, parseBundle(await issueJson(fresh)));
         const inputs = publicInputHash(fresh.publicPdf, VENUE_MARKS, [webLink(111)]);
         for (const [n, target] of ENCODED_TARGETS.entries()) {
           await refused(linksFor(fresh, { links: { public: [webLink(111)], members: [webLink(112 + n, target)] }, publicInputHash: inputs }), /^links\.members\[0\]: its target holds a passage the public policy withholds$/);
@@ -307,7 +308,7 @@ describe.skipIf(!live)('approved links, through the loader and the links command
 
       it('refuses, never reports unchanged, when the two files hold the same hash under two approvals', async () => {
         const fresh = await issue('2023-09');
-        const one = await applyBundle(api.pool, parseBundle(await bundleJson(fresh)));
+        const one = await applyBundle(api.pool, parseBundle(await issueJson(fresh)));
         const links: IssueLinks = { public: [webLink(88)], members: [webLink(89)] };
         const hash = Buffer.from(linksSha256(filesOf(fresh), links), 'hex');
         const rows = (list: IssueLinks['public']) => JSON.stringify(list.map((link) => ({ ...link, host: 'example.org' })));
@@ -324,7 +325,7 @@ describe.skipIf(!live)('approved links, through the loader and the links command
 
       it('refuses a public input hash other than the approved one, naming the one it computed', async () => {
         const fresh = await issue('2024-09');
-        await applyBundle(api.pool, parseBundle(await bundleJson(fresh)));
+        await applyBundle(api.pool, parseBundle(await issueJson(fresh)));
         await refused(linksFor(fresh, { publicInputHash: 'c'.repeat(64), links: { public: [webLink(71)], members: [] } }), new RegExp(`^the public copy's inputs are not the approved ones: computed ${publicInputHash(fresh.publicPdf, MARKS, [webLink(71)])}$`));
       });
     });
@@ -332,7 +333,7 @@ describe.skipIf(!live)('approved links, through the loader and the links command
     describe('the command', () => {
       it('attaches from a pipe in production mode, prints ids and counts only, then reports unchanged', async () => {
         const fresh = await issue('2024-10');
-        await applyBundle(api.pool, parseBundle(await bundleJson(fresh)));
+        await applyBundle(api.pool, parseBundle(await issueJson(fresh)));
         // The database behind TLS, as a production program needs it (db/pool.ts).
         const server = await tlsPg(url as string);
         onTestFinished(() => server.close());
@@ -364,7 +365,7 @@ describe.skipIf(!live)('approved links, through the loader and the links command
 
       it('exits 1, naming only the driver code, when the database refuses a link', async () => {
         const fresh = await issue('2024-11');
-        await applyBundle(api.pool, parseBundle(await bundleJson(fresh)));
+        await applyBundle(api.pool, parseBundle(await issueJson(fresh)));
         const lines: string[] = [];
         const json = JSON.stringify(
           linksBundleJson({

@@ -1,6 +1,5 @@
 // ============================================================================
-// What the two stdin commands share: the issue loader (load.ts, nwfl-issue/1,
-// /2 and /3) and the links command (attach.ts, nwfl-links/1). Their bundles
+// What the two stdin commands share: the issue loader (load.ts, nwfl-issue/3) and the links command (attach.ts, nwfl-links/1). Their bundles
 // arrive on stdin and nowhere else, bounded, as UTF-8 JSON, and are read by
 // known fields only, as own keys. A refusal names the field, never its value.
 // ============================================================================
