@@ -106,8 +106,10 @@ sampled flag off gets no exported span.
 Coverage is gated at 85 % lines, branches, functions and statements, per file
 (`vitest.config.ts`).
 
-The live suites need a throwaway Postgres. Start one, run, then remove it by
-the id the script printed:
+The live suites need a throwaway Postgres. It is the image the site's cluster
+runs, made with the cluster's locale (`scripts/live-pg.sh`, which also names
+the live major in one place). Start one, run, then remove it by the id the
+script printed:
 
     sh scripts/test-db.sh start > .testdb.env   # or anywhere outside the repo
     set -a; . ./.testdb.env; set +a
