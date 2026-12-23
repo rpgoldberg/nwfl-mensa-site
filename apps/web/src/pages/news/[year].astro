@@ -1,0 +1,68 @@
+---
+// ARCH-LIST: the newsletter's issues of one year (/news/2015), newest first, each with its extras, on request. One
+// page a year, reached by plain links, so no page is endless and each reads fewer than 50 issues at a time. Every
+// year from the first issue to this one is a page for everybody, whatever is in it (src/data/issues.ts); anything
+// else is the 404 page. A member is given every issue there is, and told which ones no copy is known of; anyone else
+// is given the public ones, and told, on every page alike, that the list may not have every issue. Read as /news is
+// (src/pages/news.astro), with the reader's token.
+import { PUBLIC_ONLY } from 'astro:env/server';
+import CopyNotice from '../../components/CopyNotice.astro';
+import IssueList from '../../components/IssueList.astro';
+import IssueNotices from '../../components/IssueNotices.astro';
+import IssueYears from '../../components/IssueYears.astro';
+import NotAll from '../../components/NotAll.astro';
+import SampleNotice from '../../components/SampleNotice.astro';
+import Unavailable from '../../components/Unavailable.astro';
+import { liveData, siteData } from '../../data';
+import { MISSING, entriesOf, issueYears, readYear, yearRange } from '../../data/issues';
+import type { Issue } from '../../data/site-data';
+import Base from '../../layouts/Base.astro';
+import { attempt, markUnavailable } from '../../lib/api/page';
+import { membersSignInLink, readerFor, signInLink } from '../../lib/auth/bearer';
+import { runtimeDeps } from '../../lib/auth/flow';
+import { todayCentral } from '../../lib/calendar';
+import { visibleContent } from '../../lib/content';
+
+export const prerender = false;
+
+const today = todayCentral(new Date());
+const year = readYear(Astro.params['year'], today);
+if (year === undefined) return Astro.rewrite('/404');
+const path = `/news/${year}`;
+const range = yearRange(year, today);
+const inRange = ({ period }: { period: string }) => Number(period.slice(0, 4)) >= (range.from ?? 0) && Number(period.slice(0, 4)) <= (range.to ?? Infinity);
+const auth = runtimeDeps();
+const { reader, lapsed } = readerFor(Astro.locals.session, auth);
+const signIn = signInLink(auth, PUBLIC_ONLY, path);
+const membersSignIn = membersSignInLink(Astro.locals.session, auth, PUBLIC_ONLY, path);
+const live = liveData();
+const loaded = live ? await attempt(() => live.issuesOf(range, reader)) : undefined;
+if (loaded && !loaded.ok) markUnavailable(Astro.response);
+const list = loaded?.ok ? loaded.value : undefined;
+const issues = live ? (list?.issues ?? []) : visibleContent(await siteData.issues(), { publicOnly: PUBLIC_ONLY }).filter(inRange);
+const member = list?.member ?? false;
+const entries = entriesOf(issues, { missing: member ? MISSING.filter(inRange) : [] });
+const noMembersCopy = !issues.some((i) => i.membersPdf);
+const alone = (i: Issue) => !noMembersCopy && !!i.pdf && !i.membersPdf;
+const years = issueYears(today);
+const title = `Issues from ${year}`;
+---
+<Base path={path} title={title} description={`Every issue of Pensa Mensa, our newsletter, that we can share from ${year}.`}>
+  <h1>{title}</h1>
+  <p class="lead">Pensa Mensa, our newsletter, newest first.</p>
+  <IssueNotices lapsed={lapsed} tokenRefused={list?.tokenRefused ?? false} signIn={signIn} membersSignIn={membersSignIn} />
+  {loaded && !loaded.ok ? <Unavailable what="The list of issues" /> : (
+    <>
+      {!live && issues.length > 0 && siteData.isSample && <SampleNotice />}
+      {noMembersCopy && issues.some((i) => i.pdf) && <CopyNotice signIn={membersSignIn} />}
+      {entries.length > 0 ? <IssueList entries={entries} publicOnly={alone} level={2} /> : <p>There is no issue from {year} to read here.</p>}
+      {!member && <NotAll />}
+    </>
+  )}
+  <p class="pager">
+    {years.includes(year - 1) && <a class="button button--secondary" href={`/news/${year - 1}`} rel="prev">Older: {year - 1}</a>}
+    {years.includes(year + 1) && <a class="button button--secondary" href={`/news/${year + 1}`} rel="next">Newer: {year + 1}</a>}
+  </p>
+  <IssueYears today={today} current={year} />
+  <p><a href="/search">Search the newsletter archive</a></p>
+</Base>

@@ -1,9 +1,9 @@
 ---
-// News: Pensa Mensa, the newsletter. The current issue, then every other issue
-// by year (R5), on request. From the API when it is set (W3): the issues the
-// issue loader published, each with its public PDF. Until the API has one, and
-// without the API, the bundled sample, which says it is one; its missing issues
-// are listed honestly. Large-type reading views arrive with the archive (MB3).
+// News: Pensa Mensa, the newsletter. The current issue, the few before it, and a
+// link to the page of every year (R5, ARCH-LIST: src/pages/news/[year].astro),
+// on request. From the API when it is set (W3): the issues the issue loader
+// published, the current one found by its own date, not by when it was loaded.
+// Until the API has one, and without the API, the bundled sample, which says it is one.
 // PDFVIEW: each issue opens in the site (/read/<id>), with a small "PDF file" link to the
 // file itself. Once, above the issue list, the notice that these are the public copies (CopyNotice):
 // "sign in" is a link where sign-in works for a signed-out reader (membersSignInLink), and plain
@@ -26,20 +26,23 @@ import { PUBLIC_ONLY } from 'astro:env/server';
 import IssueCard from '../components/IssueCard.astro';
 import ItemFiles from '../components/ItemFiles.astro';
 import CopyNotice from '../components/CopyNotice.astro';
-import PasswordNote from '../components/PasswordNote.astro';
+import IssueList from '../components/IssueList.astro';
+import IssueNotices from '../components/IssueNotices.astro';
+import IssueYears from '../components/IssueYears.astro';
+import NotAll from '../components/NotAll.astro';
 import SampleNotice from '../components/SampleNotice.astro';
-import TokenRefusedNote from '../components/TokenRefusedNote.astro';
 import Unavailable from '../components/Unavailable.astro';
 import { liveData, siteData } from '../data';
 import { formatDate } from '../data/format';
-import { currentIssue, issueSummary, issuesByYear, newsIssues } from '../data/site-data';
+import { currentIssue, entriesOf, recentEntries } from '../data/issues';
+import { type Issue, newsIssues } from '../data/site-data';
 import Base from '../layouts/Base.astro';
 import { attempt, markUnavailable } from '../lib/api/page';
 import { membersSignInLink, readerFor, signInLink } from '../lib/auth/bearer';
 import { runtimeDeps } from '../lib/auth/flow';
+import { todayCentral } from '../lib/calendar';
 import { visibleContent } from '../lib/content';
 import { MEMBERS_RULE } from '../lib/document';
-import { PUBLIC_COPY_ONLY, readerPath } from '../lib/reader';
 import { itemAnchor } from '../lib/search';
 import { page } from '../lib/site';
 
@@ -54,51 +57,37 @@ const loaded = live ? await attempt(() => live.news(reader, { signIn })) : { ok:
 const news = loaded.ok ? loaded.value : undefined;
 if (!loaded.ok || news?.itemsUnavailable) markUnavailable(Astro.response);
 const shown = newsIssues(news?.issues ?? [], visibleContent(await siteData.issues(), { publicOnly: PUBLIC_ONLY }));
-const current = currentIssue(shown.issues);
-const past = issuesByYear(shown.issues);
+const today = todayCentral(new Date());
+const current = currentIssue(shown.issues, today);
+/** How many issues before the current one are listed here; every other is on its year's page. */
+const RECENT = 6;
+const entries = entriesOf(shown.issues);
+const withCurrent = entries.find((e) => current !== undefined && e.issue === current)?.extras ?? [];
+const past = recentEntries(entries, current, RECENT);
 // A reader with no members copy on any issue listed gets the notice, once, above them all. One who has a
 // members copy on at least one (a member's view) gets none; an issue there with a public copy only says so itself.
 const noMembersCopy = !shown.issues.some((i) => i.membersPdf);
 const publicCopies = noMembersCopy && shown.issues.some((i) => i.pdf);
-const alone = (i: { pdf?: string; membersPdf?: string }) => !noMembersCopy && !!i.pdf && !i.membersPdf;
+const alone = (i: Issue) => !noMembersCopy && !!i.pdf && !i.membersPdf;
 const items = news?.items ?? [];
 ---
 <Base {...p}>
   <h1>{p.title}</h1>
   <p class="lead">Pensa Mensa, our newsletter: {p.description.charAt(0).toLowerCase()}{p.description.slice(1)}</p>
-  {lapsed && <p class="notice" role="note">Your sign-in has expired for members-only reading. {signIn ? <a href={signIn}>Sign in again</a> : 'Sign in again'}.</p>}
-  {(membersSignIn || (lapsed && signIn)) && <PasswordNote />}
-  {news?.tokenRefused && <TokenRefusedNote />}
+  <IssueNotices lapsed={lapsed} tokenRefused={news?.tokenRefused ?? false} signIn={signIn} membersSignIn={membersSignIn} />
   {!loaded.ok ? <Unavailable what="The list of issues" /> : (
     <>
       {shown.sample && siteData.isSample && <SampleNotice />}
       {publicCopies && <CopyNotice signIn={membersSignIn} />}
-      {current && <IssueCard issue={current} publicOnly={alone(current)} />}
-      <section aria-labelledby="past-title">
-        <h2 id="past-title">Past issues</h2>
-        {past.map(([year, list]) => (
-          <div class="yr">
-            <h3>{year}</h3>
-            <ul class="issues">
-              {list.map((i) => (
-                <li data-source={i.source} class={i.missing ? 'missing' : undefined}>
-                  {i.pdf ? <a href={readerPath(i.pdf)}>{i.label}</a> : <span>{i.label}</span>}
-                  {i.membersPdf && <a href={readerPath(i.membersPdf)}>{i.label}, members copy</a>}
-                  {i.pdf && (
-                    <span class="pdf-files">
-                      <a href={i.pdf}>PDF file<span class="visually-hidden"> of {i.label}</span></a>
-                      {i.membersPdf && <a href={i.membersPdf}>Members PDF file<span class="visually-hidden"> of {i.label}</span></a>}
-                    </span>
-                  )}
-                  {i.missing ? <span class="muted">No copy known. If you have a paper copy, please tell the Editor.</span>
-                    : issueSummary(i) && <span class="muted">{issueSummary(i)}</span>}
-                  {alone(i) && <span class="muted">{PUBLIC_COPY_ONLY}</span>}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </section>
+      {current && <IssueCard issue={current} publicOnly={alone(current)} extras={withCurrent} />}
+      {past.length > 0 && (
+        <section aria-labelledby="past-title">
+          <h2 id="past-title">Past issues</h2>
+          <IssueList entries={past} publicOnly={alone} years />
+        </section>
+      )}
+      <IssueYears today={today} />
+      {!news?.member && <NotAll />}
       {news?.itemsUnavailable && <Unavailable what="The list of articles" />}
       {items.length > 0 && (
         <section class="articles" aria-labelledby="articles-title">

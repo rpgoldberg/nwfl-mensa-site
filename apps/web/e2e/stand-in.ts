@@ -67,6 +67,19 @@ export const NEWSLETTER = {
   sizeBytes: 987_654,
 };
 
+/**
+ * ARCH-LIST: the older issues the stand-in API gives to a read that names years (api.mjs OLDER): the lines of
+ * /news/2010, newest first, as the public has them and as a member does.
+ */
+export const OLDER = {
+  year: 2010,
+  public: ['Pensa Mensa, December 2010', 'Pensa Mensa, October 2010', 'September 2010', 'Pensa Mensa, August 2010', 'Pensa Mensa, June 2010', 'Pensa Mensa, May 2010', 'Pensa Mensa, April 2010', 'Pensa Mensa, February 2010'],
+  members: ['Pensa Mensa, December 2010', 'Pensa Mensa, October 2010', 'September 2010', 'Pensa Mensa, August 2010', 'July 2010', 'Pensa Mensa, June 2010', 'Pensa Mensa, May 2010', 'Pensa Mensa, April 2010', 'Pensa Mensa, March 2010', 'Pensa Mensa, February 2010', 'January 2010'],
+  membersOnly: 'Pensa Mensa, March 2010',
+  /** An extra with its issue, and one of a month with no issue. */
+  extras: { 'Pensa Mensa, December 2010': 'Pensa Mensa, December 2010: Party notice', 'September 2010': 'Pensa Mensa, September 2010: Calendar' },
+} as const;
+
 /** A14: the test identity provider's people (e2e/idp.mjs), by login, with their subjects. */
 export const ACCOUNTS = {
   officer: '00000000-0000-4000-8000-0000000000a1',

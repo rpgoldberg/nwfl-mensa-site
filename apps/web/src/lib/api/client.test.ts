@@ -424,6 +424,18 @@ describe('grpcReads as a signed-in reader', () => {
     expect(orders).toEqual([PublishedItemOrder.ISSUE_DATE, PublishedItemOrder.UNSPECIFIED]);
   });
 
+  it('asks for the issues of some years when told to, and names none otherwise', async () => {
+    const years: number[][] = [];
+    const api = await grpcServer((router) => {
+      router.service(ContentService, { listPublishedItems: (req) => (years.push([req.issueYearFrom, req.issueYearTo]), { items: [] }) });
+    });
+    const reads = grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, () => {});
+    await reads.listPublishedItems(ContentKind.DOCUMENT, 49, undefined, 1, { from: 2015, to: 2015 });
+    await reads.listPublishedItems(ContentKind.DOCUMENT, 49, undefined, 1, { to: 2006 });
+    await reads.listPublishedItems(ContentKind.DOCUMENT, 24);
+    expect(years).toEqual([[2015, 2015], [0, 2006], [0, 0]]);
+  });
+
   it('sends the bearer on ListPublishedItems and ReadFile when given one, and on nothing else', async () => {
     const api = await grpcServer(everything);
     const reads = grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, () => {});

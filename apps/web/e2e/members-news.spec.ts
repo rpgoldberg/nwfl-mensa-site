@@ -42,11 +42,12 @@ const pdf = (id: string) => `/documents/${id}.pdf`;
 const reader = (id: string) => `/read/${id}`;
 const MEMBERS_IDS = [...NEWSLETTER.issues.map((i) => i.membersPdf), ARTICLES.open.membersPdf];
 /** What only a member may see on /news, and what nobody may. The members articles' titles and summaries are public teasers (D1). */
-const MEMBERS_TEXT = [ARTICLES.open.passage, ARTICLES.members.body, NOT_SHOWN];
+// ARCH-LIST: an issue for members only is in a member's list, and nowhere for anyone else.
+const MEMBERS_TEXT = [ARTICLES.open.passage, ARTICLES.members.body, NOT_SHOWN, NEWSLETTER.membersOnly.title];
 const TEASERS = [ARTICLES.members, ARTICLES.withheld];
 const TEASER_BOX = 'Members only, sign in to read.';
 const TEASER_NO_ACCESS = 'Members only. Your account does not have member access yet.';
-const NEVER = [ARTICLES.officers.title, ARTICLES.officers.body, ARTICLES.officers.pdf, NEWSLETTER.membersOnly.title, ...SOURCE_PDFS];
+const NEVER = [ARTICLES.officers.title, ARTICLES.officers.body, ARTICLES.officers.pdf, ...SOURCE_PDFS];
 
 async function axe(page: Page): Promise<string[]> {
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
