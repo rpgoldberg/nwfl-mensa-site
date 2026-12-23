@@ -151,12 +151,24 @@ jobs:
           --coverage.thresholds.functions=0 --coverage.thresholds.statements=0
 
       - name: Hand this shard's report to the test job
+        id: report
+        # GitHub's storage fails now and then: the next step tries once more.
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: api-test-shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/shards/
           if-no-files-found: error
           # A re-run of a failed shard replaces its own report.
+          overwrite: true
+          retention-days: 7
+      - name: Hand this shard's report to the test job, once more
+        if: steps.report.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: api-test-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shards/
+          if-no-files-found: error
           overwrite: true
           retention-days: 7
 

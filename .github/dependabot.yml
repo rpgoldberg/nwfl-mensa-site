@@ -13,6 +13,10 @@ updates:
       interval: weekly
     groups:
       npm-minor-patch:
+        # apps/web/scripts/make-icons.mjs names Playwright's version by hand, so its update is never ready as
+        # it comes: it gets a pull request of its own and does not hold up the others.
+        exclude-patterns:
+          - "@playwright/test"
         update-types:
           - minor
           - patch
