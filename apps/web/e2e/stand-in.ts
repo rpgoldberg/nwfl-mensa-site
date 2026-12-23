@@ -102,6 +102,8 @@ export const ACCOUNTS = {
   invitee: '00000000-0000-4000-8000-0000000000d2',
   approver: '00000000-0000-4000-8000-0000000000d3',
   'turned-down': '00000000-0000-4000-8000-0000000000d5',
+  ended: '00000000-0000-4000-8000-0000000000d9',
+  returned: '00000000-0000-4000-8000-0000000000dc',
   'lone-approver': '00000000-0000-4000-8000-0000000000d6',
   'lone-webmaster': '00000000-0000-4000-8000-0000000000d7',
   'writer-lapsing': '00000000-0000-4000-8000-0000000000f7',
@@ -140,7 +142,7 @@ export const SIGNUP_QUEUE = [
   { name: 'Drew Secondclaim', first: 'Drew', last: 'Secondclaim', number: '000011006', email: 'drew@example.org', route: 'Signed up on the site', check: 'This membership number was already claimed by another account, on November 4, 2026' },
   { name: 'Eli Thirdclaim', first: 'Eli', last: 'Thirdclaim', number: '000011007', email: 'eli@example.org', route: 'Signed up on the site', check: 'This membership number was already claimed by another account, on November 5, 2026' },
   { name: 'Indy Unconfirmed', first: 'Indy', last: 'Unconfirmed', number: '000011008', email: 'indy@example.org', route: 'Invited by an officer', check: 'Not confirmed by the membership verification service, on November 6, 2026' },
-  { name: 'Lou Unlisted', first: 'Lou', last: 'Unlisted', number: '000011009', email: 'lou@example.org', route: 'Signed up on the site', check: 'Confirmed by the membership verification service, on November 6, 2026' },
+  { name: 'Lou Unlisted', first: 'Lou', last: 'Unlisted', number: '000011009', email: 'lou@example.org', route: 'Came back: had an account until October 2026', check: 'Confirmed by the membership verification service, on November 6, 2026' },
   { name: 'Remy Incomplete', first: 'Remy', last: 'Incomplete', number: '000011010', email: 'remy@example.org', route: 'Signed up on the site', check: 'The membership verification service could not complete the check, on November 7, 2026' },
   { name: 'Wren Waiting', first: 'Wren', last: 'Waiting', number: '000011011', email: 'wren@example.org', route: 'Signed up on the site', check: 'Not checked yet' },
   { name: 'Zuri Unanswered', first: 'Zuri', last: 'Unanswered', number: '000011012', email: 'zuri@example.org', route: 'Signed up on the site', check: 'Not checked yet' },
@@ -188,8 +190,8 @@ export const VET_WARNINGS = {
   'Zuri Unanswered': 'The membership check has still not answered. Approve this sign-up only if you know this person is a member.',
 } as const;
 
-/** The cards that say something else: no Approve for now, two on one number (one-number.spec.ts), and no checks left. */
-export const OTHER_NOTES = ['Indy Unconfirmed', 'Drew Secondclaim', 'Tess Firsttwin', 'Ty Secondtwin', 'Uma Usedup'];
+/** The cards that say something else: no Approve for now, two on one number (one-number.spec.ts), no checks left, and an account before (sign-up-again.spec.ts). */
+export const OTHER_NOTES = ['Indy Unconfirmed', 'Drew Secondclaim', 'Tess Firsttwin', 'Ty Secondtwin', 'Uma Usedup', 'Lou Unlisted'];
 
 /** VET fix 1: the box by each warning that approving needs ticked, worded for its outcome. */
 export const VET_CONFIRMS = {
@@ -227,6 +229,9 @@ export const RECORDS = {
   removed: { id: 'd1000000-0000-4000-8000-000000000002', name: 'Sage Leaver', email: 'sage@example.org', decision: 'Approved on November 5, 2026', account: 'Removed' },
   rejected: { id: 'd1000000-0000-4000-8000-000000000003', name: 'Toby Declined', email: 'toby@example.org', first: 'Toby', last: 'Declined', number: '000044003', decision: 'Rejected on November 4, 2026', account: 'Removed' },
   reopened: { id: 'd1000000-0000-4000-8000-000000000004', name: 'Uma Again', email: 'uma@example.org', first: 'Uma', last: 'Again', number: '000044004', decision: 'Rejected on November 3, 2026, then reopened', account: 'None' },
+  /** For the "lone-admin" alone: a person who came back, with the record they have now and the old one. */
+  returned: { id: 'd1000000-0000-4000-8000-000000000005', name: 'Casey Returned-Featherstonehaugh', email: 'casey.returned.featherstonehaugh@example.org', first: 'Casey', last: 'Returned-Featherstonehaugh', number: '000044005', decision: 'Approved on December 14, 2026', account: 'Member' },
+  returnedOld: { id: 'd1000000-0000-4000-8000-000000000006', name: 'Casey Before', email: 'casey.before@example.org' },
   ownId: 'd1000000-0000-4000-8000-00000000000a',
   ownNumber: '000044010',
 } as const;
@@ -245,6 +250,7 @@ export const ALL_NUMBERS = [
   RECORDS.member.number,
   RECORDS.rejected.number,
   RECORDS.reopened.number,
+  RECORDS.returned.number,
   RECORDS.ownNumber,
 ];
 
