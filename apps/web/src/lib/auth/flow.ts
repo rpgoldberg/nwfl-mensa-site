@@ -6,6 +6,7 @@
 // round may mend (used, or a slow or broken path to the provider), with a current transaction, starts one fresh sign-in first,
 // marked in its own transaction so it is never taken twice running.
 import { timingSafeEqual } from 'node:crypto';
+import { readPath } from '../../../server/path.mjs';
 import { safeBack } from '../../../server/prefs.mjs';
 import {
   AUTH_COOKIE,
@@ -25,7 +26,6 @@ import { authConfig, type AuthConfig, type AuthSetup } from '../../../server/aut
 import { logEntry } from '../../../server/log.mjs';
 import { PUBLIC_HOSTS } from '../../../server/public-hosts.mjs';
 import { TokenStore, sharedTokenStore } from '../../../server/token-store.mjs';
-import { asRoute } from '../access';
 import { redactText } from '../redact';
 import * as realOidc from './oidc';
 import type { Tokens } from './oidc';
@@ -171,7 +171,7 @@ const SIGN_PAGES = ['/sign-in', '/sign-out', '/signed-out', '/auth'];
  */
 function signInBack(back: string | null | undefined): string {
   const to = safeBack(back);
-  const route = asRoute(new URL(to, 'http://local').pathname.replace(/\/+$/, ''));
+  const route = (readPath(to.replace(/\?.*$/, ''))?.address ?? '/').toLowerCase();
   return SIGN_PAGES.some((page) => route === page || route.startsWith(`${page}/`)) ? '/' : to;
 }
 

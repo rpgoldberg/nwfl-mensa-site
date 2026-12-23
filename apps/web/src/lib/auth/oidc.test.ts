@@ -20,10 +20,17 @@ let offerLogout = true;
 // SIGNIN-SLOW: a provider that takes the request and never answers (a slow path through the edge).
 let stallDiscovery = false;
 let stallToken = false;
+// The provider's signing algorithm, in its metadata and on its ID tokens.
+let offeredAlg = 'ES256';
+let signedAlg = 'ES256';
 
 beforeAll(async () => {
   keys = await generateKeyPair('ES256');
-  const jwk = { ...(await exportJWK(keys.publicKey)), kid: 'k1', alg: 'ES256', use: 'sig' };
+  const p384 = await generateKeyPair('ES384');
+  const published = [
+    { ...(await exportJWK(keys.publicKey)), kid: 'k1', alg: 'ES256', use: 'sig' },
+    { ...(await exportJWK(p384.publicKey)), kid: 'k1', alg: 'ES384', use: 'sig' },
+  ];
   server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', issuer);
     const json = (body: unknown, status = 200) => {
@@ -40,11 +47,11 @@ beforeAll(async () => {
         token_endpoint: `${issuer}/token`,
         jwks_uri: `${issuer}/jwks`,
         ...(offerLogout ? { end_session_endpoint: `${issuer}/session/end` } : {}),
-        id_token_signing_alg_values_supported: ['ES256'],
+        id_token_signing_alg_values_supported: [offeredAlg],
         code_challenge_methods_supported: ['S256'],
       });
     }
-    if (url.pathname === '/jwks') return json({ keys: [jwk] });
+    if (url.pathname === '/jwks') return json({ keys: published });
     if (url.pathname === '/token') {
       let body = '';
       for await (const chunk of req) body += chunk;
@@ -52,8 +59,8 @@ beforeAll(async () => {
       if (stallToken) return;
       const now = Math.floor(Date.now() / 1000);
       const token = await new SignJWT({ iss: issuer, aud: 'nwfl-site', sub: 'user-1', iat: now, exp: now + 300, ...idToken })
-        .setProtectedHeader({ alg: 'ES256', kid: 'k1' })
-        .sign(keys.privateKey);
+        .setProtectedHeader({ alg: signedAlg, kid: 'k1' })
+        .sign((signedAlg === 'ES384' ? p384 : keys).privateKey);
       return json({ access_token: 'access-1', token_type: 'Bearer', expires_in: 300, refresh_token: 'refresh-1', id_token: token });
     }
     res.writeHead(404).end();
@@ -87,6 +94,8 @@ beforeEach(() => {
   offerLogout = true;
   stallDiscovery = false;
   stallToken = false;
+  offeredAlg = 'ES256';
+  signedAlg = 'ES256';
   forgetDiscovery();
 });
 
@@ -132,6 +141,40 @@ describe('startSignIn', () => {
 });
 
 describe('finishSignIn', () => {
+  /** One whole sign-in. */
+  const signIn = async () => {
+    const start = await startSignIn(config());
+    idToken = { nonce: start.nonce };
+    return finishSignIn(config(), callback({ code: 'code-1', state: start.state, iss: issuer }), start);
+  };
+
+  it('takes an ID token signed with ES384 from a provider that offers it', async () => {
+    offeredAlg = signedAlg = 'ES384';
+    expect((await signIn()).claims).toMatchObject({ sub: 'user-1' });
+  });
+
+  it('refuses an ID token signed with another algorithm than the provider offers', async () => {
+    signedAlg = 'ES384';
+    await expect(signIn()).rejects.toThrow();
+  });
+
+  it('reads the provider’s metadata again when its algorithm changes while the server runs: the next sign-in works', async () => {
+    await signIn();
+    offeredAlg = signedAlg = 'ES384';
+    await expect(signIn()).rejects.toThrow();
+    expect((await signIn()).claims).toMatchObject({ sub: 'user-1' });
+  });
+
+  it('keeps the metadata when a sign-in fails for another reason', async () => {
+    await startSignIn(config());
+    discoveryCalls = 0;
+    const start = await startSignIn(config());
+    idToken = { nonce: 'another' };
+    await expect(finishSignIn(config(), callback({ code: 'code-1', state: start.state, iss: issuer }), start)).rejects.toThrow();
+    await startSignIn(config());
+    expect(discoveryCalls).toBe(0);
+  });
+
   it('exchanges the code as a confidential client (secret in the body), with the verifier and the configured redirect URI', async () => {
     const start = await startSignIn(config());
     idToken = { nonce: start.nonce, name: 'Alex Sample', groups: ['nwfl-members'] };

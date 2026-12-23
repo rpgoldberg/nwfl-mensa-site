@@ -40,6 +40,15 @@ describe('makeOfficerGate', () => {
     expect(asked).toEqual(['tok.en', 'tok.en', 'tok.en', 'tok.en']);
   });
 
+  it('reads the path by its clean address', async () => {
+    const { visit } = setup(() => Promise.resolve({ officerTools: 'awaiting_check' }));
+    for (const path of ['/%6Ffficer-area', '/%6ffficer-area/news', '/officer-area.html', '//officer-area/news', '/%256Ffficer-area/news']) {
+      const { response, next } = await visit(path);
+      expect([response.status, response.headers.get('location')], path).toEqual([303, '/account']);
+      expect(next, path).not.toHaveBeenCalled();
+    }
+  });
+
   it('lets open tools, no tools, and an API that cannot say go on to the page', async () => {
     for (const answer of [() => Promise.resolve<MyStanding>({ officerTools: 'open' }), () => Promise.resolve<MyStanding>({ officerTools: 'none' }), () => Promise.reject(new Error('down'))]) {
       const { visit } = setup(answer);

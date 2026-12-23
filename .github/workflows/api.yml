@@ -2,37 +2,18 @@ name: api
 
 # The API (apps/api). The secret scan, MT-06 and the made-up people guard run
 # once for the whole repository, in secrets.yml.
+#
+# No paths filter: the check runs `Lint, typecheck, test` and `API protos and images` are made to be
+# required by a ruleset, and a required check that never reports blocks its pull request for good. The
+# first job decides instead (scripts/api-changed.ts holds the list of files); every other job runs unless
+# that job succeeded and said that nothing of the API changed. On a push they always run.
+# test/gates/api-required-workflow.test.ts holds this file to that, in the api-gate job of every pull request.
 on:
   push:
-    branches: [develop, main]
-    # The linkcheck files the API copies or checks against (test/links/shared.test.ts, and
-    # test/links/linkcheck-items.test.ts for the items mode).
-    paths:
-      - 'apps/api/**'
-      - '.github/workflows/api.yml'
-      - 'apps/linkcheck/src/urls.ts'
-      - 'apps/linkcheck/src/extract.ts'
-      - 'apps/linkcheck/src/items.ts'
-      - 'apps/linkcheck/test/urls.test.ts'
-      - 'apps/linkcheck/test/url-rules.test.ts'
-      - 'apps/linkcheck/test/fixtures/url-rules.json'
-      - 'apps/linkcheck/package.json'
-      - 'apps/linkcheck/package-lock.json'
+    branches: [develop, main, 'release/api-*']
   pull_request:
     types: [opened, synchronize, reopened]
     branches: [develop, main]
-    # The linkcheck files the API copies or checks against (test/links/shared.test.ts).
-    paths:
-      - 'apps/api/**'
-      - '.github/workflows/api.yml'
-      - 'apps/linkcheck/src/urls.ts'
-      - 'apps/linkcheck/src/extract.ts'
-      - 'apps/linkcheck/src/items.ts'
-      - 'apps/linkcheck/test/urls.test.ts'
-      - 'apps/linkcheck/test/url-rules.test.ts'
-      - 'apps/linkcheck/test/fixtures/url-rules.json'
-      - 'apps/linkcheck/package.json'
-      - 'apps/linkcheck/package-lock.json'
 
 permissions:
   contents: read
@@ -42,8 +23,32 @@ defaults:
     working-directory: apps/api
 
 jobs:
+  changes:
+    name: Does the API have to be tested?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      api: ${{ steps.decide.outputs.api }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The base commit has to be there to compare with.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compare with the base commit
+        id: decide
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: timeout 60 node scripts/api-changed.ts "$GITHUB_EVENT_NAME" "$BASE" >> "$GITHUB_OUTPUT"
+
   lint:
     name: Lint, typecheck and build
+    needs: changes
+    # In each job below: it runs unless the decision succeeded and said "false". A decision that failed,
+    # or said nothing, runs everything.
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.api == 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -73,6 +78,8 @@ jobs:
 
   shard:
     name: Test shard ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.api == 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
@@ -159,29 +166,38 @@ jobs:
 
   test:
     name: Lint, typecheck, test
-    needs: [lint, shard]
-    # Always, so that a failed or cancelled shard makes this job fail: without it the job would be
+    needs: [changes, lint, shard]
+    # Always, so that a failed or cancelled part makes this job fail: without it the job would be
     # skipped, and GitHub counts a skipped check as passed.
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Lint and every test shard succeeded
+      - name: Lint and every test shard succeeded, or nothing of the API changed
+        id: verdict
         working-directory: /
         env:
+          DECISION: ${{ needs.changes.result }}
+          API: ${{ needs.changes.outputs.api }}
           LINT: ${{ needs.lint.result }}
           SHARDS: ${{ needs.shard.result }}
         run: |
-          echo "lint, typecheck and build: $LINT; test shards: $SHARDS"
-          if [ "$LINT" != success ] || [ "$SHARDS" != success ]; then
-            echo "::error::a job before this one did not succeed; its own log says why"
-            exit 1
+          echo "decision: $DECISION, the API changed: ${API:-unknown}; lint, typecheck and build: $LINT; test shards: $SHARDS"
+          if [ "$LINT $SHARDS" = "success success" ]; then exit 0; fi
+          if [ "$DECISION $API" = "success false" ] && [ "$LINT $SHARDS" = "skipped skipped" ]; then
+            echo "nothing of the API changed"
+            echo "nothing=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          echo "::error::a job before this one did not succeed; its own log says why"
+          exit 1
 
       - name: Checkout code
+        if: steps.verdict.outputs.nothing != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set up Node.js
+        if: steps.verdict.outputs.nothing != 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           # .nvmrc pins the same Node 24 LTS release the Dockerfile runs.
@@ -190,10 +206,12 @@ jobs:
           cache-dependency-path: apps/api/package-lock.json
 
       - name: Install dependencies
+        if: steps.verdict.outputs.nothing != 'true'
         # fc-shared is vendored (vendor/README.md), so no registry token.
         run: npm ci --ignore-scripts
 
       - name: Fetch the shards' reports
+        if: steps.verdict.outputs.nothing != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           pattern: api-test-shard-*
@@ -201,6 +219,7 @@ jobs:
           merge-multiple: true
 
       - name: Merge them and hold the coverage to 85 %
+        if: steps.verdict.outputs.nothing != 'true'
         # The 85 % line AND branch gate, per file, lives in vitest.config.ts,
         # so it fails here and locally on the same thresholds.
         run: >-
@@ -208,6 +227,7 @@ jobs:
           --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/merged.json"
 
       - name: No test file was lost between the shards
+        if: steps.verdict.outputs.nothing != 'true'
         # vitest merges whatever reports are there; this compares the result with vitest's own list.
         run: |
           node_modules/.bin/vitest list --filesOnly --json="$RUNNER_TEMP/files.json"
@@ -215,6 +235,8 @@ jobs:
 
   proto:
     name: Proto lint, breaking, codegen
+    needs: changes
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.api == 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -253,7 +275,8 @@ jobs:
     runs-on: ubuntu-latest
     # The typst stage compiles Typst from source (NEWS-RENDER R0).
     timeout-minutes: 45
-    needs: test
+    needs: [changes, test]
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.api == 'false') && needs.test.result == 'success' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -332,7 +355,8 @@ jobs:
     name: Build and run the migration image
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: test
+    needs: [changes, test]
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.api == 'false') && needs.test.result == 'success' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -359,9 +383,41 @@ jobs:
         # Against a throwaway Postgres: run 1 applies all, run 2 is a no-op.
         run: sh scripts/smoke-migrate-image.sh nwfl-mensa-api-migrate:ci
 
+  built:
+    name: API protos and images
+    needs: [changes, test, proto, image, migrate-image]
+    # Always, as in the test job. This is the one to require, not the jobs it reports on: a job left out
+    # by its condition is reported as skipped, whatever the reason, and that counts as passed.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The protos and both images passed, or nothing of the API changed
+        id: verdict
+        working-directory: /
+        env:
+          DECISION: ${{ needs.changes.result }}
+          API: ${{ needs.changes.outputs.api }}
+          TEST: ${{ needs.test.result }}
+          PROTO: ${{ needs.proto.result }}
+          IMAGE: ${{ needs.image.result }}
+          MIGRATE: ${{ needs.migrate-image.result }}
+        run: |
+          echo "decision: $DECISION, the API changed: ${API:-unknown}; tests: $TEST; protos: $PROTO; image: $IMAGE; migration image: $MIGRATE"
+          if [ "$TEST $PROTO $IMAGE $MIGRATE" = "success success success success" ]; then exit 0; fi
+          if [ "$DECISION $API" = "success false" ] && [ "$TEST $PROTO $IMAGE $MIGRATE" = "success skipped skipped skipped" ]; then
+            echo "nothing of the API changed"
+            echo "nothing=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::error::a job before this one did not succeed; its own log says why"
+          exit 1
+
   publish:
     name: Publish the image (develop and main)
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
+    # Each part named outright: with cancelled() in it the condition no longer implies that they succeeded,
+    # and without it a failed decision would leave the image unpublished though everything ran and passed.
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && !cancelled() && needs.test.result == 'success' && needs.proto.result == 'success' && needs.image.result == 'success' && needs.migrate-image.result == 'success'
     needs: [test, proto, image, migrate-image]
     runs-on: ubuntu-latest
     # Its build compiles Typst again (NEWS-RENDER R0), as long as the image job's.

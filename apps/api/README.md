@@ -1295,8 +1295,9 @@ The rules the database itself enforces:
   and times each event, and its payload never holds a membership number or a
   last name under any spelling; `content_version_editor` is append-only and a
   version is never deleted;
-- a picture set (0046, event pictures) goes to ready, approval and publishing
-  only while every question about each picture is answered; from ready on its
+- a picture set (0049, event pictures) goes to ready, approval and publishing
+  only while every question about each picture is answered, in texts a reader
+  can see, and only at READ COMMITTED; from ready on its
   pictures, texts and places are frozen; it is never for the newsletter, an
   edition (a pin, its layout, every issue) or email; a picture that is taken down is refused to everyone at
   once and for good, and its id is never used again; a version made from the
@@ -1403,7 +1404,8 @@ Ops notes:
   same version.
 - yaml 2.9.1, a dev dependency, parses the workflows in the api-gate
   self-check.
-- jose 6.2.13 verifies tokens (RS256 and ES256 only).
+- jose 6.3.1 verifies tokens: RS256 with an RSA key, ES256 with a P-256 key,
+  ES384 with a P-384 key, and nothing else.
 - `@opentelemetry/exporter-trace-otlp-grpc` 0.300.0 is the release built on
   sdk-trace 3.0.0 and core 3.0.0, the versions pinned here; 0.301.x needs
   sdk-trace 3.1.x, so the four move together or not at all.

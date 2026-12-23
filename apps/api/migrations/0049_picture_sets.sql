@@ -1,4 +1,4 @@
--- 0046_picture_sets.sql: event pictures, M1 (2026-12-22). Picture sets, their pictures, facts and places, and removal.
+-- 0049_picture_sets.sql: event pictures, M1 (2026-12-22). Picture sets, their pictures, facts and places, and removal.
 --
 -- A picture set is a content item of the new kind 'picture_set': it takes the same steps as an article (draft, ready,
 -- cleared, approved) with the same guards. The bytes are in the picture store (media.pictures.v1); here are the ids,
@@ -16,19 +16,26 @@
 --   * CLOSED     sets start closed: while they are, no version of one becomes ready, approved or published, and
 --                picture_servable gives nothing to anyone. Only the schema's owner opens them, with picture_sets_open,
 --                as a step of the release after the api that shows them is live. The app role cannot, for any caller.
---   * READY      a set becomes ready, is approved and is published only while picture_set_problems says nothing: 1 to 20
---                pictures, all stored, every question answered, none "not sure". (At publishing a picture taken down
---                since the approval is let through: it is shown to nobody.)
+--   * READY      a set becomes ready, is approved and is published (again) only while picture_set_problems says nothing:
+--                1 to 20 pictures, all stored, every question answered, none "not sure", every text one that a reader
+--                can see (picture_text_letters). (At publishing a picture taken down since the approval is let through,
+--                as long as another is left: it is shown to nobody.)
+--   * AT ONCE    two sessions at once change none of this. Every step of a set, a removal and a carry run at READ
+--                COMMITTED only (picture_read_committed): at the stricter levels they would decide on the rows as they
+--                were when the transaction began. A step holds the row that says sets are open until it ends.
 --   * FREEZE     from ready on, nothing of an entry or a place changes, for the owner too. The approval's hash (M2) can
---                therefore cover them. The one way past it: the texts of a REMOVED picture can be blanked.
+--                therefore cover them. The one way past it: the texts of a REMOVED picture can be blanked,
+--                through picture_take_down, which records it.
 --   * HELD OFF   a set's version is never for the newsletter, an edition or email: a new one starts with them off,
 --                whatever was asked, and turning one on is refused. Nor is a set pinned in an edition, given a place in
---                its layout or printed in every issue.
+--                its layout or printed in every issue. A piece that is not there yet, being made in the same statement, is
+--                refused too: its kind is not known.
 --   * REMOVED    for good: picture_take_down (any officer, the Admin or the Webmaster) and picture_set_clear (pictures
 --                no version in use shows) are the only ways, and nothing brings a picture back.
 --   * CARRY      picture_set_carry gives a version made from the live one the same pictures, facts and places, but no
 --                removed picture. A draft whose carry was forgotten has no pictures, so it cannot become ready.
---   * SERVED     picture_servable says whether an audience may be given a picture now. It fails closed.
+--   * SERVED     picture_servable says whether an audience may be given a picture now. It fails closed. It is asked for each
+--                read, in a transaction of its own: one that began before a removal does not see it.
 --
 -- PIC-PEOPLE and PIC-NAMES are open questions. The facts are recorded the same under every answer (nobody, all agreed,
 -- not all agreed, not sure; no names, first names with a yes, not sure), and picture_rule says what they allow. The
@@ -42,16 +49,18 @@
 --     officer types; picture and picture_rule hold a sub. The GRANTs alone decide access, as in 0037.
 --   * Foreign-key actions: none. All eight keys are NO ACTION both ways (their check runs with row security off, and
 --     its DETAIL holds only uuids), so no code of ours ever runs inside a key action. None is on a typed column.
---   * Triggers: thirteen. BEFORE row guards on picture, picture_rendition, picture_entry and picture_place, one BEFORE
---     TRUNCATE on each, one on content_item (the kind never changes to or from a set), one on content_version (CLOSED,
+--   * Triggers: fourteen. BEFORE row guards on picture, picture_rendition, picture_entry and picture_place, one BEFORE
+--     TRUNCATE on each, two on content_item (the kind never changes to or from a set; CLOSED and READY for a set that
+--     is published, or published again), one on content_version (CLOSED,
 --     READY and HELD OFF; named to fire after content_version_approval_guard and content_version_freeze), and one on
 --     each of edition_item, edition_layout and standing_piece (HELD OFF; on insert and on a change of item_id). They raise fixed
 --     words, a table's name or TG_OP, never a value of the row. No table here is the child of an action, nor
 --     is any of the five others.
 --   * No rule and no domain is added. The CHECKs are table CHECKs.
 --   * Defaults: fixed words, false, now() and gen_random_uuid(): each runs in the inserting statement and cannot raise.
---   * Functions: every one has a fixed search_path and no EXECUTE for PUBLIC. Four are SECURITY DEFINER (take down,
---     clear, carry, set the rule), because the app role may not write those columns itself; each checks its caller.
+--   * Functions: every one has a fixed search_path and no EXECUTE for PUBLIC. Five are SECURITY DEFINER: take down,
+--     clear, carry and set the rule, because the app role may not write those columns itself; each checks its caller;
+--     and picture_sets_hold, because it may not lock the rule's row: it gives only what the role can read anyway.
 --     picture_sets_open is not: only the owner may run it, so it needs no more than the owner's own rights.
 --   Conclusion: nothing here can raise a value-bearing error on a listed table.
 --
@@ -60,13 +69,38 @@
 -- every step of the workflow does.
 --
 -- An api from before this file runs unchanged: no column, function, policy or grant it uses is changed, its own kinds
--- pass the five new triggers on older tables untouched, and it can make no set.
+-- pass the six new triggers on older tables untouched, and it can make no set. A version, a pin or a place in an issue
+-- for a piece made in the same statement is refused for every kind; no api has made one so.
 --
 -- No transaction control here: migrate.sh wraps the file and its ledger row in one psql -1.
 
 SET LOCAL lock_timeout = '5s';
 
 -- 1. The new kind (0003's list, plus picture_set) and the new audit subjects (0045's, plus picture and picture_rule).
+--    Both lists are written whole, so a word an earlier file added would be lost: it stops here if either is not the one
+--    it knows.
+DO $do$
+DECLARE
+  v_list  record;
+  v_found text[];
+BEGIN
+  FOR v_list IN VALUES
+    ('content_item'::regclass, 'content_item_kind_check',
+     ARRAY['article', 'president_report', 'announcement', 'minutes', 'treasurer_summary', 'document', 'page']),
+    ('audit_event'::regclass, 'audit_event_subject_kind_check',
+     ARRAY['content_item', 'content_version', 'stored_file', 'edition', 'event_series', 'event_occurrence', 'venue', 'office', 'office_term',
+           'member_account', 'signup_request', 'redaction_policy', 'redaction_change', 'redaction_mark', 'redaction_mark_removal',
+           'approval_rule', 'link_list', 'treasurer_report', 'membership_stats', 'layout_preference'])
+  LOOP
+    SELECT array_agg(m.word[1]) INTO v_found
+      FROM pg_constraint c, regexp_matches(pg_get_constraintdef(c.oid), '''([^'']+)''', 'g') AS m (word)
+     WHERE c.conrelid = v_list.column1 AND c.conname = v_list.column2;
+    IF v_found IS NULL OR NOT (v_found @> v_list.column3 AND v_found <@ v_list.column3) THEN
+      RAISE EXCEPTION '% is not the list this file adds to: write both lists again', v_list.column2 USING ERRCODE = '55000';
+    END IF;
+  END LOOP;
+END
+$do$;
 ALTER TABLE content_item DROP CONSTRAINT content_item_kind_check;
 ALTER TABLE content_item ADD CONSTRAINT content_item_kind_check
   CHECK (kind IN ('article', 'president_report', 'announcement', 'minutes', 'treasurer_summary', 'document', 'page', 'picture_set'));
@@ -87,7 +121,7 @@ CREATE TABLE picture (
   -- Of the bytes sent: a repeat of a put whose answer was lost sends the same.
   upload_sha256    bytea       NOT NULL CONSTRAINT picture_upload_sha256 CHECK (octet_length(upload_sha256) = 32),
   upload_bytes     bigint      NOT NULL CONSTRAINT picture_upload_bytes CHECK (upload_bytes BETWEEN 1 AND 20971520),
-  created_by_sub   text        NOT NULL CONSTRAINT picture_created_by CHECK (char_length(created_by_sub) BETWEEN 1 AND 255),
+  created_by_sub   text        NOT NULL CONSTRAINT picture_created_by CHECK (char_length(created_by_sub) <= 255 AND created_by_sub ~ '[A-Za-z0-9]'),
   created_at       timestamptz NOT NULL DEFAULT now(),
   -- The store has it, whole.
   stored_at        timestamptz,
@@ -131,14 +165,14 @@ CREATE TABLE picture_entry (
   caption           text     CONSTRAINT picture_entry_caption CHECK (char_length(caption) BETWEEN 1 AND 200),
   alt_text          text     CONSTRAINT picture_entry_alt_text CHECK (char_length(alt_text) BETWEEN 1 AND 200),
   -- The month it was taken, as its first day, and the regular event it shows, if one.
-  taken_month       date     CONSTRAINT picture_entry_month CHECK (extract(day FROM taken_month) = 1),
+  taken_month       date     CONSTRAINT picture_entry_month CHECK (extract(day FROM taken_month) = 1 AND taken_month >= DATE '1900-01-01' AND isfinite(taken_month)),
   series_id         uuid     REFERENCES event_series (id),
   -- Recognisable people: nobody; all of them said yes; not all did (or were asked).
   people            text     NOT NULL DEFAULT 'not_sure'
                              CONSTRAINT picture_entry_people CHECK (people IN ('not_sure', 'nobody', 'all_agreed', 'not_all_agreed')),
   -- How, when and to which office they said yes. Never who.
   consent_how       text     CONSTRAINT picture_entry_consent_how CHECK (consent_how IN ('in_person', 'by_email')),
-  consent_on        date,
+  consent_on        date     CONSTRAINT picture_entry_consent_on CHECK (consent_on >= DATE '1900-01-01' AND isfinite(consent_on)),
   consent_office_id uuid     REFERENCES office (id),
   -- Names in the caption or the alternative text.
   names_in_text     text     NOT NULL DEFAULT 'not_sure'
@@ -232,6 +266,60 @@ CREATE FUNCTION picture_sets_are_open() RETURNS boolean
   SELECT coalesce((SELECT r.sets_open FROM picture_rule r), false)
 $fn$;
 
+--    The same, held as it is until the transaction ends: a closing waits for a step under way, a step for a closing.
+CREATE FUNCTION picture_sets_hold() RETURNS boolean
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $fn$
+DECLARE
+  v_open boolean;
+BEGIN
+  SELECT r.sets_open INTO v_open FROM picture_rule r FOR SHARE;
+  RETURN coalesce(v_open, false);
+END
+$fn$;
+
+--    What decides on rows another session can change must see them as they are now, not as they were when its
+--    transaction began. (A change to one entry, place or copy locks the row it decides on: there the database refuses.)
+CREATE FUNCTION picture_read_committed() RETURNS void
+  LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $fn$
+BEGIN
+  IF current_setting('transaction_isolation') NOT IN ('read committed', 'read uncommitted') THEN
+    RAISE EXCEPTION 'picture sets are changed at READ COMMITTED only' USING ERRCODE = '55000';
+  END IF;
+END
+$fn$;
+
+--    What a reader can read of a text: its letters and digits, of any script, in lower case; '' for none. The collation is
+--    named, so the answer does not depend on the server's locale. PostgreSQL counts a mark (an accent, a
+--    vowel sign) and four fillers as letters too; alone they are nothing to read, so they are taken out, by name. The api's rule for a text nobody sees (src/platform/seen.ts) finds nothing in any character this finds nothing in, but
+--    for symbols: an emoji is seen, and is no description. One list of examples tests both (test/helpers/seen-texts.ts).
+CREATE FUNCTION picture_text_letters(p_text text) RETURNS text
+  LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, public, pg_temp AS $fn$
+  SELECT lower(regexp_replace(coalesce(p_text, '') COLLATE pg_c_utf8, '[^[:alnum:]]|['
+    '\u0345-\u036F\u05B0-\u05C7\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06E4\u06E7-\u06ED\u0711\u0730-\u073F\u07A6-\u07B0'
+    '\u0816-\u0817\u081B-\u0823\u0825-\u0827\u0829-\u082C\u0897\u08D4-\u0903\u093A-\u093B\u093E-\u094F\u0955-\u0957'
+    '\u0962-\u0963\u0981-\u0983\u09BE-\u09CC\u09D7\u09E2-\u09E3\u0A01-\u0A03\u0A3E-\u0A51\u0A70-\u0A71\u0A75-\u0A83'
+    '\u0ABE-\u0ACC\u0AE2-\u0AE3\u0AFA-\u0B03\u0B3E-\u0B57\u0B62-\u0B63\u0B82\u0BBE-\u0BCC\u0BD7-\u0C04\u0C3E-\u0C56'
+    '\u0C62-\u0C63\u0C81-\u0C83\u0CBE-\u0CD6\u0CE2-\u0CE3\u0CF3-\u0D03\u0D3E-\u0D4C\u0D57\u0D62-\u0D63\u0D81-\u0D83'
+    '\u0DCF-\u0DF3\u0E31\u0E34-\u0E3A\u0E4D\u0EB1\u0EB4-\u0EBC\u0ECD\u0F71-\u0F83\u0F8D-\u0FBC\u102B-\u103E\u1056-\u1059'
+    '\u105E-\u1060\u1062-\u1064\u1067-\u106D\u1071-\u1074\u1082-\u108D\u108F-\u109D\u115F-\u1160\u1712-\u1713'
+    '\u1732-\u1733\u1752-\u1753\u1772-\u1773\u17B6-\u17C8\u1885-\u1886\u18A9\u1920-\u1938\u1A17-\u1A1B\u1A55-\u1A74'
+    '\u1ABF-\u1B04\u1B35-\u1B43\u1B80-\u1B82\u1BA1-\u1BAD\u1BE7-\u1BF1\u1C24-\u1C36\u1DD3-\u1DF4\u2DE0-\u2DFF\u3164'
+    '\uA674-\uA67B\uA69E-\uA69F\uA802\uA80B\uA823-\uA827\uA880-\uA881\uA8B4-\uA8C5\uA8FF\uA926-\uA92A\uA947-\uA952'
+    '\uA980-\uA983\uA9B4-\uA9BF\uA9E5\uAA29-\uAA36\uAA43\uAA4C-\uAA4D\uAA7B-\uAA7D\uAAB0\uAAB2-\uAAB4\uAAB7-\uAAB8\uAABE'
+    '\uAAEB-\uAAEF\uAAF5\uABE3-\uABEA\uFB1E\uFFA0\U00010376-\U0001037A\U00010A01-\U00010A0F\U00010D24-\U00010D27'
+    '\U00010D69\U00010EAB-\U00010EAC\U00010EFC\U00011000-\U00011002\U00011038-\U00011045\U00011073-\U00011074'
+    '\U00011080-\U00011082\U000110B0-\U000110C2\U00011100-\U00011102\U00011127-\U00011132\U00011145-\U00011146'
+    '\U00011180-\U00011182\U000111B3-\U000111BF\U000111CE-\U000111CF\U0001122C-\U0001123E\U00011241\U000112DF-\U00011303'
+    '\U0001133E-\U0001134C\U00011357\U00011362-\U00011363\U000113B8-\U000113CD\U00011435-\U00011445\U000114B0-\U000114C1'
+    '\U000115AF-\U000115BE\U000115DC-\U000115DD\U00011630-\U00011640\U000116AB-\U000116B5\U0001171D-\U0001172A'
+    '\U0001182C-\U00011838\U00011930-\U0001193C\U00011940\U00011942\U000119D1-\U000119DF\U000119E4\U00011A01-\U00011A0A'
+    '\U00011A35-\U00011A39\U00011A3B-\U00011A3E\U00011A51-\U00011A5B\U00011A8A-\U00011A97\U00011C2F-\U00011C3E'
+    '\U00011C92-\U00011CB6\U00011D31-\U00011D43\U00011D47\U00011D8A-\U00011D96\U00011EF3-\U00011F01\U00011F03'
+    '\U00011F34-\U00011F40\U0001611E-\U0001612E\U00016F4F\U00016F51-\U00016F92\U00016FF0-\U00016FF1\U0001BC9E'
+    '\U0001E000-\U0001E02A\U0001E08F\U0001E947'
+    ']', '', 'g'))
+$fn$;
+
 --    The step of the release, run by the owner (nwfl_migrator) once the api that shows sets is live, or to stop them:
 --      SELECT picture_sets_open(true, 'system:<the release>', NULL);
 CREATE FUNCTION picture_sets_open(p_open boolean, p_by text, p_trace text) RETURNS void
@@ -239,7 +327,7 @@ CREATE FUNCTION picture_sets_open(p_open boolean, p_by text, p_trace text) RETUR
 DECLARE
   v_was boolean;
 BEGIN
-  IF p_open IS NULL OR p_by IS NULL OR p_by NOT LIKE 'system:_%' THEN
+  IF p_open IS NULL OR coalesce(p_by, '') !~ '^system:.*[A-Za-z0-9]' THEN
     RAISE EXCEPTION 'say whether sets are open, and which system step says so' USING ERRCODE = '22023';
   END IF;
   SELECT r.sets_open INTO v_was FROM picture_rule r FOR UPDATE;
@@ -272,7 +360,8 @@ $fn$;
 --    p_visibility is the version's as it is about to be. picture_id is NULL for a problem of the whole set.
 CREATE FUNCTION picture_set_problems(p_version uuid, p_visibility text) RETURNS TABLE (picture_id uuid, problem text)
   LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $fn$
-  SELECT NULL::uuid, 'no_pictures' WHERE NOT EXISTS (SELECT 1 FROM picture_entry e WHERE e.version_id = p_version)
+  SELECT NULL::uuid, 'no_pictures'
+   WHERE NOT EXISTS (SELECT 1 FROM picture_entry e JOIN picture p ON p.id = e.picture_id WHERE e.version_id = p_version AND p.removed_at IS NULL)
   UNION ALL
   SELECT NULL::uuid, 'officers_only' WHERE p_visibility IS DISTINCT FROM 'public' AND p_visibility IS DISTINCT FROM 'members'
   UNION ALL
@@ -282,12 +371,13 @@ CREATE FUNCTION picture_set_problems(p_version uuid, p_visibility text) RETURNS 
   SELECT e.picture_id, w.problem
     FROM picture_entry e
     JOIN picture p ON p.id = e.picture_id AND p.removed_at IS NULL
+   CROSS JOIN LATERAL (SELECT picture_text_letters(e.caption) AS caption, picture_text_letters(e.alt_text) AS alt_text) x
    CROSS JOIN LATERAL (
       SELECT t.problem FROM (VALUES
         ('not_stored', p.stored_at IS NULL),
-        ('caption_missing', btrim(coalesce(e.caption, '')) = ''),
-        ('alt_text_missing', char_length(btrim(coalesce(e.alt_text, ''))) < 10),
-        ('alt_text_repeats_caption', lower(btrim(e.alt_text)) = lower(btrim(e.caption))),
+        ('caption_missing', x.caption = ''),
+        ('alt_text_missing', char_length(x.alt_text) < 10),
+        ('alt_text_repeats_caption', x.alt_text = x.caption AND x.caption <> ''),
         ('people_not_sure', e.people = 'not_sure'),
         ('consent_not_recorded', e.people = 'all_agreed'
            AND (num_nonnulls(e.consent_how, e.consent_on, e.consent_office_id) < 3 OR e.consent_on > current_date)),
@@ -298,7 +388,7 @@ CREATE FUNCTION picture_set_problems(p_version uuid, p_visibility text) RETURNS 
         ('private_details_not_sure', e.private_details = 'not_sure'),
         ('private_details_shown', e.private_details = 'some'),
         ('rights_not_sure', e.rights = 'not_sure'),
-        ('credit_missing', e.rights = 'agreed' AND btrim(coalesce(e.credit, '')) = ''),
+        ('credit_missing', e.rights = 'agreed' AND picture_text_letters(e.credit) = ''),
         ('month_missing', e.taken_month IS NULL),
         ('month_in_future', e.taken_month > current_date),
         ('public_in_members_set', e.audience = 'public' AND p_visibility = 'members')
@@ -321,13 +411,50 @@ $fn$;
 CREATE TRIGGER content_item_picture_set_kind BEFORE UPDATE OF kind ON content_item
   FOR EACH ROW EXECUTE FUNCTION content_item_picture_set_kind();
 
+-- Whether a version of a set may take its next step; p_publishing lets a picture through that was taken down since.
+CREATE FUNCTION picture_set_step(p_version uuid, p_visibility text, p_publishing boolean) RETURNS void
+  LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $fn$
+DECLARE
+  v_problems text;
+BEGIN
+  PERFORM picture_read_committed();
+  IF NOT picture_sets_hold() THEN
+    RAISE EXCEPTION 'picture sets are not open yet' USING ERRCODE = '55000';
+  END IF;
+  SELECT string_agg(DISTINCT p.problem, ', ' ORDER BY p.problem) INTO v_problems
+    FROM picture_set_problems(p_version, p_visibility) p
+   WHERE NOT (p.problem = 'removed' AND p_publishing);
+  IF v_problems IS NOT NULL THEN
+    RAISE EXCEPTION 'the picture set is not complete: %', v_problems USING ERRCODE = '55000';
+  END IF;
+END
+$fn$;
+
+-- The item's own step to published: also that of a withdrawn set, whose version takes none.
+CREATE FUNCTION content_item_picture_set_published() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $fn$
+BEGIN
+  IF NEW.kind = 'picture_set' AND NEW.state = 'published'
+     AND (NEW.state, NEW.live_version_id) IS DISTINCT FROM (OLD.state, OLD.live_version_id) THEN
+    PERFORM picture_set_step(v.id, v.visibility, true) FROM content_version v WHERE v.id = NEW.live_version_id;
+  END IF;
+  RETURN NEW;
+END
+$fn$;
+CREATE TRIGGER content_item_picture_set_published BEFORE UPDATE OF state, live_version_id ON content_item
+  FOR EACH ROW EXECUTE FUNCTION content_item_picture_set_published();
+
 -- A set's versions: held off the newsletter, editions and email; ready, approved and published only when sets are
 -- open and this one is complete.
 CREATE FUNCTION content_version_picture_set() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $fn$
 DECLARE
-  v_problems text;
+  v_kind text;
 BEGIN
-  IF (SELECT i.kind FROM content_item i WHERE i.id = NEW.item_id) IS DISTINCT FROM 'picture_set' THEN
+  SELECT i.kind INTO v_kind FROM content_item i WHERE i.id = NEW.item_id;
+  IF v_kind IS NULL THEN
+    -- The code of a missing key, as before this file: it is that, or a piece made in this same statement.
+    RAISE EXCEPTION 'the piece is not there yet' USING ERRCODE = '23503';
+  END IF;
+  IF v_kind <> 'picture_set' THEN
     RETURN NEW;
   END IF;
   IF TG_OP = 'INSERT' THEN
@@ -341,15 +468,7 @@ BEGIN
     RAISE EXCEPTION 'a picture set does not go to the newsletter or to email' USING ERRCODE = '55000';
   END IF;
   IF NEW.status IS DISTINCT FROM OLD.status AND NEW.status IN ('ready', 'cleared', 'approved') THEN
-    IF NOT picture_sets_are_open() THEN
-      RAISE EXCEPTION 'picture sets are not open yet' USING ERRCODE = '55000';
-    END IF;
-    SELECT string_agg(DISTINCT p.problem, ', ' ORDER BY p.problem) INTO v_problems
-      FROM picture_set_problems(NEW.id, NEW.visibility) p
-     WHERE NOT (p.problem = 'removed' AND NEW.status = 'approved');
-    IF v_problems IS NOT NULL THEN
-      RAISE EXCEPTION 'the picture set is not complete: %', v_problems USING ERRCODE = '55000';
-    END IF;
+    PERFORM picture_set_step(NEW.id, NEW.visibility, NEW.status = 'approved');
   END IF;
   RETURN NEW;
 END
@@ -359,8 +478,15 @@ CREATE TRIGGER content_version_picture_set BEFORE INSERT OR UPDATE ON content_ve
 
 -- The other ways into an issue: a pin, a place in the layout, and the pieces printed in every issue.
 CREATE FUNCTION picture_set_in_no_issue() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $fn$
+DECLARE
+  v_kind text;
 BEGIN
-  IF (SELECT i.kind FROM content_item i WHERE i.id = NEW.item_id) = 'picture_set' THEN
+  SELECT i.kind INTO v_kind FROM content_item i WHERE i.id = NEW.item_id;
+  IF v_kind IS NULL THEN
+    -- The code of a missing key, as before this file: it is that, or a piece made in this same statement.
+    RAISE EXCEPTION 'the piece is not there yet' USING ERRCODE = '23503';
+  END IF;
+  IF v_kind = 'picture_set' THEN
     RAISE EXCEPTION 'a picture set does not go into an issue' USING ERRCODE = '55000';
   END IF;
   RETURN NEW;
@@ -467,8 +593,9 @@ BEGIN
   -- Held until this ends: a removal waits, and then sees this row.
   SELECT p.removed_at IS NOT NULL INTO v_removed FROM picture p WHERE p.id = NEW.picture_id FOR SHARE;
   IF v_removed THEN
-    -- The one change past the freeze: both texts of a removed picture go, and nothing else changes.
-    IF TG_OP = 'UPDATE' AND NEW.caption IS NULL AND NEW.alt_text IS NULL
+    -- The one change past the freeze: both texts of a removed picture go, and nothing else changes. Only as the owner of
+    -- this table, as picture_take_down runs: the app role itself would leave no record of it.
+    IF TG_OP = 'UPDATE' AND current_user = (SELECT pg_get_userbyid(c.relowner) FROM pg_class c WHERE c.oid = TG_RELID) AND NEW.caption IS NULL AND NEW.alt_text IS NULL
        AND to_jsonb(NEW) - 'caption' - 'alt_text' = to_jsonb(OLD) - 'caption' - 'alt_text' THEN
       RETURN NEW;
     END IF;
@@ -507,7 +634,7 @@ CREATE FUNCTION picture_rule_set(p_people text, p_names text, p_sub text, p_grou
 DECLARE
   v_was picture_rule;
 BEGIN
-  IF coalesce(p_sub, '') = '' OR NOT coalesce('nwfl-admin' = ANY (p_groups), false) THEN
+  IF coalesce(p_sub, '') !~ '[A-Za-z0-9]' OR NOT coalesce('nwfl-admin' = ANY (p_groups), false) THEN
     RAISE EXCEPTION 'only the Admin sets the picture rule' USING ERRCODE = '42501';
   END IF;
   IF p_people IS NULL OR p_people NOT IN ('agreed_only', 'not_needed', 'members_until_agreed')
@@ -536,13 +663,14 @@ DECLARE
   v_was   picture;
   v_texts integer := 0;
 BEGIN
-  IF coalesce(p_sub, '') = '' OR NOT coalesce(p_groups && ARRAY['nwfl-officers', 'nwfl-admin', 'nwfl-webmaster'], false) THEN
+  IF coalesce(p_sub, '') !~ '[A-Za-z0-9]' OR NOT coalesce(p_groups && ARRAY['nwfl-officers', 'nwfl-admin', 'nwfl-webmaster'], false) THEN
     RAISE EXCEPTION 'an officer takes a picture down' USING ERRCODE = '42501';
   END IF;
   IF p_office IS NOT NULL
      AND NOT EXISTS (SELECT 1 FROM office o WHERE o.id = p_office AND 'nwfl-office-' || o.slug = ANY (p_groups)) THEN
     RAISE EXCEPTION 'you do not hold that office' USING ERRCODE = '42501';
   END IF;
+  PERFORM picture_read_committed();
   SELECT p.item_id INTO v_item FROM picture p WHERE p.id = p_picture;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'no such picture' USING ERRCODE = '22023';
@@ -575,9 +703,10 @@ CREATE FUNCTION picture_set_clear(p_item uuid, p_sub text, p_trace text) RETURNS
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $fn$
 #variable_conflict use_column
 BEGIN
-  IF coalesce(p_sub, '') = '' THEN
+  IF coalesce(p_sub, '') !~ '[A-Za-z0-9]' THEN
     RAISE EXCEPTION 'clearing pictures needs who does it' USING ERRCODE = '42501';
   END IF;
+  PERFORM picture_read_committed();
   PERFORM 1 FROM content_item i WHERE i.id = p_item AND i.kind = 'picture_set' FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'no such picture set' USING ERRCODE = '22023';
@@ -615,9 +744,10 @@ DECLARE
   v_carried integer;
   v_all     integer;
 BEGIN
-  IF coalesce(p_sub, '') = '' THEN
+  IF coalesce(p_sub, '') !~ '[A-Za-z0-9]' THEN
     RAISE EXCEPTION 'carrying a set''s pictures needs who does it' USING ERRCODE = '42501';
   END IF;
+  PERFORM picture_read_committed();
   SELECT i.* INTO v_item FROM content_item i JOIN content_version v ON v.item_id = i.id
    WHERE v.id = p_to AND i.kind = 'picture_set' FOR UPDATE OF i;
   IF NOT FOUND THEN
@@ -680,13 +810,15 @@ CREATE FUNCTION picture_servable(p_picture uuid, p_audience text) RETURNS boolea
                            WHERE r.tenant_id = 'nwflorida' AND r.audience = p_audience AND r.category = m.category), 'hide') = 'hide'))
 $fn$;
 
--- 11. Who calls what: the app role the nine it needs (some through its own triggers), PUBLIC none, and only the owner
+-- 11. Who calls what: the app role the thirteen it needs (some through its own triggers), PUBLIC none, and only the owner
 --     picture_sets_open.
-REVOKE EXECUTE ON FUNCTION picture_sets_are_open(), picture_sets_open(boolean, text, text), picture_set_in_no_issue(), picture_rule_refuses(text, text, text), picture_set_problems(uuid, text), content_item_picture_set_kind(),
+REVOKE EXECUTE ON FUNCTION picture_sets_are_open(), picture_sets_hold(), picture_read_committed(), picture_text_letters(text), picture_set_step(uuid, text, boolean),
+  content_item_picture_set_published(), picture_sets_open(boolean, text, text), picture_set_in_no_issue(), picture_rule_refuses(text, text, text), picture_set_problems(uuid, text), content_item_picture_set_kind(),
   content_version_picture_set(), picture_never_emptied(), picture_guard(), picture_rendition_guard(), picture_draft_only(uuid),
   picture_entry_guard(), picture_place_guard(), picture_rule_set(text, text, text, text[], text),
   picture_take_down(uuid, boolean, uuid, text, text[], text), picture_set_clear(uuid, text, text),
   picture_set_carry(uuid, uuid, text, text[], text), picture_servable(uuid, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION picture_sets_are_open(), picture_rule_refuses(text, text, text), picture_set_problems(uuid, text), picture_draft_only(uuid),
+GRANT EXECUTE ON FUNCTION picture_sets_are_open(), picture_sets_hold(), picture_read_committed(), picture_text_letters(text), picture_set_step(uuid, text, boolean),
+  picture_rule_refuses(text, text, text), picture_set_problems(uuid, text), picture_draft_only(uuid),
   picture_rule_set(text, text, text, text[], text), picture_take_down(uuid, boolean, uuid, text, text[], text),
   picture_set_clear(uuid, text, text), picture_set_carry(uuid, uuid, text, text[], text), picture_servable(uuid, text) TO nwfl;
