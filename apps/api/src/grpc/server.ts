@@ -240,8 +240,8 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
         refusePicture(STATUS_UNAUTHENTICATED);
         return;
       }
-      info.picture = picturePlaces.admit(of, anonymous, () => {
-        logger?.info({ rpc, code: codeName(Code.Canceled), request_id: info.id, reader_idle: true }, 'rpc');
+      info.picture = picturePlaces.admit(of, anonymous, (why) => {
+        logger?.info({ rpc, code: codeName(Code.Canceled), request_id: info.id, [why]: true }, 'rpc');
         request.stream.close(http2.constants.NGHTTP2_CANCEL);
       });
       if (info.picture === undefined) refusePicture(STATUS_RESOURCE_EXHAUSTED);

@@ -2,6 +2,7 @@
 //   BESIDE   pictures held to their limit leave every place of the site's own calls free, and the other way round.
 //   ANON     visitors cannot hold the places of signed-in readers.
 //   IDLE     a reader who takes nothing has the call ended; the API's own time does not count.
+//   WHOLE    nor may a reader take a little now and then: each read has a whole time, by its size.
 //   HELD     a place comes back when the stream is closed AND the work for it has stopped.
 //   UPLOAD   no token: refused on the headers. Its own time limit, whole.
 import { type Client, Code, type ConnectRouter, createClient } from '@connectrpc/connect';
@@ -19,7 +20,6 @@ import { captureLogs, closeHard, listen } from '../helpers/servers.js';
 
 const TOKEN = { headers: { authorization: 'Bearer made-up' } };
 const ASK = { pictureId: 'made-up', size: PictureSize.WEBP_512 };
-const INFO = { part: { case: 'info' as const, value: { mimeType: 'image/webp' } } };
 
 describe('the places of picture calls', () => {
   let stop: (() => Promise<void>) | undefined;
@@ -29,7 +29,7 @@ describe('the places of picture calls', () => {
   });
 
   /** `gate` holds every read before its first message until opened. */
-  const serve = async (pictures: Partial<PictureCallLimits>, more: { maxActiveStreams?: number; receiveDeadlineMs?: number; chunks?: number; workMs?: number } = {}) => {
+  const serve = async (pictures: Partial<PictureCallLimits>, more: { maxActiveStreams?: number; receiveDeadlineMs?: number; chunks?: number; workMs?: number; sizeBytes?: number } = {}) => {
     let open = (): void => {};
     const gate = new Promise<void>((resolve) => (open = resolve));
     const seen = { reads: 0, uploads: 0, bytes: 0, uploadEnd: '' };
@@ -39,7 +39,7 @@ describe('the places of picture calls', () => {
         async *readPicture() {
           seen.reads += 1;
           await gate;
-          yield INFO;
+          yield { part: { case: 'info' as const, value: { mimeType: 'image/webp', sizeBytes: BigInt(more.sizeBytes ?? 0) } } };
           for (let n = 0; n < (more.chunks ?? 0); n += 1) {
             if (more.workMs !== undefined) await pause(more.workMs);
             yield { part: { case: 'chunk' as const, value: new Uint8Array(64 * 1024) } };
@@ -139,6 +139,56 @@ describe('the places of picture calls', () => {
     const s = await serve({ idleMs: 40 }, { chunks: 3, workMs: 120 });
     s.open();
     expect(await read(s.pictures)).toBe('ok');
+  });
+
+  /** Reads over a small window and takes 64 KiB every `everyMs`, by the real clock; answers how long the call lasted and what it took. */
+  const takeSlowly = async (baseUrl: string, everyMs: number, forMs: number): Promise<{ lasted: number; taken: number; ended: boolean }> => {
+    const session = http2.connect(baseUrl, { settings: { initialWindowSize: 64 * 1024 } });
+    session.on('error', () => {});
+    const stream = session.request({ ':method': 'POST', ':path': '/nwfl.mensa.v1.PictureService/ReadPicture', 'content-type': 'application/grpc', te: 'trailers' });
+    stream.on('error', () => {});
+    stream.end(new Uint8Array(5));
+    const from = performance.now();
+    let ended = false;
+    let taken = 0;
+    const over = new Promise<void>((resolve) => stream.once('close', () => ((ended = true), resolve())));
+    while (!ended && performance.now() - from < forMs) {
+      const part = stream.read() as Buffer | null;
+      taken += part?.length ?? 0;
+      await Promise.race([over, pause(everyMs)]);
+    }
+    const lasted = performance.now() - from;
+    session.destroy();
+    return { lasted, taken, ended };
+  };
+
+  it('WHOLE: ends the call of a reader who takes a little at a time, though never idle, and gives the place back', async () => {
+    const s = await serve({ reads: 1, anonymousReads: 1, idleMs: 400, wholeMs: 600, bytesPerSecond: 1_000_000 }, { chunks: 400, sizeBytes: 400_000 });
+    s.open();
+    // 600 ms and 400 KB at 1 MB/s: one second in all. 64 KiB every 100 ms would take 40 seconds.
+    const { lasted, taken, ended } = await takeSlowly(s.baseUrl, 100, 8_000);
+    expect(ended).toBe(true);
+    expect(taken).toBeGreaterThan(3 * 64 * 1024);
+    expect(lasted).toBeGreaterThan(950);
+    expect(lasted).toBeLessThan(4_000);
+    expect(s.lines).toContainEqual(expect.objectContaining({ rpc: 'nwfl.mensa.v1.PictureService/ReadPicture', code: 'canceled', reader_slow: true }));
+    expect(s.lines.some((line) => line['reader_idle'] === true)).toBe(false);
+    await vi.waitFor(async () => expect(await read(s.pictures)).toBe('ok'), 3_000);
+  });
+
+  it('WHOLE: the same reader is left alone while the time for its size lasts', async () => {
+    const s = await serve({ idleMs: 400, wholeMs: 600, bytesPerSecond: 1_000_000 }, { chunks: 400, sizeBytes: 60_000_000 });
+    s.open();
+    const { ended, taken } = await takeSlowly(s.baseUrl, 100, 2_500);
+    expect(ended).toBe(false);
+    expect(taken).toBeGreaterThan(10 * 64 * 1024);
+  });
+
+  it('WHOLE: a read that says nothing has the time without a size', async () => {
+    const s = await serve({ wholeMs: 300 });
+    const from = performance.now();
+    expect(await read(s.pictures)).toBe('Canceled');
+    expect(performance.now() - from).toBeGreaterThan(290);
   });
 
   it('HELD: a reader who leaves while a copy is fetched makes no room before the fetch is over', async () => {
