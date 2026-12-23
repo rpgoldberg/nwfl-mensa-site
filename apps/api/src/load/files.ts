@@ -34,7 +34,7 @@
 //   - A marked passage that is not claimed is still read as that passage in the
 //     public file, not only its words.
 //
-//   - Pictures that the public file only stores, wherever they hide, and the
+//   - Pictures that the public file only stores, in whatever place, and the
 //     masks of a claimed one: pictures.ts.
 //
 // What it cannot see: whether a painted area covers all it should, what a scan

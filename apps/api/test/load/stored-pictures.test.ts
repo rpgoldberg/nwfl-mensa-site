@@ -1,4 +1,4 @@
-// Every picture stored in a bundle's two PDFs, wherever it hides (src/load/pictures.ts): the public PDF stores
+// Every picture stored in a bundle's two PDFs, shown on a page or not (src/load/pictures.ts): the public PDF stores
 // none that the members PDF has not, and none that was taken out or painted, nor its masks. No database; all made up.
 import { deflateSync } from 'node:zlib';
 import { PDFDocument, PDFName, type PDFPage, type PDFRef, StandardFonts } from '@cantoo/pdf-lib';
@@ -124,6 +124,18 @@ describe('what a taken-out picture brings along', () => {
   ])('goes with it: %s, though the members PDF has the same', async (_label, more) => {
     expect(await check(await withPicture(more), await pdf())).toBe('loaded');
     expect(await check(await withPicture(more), await pdf((doc) => void mask(doc)))).toBe(STILL);
+  });
+
+  it('goes with it when the mask does not say it is a picture, and the public PDF has it as the mask of another', async () => {
+    const page = (first: boolean, masked: boolean) => pdf((doc, one) => {
+      const unsaid = Object.fromEntries(Object.entries(IMAGE).filter(([key]) => key !== 'Subtype'));
+      const bare = () => doc.context.register(doc.context.flateStream(pixels(41), unsaid));
+      if (first) one.node.setXObject(PDFName.of('P'), image(doc, pixels(37), { SMask: bare() }));
+      one.node.setXObject(PDFName.of('L'), image(doc, pixels(5), masked ? { SMask: bare() } : {}));
+      draw(doc, one, `${first ? at(60, 'P') : ''} ${at(300, 'L')}`);
+    });
+    expect(await check(await page(true, false), await page(false, false))).toBe('loaded');
+    expect(await check(await page(true, false), await page(false, true))).toBe(STILL);
   });
 
   /** Two pictures, each drawn by its own mask or under its own soft-mask group: alike and on two pages, or unlike and on one. */

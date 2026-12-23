@@ -1,5 +1,5 @@
 // ============================================================================
-// Every picture STORED in the two PDFs of a bundle, wherever it hides, for the
+// Every picture STORED in the two PDFs of a bundle, shown on a page or not, for the
 // issue loader (files.ts compares what the pages show).
 //
 // THE RULE: each picture stored anywhere in the public PDF is stored in the
@@ -284,7 +284,8 @@ export class StoredPictures {
 /** The filter a stream's data comes out of last, "" for none. */
 const lastFilter = ({ dict }: PDFStream): string => String(listOf(dict.lookup(name('Filter')), dict.context).at(-1) ?? '');
 
-const isPicture = (stream: PDFStream): boolean => stream.dict.lookup(name('Subtype')) === name('Image');
+/** A picture, also one that does not say so (a mask without its Subtype): only pictures have a width and a height. */
+const isPicture = ({ dict }: PDFStream): boolean => dict.lookup(name('Subtype')) === name('Image') || (!dict.has(name('Subtype')) && dict.has(name('Width')) && dict.has(name('Height')));
 
 /** Whether a stream may be content that draws: not a font's file, a colour profile, a function, a shading, or one of the file's own. */
 function mayDraw({ dict }: PDFStream): boolean {
