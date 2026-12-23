@@ -36,6 +36,8 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env['CI'],
   retries: process.env['CI'] ? 1 : 0,
+  // On CI two, half of the runner's four cores: said here, so that another machine does not change it.
+  ...(process.env['CI'] ? { workers: 2 } : {}),
   // On CI, where the suite runs in parts (web.yml, job e2e-part): a hang ends here, with its test named and
   // the report written, before the job's own limit cuts it off.
   globalTimeout: process.env['CI'] ? 25 * 60_000 : 0,

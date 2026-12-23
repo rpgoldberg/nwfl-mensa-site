@@ -119,15 +119,18 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci --ignore-scripts
+      # 20 to 120 s as a rule. A slow package mirror once took 16 minutes: better to end and run again.
       - run: npx playwright install --with-deps ${{ matrix.browser }}
+        timeout-minutes: 5
       - run: npm run build
-      # playwright.config.ts ends a hang after 25 minutes and names its test.
+      # playwright.config.ts ends a hang after 25 minutes and names its test. capped.sh leaves the machine
+      # 4 GB and the larger share of the CPU, so that it cannot lose touch with GitHub.
       - env:
           PROJECTS: ${{ matrix.projects }}
           SHARD: ${{ matrix.shard }}
           SHARDS: 3
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e/main.${{ matrix.browser }}-${{ matrix.shard }}.json
-        run: npm run e2e -- $PROJECTS --shard="$SHARD/$SHARDS"
+        run: sh scripts/capped.sh npm run e2e -- $PROJECTS --shard="$SHARD/$SHARDS"
       - name: Hand this part's list of tests to the last job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -163,25 +166,26 @@ jobs:
       - run: npm ci --ignore-scripts
       # One browser install for these suites.
       - run: npx playwright install --with-deps chromium webkit
+        timeout-minutes: 5
       - run: npm run build
       # The redaction leak test (REDACT R2b): this full build in front of the
       # real API over a throwaway Postgres seeded with canaries.
       - run: npm ci --ignore-scripts && npm run build
         working-directory: apps/api
       - run: sh ../api/scripts/test-db.sh start >> "$GITHUB_ENV"
-      - run: npm run e2e:redaction
+      - run: sh scripts/capped.sh npm run e2e:redaction
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e/redaction.json
       # EDITOR E7a: the officers' editor on the same real stack: write, save, send, approve, publish,
       # and the attacks on it.
-      - run: npm run e2e:editor-real
+      - run: sh scripts/capped.sh npm run e2e:editor-real
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e/editor-real.json
       - if: always() && env.NWFL_TEST_PG_CONTAINER != ''
         run: sh ../api/scripts/test-db.sh stop "$NWFL_TEST_PG_CONTAINER"
       # The canary: the same site built with sign-in off.
       - run: npm run build:public-only
-      - run: npm run e2e:public-only
+      - run: sh scripts/capped.sh npm run e2e:public-only
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e/public-only.json
       - name: Hand this part's list of tests to the last job
