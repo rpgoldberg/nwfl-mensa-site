@@ -27,6 +27,11 @@ function periods(): string[] {
   return out;
 }
 
+/** So many periods to a test: each is looked at in all the widths, and a test stays short. */
+const PER_TEST = 12;
+/** All the periods, in order, each in one part. */
+const PARTS = Array.from({ length: Math.ceil(periods().length / PER_TEST) }, (_, part) => periods().slice(part * PER_TEST, (part + 1) * PER_TEST));
+
 /** The site's own sizes by its cookie; the others as a browser's default font size. */
 async function useText(context: BrowserContext, baseURL: string, size: number): Promise<void> {
   await setPrefs(context, baseURL, { size: size === 175 ? 175 : 100 });
@@ -162,13 +167,18 @@ async function look(page: Page, wholePage = true): Promise<Look> {
   }, wholePage);
 }
 
-for (const size of TEXT) {
-  test(`at ${size} % text, every period and width from 300 px: the full toolbar on one row or the compact one, never clipped`, async ({ page, context, baseURL }) => {
-    test.setTimeout(300_000);
+test('the parts hold every period, each once', () => {
+  expect(PARTS.flat()).toEqual(periods());
+  expect(new Set(PARTS.flat()).size).toBe(61 + 2 * 14);
+});
+
+for (const [size, part, paths] of TEXT.flatMap((size) => PARTS.map((paths, part) => [size, part + 1, paths] as const))) {
+  test(`at ${size} % text, every width from 300 px, periods ${part} of ${PARTS.length}: the full toolbar on one row or the compact one, never clipped`, async ({ page, context, baseURL }) => {
+    test.setTimeout(60_000);
     await useText(context, baseURL!, size);
     const failures: string[] = [];
     const modes = new Set<string>();
-    for (const path of periods()) {
+    for (const path of paths) {
       await page.setViewportSize({ width: WIDTHS[0]!, height: 900 });
       await page.goto(path);
       await applyText(page, size);
