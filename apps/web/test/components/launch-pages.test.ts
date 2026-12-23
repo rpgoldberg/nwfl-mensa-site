@@ -226,7 +226,7 @@ describe('/privacy', () => {
   it("says this site's password stays with the sign-in service: a code grant with PKCE (src/lib/auth/oidc.ts), bearer tokens at the API (api/src/auth/jwt.ts), no password field", () => {
     expect(text).toContain("Your password for this site is kept by our sign-in service; the site's own pages never see it.");
     const oidc = readFileSync('src/lib/auth/oidc.ts', 'utf8');
-    expect(oidc).toContain('client.authorizationCodeGrant(');
+    expect(oidc).toMatch(/\bclient\s*\.authorizationCodeGrant\(/);
     expect(oidc).toContain("code_challenge_method: 'S256'");
     expect(readFileSync('../api/src/auth/jwt.ts', 'utf8')).toContain('jwtVerify(token, client.jwks');
     const pages = (readdirSync('src', { recursive: true }) as string[]).filter((f) => f.endsWith('.astro'));

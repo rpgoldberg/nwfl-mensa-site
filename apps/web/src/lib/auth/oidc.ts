@@ -30,6 +30,14 @@ function discover(cfg: AuthConfig): Promise<client.Configuration> {
   return discovered.config;
 }
 
+/**
+ * The ID token's algorithm is not one the held metadata lists: the provider's key has changed type since
+ * the metadata was read (RS256 to ES384, say). openid-client says so in the error's cause.
+ */
+function algorithmChanged(error: unknown): boolean {
+  return (error as { cause?: { cause?: { reason?: unknown } } }).cause?.cause?.reason === 'authorization server metadata';
+}
+
 /** For tests: read the metadata afresh. */
 export function forgetDiscovery(): void {
   discovered = undefined;
@@ -80,12 +88,18 @@ export async function finishSignIn(cfg: AuthConfig, responseUrl: URL, tx: Pick<S
   const config = await discover(cfg);
   const current = new URL(cfg.redirectUri);
   current.search = responseUrl.search;
-  const response = await client.authorizationCodeGrant(config, current, {
-    pkceCodeVerifier: tx.verifier,
-    expectedState: tx.state,
-    expectedNonce: tx.nonce,
-    idTokenExpected: true,
-  });
+  const response = await client
+    .authorizationCodeGrant(config, current, {
+      pkceCodeVerifier: tx.verifier,
+      expectedState: tx.state,
+      expectedNonce: tx.nonce,
+      idTokenExpected: true,
+    })
+    .catch((error: unknown) => {
+      // This sign-in fails (its code is single-use); the next one reads the metadata again and works.
+      if (algorithmChanged(error)) discovered = undefined;
+      throw error;
+    });
   // idTokenExpected: the grant fails without an ID token, so its claims are there.
   const claims = response.claims() as client.IDToken;
   return {
