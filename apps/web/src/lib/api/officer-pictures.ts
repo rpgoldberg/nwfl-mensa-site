@@ -12,7 +12,7 @@ import { PUBLIC_ONLY } from 'astro:env/server';
 import { apiLog } from '../../../server/log.mjs';
 import { traceInterceptor } from '../../../server/trace.mjs';
 import { type PictureNamesRule, type PicturePeopleRule, type PictureRule, PictureService, type PictureSetVersion, type SavePictureSetRequest_EntrySchema } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
-import { type ApiConfig, ApiNotFound, ApiUnavailable, READ_MAX_BYTES, type Reader, apiSetup, sendable } from './client';
+import { type ApiConfig, ApiNotFound, ApiUnavailable, PICTURE_SIZE, PICTURE_TIMEOUT_MS, type PictureOptions, type PictureRead, type PictureSizeName, READ_MAX_BYTES, type Reader, apiSetup, copyIn, sendable } from './client';
 import { DraftChanged, EditorRefused, NotAllowed, STALE_BASE, SignInAgain, baseTimestamp, plainReason } from './editor';
 import { failureOf } from './saving';
 
@@ -43,6 +43,8 @@ export interface OfficerPicturesApi {
   save(as: Reader, setId: string, base: string, pictures: PictureEntry[]): Promise<PictureSetVersion>;
   /** One picture, at the end of the draft. */
   add(as: Reader, setId: string, file: Buffer): Promise<{ pictureId: string }>;
+  /** A picture's copy for the officers' pages, published or not. */
+  copy(as: Reader, pictureId: string, size: PictureSizeName, options: PictureOptions): Promise<PictureRead>;
   rule(as: Reader): Promise<PictureRule>;
   setRule(as: Reader, rule: { people: PicturePeopleRule; names: PictureNamesRule }): Promise<PictureRule>;
 }
@@ -111,6 +113,17 @@ export function grpcOfficerPictures(config: ApiConfig, log: (line: string) => vo
       return call('SavePictureSet', as, async (o) => (await pictures.savePictureSet({ itemId: setId, ...(updatedAt ? { base: { updatedAt } } : {}), pictures: entries }, o)).working, setId);
     },
     add: (as, setId, file) => call('AddPicture', as, async (o) => ({ pictureId: (await pictures.addPicture(parts(setId, file), { ...o, timeoutMs: addTimeoutMs })).pictureId }), setId),
+    copy: async (as, pictureId, size, { signal, room }) => {
+      try {
+        return await call('PreviewPicture', as, (o) => copyIn(pictures.previewPicture({ pictureId, size: PICTURE_SIZE[size] }, { ...o, ...(signal ? { signal } : {}), timeoutMs: PICTURE_TIMEOUT_MS }), { known: undefined, room }), pictureId);
+      } catch (error) {
+        // Not an officer to the API, or not this officer's: to them there is no such picture.
+        if (error instanceof ApiNotFound || error instanceof NotAllowed || error instanceof SignInAgain) return { kind: 'not_found' };
+        if (error instanceof PicturesBusy) return { kind: 'busy' };
+        if (signal?.aborted === true) return { kind: 'left' };
+        throw error;
+      }
+    },
     rule: (as) => call('GetPictureRule', as, async (o) => (await pictures.getPictureRule({}, o)).rule),
     setRule: (as, rule) => call('SetPictureRule', as, async (o) => (await pictures.setPictureRule(rule, o)).rule),
   };
@@ -124,7 +137,7 @@ export function officerPicturesFromEnv(env: Record<string, string | undefined>, 
   if ('error' in setup) {
     log(JSON.stringify({ level: 'error', msg: setup.error }));
     const fail = (rpc: string) => () => Promise.reject(new ApiUnavailable(rpc));
-    return { set: fail('GetPictureSet'), save: fail('SavePictureSet'), add: fail('AddPicture'), rule: fail('GetPictureRule'), setRule: fail('SetPictureRule') };
+    return { set: fail('GetPictureSet'), save: fail('SavePictureSet'), add: fail('AddPicture'), copy: fail('PreviewPicture'), rule: fail('GetPictureRule'), setRule: fail('SetPictureRule') };
   }
   return grpcOfficerPictures(setup.config, log);
 }

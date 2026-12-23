@@ -119,6 +119,41 @@ describe('the other calls', () => {
   });
 });
 
+describe('a picture for an officer\'s page', () => {
+  const COPY = Buffer.from('a made-up picture');
+  const sha256 = createHash('sha256').update(COPY).digest();
+  const options = { known: undefined, signal: undefined, room: () => true };
+  const giving = (service: Partial<ServiceImpl<typeof PictureService>>) => pictures(service).then(({ api }) => api.copy(OFFICER, PICTURE, '512', options));
+
+  it('comes whole, as the officer, and is for no cache', async () => {
+    const seen: unknown[] = [];
+    const got = await giving({
+      previewPicture: async function* (req) {
+        seen.push([req.pictureId, req.size]);
+        yield { part: { case: 'info', value: { mimeType: 'image/webp', sizeBytes: BigInt(COPY.length), sha256, membersOnly: true } } };
+        yield { part: { case: 'chunk', value: COPY } };
+      },
+    });
+    expect(seen).toEqual([[PICTURE, 1]]);
+    expect(got).toMatchObject({ kind: 'picture', info: { type: 'image/webp', membersOnly: true } });
+    expect(COPY.equals((got as { bytes: Buffer }).bytes)).toBe(true);
+  });
+  it.each([
+    [Code.NotFound, { kind: 'not_found' }],
+    [Code.PermissionDenied, { kind: 'not_found' }],
+    [Code.Unauthenticated, { kind: 'not_found' }],
+    [Code.ResourceExhausted, { kind: 'busy' }],
+  ])('answers code %s with %j', async (code, expected) => {
+    // eslint-disable-next-line require-yield
+    expect(await giving({ previewPicture: async function* () { throw new ConnectError('x', code); } })).toEqual(expected);
+  });
+  it('is unavailable when the API is, and is not asked for by an id that is none', async () => {
+    // eslint-disable-next-line require-yield
+    await expect(giving({ previewPicture: async function* () { throw new ConnectError('x', Code.Internal); } })).rejects.toBeInstanceOf(ApiUnavailable);
+    expect(await (await pictures({})).api.copy(OFFICER, 'nonsense', '512', options)).toEqual({ kind: 'not_found' });
+  });
+});
+
 describe('the client of this environment', () => {
   it('is none without an API or in a public-only build, and fails every call when set up wrongly', async () => {
     const log: string[] = [];
