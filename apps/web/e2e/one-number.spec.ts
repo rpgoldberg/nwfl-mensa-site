@@ -31,9 +31,11 @@ test('a number a member already has: who, and what is done first; no Approve, an
 });
 
 test('two who wait on one number: each card names the other; one is approved only with the box, and the other leaves the queue', async ({ page }) => {
-  for (const [name, other] of [['Tess Firsttwin', 'Ty Secondtwin (ty@example.org)'], ['Ty Secondtwin', 'Tess Firsttwin (tess@example.org)']] as const) {
-    await expect(card(page, name).getByRole('note')).toContainText(`Someone else is also waiting with this membership number: ${other}. Only one person can have it. Approving this sign-up rejects the other.`);
-    await expect(card(page, name).getByRole('region', { name: 'Another claim on this number' })).toContainText('Waiting for approval');
+  const tess = ['Tess Firsttwin', 'tess@example.org'] as const;
+  const tyClaim = ['Ty Secondtwin', 'ty@example.org'] as const;
+  for (const [[name, email], [otherName, otherEmail]] of [[tess, tyClaim], [tyClaim, tess]] as const) {
+    await expect(card(page, name).getByRole('note')).toContainText(`Someone else is also waiting with this membership number: ${otherName} (${otherEmail}). Only one person can have it. Approving this sign-up rejects the other.`);
+    await expect(card(page, name).getByRole('region', { name: `Another claim on the number of ${name}, ${email}: ${otherName}, ${otherEmail}`, exact: true })).toContainText('Waiting for approval');
   }
   const ty = card(page, 'Ty Secondtwin');
   await ty.getByRole('button', { name: 'Approve' }).click();
