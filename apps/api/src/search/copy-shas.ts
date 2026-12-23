@@ -21,8 +21,8 @@
 // key as well (WRITTEN), read in the same statement as the row: after a restart,
 // a restore or a failover nothing remembered matches, and all is hashed again.
 //
-// The first search after a start would still hash every copy it meets, and on
-// a slow processor run out of its two seconds. So a warmer (startCopyWarmer,
+// The first search after a start would still hash every copy it meets, on its
+// reader's time. So a warmer (startCopyWarmer,
 // main.ts) hashes the copies served now ahead of any search, a few at a time
 // with a pause between, at the start and then each minute for what is new.
 // It only fills what is remembered: a search answers the same without it.

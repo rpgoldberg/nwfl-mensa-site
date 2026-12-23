@@ -111,7 +111,7 @@ describe.skipIf(!live)('the officers\' lists, with 400 pieces published', () => 
   });
 
   describe('1. read together', () => {
-    it('reads all 400 published pieces in a number of statements that does not grow with them, inside the site\'s three seconds', async () => {
+    it('reads all 400 published pieces in a number of statements that does not grow with them, inside the site\'s time limit', async () => {
       const started = performance.now();
       const { result, count } = await statements(() => content.listWorkingItems(EVERY, PUB));
       expect(result.items).toHaveLength(ISSUES + NEWS);

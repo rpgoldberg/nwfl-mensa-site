@@ -54,9 +54,8 @@
 // ledger says members are served a copy of.
 //
 // The conditions on a page are its FILE's, so they are asked once for each file
-// found and never once a page (ARCH-SCALE): an issue has ten pages or more, and
-// asked for each page against every mark on the site, a common word took
-// minutes with 200 issues. A page is ranked only once its file has passed.
+// found and never once a page (ARCH-SCALE): an issue has ten pages or more. A
+// page is ranked only once its file has passed.
 //
 // Hits that match equally come newest first: a loaded newsletter issue by the
 // month it is of (content/issue-order.ts), as the older ones were all loaded

@@ -1,6 +1,6 @@
 // ARCH-SCALE: SearchService.Search with 200 older issues beside the current one, over real gRPC against a real Postgres,
-// at the limits production runs with. What is held here:
-//   * a word on every page answers inside the search's own two seconds, on the first page and on the last, for both
+// with a small pool. What is held here:
+//   * a word on every page answers inside the search's time limit, on the first page and on the last, for both
 //     audiences, in a number of statements that does not grow with the number of issues found;
 //   * a stored copy is hashed once, not at every search, and a copy that changed, went or was withdrawn still gives no hit;
 //   * hits that match as well as each other come newest issue first, by the issue's own date and not by when it was loaded.
@@ -66,7 +66,7 @@ describe.skipIf(!live)('search with 200 older issues', () => {
   it.each([
     ['the public', ANYONE],
     ['a member', MEMBER],
-  ] as const)('answers a word on every page, first and last page of hits, for %s, inside its two seconds and in a bounded number of statements', async (_who, who) => {
+  ] as const)('answers a word on every page, first and last page of hits, for %s, inside its time limit and in a bounded number of statements', async (_who, who) => {
     for (const page of [1, 10]) {
       const { result, statements } = await watch(() => find('meeting', who, page));
       expect(result.hits).toHaveLength(10);
