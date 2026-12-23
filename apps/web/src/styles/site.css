@@ -1873,6 +1873,9 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
    column on a phone, the two previews side by side from 1100 px. */
 .button--wide { width: 100%; }
 .writer-start { margin: var(--space-4) 0; }
+/* ARCH-SCALE: the two lists of "Our news"; the one shown is marked by its frame and weight, not by colour alone. */
+.writer-lists { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-4) 0; }
+.writer-lists [aria-current="page"] { font-weight: 700; text-decoration: underline; border-width: 3px; }
 .writer-list { list-style: none; padding: 0; margin: var(--space-4) 0; display: grid; gap: var(--space-3); }
 .writer-card { margin: 0; }
 .writer-card h2 { overflow-wrap: anywhere; }

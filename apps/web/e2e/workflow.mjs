@@ -41,7 +41,7 @@
 // own, so tests in parallel never disturb each other.
 import { Code, ConnectError } from '@connectrpc/connect';
 import { createHash, randomUUID } from 'node:crypto';
-import { ContentKind, ItemState, ItemVisibility, VersionStatus } from '../src/gen/nwfl/mensa/v1/content_pb.js';
+import { ContentKind, ItemState, ItemVisibility, VersionStatus, WorkingItemList } from '../src/gen/nwfl/mensa/v1/content_pb.js';
 
 /** @typedef {{ sub: string, groups: string[] }} Caller */
 /** @typedef {{ id: string, slug: string, title: string }} Office */
@@ -70,6 +70,7 @@ const KINDS = new Map([
   [ContentKind.ANNOUNCEMENT, 'announcement'],
   [ContentKind.MINUTES, 'minutes'],
   [ContentKind.TREASURER_SUMMARY, 'treasurer_summary'],
+  [ContentKind.DOCUMENT, 'document'],
 ]);
 /** @type {Record<string, ContentKind>} */
 const KIND_OUT = Object.fromEntries([...KINDS].map(([k, v]) => [v, k]));
@@ -921,13 +922,23 @@ export function createWorkflow({ offices, now = () => new Date(), ruleFor = () =
         : req.states.length === 0
           ? ['draft', 'ready', 'cleared']
           : named.filter((s) => s === 'draft' || s === 'ready');
+      // ARCH-SCALE: one of the two lists, with no state named, holds items of every state; the issues by their own date.
+      const list = req.list ?? WorkingItemList.UNSPECIFIED;
+      const every = list !== WorkingItemList.UNSPECIFIED && !byVersion && named.length === 0;
       /** @type {string[]} */
-      const itemStates = byVersion ? [] : named.filter((s) => s === 'published' || s === 'withdrawn');
+      const itemStates = byVersion ? [] : every ? ['published', 'withdrawn'] : named.filter((s) => s === 'published' || s === 'withdrawn');
+      const issueOf = (/** @type {Item} */ i) => (i.kind === 'document' ? (/^pensa-mensa-([0-9]{4}-(?:0[1-9]|1[0-2]))(?:-|$)/.exec(i.slug)?.[1] ?? '') : '');
+      const inList = (/** @type {Item} */ i) => (list === WorkingItemList.ISSUES ? issueOf(i) !== '' : list !== WorkingItemList.NEWS || issueOf(i) === '' || i.working !== undefined);
+      const roles = rolesOf(caller);
+      const own = (/** @type {Item} */ i) => !req.mine || roles.admin || roles.offices.includes(officeById(i.officeId)?.slug ?? '');
       const byStatus = (/** @type {Item} */ i) => i.working !== undefined && states.includes(i.working.status);
       const listed = [...items.values()]
-        .filter((i) => (byStatus(i) || itemStates.includes(i.state)) && (req.officeId === '' || i.officeId === req.officeId) && (req.editionId === '' || (byStatus(i) ? i.working?.editionId : i.live?.editionId) === req.editionId))
-        .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || a.id.localeCompare(b.id));
-      return { items: listed.map((i) => itemMessage(i, caller)) };
+        .filter((i) => (byStatus(i) || itemStates.includes(i.state)) && (req.officeId === '' || i.officeId === req.officeId) && (req.editionId === '' || (byStatus(i) ? i.working?.editionId : i.live?.editionId) === req.editionId) && inList(i) && own(i))
+        .sort((a, b) => (list === WorkingItemList.ISSUES ? issueOf(b).localeCompare(issueOf(a)) : 0) || b.updatedAt.getTime() - a.updatedAt.getTime() || a.id.localeCompare(b.id));
+      const size = Math.min(req.pageSize || listed.length, 100);
+      const from = req.pageSize ? size * (Math.max(req.page, 1) - 1) : 0;
+      const shown = req.pageSize ? listed.slice(from, from + size) : listed;
+      return { items: shown.map((i) => itemMessage(i, caller)), total: list === WorkingItemList.UNSPECIFIED ? 0 : listed.length, list };
     },
 
     getWorkingItem: async (/** @type {any} */ req, /** @type {import('@connectrpc/connect').HandlerContext} */ ctx) => {

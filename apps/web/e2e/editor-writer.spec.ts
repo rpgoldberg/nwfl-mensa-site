@@ -38,9 +38,16 @@ const idOf = (page: Page) => EDIT.exec(page.url())?.[1] as string;
  * its card. Either holds its status chip and its Open link.
  */
 async function rowOf(page: Page, title: string) {
-  const table = page.getByRole('table', { name: 'Our news' });
-  if (await table.isVisible()) return table.getByRole('row').filter({ has: page.getByRole('rowheader', { name: title, exact: true }) });
-  return page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  for (;;) {
+    const table = page.getByRole('table', { name: 'Our news' });
+    const row = (await table.isVisible())
+      ? table.getByRole('row').filter({ has: page.getByRole('rowheader', { name: title, exact: true }) })
+      : page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+    // The tests share the list: what others wrote since may have moved the item to a later page (ARCH-SCALE).
+    const older = page.getByRole('link', { name: 'Older changes' });
+    if ((await row.count()) > 0 || (await older.count()) === 0) return row;
+    await older.click();
+  }
 }
 
 const textBox = (page: Page) => page.getByRole('textbox', { name: 'The text', exact: true });
@@ -263,6 +270,7 @@ test.describe('Our news: every item of the office, newest change first', () => {
     await expect(table.getByRole('columnheader')).toHaveText(['Title', 'Office', 'Status', 'Last change', 'Open it']);
     await expect(table.locator('thead th')).toHaveCount(5);
     for (const th of await table.locator('thead th').all()) await expect(th).toHaveAttribute('scope', 'col');
+    await rowOf(page, WORKFLOW.published.title);
     await expect(table.getByRole('rowheader', { name: WORKFLOW.published.title, exact: true })).toHaveAttribute('scope', 'row');
     await expect(page.locator('.writer-list')).toBeHidden();
   });
@@ -273,13 +281,63 @@ test.describe('Our news: every item of the office, newest change first', () => {
     await signIn(page, 'officer');
     await page.goto(LIST);
     await expect(page.getByRole('table')).toBeHidden();
-    await expect(page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: WORKFLOW.published.title, exact: true }) })).toBeVisible();
+    await expect(await rowOf(page, WORKFLOW.published.title)).toBeVisible();
+    await expect(page.getByRole('table')).toBeHidden();
   });
 
 });
 
+test.describe('Our news: the newsletter issues, a list of their own (ARCH-SCALE)', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('opens from the news, newest issue first, a page at a time, and an officer finds the oldest and can take it down', async ({ page }) => {
+    await page.goto('/');
+    await signIn(page, 'officer');
+    await page.goto(LIST);
+    const lists = page.getByRole('navigation', { name: 'Lists' });
+    await expect(lists.getByRole('link', { name: 'News and reports' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByText('Seeded issue')).toHaveCount(0);
+    await lists.getByRole('link', { name: 'Newsletter issues' }).click();
+    await expect(page).toHaveURL(`${SITE_URL}${LIST}?list=issues`);
+    await expect(lists.getByRole('link', { name: 'Newsletter issues' })).toHaveAttribute('aria-current', 'page');
+    const open = page.getByRole('link', { name: /^Open Seeded issue/ });
+    await expect(open).toHaveCount(50);
+    await expect(open.first()).toHaveAccessibleName('Open Seeded issue 2018-12');
+    await expect(page.getByText('Page 1 of 2.')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Newer issues' })).toHaveCount(0);
+    const older = page.getByRole('link', { name: 'Older issues' });
+    expect((await older.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await older.click();
+    await expect(open).toHaveCount(10);
+    await expect(open.last()).toHaveAccessibleName('Open Seeded issue 2014-01');
+    await expect(page.getByRole('link', { name: 'Newer issues' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Older issues' })).toHaveCount(0);
+    const href = (await open.last().getAttribute('href')) as string;
+    await page.goto(href.replace('/news/', '/approvals/'));
+    await expect(page.getByRole('link', { name: 'Take down' })).toBeVisible();
+  });
+
+  test('a page past the last goes to the last one', async ({ page }) => {
+    await page.goto('/');
+    await signIn(page, 'officer');
+    await page.goto(`${LIST}?list=issues&page=9`);
+    await expect(page).toHaveURL(`${SITE_URL}${LIST}?list=issues&page=2`);
+  });
+});
+
 // axe runs in the page: these have script on.
 test.describe('Our news: reflow', () => {
+  test('the newsletter issues too: no sideways scroll on a phone, and axe finds nothing', async ({ page }) => {
+    for (const width of [375, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto('/');
+      if (width === 375) await signIn(page, 'officer');
+      await page.goto(`${LIST}?list=issues`);
+      expect(await sideways(page)).toBeLessThanOrEqual(0);
+      expect(await axe(page)).toEqual([]);
+    }
+  });
+
   for (const [width, size, what, shape] of [
     [1280, SIZES[6], 'the largest text on a wide screen', 'cards'],
     [1280, 140, 'large text, still a table', 'table'],
