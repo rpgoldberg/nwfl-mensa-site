@@ -60,6 +60,7 @@ const known = (header: string | null): string | undefined => /"([0-9a-f]{64})"/.
 
 function headersOf(info: PictureInfo): Record<string, string> {
   return {
+    'Accept-Ranges': 'none',
     'X-Robots-Tag': 'noindex',
     'X-Content-Type-Options': 'nosniff',
     ...(info.membersOnly ? { 'Cache-Control': 'private, no-store' } : { 'Cache-Control': PRIVATE_CACHE, ETag: `"${info.sha256}"` }),

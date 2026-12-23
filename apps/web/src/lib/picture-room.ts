@@ -27,7 +27,7 @@ export interface RoomLimits {
   personWaiting: number;
 }
 
-export const PICTURE_LIMITS: RoomLimits = { reads: 11, visitorReads: 8, personReads: 4, bytes: 12 * MIB, visitorBytes: 9 * MIB, personBytes: 6 * MIB, waiting: 400, personWaiting: 60 };
+export const PICTURE_LIMITS: RoomLimits = { reads: 11, visitorReads: 8, personReads: 4, bytes: 12 * MIB, visitorBytes: 9 * MIB, personBytes: 6 * MIB, waiting: 200, personWaiting: 30 };
 
 /** A signed-in person, whose token goes with the read; undefined is a visitor. */
 export type Who = string | undefined;

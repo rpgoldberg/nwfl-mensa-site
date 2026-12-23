@@ -274,7 +274,6 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
 
   const readPicture = async (id: string, size: PictureSizeName, as: Reader | undefined, { known, signal, room }: PictureOptions): Promise<PictureRead> => {
     const headers = authorization(as);
-    const over = new AbortController();
     const wrong = (why: string) => new ConnectError(why, Code.DataLoss);
     try {
       return await call(
@@ -283,11 +282,12 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
           try {
             const messages = pictures.readPicture(
               { pictureId: id, size: PICTURE_SIZE[size], knownSha256: Buffer.from(known ?? '', 'hex') },
-              { signal: signal === undefined ? over.signal : AbortSignal.any([signal, over.signal]), timeoutMs: PICTURE_TIMEOUT_MS, ...(headers ? { headers } : {}) },
+              { ...(signal ? { signal } : {}), timeoutMs: PICTURE_TIMEOUT_MS, ...(headers ? { headers } : {}) },
             );
             let info: PictureInfo | undefined;
             let bytes = Buffer.alloc(0);
             let at = 0;
+            // Returning before its end lets the call go.
             for await (const { part } of messages) {
               if (info === undefined) {
                 if (part.case !== 'info') throw wrong('the answer did not start with its info');
@@ -318,9 +318,6 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
     } catch (error) {
       if (error instanceof ApiNotFound) return { kind: 'not_found' };
       throw error;
-    } finally {
-      // An answer not read to its end is let go.
-      over.abort();
     }
   };
 

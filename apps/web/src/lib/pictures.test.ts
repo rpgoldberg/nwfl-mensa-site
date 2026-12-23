@@ -43,6 +43,7 @@ describe('a picture', () => {
     const response = await get(deps(whole));
     expect(response.status).toBe(200);
     expect(Object.fromEntries(response.headers)).toEqual({
+      'accept-ranges': 'none',
       'cache-control': 'private, max-age=60, stale-while-revalidate=60',
       'content-length': String(BYTES.length),
       'content-type': 'image/webp',
@@ -127,6 +128,14 @@ describe('who is asked for', () => {
     expect(d.asked.mock.calls.map(([, , as]) => as as Reader | undefined)).toEqual([MEMBER, undefined]);
   });
 
+  it('counts as a visitor from then on, also where the API counts their own four', async () => {
+    const d = deps((id, size, as, options) => (as === undefined ? whole(id, size, as, options) : Promise.reject(new ApiTokenRefused('ReadPicture'))));
+    const enter = vi.spyOn(d.room, 'enter');
+    await get(d, { reader: MEMBER, person: 'sub' });
+    await get(d, { reader: { bearer: 'x', enrolee: false }, person: 'other' });
+    expect(enter.mock.calls.map(([who]) => who)).toEqual(['sub', undefined, undefined]);
+  });
+
   it('is a visitor when the account is not in the group', async () => {
     const d = deps(whole);
     await get(d, { reader: { bearer: 'x', enrolee: false }, person: 'sub' });
@@ -172,6 +181,31 @@ describe('when there is no room', () => {
     const d = deps((...args) => (busy-- > 0 ? Promise.resolve({ kind: 'busy' }) : whole(...args)), { waitMs: 5_000 });
     expect((await get(d)).status).toBe(200);
     expect(d.asked).toHaveBeenCalledTimes(3);
+  });
+
+  it('waits while another web server holds every place of the API, and goes on once it lets go', async () => {
+    // Two servers, each with its own room, ask one API with twelve places, nine of them for visitors.
+    let held = 0;
+    const gates: (() => void)[] = [];
+    const api = (hold: boolean): Api => async (...args) => {
+      if (held >= 9) return { kind: 'busy' };
+      held += 1;
+      if (hold) await new Promise<void>((resolve) => gates.push(resolve));
+      held -= 1;
+      return whole(...args);
+    };
+    const other = deps(api(true), { waitMs: 5_000 });
+    const one = deps(api(false), { waitMs: 5_000 });
+    const theirs = Array.from({ length: 8 }, () => get(other));
+    held += 1;
+    await vi.waitFor(() => expect(gates).toHaveLength(8));
+    let answered = 0;
+    const ours = Array.from({ length: 12 }, () => get(one).then((response) => ((answered += 1), response.status)));
+    await vi.waitFor(() => expect(one.asked.mock.calls.length).toBeGreaterThan(8));
+    expect(answered).toBe(0);
+    gates.forEach((go) => go());
+    expect(new Set(await Promise.all(ours))).toEqual(new Set([200]));
+    expect((await Promise.all(theirs)).every((response) => response.status === 200)).toBe(true);
   });
 
   it('says "try again" once the time is over, and stops for a reader who has left', async () => {
