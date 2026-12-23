@@ -20,7 +20,8 @@
 //       either. A grant built at run time, or one the text misses, fails the catalog test instead.
 //   (c) the protos: no RPC request carries a bytes field, nested or not, but the frozen exemptions;
 //       the store's messages are exempt because this api only sends them, so what the server's own routes register
-//       is of nwfl.mensa.v1 or the health service, and nothing else;
+//       is of nwfl.mensa.v1 or the health service, and nothing else. However a file is written, the server does not start
+//       with a service that is not on its list (test/grpc/served-services.test.ts);
 //       and every RPC's request tree (each field's name, number, type and label, recursively) matches
 //       the committed snapshot untrusted-pdf.requests.json, so any new RPC or request field is reviewed.
 //   (d) the lift: UNTRUSTED_PDF_READY (src/pdf/untrusted.ts) may be true only when both LIFT_TESTS

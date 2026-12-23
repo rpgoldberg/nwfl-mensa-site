@@ -49,6 +49,7 @@ import { DEFAULT_EDGE_CLIENT_IDS, MACHINE_SERVICES, type TokenVerifier, isEdgePe
 import type { StructuredLogger } from '../platform/logger.js';
 import { codeName } from './interceptors.js';
 import { MAX_PICTURE_READS, MAX_UPLOADS, PICTURE_CALL_LIMITS, type PictureCallLimits, PicturePlaces, pictureCallKind } from './picture-calls.js';
+import { SERVED_SERVICES } from './routes.js';
 import { REQUEST_INFO, type RequestInfo, requestId } from './request.js';
 
 export const GRPC_PROTOCOLS = { grpc: true, grpcWeb: false, connect: false } as const;
@@ -155,6 +156,18 @@ export function createConnectHandler(options: GrpcServerOptions, values?: (reque
   });
 }
 
+/**
+ * The same routes, but registering any service that is not on SERVED_SERVICES throws, so the server does not start. The
+ * list is what the canary, the leak contract and the PDF gate look at; the service itself is compared, not its name.
+ */
+function onlyServed(routes: GrpcServerOptions['routes']): GrpcServerOptions['routes'] {
+  return (router) => {
+    routes(router);
+    const other = router.handlers.find((handler) => !SERVED_SERVICES.includes(handler.service));
+    if (other !== undefined) throw new Error(`the server does not start: ${other.service.typeName} is not on SERVED_SERVICES (grpc/routes.ts)`);
+  };
+}
+
 export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server {
   const { logger } = options;
   const receiveDeadlineMs = options.receiveDeadlineMs ?? RECEIVE_DEADLINE_MS;
@@ -166,7 +179,7 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
   const pictureLimits = { ...PICTURE_CALL_LIMITS, ...options.pictures };
   const picturePlaces = new PicturePlaces(pictureLimits);
   const infos = new WeakMap<http2.Http2ServerRequest, RequestInfo>();
-  const connect = createConnectHandler(options, (request) => {
+  const connect = createConnectHandler({ ...options, routes: onlyServed(options.routes) }, (request) => {
     const values = createContextValues();
     values.set(REQUEST_INFO, infos.get(request));
     return values;

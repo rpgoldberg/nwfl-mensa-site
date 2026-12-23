@@ -36,7 +36,7 @@ import type { CopyShas } from '../search/copy-shas.js';
 import { liveCurrency, searchRoutes } from '../search/service.js';
 import { healthRoutes } from './health.js';
 
-/** Every service apiRoutes registers. The canary sweeps the reads of each. */
+/** Every service apiRoutes registers. The canary sweeps the reads of each, and the server starts with no other (server.ts). */
 export const SERVED_SERVICES: readonly DescService[] = [
   Health,
   EventService,
