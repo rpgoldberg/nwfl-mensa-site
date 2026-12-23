@@ -62,6 +62,14 @@ const vp8x = (width: number, height: number, flags: number): Buffer => {
   return riff('VP8X', data);
 };
 export const webp = (width: number, height: number): Buffer => vp8x(width, height, 0);
+/** The two plain kinds, with no extended header: a lossy one, as most programs write, and a lossless one. */
+export const lossyWebp = (width: number, height: number): Buffer => riff('VP8 ', Buffer.concat([Buffer.from([0x10, 0, 0, 0x9d, 0x01, 0x2a]), Buffer.from([width & 0xff, width >> 8, height & 0xff, height >> 8])]));
+export const losslessWebp = (width: number, height: number): Buffer => {
+  const data = Buffer.alloc(5);
+  data[0] = 0x2f;
+  data.writeUInt32LE((width - 1) | ((height - 1) << 14), 1);
+  return riff('VP8L', data);
+};
 /** A WebP whose header says it moves (the animation flag). */
 export const animatedWebp = (width: number, height: number): Buffer => vp8x(width, height, 0x02);
 

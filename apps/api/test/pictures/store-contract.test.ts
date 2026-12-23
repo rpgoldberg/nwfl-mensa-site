@@ -17,7 +17,7 @@ import http2 from 'node:http2';
 import { describe, expect, it } from 'vitest';
 import { PictureStoreService, Rendition, file_media_pictures_v1_picture_store } from '../../src/gen/media/pictures/v1/picture_store_pb.js';
 import { createConnectHandler } from '../../src/grpc/server.js';
-import { animatedPng, animatedWebp, heic, jpeg, png, webp } from '../helpers/made-up-pictures.js';
+import { animatedPng, animatedWebp, heic, jpeg, losslessWebp, lossyWebp, png, webp } from '../helpers/made-up-pictures.js';
 import { FakePictureStore, MAX_CHUNK, putParts } from '../helpers/picture-store.js';
 import { closeHard, listen } from '../helpers/servers.js';
 
@@ -103,7 +103,7 @@ describe('the fake store: put', () => {
 
   it('takes JPEG, PNG, WebP and HEIC, by content', async () => {
     const client = clientOf(new FakePictureStore());
-    for (const bytes of [jpeg(40, 30), png(40, 30), webp(40, 30), heic(40, 30)]) {
+    for (const bytes of [jpeg(40, 30), png(40, 30), webp(40, 30), lossyWebp(40, 30), losslessWebp(40, 30), heic(40, 30)]) {
       expect((await put(client, randomUUID(), bytes)).renditions.at(-1)).toMatchObject({ width: 40, height: 30 });
     }
   });

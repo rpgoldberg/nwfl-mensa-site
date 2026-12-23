@@ -56,7 +56,8 @@ function decoded(read: () => Size | undefined): Size {
   let size: Size | undefined;
   try {
     size = read();
-  } catch {
+  } catch (error) {
+    if (error instanceof ConnectError) throw error;
     size = undefined;
   }
   if (size === undefined || size.width < 1 || size.height < 1) throw invalid('UNDECODABLE');
@@ -71,8 +72,19 @@ function jpegSize(bytes: Buffer): Size | undefined {
 }
 
 function webpSize(bytes: Buffer): Size | undefined {
-  // Only the extended header, which the tests' own WebP has.
-  return bytes.toString('latin1', 12, 16) === 'VP8X' ? { width: bytes.readUIntLE(24, 3) + 1, height: bytes.readUIntLE(27, 3) + 1 } : undefined;
+  switch (bytes.toString('latin1', 12, 16)) {
+    case 'VP8X':
+      if ((bytes.readUInt8(20) & 0x02) !== 0) throw invalid('ANIMATED');
+      return { width: bytes.readUIntLE(24, 3) + 1, height: bytes.readUIntLE(27, 3) + 1 };
+    case 'VP8 ':
+      return { width: bytes.readUInt16LE(26) & 0x3fff, height: bytes.readUInt16LE(28) & 0x3fff };
+    case 'VP8L': {
+      const bits = bytes.readUInt32LE(21);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+    }
+    default:
+      return undefined;
+  }
 }
 
 function heicSize(bytes: Buffer): Size | undefined {
@@ -90,9 +102,7 @@ function inspect(bytes: Buffer, heicAllowed: boolean): Size {
     return size;
   }
   if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') {
-    const size = decoded(() => webpSize(bytes));
-    if ((bytes.readUInt8(20) & 0x02) !== 0) throw invalid('ANIMATED');
-    return size;
+    return decoded(() => webpSize(bytes));
   }
   if (heicAllowed && ['ftypheic', 'ftypheix'].includes(bytes.toString('latin1', 4, 12))) return decoded(() => heicSize(bytes));
   throw invalid('UNSUPPORTED_FORMAT');
