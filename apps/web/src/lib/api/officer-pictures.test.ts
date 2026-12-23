@@ -71,7 +71,7 @@ describe('a picture sent to the API', () => {
     const { api, log } = await failing(error);
     const failure = await api.add(OFFICER, SET, FILE).catch((e: unknown) => e);
     expect(failure).toBeInstanceOf(kind);
-    if (failure instanceof EditorRefused) expect(failure.reason).toBe(error.rawMessage.replace('\n', ' '));
+    if (failure instanceof EditorRefused) expect(failure.reason).toBe(error.rawMessage.replaceAll('\n', ' '));
     expect(log).toHaveLength(1);
     expect(log[0]).not.toContain('officer.tok-en');
     expect(log[0]).not.toContain(error.rawMessage);
