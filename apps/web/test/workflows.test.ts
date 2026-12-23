@@ -144,6 +144,11 @@ describe('dependabot.yml', () => {
     expect(updates.find((block) => block['package-ecosystem'] === 'npm')!.groups).toEqual({ 'npm-minor-patch': { 'exclude-patterns': ['@playwright/test'], 'update-types': ['minor', 'patch'] } });
   });
 
+  it('waits until an npm package or an action is seven days old, with no exception by name (GitHub leaves security updates out of the wait)', () => {
+    const { updates } = parse(t) as { updates: { 'package-ecosystem': string; cooldown?: unknown }[] };
+    for (const kind of ['npm', 'github-actions']) expect(updates.find((block) => block['package-ecosystem'] === kind)!.cooldown, kind).toEqual({ 'default-days': 7 });
+  });
+
   it('stops the postgres image majors, so the migration image stays on the live major (DEP-89)', () => {
     expect(ignores('docker')).toEqual(['postgres major']);
     expect(ignores('github-actions')).toEqual([]);
