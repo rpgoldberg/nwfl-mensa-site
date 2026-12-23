@@ -1,5 +1,6 @@
 // Who a request is counted against (visitor.mjs), and each visitor's share. Documentation addresses only.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LARGE_BUDGET } from '../connection-limit.mjs';
 import { NAMED_SHARE, UNNAMED_SHARE, UNNAMED_VISITOR, addressKey, visitorOf, visitorShares } from '../visitor.mjs';
 
 const TUNNEL = 'cloudflared.nwfl-edge.serviceaccount.identity.linkerd.mesh.example';
@@ -90,6 +91,20 @@ describe('visitorShares', () => {
     expect(b.bytes(5)).toBe(true);
     a.done();
     expect(shares.take('192.0.2.1')!.bytes(NAMED_SHARE.bytes - 5)).toBe(true);
+  });
+
+  it('holds files that are no PDF to a part of those bytes, half of what the site has for them', () => {
+    expect(NAMED_SHARE.files).toBe(LARGE_BUDGET / 2);
+    // Six readers opening the viewer at once: its two files, 1.8 MB.
+    expect(NAMED_SHARE.files).toBeGreaterThan(6 * 1.85 * 1e6);
+    const shares = visitorShares();
+    const place = shares.take('192.0.2.1')!;
+    expect(place.bytes(NAMED_SHARE.files, true)).toBe(true);
+    expect(place.bytes(1, true)).toBe(false);
+    expect(place.bytes(NAMED_SHARE.bytes - NAMED_SHARE.files)).toBe(true);
+    expect(place.bytes(1)).toBe(false);
+    place.done();
+    expect(shares.take('192.0.2.1')!.bytes(NAMED_SHARE.files, true)).toBe(true);
   });
 
   it('forgets an address within ten seconds of its last request ending, and holds few', () => {

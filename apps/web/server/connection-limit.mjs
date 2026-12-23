@@ -46,7 +46,7 @@ const LARGE_BYTES = 128 * 1024;
 /** The most of one answer that waits in memory: Linux's default send buffer (tcp_wmem, 4 MiB) and node's own. */
 const KERNEL_BYTES = 4 * MB + 128 * 1024;
 /** What all large answers but PDFs may hold together. PDFs have PDF_MEMORY (src/lib/pdf-answer.ts): measured together. */
-export const LARGE_BUDGET = 32 * MB;
+export const LARGE_BUDGET = 24 * MB;
 
 /**
  * max: the most connections open at once. headersMs: for the whole header to arrive. requestMs: for the
@@ -249,7 +249,7 @@ export function connectionLimit(limits = {}) {
       }
       // A PDF's page has counted its bytes already, against its own total and its visitor's share (takeBytes).
       const held = share.asked ? 0 : Math.min(bytes, KERNEL_BYTES);
-      const whose = large + held > budget ? BUSY : place && !share.asked && !place.bytes(bytes) ? YOURS : undefined;
+      const whose = large + held > budget ? BUSY : place && !share.asked && !place.bytes(bytes, true) ? YOURS : undefined;
       if (whose) {
         restore();
         count(whose === BUSY ? 'refused' : 'visitor');

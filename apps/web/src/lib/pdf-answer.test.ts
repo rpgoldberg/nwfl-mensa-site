@@ -214,6 +214,44 @@ describe('pdfAnswer', () => {
     expect(pdfBytesHeld()).toEqual({ all: 0, signedOut: 0 });
   });
 
+  it('has no answer past the visitor’s own share either: the file is let go unread, and others have theirs', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const size = 10 * MIB;
+    const made: ReturnType<typeof file>[] = [];
+    const server = createSiteServer(
+      async (_req, res) => {
+        const f = file(size);
+        made.push(f);
+        const answered = await pdfAnswer(f, { 'Content-Type': 'application/pdf', 'Content-Length': String(size) }, false);
+        await writeResponse(answered ?? new Response('busy', { status: 503 }), res);
+      },
+      { connections: { shares: true } },
+    );
+    servers.push(server);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as net.AddressInfo;
+    const from = (ip: string) => ({ 'l5d-client-id': 'cloudflared.nwfl-edge.serviceaccount.identity.linkerd.mesh.example', 'cf-connecting-ip': ip });
+    const hold = async (ip: string) => {
+      const s = net.connect(port, '127.0.0.1');
+      sockets.push(s);
+      s.on('error', () => undefined);
+      s.pause();
+      s.write(`GET / HTTP/1.1\r\nHost: x\r\n${Object.entries(from(ip)).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`);
+      await once(s, 'connect');
+    };
+    await hold('192.0.2.1');
+    await hold('192.0.2.1');
+    await vi.waitFor(() => expect(pdfBytesHeld().all).toBe(2 * size));
+    const mine = await fetch(`http://127.0.0.1:${port}/`, { headers: from('192.0.2.1') });
+    expect(mine.status).toBe(503);
+    expect(made[2]!.seen).toMatchObject({ read: 0, letGo: true });
+    expect(pdfBytesHeld().all).toBe(2 * size);
+    const other = await fetch(`http://127.0.0.1:${port}/`, { headers: from('192.0.2.2') });
+    expect(other.status).toBe(200);
+    expect((await other.arrayBuffer()).byteLength).toBe(size);
+  });
+
   it('fails, with nothing sent and nothing held, when the file breaks off or is not its size', async () => {
     await expect(pdfAnswer(file(MIB, { broken: true }), {}, false)).rejects.toThrow('the api broke off');
     await expect(pdfAnswer({ ...file(MIB), size: MIB + 1 }, {}, false)).rejects.toThrow('not the size');

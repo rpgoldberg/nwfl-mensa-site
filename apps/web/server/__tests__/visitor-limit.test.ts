@@ -246,7 +246,7 @@ describe('large answers', () => {
   it('that nobody takes fill an address’s share, then the whole budget; small pages go on; a taken one frees its bytes', async () => {
     const { port } = await serve();
     const each = 4 * MB;
-    const perAddress = Math.floor(NAMED_SHARE.bytes / each);
+    const perAddress = Math.floor(NAMED_SHARE.files / each);
     const mine = await Promise.all(Array.from({ length: perAddress }, () => send(port, `/big/${each}`, A, { read: false })));
     await new Promise((r) => setTimeout(r, 200));
     expect(await status(port, `/big/${each}`, A)).toBe(429);
@@ -309,7 +309,7 @@ describe('large answers', () => {
 
   it('count whole against their visitor, though the connection never holds all of one', async () => {
     const { port } = await serve();
-    const most = Math.floor(NAMED_SHARE.bytes / (10 * MB));
+    const most = Math.floor(NAMED_SHARE.files / (10 * MB));
     for (let i = 0; i < most; i++) await send(port, `/big/${10 * MB}`, A, { read: false });
     await new Promise((x) => setTimeout(x, 200));
     expect(await status(port, `/big/${10 * MB}`, A)).toBe(429);
@@ -406,7 +406,7 @@ describe('a file whose page counts its bytes itself (a PDF, src/lib/pdf-answer.t
     await send(port, `/static/${10 * MB}`, A, { read: false });
     await new Promise((r) => setTimeout(r, 200));
     expect(await status(port, `/pdf/${10 * MB}`, A)).toBe(503);
-    expect(await status(port, `/static/${10 * MB}`, A)).toBe(429);
+    expect(await status(port, `/static/${5 * MB}`, A)).toBe(429);
     expect(await status(port, `/pdf/${10 * MB}`, B)).toBe(200);
     first.socket.resume();
     await until(() => first.ended() === 'end');
@@ -418,6 +418,10 @@ describe('a file whose page counts its bytes itself (a PDF, src/lib/pdf-answer.t
     await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
     const { port } = server.address() as AddressInfo;
     for (let i = 0; i < 4; i++) expect(await status(port, '/x', A)).toBe(200);
+  });
+
+  it('is not held to a share on an answer that has none set', () => {
+    expect(takeBytes({} as http.ServerResponse, 100 * MB)).toBe(true);
   });
 
   it('is not held to a share where there is none', async () => {
