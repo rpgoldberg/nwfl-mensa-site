@@ -76,7 +76,9 @@ describe('/privacy', () => {
     expect(text).toContain('The Admin and the Membership Officer can also see a sign-up that was not approved.');
     const roles = readFileSync('../api/src/auth/roles.ts', 'utf8');
     expect(roles).toContain('if (!roles.membershipApprover && !roles.admin) throw denied();');
-    expect(roles).toContain('if (!roles.admin && !roles.offices.includes(MEMBERSHIP_OFFICE)) throw denied();');
+    // MEMBERS-PAGE: the rule as a yes or no (isSignupReopener), which requireSignupReopener refuses on.
+    expect(roles).toContain('return roles.admin || roles.offices.includes(MEMBERSHIP_OFFICE);');
+    expect(roles).toContain('if (!isSignupReopener(caller)) throw denied();');
   });
 
   it('lists exactly who can see it, the membership check with the four fields it is sent (api/src/membership/verifier.ts), and that no page shows it to anyone else', () => {

@@ -338,9 +338,10 @@ export declare type RejectedSignup = Message<"nwfl.mensa.v1.RejectedSignup"> & {
 export declare const RejectedSignupSchema: GenMessage<RejectedSignup>;
 
 /**
- * PROFILE-ID: an approved member's own profile, read by its owner alone. The
- * names are as typed at sign-up until the member changes them; the number is
- * shown, never changed.
+ * PROFILE-ID: an approved member's own profile, read by its owner (and, by
+ * MEMBERS-PAGE GetMember, by the Admin and the Membership Officer). The names
+ * are as typed at sign-up until the member changes them; the number is shown,
+ * never changed.
  *
  * @generated from message nwfl.mensa.v1.MemberProfile
  */
@@ -429,6 +430,34 @@ export declare type Member = Message<"nwfl.mensa.v1.Member"> & {
    * @generated from field: bool recheck_due = 7;
    */
   recheckDue: boolean;
+
+  /**
+   * MEMBERS-PAGE (switched on): what the reported local group makes them;
+   * unspecified while OFFICER_VERIFY is off, and when none was reported.
+   *
+   * @generated from field: nwfl.mensa.v1.LocalGroupStanding local_group_standing = 8;
+   */
+  localGroupStanding: LocalGroupStanding;
+
+  /**
+   * MEMBERS-PAGE (switched on): true exactly where RevokeAffiliate would end
+   * their officer tools for an Admin other than themselves: a guest member an Admin's grant gave them to, approved
+   * as a member first or granted straight from a waiting sign-up an approver
+   * could have approved by hand as a guest. False while OFFICER_VERIFY is off,
+   * for an affiliate with no sign-up, and for one the check now places in the
+   * chapter's own group.
+   *
+   * @generated from field: bool granted = 9;
+   */
+  granted: boolean;
+
+  /**
+   * MEMBERS-PAGE: the account's id for a page address, as GetMember takes it:
+   * opaque, stable, and never the membership number nor the subject.
+   *
+   * @generated from field: string id = 10;
+   */
+  id: string;
 };
 
 /**
@@ -792,11 +821,28 @@ export declare const RejectSignupResponseSchema: GenMessage<RejectSignupResponse
  */
 export declare type ListMembersRequest = Message<"nwfl.mensa.v1.ListMembersRequest"> & {
   /**
-   * Only the accounts due for the yearly re-check.
+   * Only the accounts due for the yearly re-check: as filter RECHECK_DUE, kept
+   * for sites from before the filter.
    *
    * @generated from field: bool recheck_due_only = 1;
    */
   recheckDueOnly: boolean;
+
+  /**
+   * MEMBERS-PAGE: the start of the display name or of any of its later words,
+   * so a full name or its end finds the person; for the Admin and the
+   * Membership Officer, also the start of the typed first name, last name or
+   * both. Any case; at most 80 characters (NFC), no control character. Empty:
+   * everyone. Never matched against the number.
+   *
+   * @generated from field: string query = 2;
+   */
+  query: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.MemberFilter filter = 3;
+   */
+  filter: MemberFilter;
 };
 
 /**
@@ -820,6 +866,48 @@ export declare type ListMembersResponse = Message<"nwfl.mensa.v1.ListMembersResp
  * Use `create(ListMembersResponseSchema)` to create a new message.
  */
 export declare const ListMembersResponseSchema: GenMessage<ListMembersResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetMemberRequest
+ */
+export declare type GetMemberRequest = Message<"nwfl.mensa.v1.GetMemberRequest"> & {
+  /**
+   * Member id.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetMemberRequest.
+ * Use `create(GetMemberRequestSchema)` to create a new message.
+ */
+export declare const GetMemberRequestSchema: GenMessage<GetMemberRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetMemberResponse
+ */
+export declare type GetMemberResponse = Message<"nwfl.mensa.v1.GetMemberResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Member member = 1;
+   */
+  member?: Member | undefined;
+
+  /**
+   * For the Admin and the Membership Officer only, when the person's approved
+   * sign-up holds it; name_lock is not set here.
+   *
+   * @generated from field: nwfl.mensa.v1.MemberProfile profile = 2;
+   */
+  profile?: MemberProfile | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetMemberResponse.
+ * Use `create(GetMemberResponseSchema)` to create a new message.
+ */
+export declare const GetMemberResponseSchema: GenMessage<GetMemberResponse>;
 
 /**
  * @generated from message nwfl.mensa.v1.RemoveMemberRequest
@@ -918,6 +1006,40 @@ export declare type GrantAffiliateResponse = Message<"nwfl.mensa.v1.GrantAffilia
  * Use `create(GrantAffiliateResponseSchema)` to create a new message.
  */
 export declare const GrantAffiliateResponseSchema: GenMessage<GrantAffiliateResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.RevokeAffiliateRequest
+ */
+export declare type RevokeAffiliateRequest = Message<"nwfl.mensa.v1.RevokeAffiliateRequest"> & {
+  /**
+   * Member id.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.RevokeAffiliateRequest.
+ * Use `create(RevokeAffiliateRequestSchema)` to create a new message.
+ */
+export declare const RevokeAffiliateRequestSchema: GenMessage<RevokeAffiliateRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.RevokeAffiliateResponse
+ */
+export declare type RevokeAffiliateResponse = Message<"nwfl.mensa.v1.RevokeAffiliateResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.MemberAccount account = 1;
+   */
+  account?: MemberAccount | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.RevokeAffiliateResponse.
+ * Use `create(RevokeAffiliateResponseSchema)` to create a new message.
+ */
+export declare const RevokeAffiliateResponseSchema: GenMessage<RevokeAffiliateResponse>;
 
 /**
  * @generated from message nwfl.mensa.v1.ListRejectedSignupsRequest
@@ -1519,6 +1641,45 @@ export enum HandApproval {
 export declare const HandApprovalSchema: GenEnum<HandApproval>;
 
 /**
+ * MEMBERS-PAGE: which accounts ListMembers lists.
+ *
+ * @generated from enum nwfl.mensa.v1.MemberFilter
+ */
+export enum MemberFilter {
+  /**
+   * Everyone listed, as ALL.
+   *
+   * @generated from enum value: MEMBER_FILTER_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: MEMBER_FILTER_ALL = 1;
+   */
+  ALL = 1,
+
+  /**
+   * Due for the yearly re-check (Member recheck_due).
+   *
+   * @generated from enum value: MEMBER_FILTER_RECHECK_DUE = 2;
+   */
+  RECHECK_DUE = 2,
+
+  /**
+   * Guest members: their reported local group is not the chapter's own.
+   * Needs OFFICER_VERIFY: switched off, FAILED_PRECONDITION.
+   *
+   * @generated from enum value: MEMBER_FILTER_GUESTS = 3;
+   */
+  GUESTS = 3,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.MemberFilter.
+ */
+export declare const MemberFilterSchema: GenEnum<MemberFilter>;
+
+/**
  * PROFILE-ERASE: why the Admin corrects a membership number: a fixed choice,
  * never free text, so the audit log never holds a number or a name.
  *
@@ -1677,6 +1838,23 @@ export declare const MembershipService: GenService<{
     output: typeof ListMembersResponseSchema;
   },
   /**
+   * MEMBERS-PAGE: one account by its id (Member id), for the callers
+   * ListMembers admits. Its profile (the names, the number, the reported local
+   * group) only for the Admin or the Membership Officer (nwfl-admin,
+   * nwfl-office-membership), and each read that returns it is audited (as
+   * ExportEdition's reads are: the audit row records the read, it changes
+   * nothing read). A missing, waiting or removed account alike: NOT_FOUND.
+   *
+   * @generated from rpc nwfl.mensa.v1.MembershipService.GetMember
+   */
+  getMember: {
+    methodKind: "unary";
+    input: typeof GetMemberRequestSchema;
+    output: typeof GetMemberResponseSchema;
+  },
+  /**
+   * Approvers and the Admin, never on their own account.
+   *
    * @generated from rpc nwfl.mensa.v1.MembershipService.RemoveMember
    */
   removeMember: {
@@ -1712,6 +1890,20 @@ export declare const MembershipService: GenService<{
     methodKind: "unary";
     input: typeof GrantAffiliateRequestSchema;
     output: typeof GrantAffiliateResponseSchema;
+  },
+  /**
+   * MEMBERS-PAGE (switched on): the Admin only, never on themselves. Ends the
+   * officer tools of a guest member an Admin granted them (Member granted):
+   * they are a guest member again, with member reading, and the grant is
+   * cleared. Anything else, and anything while switched off:
+   * FAILED_PRECONDITION. No such account (or a removed one): NOT_FOUND.
+   *
+   * @generated from rpc nwfl.mensa.v1.MembershipService.RevokeAffiliate
+   */
+  revokeAffiliate: {
+    methodKind: "unary";
+    input: typeof RevokeAffiliateRequestSchema;
+    output: typeof RevokeAffiliateResponseSchema;
   },
   /**
    * REOPEN: the Admin or the Membership Officer only (nwfl-admin, nwfl-office-membership). The

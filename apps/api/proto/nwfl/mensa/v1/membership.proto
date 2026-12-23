@@ -244,9 +244,10 @@ message RejectedSignup {
   string membership_number = 9;
 }
 
-// PROFILE-ID: an approved member's own profile, read by its owner alone. The
-// names are as typed at sign-up until the member changes them; the number is
-// shown, never changed.
+// PROFILE-ID: an approved member's own profile, read by its owner (and, by
+// MEMBERS-PAGE GetMember, by the Admin and the Membership Officer). The names
+// are as typed at sign-up until the member changes them; the number is shown,
+// never changed.
 message MemberProfile {
   string first_name = 1;
   string last_name = 2;
@@ -271,6 +272,31 @@ message Member {
   // Verified more than 12 months ago: due for the yearly re-check. After 13
   // months the account reads at public level until it is verified again.
   bool recheck_due = 7;
+  // MEMBERS-PAGE (switched on): what the reported local group makes them;
+  // unspecified while OFFICER_VERIFY is off, and when none was reported.
+  LocalGroupStanding local_group_standing = 8;
+  // MEMBERS-PAGE (switched on): true exactly where RevokeAffiliate would end
+  // their officer tools for an Admin other than themselves: a guest member an Admin's grant gave them to, approved
+  // as a member first or granted straight from a waiting sign-up an approver
+  // could have approved by hand as a guest. False while OFFICER_VERIFY is off,
+  // for an affiliate with no sign-up, and for one the check now places in the
+  // chapter's own group.
+  bool granted = 9;
+  // MEMBERS-PAGE: the account's id for a page address, as GetMember takes it:
+  // opaque, stable, and never the membership number nor the subject.
+  string id = 10;
+}
+
+// MEMBERS-PAGE: which accounts ListMembers lists.
+enum MemberFilter {
+  // Everyone listed, as ALL.
+  MEMBER_FILTER_UNSPECIFIED = 0;
+  MEMBER_FILTER_ALL = 1;
+  // Due for the yearly re-check (Member recheck_due).
+  MEMBER_FILTER_RECHECK_DUE = 2;
+  // Guest members: their reported local group is not the chapter's own.
+  // Needs OFFICER_VERIFY: switched off, FAILED_PRECONDITION.
+  MEMBER_FILTER_GUESTS = 3;
 }
 
 // PROFILE-ERASE: why the Admin corrects a membership number: a fixed choice,
@@ -366,6 +392,16 @@ service MembershipService {
   rpc ListMembers(ListMembersRequest) returns (ListMembersResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // MEMBERS-PAGE: one account by its id (Member id), for the callers
+  // ListMembers admits. Its profile (the names, the number, the reported local
+  // group) only for the Admin or the Membership Officer (nwfl-admin,
+  // nwfl-office-membership), and each read that returns it is audited (as
+  // ExportEdition's reads are: the audit row records the read, it changes
+  // nothing read). A missing, waiting or removed account alike: NOT_FOUND.
+  rpc GetMember(GetMemberRequest) returns (GetMemberResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Approvers and the Admin, never on their own account.
   rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse);
   // The yearly re-check, confirmed by an officer: an approver confirms a
   // member, which dates its verification today (a lapsed account becomes a
@@ -380,6 +416,12 @@ service MembershipService {
   // the check confirmed their number, last name and first name. Switched on,
   // the Admin only, and a pending sign-up only as a guest or unconfirmed.
   rpc GrantAffiliate(GrantAffiliateRequest) returns (GrantAffiliateResponse);
+  // MEMBERS-PAGE (switched on): the Admin only, never on themselves. Ends the
+  // officer tools of a guest member an Admin granted them (Member granted):
+  // they are a guest member again, with member reading, and the grant is
+  // cleared. Anything else, and anything while switched off:
+  // FAILED_PRECONDITION. No such account (or a removed one): NOT_FOUND.
+  rpc RevokeAffiliate(RevokeAffiliateRequest) returns (RevokeAffiliateResponse);
   // REOPEN: the Admin or the Membership Officer only (nwfl-admin, nwfl-office-membership). The
   // rejected sign-ups that can be reopened (the account the rejection closed is still closed),
   // newest first, never the caller's own.
@@ -489,12 +531,32 @@ message RejectSignupRequest {
 message RejectSignupResponse {}
 
 message ListMembersRequest {
-  // Only the accounts due for the yearly re-check.
+  // Only the accounts due for the yearly re-check: as filter RECHECK_DUE, kept
+  // for sites from before the filter.
   bool recheck_due_only = 1;
+  // MEMBERS-PAGE: the start of the display name or of any of its later words,
+  // so a full name or its end finds the person; for the Admin and the
+  // Membership Officer, also the start of the typed first name, last name or
+  // both. Any case; at most 80 characters (NFC), no control character. Empty:
+  // everyone. Never matched against the number.
+  string query = 2;
+  MemberFilter filter = 3;
 }
 
 message ListMembersResponse {
   repeated Member members = 1;
+}
+
+message GetMemberRequest {
+  // Member id.
+  string id = 1;
+}
+
+message GetMemberResponse {
+  Member member = 1;
+  // For the Admin and the Membership Officer only, when the person's approved
+  // sign-up holds it; name_lock is not set here.
+  MemberProfile profile = 2;
 }
 
 message RemoveMemberRequest {
@@ -519,6 +581,15 @@ message GrantAffiliateRequest {
 }
 
 message GrantAffiliateResponse {
+  MemberAccount account = 1;
+}
+
+message RevokeAffiliateRequest {
+  // Member id.
+  string id = 1;
+}
+
+message RevokeAffiliateResponse {
   MemberAccount account = 1;
 }
 
