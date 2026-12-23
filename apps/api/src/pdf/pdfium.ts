@@ -219,10 +219,10 @@ export class Page {
   }
 
   /**
-   * Every picture the page draws, at any depth, in the order it draws them: its bounds, and its content as a SHA-256 of its
+   * Every picture the page draws, at any depth, in the order it draws them: its bounds, its size ("96x48"), and its content as a SHA-256 of its
    * size in pixels and its data (a JPEG or the like as it is stored, any other unpacked, so another packing is the same picture).
    */
-  pictureContents(): Array<{ box: Box; sha256: string }> {
+  pictureContents(): Array<{ box: Box; sha256: string; size: string }> {
     const m = this.m;
     // imageObjects takes the last of its list first, so it gives them from last to first.
     return this.imageObjects()
@@ -233,7 +233,8 @@ export class Page {
         try {
           m.FPDFImageObj_GetImagePixelSize(object, at, at + 4);
           m.FPDFImageObj_GetImageDataDecoded(object, at + 8, size);
-          return { box, sha256: createHash('sha256').update(rt(m).HEAPU8.subarray(at, at + 8 + size)).digest('hex') };
+          const [width = 0, height = 0] = new Uint32Array(rt(m).HEAPU8.slice(at, at + 8).buffer);
+          return { box, size: `${width}x${height}`, sha256: createHash('sha256').update(rt(m).HEAPU8.subarray(at, at + 8 + size)).digest('hex') };
         } finally {
           rt(m).wasmExports.free(at);
         }

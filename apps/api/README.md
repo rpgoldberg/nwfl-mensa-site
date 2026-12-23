@@ -511,11 +511,20 @@ With nothing cut, in one PDF for both or in two, `approval.nothingCut` must be
 A marked passage that is not claimed must still be readable as that passage in
 the public PDF, not only as the same words.
 
-The loader cannot see whether a painted area covers all it should, what a scan
-painted over shows, words drawn as lines and shapes, a picture the public PDF uses
-as a pattern to fill with, or a passage nobody claimed and nobody cut. A picture
-taken out of one page may stand on another: a logo does, and nothing is said of
-it. So people look at the pages before a bundle is made.
+The same holds for what the public PDF only stores, whether a page shows it or
+not: a form, a pattern, an annotation, an object nothing refers to. Every picture
+in it is one the members PDF has, or the new one of a painted claim or a painted
+scan. A picture that was taken out or painted is stored nowhere, nor is anything
+it brings along: its masks, its alternates, the soft mask it is drawn under. It
+may stay where the members PDF draws it and nobody claims it, as a logo does on
+another page (`src/load/pictures.ts`).
+
+What the loader cannot see, so people look at the pages before a bundle is made:
+
+- whether a painted area covers all it should, and what a painted scan shows;
+- words drawn as lines and shapes, or as a shading;
+- a passage nobody claimed and nobody cut, and a picture that stays on one page
+  though it was taken out of another.
 
 ### Replacing an issue
 
