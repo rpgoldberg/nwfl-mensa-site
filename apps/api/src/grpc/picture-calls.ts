@@ -12,7 +12,11 @@
 //             Each read also has a whole time, from its admission on: PICTURE_WHOLE_MS
 //             and its size at PICTURE_BYTES_PER_SECOND, so that taking a little now
 //             and then does not keep a place.
-//   uploads   MAX_UPLOADS at once. One with no token is refused on its headers.
+//   uploads   MAX_UPLOADS at once, and one for each person. One with no token is
+//             refused on its headers. Another is only LOOKED at first, at most
+//             MAX_UPLOAD_LOOKS at once: the handler takes a place with enterUpload once
+//             it knows that the caller may send at all, without waiting for a byte, so
+//             whoever may not send never holds one.
 //             The sender has UPLOAD_MS for the whole file; nothing of it is kept
 //             (pictures/upload.ts passes each chunk on), so what a call may hold is
 //             the connection's own window and one message.
@@ -22,7 +26,7 @@
 // reader who leaves while a copy is being fetched does not make room for another
 // before that fetch is over.
 // ============================================================================
-import { Code, ConnectError, type Interceptor } from '@connectrpc/connect';
+import { Code, ConnectError, type ContextValues, type Interceptor } from '@connectrpc/connect';
 import { requestInfoOf } from './request.js';
 
 const SERVICE = 'nwfl.mensa.v1.PictureService';
@@ -32,6 +36,7 @@ const UPLOAD = `${SERVICE}/AddPicture`;
 export const MAX_PICTURE_READS = 12;
 export const MAX_ANONYMOUS_PICTURE_READS = 9;
 export const MAX_UPLOADS = 2;
+export const MAX_UPLOAD_LOOKS = 4;
 export const PICTURE_IDLE_MS = 10_000;
 export const PICTURE_WHOLE_MS = 30_000;
 export const PICTURE_BYTES_PER_SECOND = 20_000;
@@ -44,13 +49,14 @@ export interface PictureCallLimits {
   reads: number;
   anonymousReads: number;
   uploads: number;
+  looks: number;
   idleMs: number;
   /** A read's whole time: this, and its size at `bytesPerSecond`. */
   wholeMs: number;
   bytesPerSecond: number;
   uploadMs: number;
 }
-export const PICTURE_CALL_LIMITS: PictureCallLimits = { reads: MAX_PICTURE_READS, anonymousReads: MAX_ANONYMOUS_PICTURE_READS, uploads: MAX_UPLOADS, idleMs: PICTURE_IDLE_MS, wholeMs: PICTURE_WHOLE_MS, bytesPerSecond: PICTURE_BYTES_PER_SECOND, uploadMs: UPLOAD_MS };
+export const PICTURE_CALL_LIMITS: PictureCallLimits = { reads: MAX_PICTURE_READS, anonymousReads: MAX_ANONYMOUS_PICTURE_READS, uploads: MAX_UPLOADS, looks: MAX_UPLOAD_LOOKS, idleMs: PICTURE_IDLE_MS, wholeMs: PICTURE_WHOLE_MS, bytesPerSecond: PICTURE_BYTES_PER_SECOND, uploadMs: UPLOAD_MS };
 
 /** One call's place, from its admission until its stream is closed and its work has stopped. */
 export class PicturePlace {
@@ -65,6 +71,8 @@ export class PicturePlace {
     private readonly limits: Pick<PictureCallLimits, 'idleMs' | 'wholeMs' | 'bytesPerSecond'>,
     private readonly end: ((why: 'reader_idle' | 'reader_slow') => void) | undefined,
     private readonly release: () => void,
+    /** An upload's: takes a place for this person, or throws. */
+    readonly enter?: (subject: string) => void,
   ) {
     this.carries(0);
   }
@@ -103,16 +111,33 @@ export class PicturePlace {
 
 /** Who holds a place now. */
 export class PicturePlaces {
-  readonly #held = { reads: 0, anonymousReads: 0, uploads: 0 };
+  readonly #held = { reads: 0, anonymousReads: 0, looks: 0 };
+  /** Who is sending now. */
+  readonly #senders = new Set<string>();
   constructor(private readonly limits: PictureCallLimits) {}
 
   /** A place for the call, or undefined when there is none for it. */
   admit(kind: PictureCallKind, anonymous: boolean, end: (why: 'reader_idle' | 'reader_slow') => void): PicturePlace | undefined {
     const held = this.#held;
     if (kind === 'upload') {
-      if (held.uploads >= this.limits.uploads) return undefined;
-      held.uploads += 1;
-      return new PicturePlace(this.limits, undefined, () => (held.uploads -= 1));
+      if (held.looks >= this.limits.looks) return undefined;
+      held.looks += 1;
+      let sender: string | undefined;
+      return new PicturePlace(
+        this.limits,
+        undefined,
+        () => {
+          if (sender === undefined) held.looks -= 1;
+          else this.#senders.delete(sender);
+        },
+        (subject) => {
+          if (this.#senders.has(subject)) throw new ConnectError('You are sending a picture already. Wait until it is done.', Code.ResourceExhausted);
+          if (this.#senders.size >= this.limits.uploads) throw new ConnectError('Others are sending pictures just now. Try again in a minute.', Code.ResourceExhausted);
+          this.#senders.add(subject);
+          held.looks -= 1;
+          sender = subject;
+        },
+      );
     }
     if (held.reads >= this.limits.reads || (anonymous && held.anonymousReads >= this.limits.anonymousReads)) return undefined;
     held.reads += 1;
@@ -122,6 +147,13 @@ export class PicturePlaces {
       if (anonymous) held.anonymousReads -= 1;
     });
   }
+}
+
+/** Takes the upload's place for this person, once the handler knows that they may send. Without one nothing is taken in. */
+export function enterUpload(values: ContextValues, subject: string): void {
+  const enter = requestInfoOf(values)?.picture?.enter;
+  if (enter === undefined) throw new ConnectError('no place for an upload', Code.Internal);
+  enter(subject);
 }
 
 /** Tells a place when the API works for its call and when it waits for the reader. Outermost, so all of its work counts. */

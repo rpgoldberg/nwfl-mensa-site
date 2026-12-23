@@ -4,8 +4,9 @@
 //   IDLE     a reader who takes nothing has the call ended; the API's own time does not count.
 //   WHOLE    nor may a reader take a little now and then: each read has a whole time, by its size.
 //   HELD     a place comes back when the stream is closed AND the work for it has stopped.
-//   UPLOAD   no token: refused on the headers. Its own time limit, whole.
-import { type Client, Code, type ConnectRouter, createClient } from '@connectrpc/connect';
+//   UPLOAD   no token: refused on the headers. A place only once the caller was looked at, and one for each person. Its own
+//            time limit, whole.
+import { type Client, Code, ConnectError, type ConnectRouter, createClient } from '@connectrpc/connect';
 import { createGrpcTransport } from '@connectrpc/connect-node';
 import http2 from 'node:http2';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -13,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { PictureService, PictureSize } from '../../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { accessLogInterceptor } from '../../src/grpc/interceptors.js';
-import { PICTURE_CALL_LIMITS, type PictureCallLimits, PicturePlaces, pictureCallInterceptor, pictureCallKind } from '../../src/grpc/picture-calls.js';
+import { PICTURE_CALL_LIMITS, type PictureCallLimits, PicturePlaces, enterUpload, pictureCallInterceptor, pictureCallKind } from '../../src/grpc/picture-calls.js';
 import { createGrpcServer } from '../../src/grpc/server.js';
 import { createStructuredLogger } from '../../src/platform/logger.js';
 import { captureLogs, closeHard, listen } from '../helpers/servers.js';
@@ -45,7 +46,11 @@ describe('the places of picture calls', () => {
             yield { part: { case: 'chunk' as const, value: new Uint8Array(64 * 1024) } };
           }
         },
-        addPicture: async (requests) => {
+        addPicture: async (requests, ctx) => {
+          const who = ctx.requestHeader.get('x-who') ?? 'sub-one';
+          if (who === 'slow-look') await gate;
+          if (who === 'nobody' || who === 'slow-look') throw new ConnectError('not permitted', Code.PermissionDenied);
+          enterUpload(ctx.values, who);
           seen.uploads += 1;
           try {
             for await (const { part } of requests) if (part.case === 'chunk') seen.bytes += part.value.length;
@@ -227,6 +232,7 @@ describe('the places of picture calls', () => {
   });
 
   describe('UPLOAD', () => {
+    const person = (who: string) => ({ headers: { ...TOKEN.headers, 'x-who': who } });
     async function* slowly(count: number, everyMs: number) {
       yield { part: { case: 'head' as const, value: {} } };
       for (let n = 0; n < count; n += 1) {
@@ -246,10 +252,58 @@ describe('the places of picture calls', () => {
       s.open();
       const first = s.pictures.addPicture(slowly(4, 60), TOKEN);
       await vi.waitFor(() => expect(s.seen.uploads).toBe(1));
-      await expect(s.pictures.addPicture(slowly(1, 1), TOKEN)).rejects.toMatchObject({ code: Code.ResourceExhausted });
+      await expect(s.pictures.addPicture(slowly(1, 1), person('sub-two'))).rejects.toMatchObject({ code: Code.ResourceExhausted, rawMessage: 'Others are sending pictures just now. Try again in a minute.' });
       expect(await read(s.pictures)).toBe('ok');
       await first;
       await expect(s.pictures.addPicture(slowly(1, 1), TOKEN)).resolves.toBeDefined();
+    });
+
+    it('gives one person one place, and it back', async () => {
+      const s = await serve({ uploads: 2 });
+      const first = s.pictures.addPicture(slowly(4, 60), person('sub-one'));
+      await vi.waitFor(() => expect(s.seen.uploads).toBe(1));
+      await expect(s.pictures.addPicture(slowly(1, 1), person('sub-one'))).rejects.toMatchObject({ code: Code.ResourceExhausted, rawMessage: 'You are sending a picture already. Wait until it is done.' });
+      await expect(s.pictures.addPicture(slowly(1, 1), person('sub-two'))).resolves.toBeDefined();
+      await first;
+      await expect(s.pictures.addPicture(slowly(1, 1), person('sub-one'))).resolves.toBeDefined();
+    });
+
+    /** A call that sends its headers and nothing else. */
+    const silent = (baseUrl: string, who: string) => {
+      const session = http2.connect(baseUrl);
+      session.on('error', () => {});
+      const stream = session.request({ ':method': 'POST', ':path': '/nwfl.mensa.v1.PictureService/AddPicture', 'content-type': 'application/grpc', te: 'trailers', authorization: 'Bearer made-up', 'x-who': who });
+      stream.on('error', () => {});
+      stream.resume();
+      const state = { ended: false };
+      stream.once('close', () => (state.ended = true));
+      return { state, stop: () => session.destroy() };
+    };
+
+    it('gives none to a caller who may not send, however many of their calls say nothing', async () => {
+      const s = await serve({ uploads: 1 });
+      const calls = [1, 2, 3].map(() => silent(s.baseUrl, 'nobody'));
+      try {
+        await vi.waitFor(() => expect(calls.map((call) => call.state.ended)).toEqual([true, true, true]), 3_000);
+        await expect(s.pictures.addPicture(slowly(1, 1), person('sub-one'))).resolves.toBeDefined();
+      } finally {
+        for (const call of calls) call.stop();
+      }
+    });
+
+    it('looks at no more than a few callers at once, and holds no place while it looks', async () => {
+      const s = await serve({ uploads: 1, looks: 2 });
+      const first = silent(s.baseUrl, 'slow-look');
+      await pause(100);
+      await expect(s.pictures.addPicture(slowly(1, 1), person('sub-one'))).resolves.toBeDefined();
+      const second = silent(s.baseUrl, 'slow-look');
+      await pause(100);
+      await expect(s.pictures.addPicture(slowly(1, 1), person('sub-one'))).rejects.toMatchObject({ code: Code.ResourceExhausted });
+      s.open();
+      await vi.waitFor(() => expect([first.state.ended, second.state.ended]).toEqual([true, true]), 3_000);
+      await expect(s.pictures.addPicture(slowly(1, 1), person('sub-one'))).resolves.toBeDefined();
+      first.stop();
+      second.stop();
     });
 
     it('may take longer than any other call, and not longer than its own limit', async () => {

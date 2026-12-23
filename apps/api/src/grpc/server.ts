@@ -48,7 +48,7 @@ import http2 from 'node:http2';
 import { DEFAULT_EDGE_CLIENT_IDS, MACHINE_SERVICES, type TokenVerifier, isEdgePeer, rejectAllTokens } from '../auth/caller.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import { codeName } from './interceptors.js';
-import { MAX_PICTURE_READS, MAX_UPLOADS, PICTURE_CALL_LIMITS, type PictureCallLimits, PicturePlaces, pictureCallKind } from './picture-calls.js';
+import { MAX_PICTURE_READS, MAX_UPLOADS, MAX_UPLOAD_LOOKS, PICTURE_CALL_LIMITS, type PictureCallLimits, PicturePlaces, pictureCallKind } from './picture-calls.js';
 import { SERVED_SERVICES } from './routes.js';
 import { REQUEST_INFO, type RequestInfo, requestId } from './request.js';
 
@@ -70,7 +70,7 @@ export const MAX_ACTIVE_STREAMS = 24;
 export const MAX_EDGE_STREAMS_PER_CLIENT = 4;
 /** The agent's, the verifier's and the link checker's budgets together. */
 export const MAX_EDGE_STREAMS = 3 * MAX_EDGE_STREAMS_PER_CLIENT;
-export const MAX_CONCURRENT_STREAMS = MAX_ACTIVE_STREAMS + MAX_EDGE_STREAMS + MAX_PICTURE_READS + MAX_UPLOADS;
+export const MAX_CONCURRENT_STREAMS = MAX_ACTIVE_STREAMS + MAX_EDGE_STREAMS + MAX_PICTURE_READS + MAX_UPLOADS + MAX_UPLOAD_LOOKS;
 export const RECEIVE_DEADLINE_MS = 10_000;
 export const MAX_SESSION_MEMORY_MB = 16;
 /** How long the rest of a refused picture may still be on its way before its stream is closed. */
@@ -158,13 +158,15 @@ export function createConnectHandler(options: GrpcServerOptions, values?: (reque
 
 /**
  * The same routes, but registering any service that is not on SERVED_SERVICES throws, so the server does not start. The
- * list is what the canary, the leak contract and the PDF gate look at; the service itself is compared, not its name.
+ * list is what the canary, the leak contract and the PDF gate look at; the service and the method themselves are compared, not their names.
  */
 function onlyServed(routes: GrpcServerOptions['routes']): GrpcServerOptions['routes'] {
   return (router) => {
     routes(router);
-    const other = router.handlers.find((handler) => !SERVED_SERVICES.includes(handler.service));
-    if (other !== undefined) throw new Error(`the server does not start: ${other.service.typeName} is not on SERVED_SERVICES (grpc/routes.ts)`);
+    // The method must be one of that service's own, at its own address: a method can say it belongs to another service.
+    const listed = ({ service, method, requestPath }: (typeof router.handlers)[number]): boolean => SERVED_SERVICES.includes(service) && service.methods.includes(method) && requestPath === `/${service.typeName}/${method.name}`;
+    const other = router.handlers.find((handler) => !listed(handler));
+    if (other !== undefined) throw new Error(`the server does not start: ${other.requestPath.slice(1)} is not on SERVED_SERVICES (grpc/routes.ts)`);
   };
 }
 

@@ -7,6 +7,7 @@
 // Every person and text is made up.
 import { type Client, Code, ConnectError, createRouterTransport } from '@connectrpc/connect';
 import { createHash, randomUUID } from 'node:crypto';
+import http2 from 'node:http2';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ContentKind, ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import {
@@ -81,6 +82,13 @@ describe('a picture on its way in (upload.ts)', () => {
     }
     return { state, requests: source() as unknown as Parameters<typeof incoming>[0] };
   };
+  it('waits a short time for the head, and says so', async () => {
+    const never = { [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) } as unknown as Parameters<typeof incoming>[0];
+    const at = performance.now();
+    await expect(incoming(never, 50)).rejects.toMatchObject({ code: Code.DeadlineExceeded, rawMessage: 'Nothing arrived. Send the picture again.' });
+    expect(performance.now() - at).toBeLessThan(2_000);
+  });
+
   const drain = async (chunks: AsyncIterable<Uint8Array>): Promise<number> => {
     let n = 0;
     for await (const one of chunks) n += one.length;
@@ -267,6 +275,55 @@ describe.skipIf(!live)('PictureService: pictures', () => {
       expect((await working(item)).pictures).toEqual([]);
     });
 
+    it('looks at the caller before it waits for a byte, so nobody without the right keeps an officer out', async () => {
+      const item = await newSet();
+      const held = [];
+      for (const [token, status] of [['member-token', '5'], ['member-token', '5'], ['lone-webmaster-token', '7'], ['officer-token', '7'], ['agent-token', '7']] as const) {
+        const session = http2.connect(api.baseUrl);
+        session.on('error', () => {});
+        const stream = session.request({ ':method': 'POST', ':path': '/nwfl.mensa.v1.PictureService/AddPicture', 'content-type': 'application/grpc', te: 'trailers', authorization: `Bearer ${token}` });
+        stream.on('error', () => {});
+        const from = performance.now();
+        const said = await new Promise<string | undefined>((resolve) => {
+          let code: string | undefined;
+          for (const event of ['response', 'trailers'] as const) stream.on(event, (headers: http2.IncomingHttpHeaders) => (code ??= headers['grpc-status'] as string | undefined));
+          stream.on('close', () => resolve(code));
+          stream.resume();
+        });
+        expect([token, said]).toEqual([token, status]);
+        expect(performance.now() - from).toBeLessThan(3_000);
+        held.push(session);
+      }
+      await expect(add(item)).resolves.toBeDefined();
+      for (const session of held) session.destroy();
+    });
+
+    it('says in the log that the sender broke off, and does not blame the store', async () => {
+      const item = await newSet();
+      const bytes = Buffer.concat([fresh(), Buffer.alloc(200_000)]);
+      const from = api.logs.length;
+      const away = new AbortController();
+      async function* breaks() {
+        for await (const part of parts(item, bytes)) {
+          yield part;
+          if (part.part.case === 'chunk') break;
+        }
+        setTimeout(() => away.abort(), 50);
+        await new Promise(() => {});
+      }
+      expect((await refusal(pictures.addPicture(breaks(), { ...PUB, signal: away.signal }))).code).toBe(Code.Canceled);
+      await vi.waitFor(() => expect(api.logs.slice(from).find((line) => line['msg'] === 'a picture was not stored')?.['reason']).toBe('SENDER_LEFT'));
+      expect(api.logs.slice(from).filter((line) => line['code'] === 'internal')).toEqual([]);
+    });
+
+    it('is refused when the store made a copy too large to be read, and says what to do', async () => {
+      const item = await newSet();
+      instead = { put: async (...args) => real.put(...args).then(() => Promise.reject(new StoreError('COPY_TOO_LARGE', true))) };
+      const error = await refusal(add(item));
+      expect([error.code, error.rawMessage]).toEqual([Code.InvalidArgument, 'This picture cannot be made small enough for the site. Send a smaller copy of it.']);
+      expect((await working(item)).pictures).toEqual([]);
+    });
+
     it('is not asked of the store twice when it fails', async () => {
       const item = await newSet();
       fake.timesOut = true;
@@ -297,7 +354,7 @@ describe.skipIf(!live)('PictureService: pictures', () => {
       // Neither reaches the store before both have been let through.
       let through = 0;
       instead = { put: async (...args) => ((through += 1), await vi.waitFor(() => expect(through).toBe(2)), real.put(...args)) };
-      const both = await Promise.allSettled([add(item, bytes), add(item, bytes)]);
+      const both = await Promise.allSettled([add(item, bytes), add(item, bytes, ADMIN)]);
       expect(both.map((one) => one.status).sort()).toEqual(['fulfilled', 'rejected']);
       expect((await working(item)).pictures).toHaveLength(1);
     });

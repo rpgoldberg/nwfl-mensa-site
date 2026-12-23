@@ -41,6 +41,9 @@ const COPIES = {
 export type CopyName = keyof typeof COPIES;
 export const COPY_NAMES = Object.keys(COPIES) as CopyName[];
 
+/** The largest copy a reader is given: a read holds it whole. The largest rendition is given to none (reader.ts). */
+export const MAX_COPY_BYTES = 4 * 1024 * 1024;
+
 /** One copy as the store described it, and as the database records it. */
 export interface Copy {
   rendition: CopyName;
@@ -82,6 +85,8 @@ export type StoreReason =
   | 'TIMED_OUT'
   /** The caller went away. */
   | 'LEFT'
+  /** One of its copies is larger than a reader is given: sending the same picture again ends the same way. */
+  | 'COPY_TOO_LARGE'
   /** An answer that is not what the contract, or the record, says. */
   | 'WRONG_ANSWER'
   | 'UNAVAILABLE';
@@ -141,6 +146,7 @@ function copyOf(info: RenditionInfo): Copy {
   const { edge, mime } = COPIES[rendition];
   const fits = info.width >= 1 && info.height >= 1 && Math.max(info.width, info.height) <= edge;
   if (!fits || info.mimeType !== mime || info.sizeBytes < 1n || info.sizeBytes > BigInt(Number.MAX_SAFE_INTEGER) || info.sha256.length !== 32) throw wrong();
+  if (rendition !== 'jpeg_2048' && info.sizeBytes > BigInt(MAX_COPY_BYTES)) throw new StoreError('COPY_TOO_LARGE', true);
   return { rendition, mimeType: mime, width: info.width, height: info.height, sizeBytes: Number(info.sizeBytes), sha256: Buffer.from(info.sha256) };
 }
 
@@ -216,7 +222,8 @@ export function pictureStore(transport: Transport, overrides: Partial<StoreLimit
             if (told.rendition !== copy.rendition || told.sizeBytes !== copy.sizeBytes) throw wrong();
             continue;
           }
-          if (part.case !== 'chunk') throw wrong();
+          // An empty piece would be counted by nobody, however many came.
+          if (part.case !== 'chunk' || part.value.length === 0) throw wrong();
           total += part.value.length;
           if (total > copy.sizeBytes) throw wrong();
           chunks.push(part.value);

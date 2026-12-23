@@ -20,7 +20,6 @@ const beside = (more: (router: ConnectRouter) => void) => (router: ConnectRouter
   ours(router);
   more(router);
 };
-const REFUSED = 'the server does not start: media.pictures.v1.PictureStoreService is not on SERVED_SERVICES (grpc/routes.ts)';
 
 describe('the services the server starts with', () => {
   let stop: (() => Promise<void>) | undefined;
@@ -40,14 +39,27 @@ describe('the services the server starts with', () => {
   it.each<[string, (router: ConnectRouter) => void]>([
     ['beside the routes of the api', (router) => void router.service(PictureStoreService, {})],
     ['by a name put together', (router) => void (router as unknown as Record<string, (service: DescService, handlers: object) => void>)[['ser', 'vice'].join('')]!(PictureStoreService, {})],
+    ['one method that says it belongs to one of ours', (router) => void router.rpc({ ...PictureStoreService.method.putPicture, parent: PictureService } as never, (() => Promise.reject(new Error('not asked'))) as never)],
+    [
+      'a handler that says so once it is registered',
+      (router) => {
+        router.rpc(PictureStoreService.method.putPicture, () => Promise.reject(new Error('not asked')));
+        (router.handlers.at(-1) as unknown as { service: DescService }).service = PictureService;
+      },
+    ],
     ['one method alone', (router) => void router.rpc(PictureStoreService.method.putPicture, () => Promise.reject(new Error('not asked')))],
   ])('refuses one service more: %s', (_how, more) => {
-    expect(() => createGrpcServer({ routes: beside(more) })).toThrow(REFUSED);
+    expect(() => createGrpcServer({ routes: beside(more) })).toThrow(/^the server does not start: .* is not on SERVED_SERVICES \(grpc\/routes\.ts\)$/);
   });
 
   it('is not taken in by a name: another service under one of ours is refused', () => {
     const copy = { ...PictureStoreService, typeName: PictureService.typeName } as unknown as typeof PictureStoreService;
     expect(() => createGrpcServer({ routes: beside((router) => void router.service(copy, {})) })).toThrow('is not on SERVED_SERVICES');
+  });
+
+  it('has a list nobody can add to while the api runs', () => {
+    expect(() => (SERVED_SERVICES as DescService[]).push(PictureStoreService)).toThrow(TypeError);
+    expect(() => createGrpcServer({ routes: beside((router) => void router.service(PictureStoreService, {})) })).toThrow('media.pictures.v1.PictureStoreService/PutPicture is not on SERVED_SERVICES');
   });
 
   it('has our own services and the health check on the list, and no other', () => {

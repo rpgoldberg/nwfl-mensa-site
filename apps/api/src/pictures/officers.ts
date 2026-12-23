@@ -2,7 +2,9 @@
 // The officers' calls on a picture set's pictures. The set itself moves through
 // ContentService's workflow (content/workflow.ts, set.ts).
 //
-//   AddPicture     the set's office, or the Admin. In three parts, so that no
+//   AddPicture     the set's office, or the Admin. Whoever is neither the Admin nor
+//                  holds an office is refused before anything is waited for, and
+//                  only then does the call take a place. In three parts, so that no
 //                  transaction waits for a sender: the checks and the picture's
 //                  record under a new id; the file, passed on to the store as it
 //                  comes (upload.ts); then, with the set locked again, the five
@@ -23,14 +25,16 @@
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError, type ServiceImpl } from '@connectrpc/connect';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as pause } from 'node:timers/promises';
 import { recordAudit } from '../audit/audit.js';
 import { type Caller, callerOf } from '../auth/caller.js';
-import { requireEditorReader, requireOffice } from '../auth/roles.js';
+import { requireEditorReader, requireOffice, requireUser } from '../auth/roles.js';
 import { STALE_BASE, type ItemRow, type VersionRow, addEditor, loadItem, loadItemAs, loadVersion, microsOf, notFound, openDraft, requireWholeView, timestampOfMicros } from '../content/workflow.js';
 import { itemHidden } from '../content/redact.js';
 import { dbError } from '../db/errors.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
 import { type PictureService, type PictureSetVersion, PictureSetVersionSchema } from '../gen/nwfl/mensa/v1/pictures_pb.js';
+import { enterUpload } from '../grpc/picture-calls.js';
 import { loadLens } from '../redaction/lens.js';
 import { subjectKey } from '../redaction/render.js';
 import { type EntryRow, FACT_COLUMNS, type PlaceRow, entryValues, factsMessage, placeMessage, placeOf } from './facts.js';
@@ -157,6 +161,9 @@ export function officerHandlers(deps: ReaderDeps) {
   return {
     addPicture: async (requests, ctx) => {
       const caller = callerOf(ctx.values);
+      const roles = requireUser(caller);
+      if (!roles.admin && roles.offices.length === 0) throw roles.officer || roles.webmaster ? new ConnectError('not permitted', Code.PermissionDenied) : notFound();
+      enterUpload(ctx.values, caller.subject as string);
       const { head, chunks, problem } = await incoming(requests);
       const id = randomUUID();
       await tx(async (client) => {
@@ -169,8 +176,14 @@ export function officerHandlers(deps: ReaderDeps) {
         stored = await store.put({ id, sizeBytes: Number(head.sizeBytes), sha256: Buffer.from(head.sha256) }, chunks, ctx.signal);
       } catch (error) {
         const refused = StoreError.from(error);
-        logger.info({ picture_id: id, size_bytes: Number(head.sizeBytes), reason: refused.reason }, 'a picture was not stored');
-        throw problem() ?? uploadError(refused);
+        // The sender's own fault is not the store's.
+        const ours = problem();
+        // A connection that breaks looks like a file that ends too early, until the call is marked as over a moment later.
+        if (ours !== undefined) await pause(50, undefined, { signal: ctx.signal }).catch(() => undefined);
+        const left = ctx.signal.aborted || ours?.code === Code.Canceled;
+        const reason = left ? 'SENDER_LEFT' : ours === undefined ? refused.reason : 'SENDER_WRONG';
+        logger.info({ picture_id: id, size_bytes: Number(head.sizeBytes), reason }, 'a picture was not stored');
+        throw left ? uploadError(new StoreError('LEFT', true)) : (ours ?? uploadError(refused));
       }
       return { pictureId: id, working: await enter(caller, head.itemId, id, head.sha256, stored) };
     },

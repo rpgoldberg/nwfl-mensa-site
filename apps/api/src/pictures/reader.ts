@@ -28,9 +28,8 @@ import type { StructuredLogger } from '../platform/logger.js';
 import { loadLens } from '../redaction/lens.js';
 import { subjectKey } from '../redaction/render.js';
 import { CROPS, placeOf } from './facts.js';
-import { type Copy, type CopyName, type PictureStore, StoreError } from './store.js';
+import { type Copy, type CopyName, MAX_COPY_BYTES, type PictureStore, StoreError } from './store.js';
 
-export const MAX_COPY_BYTES = 4 * 1024 * 1024;
 const CHUNK = 64 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Asked for when what was sent is no id: the same query, and never a picture. */

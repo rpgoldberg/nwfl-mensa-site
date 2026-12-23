@@ -37,7 +37,7 @@ import { liveCurrency, searchRoutes } from '../search/service.js';
 import { healthRoutes } from './health.js';
 
 /** Every service apiRoutes registers. The canary sweeps the reads of each, and the server starts with no other (server.ts). */
-export const SERVED_SERVICES: readonly DescService[] = [
+export const SERVED_SERVICES: readonly DescService[] = Object.freeze([
   Health,
   EventService,
   ContentService,
@@ -49,7 +49,7 @@ export const SERVED_SERVICES: readonly DescService[] = [
   ApprovalRuleService,
   SearchService,
   PictureService,
-];
+]);
 
 export interface ApiDeps {
   db: Db;

@@ -13,7 +13,7 @@ import http2 from 'node:http2';
 import { describe, expect, it } from 'vitest';
 import { PictureStoreService, type PutPictureResponse, PutPictureResponseSchema, Rendition, type RenditionInfo, RenditionInfoSchema } from '../../src/gen/media/pictures/v1/picture_store_pb.js';
 import { createConnectHandler } from '../../src/grpc/server.js';
-import { NO_STORE, type PictureStore, StoreError, pictureStore, pictureStoreAt } from '../../src/pictures/store.js';
+import { MAX_COPY_BYTES, NO_STORE, type PictureStore, StoreError, pictureStore, pictureStoreAt } from '../../src/pictures/store.js';
 import { png } from '../helpers/made-up-pictures.js';
 import { FakePictureStore } from '../helpers/picture-store.js';
 import { closeHard, listen } from '../helpers/servers.js';
@@ -51,7 +51,7 @@ const refusal = async (run: Promise<unknown>): Promise<string> => {
   }
 };
 /** A store that answers a put, or a read's info, as `change` makes it. */
-const lying = (change: { put?: (answer: PutPictureResponse) => PutPictureResponse; info?: (info: RenditionInfo) => RenditionInfo; body?: (body: Uint8Array) => Uint8Array }): PictureStore => {
+const lying = (change: { put?: (answer: PutPictureResponse) => PutPictureResponse; info?: (info: RenditionInfo) => RenditionInfo; body?: (body: Uint8Array) => Uint8Array; empties?: number }): PictureStore => {
   const fake = new FakePictureStore();
   const inner = createRouterTransport(fake.routes('nwfl'));
   const routes = (router: ConnectRouter): void => {
@@ -66,7 +66,10 @@ const lying = (change: { put?: (answer: PutPictureResponse) => PutPictureRespons
         const one = async function* () { yield request; };
         for await (const message of (await inner.stream(PictureStoreService.method.getRendition, undefined, undefined, undefined, one())).message) {
           if (message.part.case === 'info') yield { part: { case: 'info' as const, value: change.info?.(message.part.value) ?? message.part.value } };
-          else if (message.part.case === 'chunk') yield { part: { case: 'chunk' as const, value: change.body?.(message.part.value) ?? message.part.value } };
+          else if (message.part.case === 'chunk') {
+            for (let n = 0; n < (change.empties ?? 0); n += 1) yield { part: { case: 'chunk' as const, value: new Uint8Array() } };
+            yield { part: { case: 'chunk' as const, value: change.body?.(message.part.value) ?? message.part.value } };
+          }
         }
       },
     });
@@ -102,6 +105,22 @@ describe('the picture store client: put', () => {
     const { store, calls } = storeOf(new FakePictureStore());
     expect(await refusal(put(store, randomUUID(), bytes))).toBe(`${reason} final`);
     expect(calls).toEqual(['PutPicture']);
+  });
+
+  it('refuses a copy larger than a reader is ever given, but for the largest, which no reader gets', async () => {
+    const sized = (name: Rendition) => lying({ put: (answer) => ({ ...answer, renditions: answer.renditions.map((one) => (one.rendition === name ? { ...one, sizeBytes: BigInt(MAX_COPY_BYTES) + 1n } : one)) }) });
+    for (const name of [Rendition.WEBP_512, Rendition.WEBP_1600, Rendition.JPEG_1024]) expect(await refusal(put(sized(name), randomUUID()))).toBe('COPY_TOO_LARGE final');
+    expect(await refusal(put(sized(Rendition.JPEG_2048), randomUUID()))).toBe('ok');
+  });
+
+  it('refuses a read with an empty piece in it, though every byte is there: such pieces are never at an end', async () => {
+    const id = randomUUID();
+    const change = { empties: 0 };
+    const store = lying(change);
+    const { copies } = await put(store, id);
+    expect((await store.read(id, copies[0]!)).length).toBe(copies[0]!.sizeBytes);
+    change.empties = 1;
+    expect(await refusal(store.read(id, copies[0]!))).toBe('WRONG_ANSWER final');
   });
 
   it('never sends a put again: "try again" is for the person, with a new id', async () => {

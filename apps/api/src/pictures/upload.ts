@@ -2,9 +2,10 @@
 // A picture on its way in (PictureService.AddPicture). Its size and time are
 // bounded before a byte of it is taken:
 //
-//   - the call has a place of its own and a time limit from its headers on
-//     (grpc/picture-calls.ts), and one message is at most READ_MAX_BYTES;
-//   - who sends it, and the set it is for, are checked on the head alone;
+//   - the call gets a place of its own only once its caller was looked at
+//     (officers.ts), and has a time limit from its headers on
+//     (grpc/picture-calls.ts); one message is at most READ_MAX_BYTES;
+//   - the head must come within HEAD_MS; the set it is for is checked on it alone;
 //   - the size the head states is refused over 20 MiB, and no more than it states
 //     is ever taken;
 //   - the bytes are never gathered: each chunk goes on to the store as it comes,
@@ -18,6 +19,8 @@ import type { StoreError, StoreReason } from './store.js';
 
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const MAX_CHUNK = 64 * 1024;
+/** How long a sender may take before the head. */
+export const HEAD_MS = 5_000;
 
 const invalid = (message: string): ConnectError => new ConnectError(message, Code.InvalidArgument);
 
@@ -29,9 +32,13 @@ export interface Incoming {
   problem: () => ConnectError | undefined;
 }
 
-export async function incoming(requests: AsyncIterable<AddPictureRequest>): Promise<Incoming> {
+export async function incoming(requests: AsyncIterable<AddPictureRequest>, headMs = HEAD_MS): Promise<Incoming> {
   const messages = requests[Symbol.asyncIterator]();
-  const first = await messages.next();
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new ConnectError('Nothing arrived. Send the picture again.', Code.DeadlineExceeded)), headMs);
+  });
+  const first = await Promise.race([messages.next(), late]).finally(() => clearTimeout(timer));
   if (first.done === true || first.value.part.case !== 'head') throw invalid('the head comes first');
   const head = first.value.part.value;
   if (head.sizeBytes > BigInt(MAX_UPLOAD_BYTES)) throw invalid(REFUSED.TOO_MANY_BYTES as string);
@@ -43,7 +50,9 @@ export async function incoming(requests: AsyncIterable<AddPictureRequest>): Prom
   async function* chunks(): AsyncGenerator<Uint8Array> {
     let taken = 0;
     for (;;) {
-      const next = await messages.next();
+      const next = await messages.next().catch(() => {
+        throw (problem = new ConnectError('the sender stopped', Code.Canceled));
+      });
       if (next.done === true) break;
       const { part } = next.value;
       if (part.case !== 'chunk' || part.value.length > MAX_CHUNK) throw stop('only chunks of at most 64 KiB follow the head');
@@ -64,6 +73,7 @@ const REFUSED: Partial<Record<StoreReason, string>> = {
   UNDECODABLE: 'This file could not be read as a picture. It may be damaged. Try another copy.',
   ANIMATED: 'Moving pictures cannot be used. Send a still picture.',
   HASH_MISMATCH: 'The file did not arrive whole. Send it again.',
+  COPY_TOO_LARGE: 'This picture cannot be made small enough for the site. Send a smaller copy of it.',
 };
 
 export function uploadError(error: StoreError): ConnectError {
