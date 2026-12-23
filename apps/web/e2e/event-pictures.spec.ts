@@ -220,6 +220,24 @@ test('a picture that is there has no words behind it', async ({ page }) => {
   await expect(page.locator('main .shot--words')).toHaveCount(0);
 });
 
+test('a picture further down that nobody has scrolled to does not count as failed', async ({ page }) => {
+  await page.goto(`${site}/about`);
+  await arrived(page);
+  // Far below the screen, where the browser does not fetch it yet; picture-words.js goes by what it says of it.
+  const [lazy, complete] = await page.locator('main .shot').last().evaluate(async (shot) => {
+    const copy = shot.cloneNode(true) as HTMLElement;
+    copy.style.marginTop = '50000px';
+    const img = copy.querySelector('img')!;
+    img.src = img.src.replace('/pictures/f7', '/pictures/f6');
+    copy.querySelector('source')!.remove();
+    document.querySelector('main')!.append(copy);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return [img.loading, img.complete];
+  });
+  expect([lazy, complete]).toEqual(['lazy', false]);
+  expect(edge.asked.filter((path) => path.includes('/f6'))).toEqual([]);
+});
+
 test('a picture taken down is shown to nobody two minutes later, not even to who has it', async ({ page }) => {
   await page.goto(`${site}/join`);
   await arrived(page);
