@@ -1,0 +1,93 @@
+// One picture from an officer's form into a set's draft (src/pages/officer-area/pictures/[id]/add.astro), and what the page
+// says of it. The page has checked the session, the group and the office before this is called; the origin was checked
+// before the page. Then, in this order, and until the last not a byte of the picture is taken:
+//
+//   1. the head: this one form, its length stated and not over the limit;   2. the officer's token;
+//   3. the set, asked of the API as the officer, and its room for one more;   4. the one place of this server;
+//   5. the body, into one buffer (picture-upload.ts), and from there to the API.
+//
+// A refused upload is read away and kept nowhere, so that the browser gets to the words. An answer that is lost is looked
+// for here: a picture that was not in the set before is the one.
+import type { IncomingMessage } from 'node:http';
+import { ApiNotFound, type Reader } from '../api/client';
+import { EditorRefused, NotAllowed, SignInAgain } from '../api/editor';
+import { AlreadyInSet, type OfficerPicturesApi, type PictureSet, PicturesBusy } from '../api/officer-pictures';
+import { NotConfirmed } from '../api/saving';
+import { UPLOAD_TIMES, type UploadPlace, type UploadRefusal, discard, isHeic, pictureIn, receive, statedLength } from './picture-upload';
+
+/** The API's limit and its words for it (apps/api/src/pictures/officers.ts). */
+export const SET_MAX = 20;
+export const FULL = `A set holds at most ${SET_MAX} pictures. Start another set for more.`;
+const BUSY = 'Another picture is being sent just now. Try again in a minute.';
+
+/** `close`: the rest of the body did not come, so the connection ends with the answer. */
+export type AddOutcome =
+  | { kind: 'added' | 'already' | 'sign_in' | 'unknown'; close?: true }
+  | { kind: 'busy'; text: string; close?: true }
+  | { kind: 'problem'; status: number; text: string; close?: true };
+
+const problem = (status: number, text: string): AddOutcome => ({ kind: 'problem', status, text });
+const REFUSED: Record<UploadRefusal, AddOutcome> = {
+  no_length: problem(411, 'The site could not tell how large the picture is, so it was not added. Try another browser.'),
+  no_picture: problem(400, 'Choose a picture first, then press Send.'),
+  not_the_form: problem(415, 'That was not the form on this page. Choose a picture and press Send.'),
+  too_large: problem(413, 'This file is larger than 20 MB, so it was not added. Send a smaller copy of the picture.'),
+};
+const HEIC = problem(415, 'This is an iPhone picture in a format the site cannot use, so it was not added. Send it to yourself by email in the size "Large", save it from there, and choose that copy.');
+
+/** What a refusal of the API means here; undefined when nobody knows whether the picture was added. */
+function refusalOf(error: unknown): AddOutcome | undefined {
+  if (error instanceof SignInAgain) return { kind: 'sign_in' };
+  if (error instanceof AlreadyInSet) return { kind: 'already' };
+  if (error instanceof PicturesBusy) return { kind: 'busy', text: BUSY };
+  if (error instanceof EditorRefused) return problem(400, `It was not added: ${error.reason}`);
+  if (error instanceof NotAllowed) return problem(403, 'It was not added: only the office of this set, or the Admin, can add pictures to it.');
+  if (error instanceof ApiNotFound) return problem(404, 'It was not added: this set is no longer there.');
+  if (error instanceof NotConfirmed) return undefined;
+  return problem(503, 'It was not added: the site could not reach its records just now. Try again in a few minutes.');
+}
+
+const idsOf = (set: PictureSet): Set<string> => new Set((set.working ?? set.live)?.pictures.map((p) => p.pictureId));
+
+export interface AddDeps {
+  req: IncomingMessage;
+  api: Pick<OfficerPicturesApi, 'set' | 'add'>;
+  reader: Reader | undefined;
+  setId: string;
+  place: UploadPlace;
+  times?: typeof UPLOAD_TIMES;
+}
+
+export async function addPicture({ req, api, reader, setId, place, times = UPLOAD_TIMES }: AddDeps): Promise<AddOutcome> {
+  const refuse = async (outcome: AddOutcome): Promise<AddOutcome> => ((await discard(req)) ? outcome : { ...outcome, close: true });
+  const length = statedLength(req.headers);
+  if (typeof length !== 'number') return refuse(REFUSED[length]);
+  if (reader === undefined) return refuse({ kind: 'sign_in' });
+  let before: Set<string>;
+  try {
+    before = idsOf(await api.set(reader, setId));
+  } catch (error) {
+    return refuse(refusalOf(error) as AddOutcome);
+  }
+  if (before.size >= SET_MAX) return refuse(problem(409, FULL));
+  const giveBack = place.take();
+  if (giveBack === undefined) return refuse({ kind: 'busy', text: BUSY });
+  try {
+    const body = await receive(req, length, times);
+    if (typeof body === 'string') return { ...problem(408, 'The picture did not arrive whole, so it was not added. Try again, nearer to your Wi-Fi if you can.'), close: true };
+    const file = pictureIn(body, req.headers['content-type']);
+    if (typeof file === 'string') return REFUSED[file];
+    if (isHeic(file)) return HEIC;
+    try {
+      await api.add(reader, setId, file);
+      return { kind: 'added' };
+    } catch (error) {
+      const refusal = refusalOf(error);
+      if (refusal !== undefined) return refusal;
+    }
+    const now = await api.set(reader, setId).then(idsOf, () => before);
+    return { kind: [...now].some((id) => !before.has(id)) ? 'added' : 'unknown' };
+  } finally {
+    giveBack();
+  }
+}

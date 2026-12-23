@@ -1048,7 +1048,7 @@ function present<T>(value: T | undefined, what: string): T {
 }
 
 /** The API's words as a page may show them: one line of plain text, capped. */
-function plainReason(message: string): string {
+export function plainReason(message: string): string {
   // By code points, so a cut never splits a character written as two UTF-16 units.
   const line = [...message.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim()];
   return line.length > REASON_MAX ? `${line.slice(0, REASON_MAX - 1).join('').trimEnd()}…` : line.join('');
