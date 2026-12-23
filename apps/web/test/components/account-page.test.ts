@@ -67,13 +67,42 @@ describe('details the check did not confirm', () => {
 describe('a person whose access an officer or the Admin ended', () => {
   const removed = { account: { status: 'removed', route: 'signup', verifiedOn: '2026-12-01' }, officerTools: 'none' };
 
-  it('reads what is true: no access, no signing up again here, and whom to ask', async () => {
-    fake.standing = () => Promise.resolve(removed);
-    const res = await container.renderToResponse(Account, { request: new Request('https://example.org/account'), locals: { session } as never });
-    const text = (await res.text()).replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
-    expect(text).toContain('Your account no longer has member access, and it cannot be used to sign up again.');
-    expect(text).toContain('If you want to join again, or think this is a mistake, please contact an officer');
-    expect(text).not.toContain('will look at');
+  const read = async (standing: object, who: object = session) => {
+    fake.standing = () => Promise.resolve(standing);
+    const res = await container.renderToResponse(Account, { request: new Request('https://example.org/account'), locals: { session: who } as never });
+    const html = await res.text();
+    return { html, text: html.replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ') };
+  };
+
+  it('reads what is true, and gets the form to sign up again', async () => {
+    const { html, text } = await read({ ...removed, maySignUpAgain: true });
+    expect(text).toContain('Your member access has ended. You can sign up again here. An officer decides, as for a new member.');
+    expect(html).toContain('name="membershipNumber"');
+    expect(text).not.toMatch(/Welcome|cannot be used|contact an officer|was not approved/);
+  });
+
+  it('one who was not approved, and whose details were erased, reads that and gets the form', async () => {
+    const { html, text } = await read({ account: { status: 'removed', route: 'signup' }, officerTools: 'none', maySignUpAgain: true });
+    expect(text).toContain('Your earlier sign-up was not approved, and its details were erased. You can sign up again here. An officer decides, as for a new member.');
+    expect(html).toContain('name="membershipNumber"');
+    expect(text).not.toMatch(/Welcome|has ended/);
+  });
+
+  it('gets no form where the API does not say so, or the sign-in is not one of the group\'s', async () => {
+    for (const page of [await read(removed), await read({ ...removed, maySignUpAgain: true }, { ...session, groups: [], enrolee: false })]) {
+      expect(page.text).toContain('Your member access has ended.');
+      expect(page.text).toContain('If you think this is a mistake, please contact an officer');
+      expect(page.text).not.toContain('sign up again');
+      expect(page.html).not.toContain('name="membershipNumber"');
+    }
+  });
+
+  it('a form with a problem comes back with it, and one the API took lands on the waiting page', async () => {
+    const back = { ...removed, maySignUpAgain: true };
+    const page = await send({ ...first, membershipNumber: 'zz' }, back);
+    expect(page.status).toBe(400);
+    expect(page.main).toContain('Enter your membership number using digits only');
+    expect((await send(first, back)).status).toBe(303);
   });
 
   it('is never told that an officer will look at an old form, only that it was not sent; one who waits still is', async () => {
@@ -82,6 +111,28 @@ describe('a person whose access an officer or the Admin ended', () => {
     expect([page.status, page.alerts]).toEqual([409, [SIGNUP_NOT_SENT]]);
     expect((await send(first, MEMBER)).alerts).toEqual([SIGNUP_NOT_SENT]);
     expect((await send(first, waiting())).alerts).toEqual([SIGNUP_REFUSED.on_file]);
+  });
+});
+
+// Their officer tools stay off until the Admin gives them back.
+describe('a person who came back, and whose officer tools are held', () => {
+  const read = async (status: string) => {
+    fake.standing = () => Promise.resolve({ account: { status, route: 'signup', ...(status === 'pending' ? {} : { verifiedOn: '2026-12-01' }) }, officerTools: 'awaiting_check', officerCheck: 'held' });
+    const res = await container.renderToResponse(Account, { request: new Request('https://example.org/account'), locals: { session: { ...session, groups: ['nwfl-users', 'nwfl-officers'] } } as never });
+    const html = await res.text();
+    return { html, text: html.replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ') };
+  };
+
+  it('reads that they are a member again and the tools are off, with no new check to ask for', async () => {
+    const { html, text } = await read('member');
+    expect(text).toContain('You are a member again. Your officer tools are off until the Admin turns them on.');
+    expect(html).not.toContain('Check my membership again');
+  });
+
+  it('while they wait, reads the same of the tools and nothing of a membership', async () => {
+    const { text } = await read('pending');
+    expect(text).toContain('Your officer tools are off until the Admin turns them on, also after your sign-up is approved.');
+    expect(text).not.toMatch(/member again|open once your membership is confirmed/);
   });
 });
 

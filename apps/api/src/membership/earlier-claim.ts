@@ -57,8 +57,9 @@ export const earlierColumns = (reader: string): string => `c.created_at AS earli
 const RENAMED = `LEFT JOIN LATERAL (SELECT h.id, h.first_name, h.last_name FROM member_name_history h WHERE h.sub = c.sub AND ${STILL_CONFIRMED} ORDER BY h.id DESC LIMIT 1) k
     ON NOT c.closed AND NOT c.names_confirmed`;
 
-/** Joins the sign-up `named` by, as `c`, and `k`. */
-export const earlierJoin = (named: string): string => `LEFT JOIN (SELECT *, decision = 'rejected' OR erased_at IS NOT NULL AS closed FROM signup_request) c ON c.id = ${named}
+/** Joins the sign-up `named` by, as `c`, and `k`. Closed: not approved, erased, or its account ended, whether or not its person signed up again. */
+export const earlierJoin = (named: string): string => `LEFT JOIN (SELECT q.*, q.decision = 'rejected' OR q.erased_at IS NOT NULL OR q.reopened_at IS NOT NULL
+      OR (q.decision = 'approved' AND EXISTS (SELECT 1 FROM member_account e WHERE e.sub = q.sub AND e.status = 'removed')) AS closed FROM signup_request q) c ON c.id = ${named}
   ${RENAMED}`;
 
 /** Joins every other person's open sign-up on the number of `s`, as `c` with `k`, but for the one the check named. */

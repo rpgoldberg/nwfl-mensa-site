@@ -42,5 +42,6 @@ export function dbStanding(db: Db, now: () => Date = () => new Date(), chapterGr
       if (row === undefined) return 'none';
       return standingKind(row, { verification: row.verification, firstNameMatched: row.first_name_matched, localGroup: row.local_group }, chapterGroup);
     },
+    officerToolsHeld: async (subject) => (await db.query(`SELECT 1 FROM officer_tools_hold WHERE sub = $1 AND lifted_at IS NULL`, [subject])).rows.length > 0,
   };
 }

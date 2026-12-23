@@ -2406,6 +2406,17 @@
       }
     ]
   },
+  "MembershipService.GiveOfficerToolsBack": {
+    "input": "nwfl.mensa.v1.GiveOfficerToolsBackRequest",
+    "fields": [
+      {
+        "name": "request_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
+  },
   "MembershipService.GrantAffiliate": {
     "input": "nwfl.mensa.v1.GrantAffiliateRequest",
     "fields": [
