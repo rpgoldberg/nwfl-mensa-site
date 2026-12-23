@@ -232,6 +232,7 @@ import { approveAccount } from './approve.js';
 import { type EarlierRow, OTHER_CLAIMS, VERIFICATIONS, claimOf, earlierClaimOf, earlierColumns, earlierJoin } from './earlier-claim.js';
 import { ASKED_ABOUT, AWAITING_CHECK, NAME_CHANGED, openQuestion } from './late-check.js';
 import { handApproval, localStanding } from './local-group.js';
+import { CAME_BACK, EARLIER_ACCOUNT, EARLIER_ACCOUNT_COLUMNS, type EarlierAccountRow, closeEnded, earlierAccountOf, liftHold, maySignUpAgain } from './sign-up-again.js';
 import { earlierNamesOf, requireChangeLeft } from './name-history.js';
 import { cleanName, nameProblem } from './names.js';
 import { NUMBER_HELD, type OtherClaim, isNumberHeld, isSameNumber, lockClaims, numberError, requireNotOwnNumber, requireNumberFree } from './one-number.js';
@@ -641,13 +642,15 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         try_number: number;
         earlier_decision: string | null;
         number_taken: boolean;
-      } & RestsOnRow
+      } & RestsOnRow &
+        EarlierAccountRow
     >(
       `SELECT ${RESTS_ON_COLUMNS}, c.decision AS earlier_decision, ${NUMBER_HELD} AS number_taken, s.id, s.display_name, s.email, s.verification, s.verified_on::text AS verified_on, s.created_at, coalesce(a.route, 'signup') AS route,
          s.first_name, s.last_name, s.membership_number, s.first_name_matched, s.local_group, ${TRY_NUMBER} AS try_number, ${AWAITING_CHECK} AS awaiting,
-         ${earlierColumns('$1')}
+         ${earlierColumns('$1')}, ${EARLIER_ACCOUNT_COLUMNS}
        FROM signup_request s LEFT JOIN member_account a ON a.sub = s.sub
          ${earlierJoin('s.conflicting_request_id')}
+         ${EARLIER_ACCOUNT}
        WHERE s.decision = 'pending' AND ($2::uuid IS NULL OR s.id = $2) ORDER BY s.created_at, s.id`,
       [historyReader, only],
     );
@@ -706,6 +709,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         ...earlierClaimOf(row),
         otherClaims: others.filter((other) => other.of === row.id).map((other) => claimOf(other, other.earlier_at)),
         numberTaken: row.number_taken,
+        ...earlierAccountOf(row),
       });
       return withSeen(card, restsOn(row, row.earlier_decision));
     });
@@ -836,7 +840,8 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         const sub = caller.subject as string;
         // OFFICER-VERIFY fix round 3, switched on: an approved account whose officer tools wait is checked afresh.
         // SIGNUP-RETRY: never by an old retry form, which names a sign-up to replace: it gets the one answer below.
-        if (officerVerify !== null && request.retryOf === '' && (caller.withheld?.length ?? 0) > 0) {
+        // Nor of tools the Admin holds: a check could not open them.
+        if (officerVerify !== null && request.retryOf === '' && (caller.withheld?.length ?? 0) > 0 && caller.held !== true) {
           const again = await tx(async (client) => {
             const row = (
               await client.query<CheckedRow & TypedRow & { id: string }>(
@@ -873,12 +878,14 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         const retryOf = request.retryOf;
         const onFile = (): ConnectError => new ConnectError(ON_FILE, Code.AlreadyExists);
         // First, so an account already on file gets the one answer whatever else is wrong.
+        let again = false;
         if (retryOf === '') {
           const { rows } = await db.query(
             `SELECT 1 FROM signup_request WHERE sub = $1 AND reopened_at IS NULL UNION ALL SELECT 1 FROM member_account WHERE sub = $1 AND status <> 'pending'`,
             [sub],
           );
-          if (rows.length > 0) throw onFile();
+          again = rows.length > 0 && (await maySignUpAgain(db, sub));
+          if (rows.length > 0 && !again) throw onFile();
         } else if (!replaceable(await openSignup(db, sub), retryOf, chapterGroup)) {
           // SIGNUP-RETRY: the same one answer, whoever's sign-up it names.
           throw onFile();
@@ -900,6 +907,8 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         const firstName = !needsFirstName && request.firstName.trim() === '' ? null : nameOf(request.firstName, 'first name');
         return tx(async (client) => {
           let tryNumber = 1;
+          // Looked at again under the locks: another call of theirs may have come first.
+          if (again && !(await closeEnded(client, caller, sub, route))) throw onFile();
           if (retryOf !== '') {
             // Decided again under the row's lock: a retry, a report or an approver that came first has changed it.
             const open = await openSignup(client, sub, true);
@@ -945,7 +954,11 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         const local = officerVerify !== null && row.profile;
         // Fix round 3: for an approved account whose tools wait (never while switched off), what opens them, and
         // How many more times a fresh check may be asked for.
-        const officerCheck = officerVerify !== null && officerTools === OfficerTools.AWAITING_CHECK ? officerCheckOf(row, officerVerify.chapterGroup) : OfficerCheck.UNSPECIFIED;
+        const told = row.status === 'member' || row.status === 'affiliate' || row.status === 'pending';
+        const officerCheck =
+          caller.held === true
+            ? told ? OfficerCheck.HELD : OfficerCheck.UNSPECIFIED
+            : officerVerify !== null && officerTools === OfficerTools.AWAITING_CHECK ? officerCheckOf(row, officerVerify.chapterGroup) : OfficerCheck.UNSPECIFIED;
         const mayAsk = officerCheck === OfficerCheck.CONFIRM_DETAILS || officerCheck === OfficerCheck.NOT_CONFIRMED;
         // SIGNUP-RETRY: for a sign-up that waits, what its check came to.
         const signupTry = row.status === 'pending' ? signupTryOf(await openSignup(db, caller.subject as string), chapterGroup) : undefined;
@@ -956,6 +969,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
           officerTools,
           officerCheck,
           checksLeft: mayAsk ? MAX_RECHECKS - row.rechecks : 0,
+          maySignUpAgain: row.status === 'removed' && (await maySignUpAgain(db, caller.subject as string)),
         };
       },
 
@@ -1186,7 +1200,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
           const { rows: profiles } = await client.query<{ id: string; state: string }>(
             `SELECT s.id, CASE WHEN s.reopened_at IS NOT NULL THEN 'reopened' ELSE s.decision END AS state FROM signup_request s
              WHERE s.sub = $1 AND s.decision <> 'pending' AND num_nonnulls(s.first_name, s.last_name, s.membership_number) > 0
-               AND EXISTS (SELECT 1 FROM signup_request x WHERE x.sub = s.sub AND x.decision = 'approved')
+               AND EXISTS (SELECT 1 FROM signup_request x WHERE x.sub = s.sub AND x.decision = 'approved' AND x.reopened_at IS NULL)
              ORDER BY s.created_at, s.id FOR UPDATE OF s`,
             [sub],
           );
@@ -1379,16 +1393,22 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
       listSignupRecords: async (_request, ctx) => {
         const caller = callerIn(ctx);
         requireAdmin(caller);
-        const { rows } = await db.query<TypedRow & { id: string; sub: string; display_name: string; email: string; decision: 'approved' | 'rejected'; reopened: boolean; decided_at: Date; status: string | null }>(
+        const { rows } = await db.query<TypedRow & { id: string; sub: string; display_name: string; email: string; decision: 'approved' | 'rejected'; reopened: boolean; came_back: boolean; decided_at: Date; status: string | null; status_now: string | null; held: boolean | null }>(
           // A reopened sign-up's account, if any, belongs to a later sign-up: it is not this row's standing.
-          `SELECT s.id, s.sub, s.display_name, s.email, s.first_name, s.last_name, s.membership_number, s.decision, s.reopened_at IS NOT NULL AS reopened, s.decided_at,
-             CASE WHEN s.reopened_at IS NULL THEN a.status END AS status
+          `SELECT s.id, s.sub, s.display_name, s.email, s.first_name, s.last_name, s.membership_number, s.decision, s.reopened_at IS NOT NULL AS reopened, ${CAME_BACK} AS came_back, s.decided_at,
+             CASE WHEN s.reopened_at IS NULL THEN a.status END AS status,
+             -- Erasing any record of a person erases all of them, and ends the account an approval opened (0036).
+             CASE WHEN s.reopened_at IS NOT NULL AND a.status IN ('member', 'affiliate', 'lapsed') AND EXISTS (SELECT 1 FROM signup_request p WHERE p.sub = s.sub AND p.decision = 'approved') THEN a.status END AS status_now,
+             s.reopened_at IS NULL AND a.status IN ('member', 'affiliate', 'lapsed') AND EXISTS (SELECT 1 FROM officer_tools_hold h WHERE h.sub = s.sub AND h.lifted_at IS NULL) AS held
            FROM signup_request s LEFT JOIN member_account a ON a.sub = s.sub
            WHERE s.decision <> 'pending' AND s.erased_at IS NULL AND s.sub <> $1 AND NOT ${REPLACED}
            ORDER BY s.decided_at DESC, s.id DESC LIMIT $2`,
           [caller.subject, MAX_RECORDS_LISTED],
         );
-        const earlier = await earlierNamesOf(db, rows.filter((row) => row.decision === 'approved').map((row) => row.sub));
+        const earlier = await earlierNamesOf(db, rows.filter((row) => row.decision === 'approved' && !row.reopened).map((row) => row.sub));
+        // The few people with more than one record.
+        const sameSub = new Map<string, boolean>();
+        for (const { sub } of rows) sameSub.set(sub, sameSub.has(sub));
         return {
           records: rows.map((row) =>
             create(SignupRecordSchema, {
@@ -1396,10 +1416,15 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
               displayName: row.display_name,
               email: row.email,
               ...typedFields(row),
-              decision: row.reopened ? SignupDecision.REOPENED : DECISIONS[row.decision],
+              decision: row.reopened && !row.came_back ? SignupDecision.REOPENED : DECISIONS[row.decision],
+              cameBack: row.came_back,
               decidedAt: timestampFromDate(row.decided_at),
               ...(row.status !== null ? { accountStatus: STATUSES[row.status] } : {}),
-              earlierNames: (row.decision === 'approved' ? earlier.get(row.sub) : undefined) ?? [],
+              ...(row.status_now !== null ? { accountStatusNow: STATUSES[row.status_now] } : {}),
+              officerToolsHeld: row.held === true,
+              otherRecords: rows.filter((other) => sameSub.get(row.sub) === true && other.sub === row.sub && other.id !== row.id).map((other) => other.id),
+              // Of a closed record's person, they belong to the present one.
+              earlierNames: (row.decision === 'approved' && !row.reopened ? earlier.get(row.sub) : undefined) ?? [],
             }),
           ),
         };
@@ -1420,6 +1445,18 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         }
       },
 
+      giveOfficerToolsBack: async (request, ctx) => {
+        const caller = callerIn(ctx);
+        requireAdmin(caller);
+        const id = requestId(request.requestId);
+        return tx(async (client) => {
+          const sub = (await client.query<{ sub: string }>(`SELECT sub FROM signup_request WHERE id = $1`, [id])).rows[0]?.sub;
+          if (sub === undefined) throw new ConnectError('sign-up not found', Code.NotFound);
+          if (sub === caller.subject) throw new ConnectError('no one gives their own officer tools back', Code.PermissionDenied);
+          await liftHold(client, caller, id, sub);
+          return {};
+        });
+      },
       correctMembershipNumber: async (request, ctx) => {
         const caller = callerIn(ctx);
         requireAdmin(caller);

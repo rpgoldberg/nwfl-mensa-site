@@ -49,6 +49,7 @@ import type { Date as ProtoDate } from '../../gen/nwfl/mensa/v1/common_pb.js';
 import {
   AccountRoute,
   CorrectionReason,
+  type EarlierAccount as EarlierAccountMessage,
   type EarlierClaim as EarlierClaimMessage,
   type EarlierName as EarlierNameMessage,
   type LateCheck as LateCheckMessage,
@@ -84,7 +85,7 @@ export type HandApprovalState = 'open' | 'as_guest' | 'needs_check';
 /** OFFICER-VERIFY: the person's officer tools. */
 export type OfficerToolsState = 'open' | 'awaiting_check' | 'none';
 /** OFFICER-VERIFY (fix round 3): what opens the officer tools of an approved account while they wait. */
-export type OfficerCheckState = 'confirm_details' | 'running' | 'not_confirmed' | 'needs_grant' | 'awaiting_approver' | 'no_checks_left';
+export type OfficerCheckState = 'confirm_details' | 'running' | 'not_confirmed' | 'needs_grant' | 'awaiting_approver' | 'no_checks_left' | 'held';
 /** SIGNUP-RETRY: what the check of a waiting sign-up came to; never which detail, nor why. */
 export type SignupTryInfo = { state: 'not_confirmed'; requestId: string; triesLeft: number } | { state: 'no_tries_left' } | { state: 'could_not_complete' };
 /** NAME-LOCK: why a member's names are kept as they are. */
@@ -159,6 +160,18 @@ export interface MyStanding {
   checksLeft?: number;
   /** SIGNUP-RETRY: for a sign-up that waits, what its check came to, when there is something to say. */
   signupTry?: SignupTryInfo;
+  /** The account is removed, and this person may send a new sign-up. */
+  maySignUpAgain?: true;
+}
+
+/** What is still known of what a sign-in had here before it signed up again; approved: false, only a sign-up that was not approved. */
+export interface EarlierAccount {
+  approved: boolean;
+  /** The day the account was approved; absent for one opened by a grant alone. */
+  decidedAt?: Date;
+  endedAt?: Date;
+  /** The day a sign-up was not approved, when none was approved since. */
+  notApprovedAt?: Date;
 }
 
 /** A pending sign-up as an approver sees it, with what it typed (PROFILE-ID). */
@@ -192,6 +205,7 @@ export interface PendingSignup extends Typed {
   otherClaims?: EarlierClaim[];
   /** One of them is approved: one number, one member, so this one cannot be approved until that is settled. */
   numberTaken?: true;
+  earlierAccount?: EarlierAccount;
 }
 
 /** An answer of the membership check that came after an approver approved the sign-up without it. It changed nothing. */
@@ -240,6 +254,14 @@ export interface SignupRecord extends Typed {
   status?: Standing;
   /** NAME-HISTORY: an approved member's earlier names, newest first; left out when there are none. */
   earlierNames?: EarlierName[];
+  /** The account ended, and the person signed up again: this record is closed. */
+  cameBack?: true;
+  /** For a closed record: the account its person has now, which erasing this record would end. */
+  statusNow?: Standing;
+  /** The person came back, and their officer tools are off until the Admin gives them back. */
+  officerToolsHeld?: true;
+  /** The same person's other records in the list: an erasure of one erases them all. */
+  otherRecords?: string[];
 }
 
 /** MEMBERS-PAGE: which members to list. */
@@ -349,6 +371,8 @@ export interface MembershipApi {
   listSignupRecords(as: Reader): Promise<SignupRecord[]>;
   /** The person's decided sign-ups erased (none when already), and whether their member access ended with it. */
   eraseSignup(as: Reader, requestId: string): Promise<{ erased: number; accessEnded: boolean }>;
+  /** To the member whose approved sign-up it is, for this return alone. */
+  giveOfficerToolsBack(as: Reader, requestId: string): Promise<void>;
   correctMembershipNumber(as: Reader, requestId: string, correction: { membershipNumber: string; reason: CorrectionCode }): Promise<void>;
   /** MEMBERS-PAGE: the approvers and the Admin. */
   listMembers(as: Reader, options?: { query?: string; filter?: MemberFilterName }): Promise<MemberSummary[]>;
@@ -402,6 +426,7 @@ const OFFICER_CHECK: Partial<Record<OfficerCheck, OfficerCheckState>> = {
   [OfficerCheck.NEEDS_GRANT]: 'needs_grant',
   [OfficerCheck.AWAITING_APPROVER]: 'awaiting_approver',
   [OfficerCheck.NO_CHECKS_LEFT]: 'no_checks_left',
+  [OfficerCheck.HELD]: 'held',
 };
 /** NAME-LOCK. Read leniently too: the API refuses a change whatever the page shows. */
 // NAME-FREE: a confirmed name is no longer kept, and the API no longer sends CONFIRMED. One of an earlier release still
@@ -543,6 +568,11 @@ function lateOf(late: LateCheckMessage): LateCheck {
   };
 }
 
+function earlierAccountOf(was: EarlierAccountMessage | undefined): { earlierAccount?: EarlierAccount } {
+  if (was === undefined) return {};
+  return { earlierAccount: { approved: was.approved, ...(was.decidedAt ? { decidedAt: timestampDate(was.decidedAt) } : {}), ...(was.endedAt ? { endedAt: timestampDate(was.endedAt) } : {}), ...(was.notApprovedAt ? { notApprovedAt: timestampDate(was.notApprovedAt) } : {}) } };
+}
+
 function pendingOf(request: SignupRequest): PendingSignup {
   return {
     requestId: request.requestId,
@@ -561,6 +591,7 @@ function pendingOf(request: SignupRequest): PendingSignup {
     ...(request.seen !== '' ? { seen: request.seen } : {}),
     ...(request.otherClaims.length > 0 ? { otherClaims: request.otherClaims.map(claimOf) } : {}),
     ...(request.numberTaken ? { numberTaken: true as const } : {}),
+    ...earlierAccountOf(request.earlierAccount),
     ...earlierClaimOf(request.earlierClaim),
   };
 }
@@ -587,6 +618,10 @@ function recordOf(record: SignupRecordMessage): SignupRecord {
     ...(record.decidedAt ? { decidedAt: timestampDate(record.decidedAt) } : {}),
     // Unset: the person has no account.
     ...(record.accountStatus !== MemberStatus.UNSPECIFIED ? { status: nameOf(STANDING, record.accountStatus) } : {}),
+    ...(record.cameBack ? { cameBack: true as const } : {}),
+    ...(record.accountStatusNow !== MemberStatus.UNSPECIFIED ? { statusNow: nameOf(STANDING, record.accountStatusNow) } : {}),
+    ...(record.officerToolsHeld ? { officerToolsHeld: true as const } : {}),
+    ...(record.otherRecords.length > 0 ? { otherRecords: record.otherRecords } : {}),
     ...earlierNamesOf(record.earlierNames),
   };
 }
@@ -676,7 +711,7 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
 
   const getMyStanding = (as: Reader): Promise<MyStanding> =>
     call('GetMyAccount', as, async (headers) => {
-      const { account, profile, officerTools, officerCheck, signupTry, checksLeft } = await membership.getMyAccount({}, { headers });
+      const { account, profile, officerTools, officerCheck, signupTry, checksLeft, maySignUpAgain } = await membership.getMyAccount({}, { headers });
       const tools = nameOf(TOOLS, officerTools);
       if (account === undefined) return { officerTools: tools };
       const check = OFFICER_CHECK[officerCheck];
@@ -705,6 +740,7 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
         ...(check !== undefined ? { officerCheck: check } : {}),
         ...(checksLeft > 0 ? { checksLeft } : {}),
         ...(tried !== undefined ? { signupTry: tried } : {}),
+        ...(maySignUpAgain ? { maySignUpAgain: true as const } : {}),
       };
     });
 
@@ -796,6 +832,7 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
         },
         decisionRefused,
       ),
+    giveOfficerToolsBack: (as, requestId) => call('GiveOfficerToolsBack', as, async (headers) => void (await membership.giveOfficerToolsBack({ requestId }, { headers })), decisionRefused),
     correctMembershipNumber: (as, requestId, correction) =>
       call(
         'CorrectMembershipNumber',
@@ -885,6 +922,7 @@ export function unavailableMembership(): MembershipApi {
     reopenSignup: fail('ReopenSignup'),
     listSignupRecords: fail('ListSignupRecords'),
     eraseSignup: fail('EraseSignup'),
+    giveOfficerToolsBack: fail('GiveOfficerToolsBack'),
     correctMembershipNumber: fail('CorrectMembershipNumber'),
     listMembers: fail('ListMembers'),
     getMember: fail('GetMember'),

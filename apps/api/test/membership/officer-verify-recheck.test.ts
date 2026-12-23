@@ -298,7 +298,8 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
       // One whose account was removed since.
       const removed = await joined(O.VERIFIED_LOCAL, { localGroup: CHAPTER });
       await m().removeMember({ subject: removed.sub }, as('approver'));
-      expect(await again(removed.token)).toBe('AlreadyExists');
+      // They may sign up again, with a number as for any sign-up (sign-up-again.test.ts): this is no fresh check.
+      expect(await again(removed.token)).toBe('InvalidArgument');
       expect((await mine(removed.token)).officerCheck).toBe(OfficerCheck.UNSPECIFIED);
       // One removed while their fresh check ran: it is not given to the verifier.
       const gone = await joined(O.VERIFIED_LOCAL, { localGroup: CHAPTER });

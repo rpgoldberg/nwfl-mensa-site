@@ -100,6 +100,10 @@ enum OfficerCheck {
   // Three fresh checks were asked for and none opened the tools: an approver
   // has it now (ListSignupRequests fresh_check), and may give three more.
   OFFICER_CHECK_NO_CHECKS_LEFT = 6;
+  // They came back after their account ended, and are a member again: the tools
+  // stay off until the Admin gives them back (GiveOfficerToolsBack). With
+  // OFFICER_VERIFY off too. No fresh check is taken meanwhile.
+  OFFICER_CHECK_HELD = 7;
 }
 
 // SIGNUP-RETRY: what a person whose sign-up still waits is told of its check.
@@ -220,6 +224,9 @@ message SignupRequest {
   // this sign-up is neither approved nor granted until that account is removed
   // or its number corrected.
   bool number_taken = 22;
+  // This sign-in had an account here, or a sign-up that was not approved,
+  // before. An approver always decides; the check alone never approves it.
+  EarlierAccount earlier_account = 23;
 }
 
 // An answer of the membership check that came after an approver had approved
@@ -256,6 +263,21 @@ enum HandApproval {
   HAND_APPROVAL_AS_GUEST = 2;
   // An invited sign-up the check has not confirmed: reject it, or reopen it.
   HAND_APPROVAL_NEEDS_CHECK = 3;
+}
+
+// What is still known of what a sign-in had here before it signed up again:
+// dates and decisions. Never a name, a number, an email or a check's answer,
+// and nobody is asked why an account ended, so there is no reason either.
+message EarlierAccount {
+  // It had an account that ended: the last one. False: only a sign-up that was
+  // not approved.
+  bool approved = 1;
+  // The day that account was approved; unset for one opened by a grant alone.
+  google.protobuf.Timestamp decided_at = 2;
+  // When it was removed, or its record erased.
+  google.protobuf.Timestamp ended_at = 3;
+  // The day a sign-up was not approved, when none was approved since.
+  google.protobuf.Timestamp not_approved_at = 4;
 }
 
 // VET: the earlier sign-up that claimed the same number, as the site already
@@ -407,6 +429,18 @@ message SignupRecord {
   MemberStatus account_status = 9;
   // NAME-HISTORY: an approved member's earlier names, newest first.
   repeated EarlierName earlier_names = 10;
+  // The account ended, and its person signed up again: this one is closed.
+  bool came_back = 11;
+  // For a closed record (came_back, or reopened): the standing its person has
+  // now, by a later sign-up, when erasing this record erases that one as well
+  // and ends their access. Unset otherwise.
+  MemberStatus account_status_now = 12;
+  // The person came back after an earlier account ended: their officer tools
+  // stay off until GiveOfficerToolsBack.
+  bool officer_tools_held = 13;
+  // The same person's other records in this answer, newest first: an erasure of
+  // any one erases them all.
+  repeated string other_records = 14;
 }
 
 // Accounts and approvals. The subject, display name and email come from the
@@ -544,6 +578,13 @@ service MembershipService {
   // that person. The date and the decision stay. An approved member's account
   // is removed with it. A pending sign-up is decided first: FAILED_PRECONDITION.
   rpc EraseSignup(EraseSignupRequest) returns (EraseSignupResponse);
+  // The Admin only, never for themselves. Whoever signs up again after their
+  // account ended is a member only, once approved; their officer tools stay off.
+  // This gives the officer tools back, for this return alone: after another end
+  // and return they are held again.
+  // request_id names the person's approved sign-up. Not held, or no member now:
+  // FAILED_PRECONDITION.
+  rpc GiveOfficerToolsBack(GiveOfficerToolsBackRequest) returns (GiveOfficerToolsBackResponse);
   // PROFILE-ERASE: the Admin only, never on their own sign-up. Corrects a
   // wrong membership number on an approved member's profile: the one way a
   // stored number changes. The number is checked as at sign-up. The reason is
@@ -590,6 +631,10 @@ message GetMyAccountResponse {
   // With officer_check CONFIRM_DETAILS or NOT_CONFIRMED only: how many more
   // times a fresh check may be asked for.
   int32 checks_left = 6;
+  // The account is removed, and SubmitSignup takes a new sign-up from this
+  // person: a member's account that ended, or a sign-up that was not approved
+  // and whose record was erased since.
+  bool may_sign_up_again = 7;
 }
 
 message GetSignupRequestRequest {
@@ -750,6 +795,12 @@ message EraseSignupResponse {
   // The person's member access ended with it (an approved member).
   bool access_ended = 2;
 }
+
+message GiveOfficerToolsBackRequest {
+  string request_id = 1;
+}
+
+message GiveOfficerToolsBackResponse {}
 
 message CorrectMembershipNumberRequest {
   string request_id = 1;

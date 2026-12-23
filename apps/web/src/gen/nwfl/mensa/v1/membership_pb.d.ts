@@ -252,6 +252,14 @@ export declare type SignupRequest = Message<"nwfl.mensa.v1.SignupRequest"> & {
    * @generated from field: bool number_taken = 22;
    */
   numberTaken: boolean;
+
+  /**
+   * This sign-in had an account here, or a sign-up that was not approved,
+   * before. An approver always decides; the check alone never approves it.
+   *
+   * @generated from field: nwfl.mensa.v1.EarlierAccount earlier_account = 23;
+   */
+  earlierAccount?: EarlierAccount | undefined;
 };
 
 /**
@@ -351,6 +359,50 @@ export declare type LateCheck = Message<"nwfl.mensa.v1.LateCheck"> & {
  * Use `create(LateCheckSchema)` to create a new message.
  */
 export declare const LateCheckSchema: GenMessage<LateCheck>;
+
+/**
+ * What is still known of what a sign-in had here before it signed up again:
+ * dates and decisions. Never a name, a number, an email or a check's answer,
+ * and nobody is asked why an account ended, so there is no reason either.
+ *
+ * @generated from message nwfl.mensa.v1.EarlierAccount
+ */
+export declare type EarlierAccount = Message<"nwfl.mensa.v1.EarlierAccount"> & {
+  /**
+   * It had an account that ended: the last one. False: only a sign-up that was
+   * not approved.
+   *
+   * @generated from field: bool approved = 1;
+   */
+  approved: boolean;
+
+  /**
+   * The day that account was approved; unset for one opened by a grant alone.
+   *
+   * @generated from field: google.protobuf.Timestamp decided_at = 2;
+   */
+  decidedAt?: Timestamp | undefined;
+
+  /**
+   * When it was removed, or its record erased.
+   *
+   * @generated from field: google.protobuf.Timestamp ended_at = 3;
+   */
+  endedAt?: Timestamp | undefined;
+
+  /**
+   * The day a sign-up was not approved, when none was approved since.
+   *
+   * @generated from field: google.protobuf.Timestamp not_approved_at = 4;
+   */
+  notApprovedAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.EarlierAccount.
+ * Use `create(EarlierAccountSchema)` to create a new message.
+ */
+export declare const EarlierAccountSchema: GenMessage<EarlierAccount>;
 
 /**
  * VET: the earlier sign-up that claimed the same number, as the site already
@@ -753,6 +805,38 @@ export declare type SignupRecord = Message<"nwfl.mensa.v1.SignupRecord"> & {
    * @generated from field: repeated nwfl.mensa.v1.EarlierName earlier_names = 10;
    */
   earlierNames: EarlierName[];
+
+  /**
+   * The account ended, and its person signed up again: this one is closed.
+   *
+   * @generated from field: bool came_back = 11;
+   */
+  cameBack: boolean;
+
+  /**
+   * For a closed record (came_back, or reopened): the standing its person has
+   * now, by a later sign-up, when erasing this record erases that one as well
+   * and ends their access. Unset otherwise.
+   *
+   * @generated from field: nwfl.mensa.v1.MemberStatus account_status_now = 12;
+   */
+  accountStatusNow: MemberStatus;
+
+  /**
+   * The person came back after an earlier account ended: their officer tools
+   * stay off until GiveOfficerToolsBack.
+   *
+   * @generated from field: bool officer_tools_held = 13;
+   */
+  officerToolsHeld: boolean;
+
+  /**
+   * The same person's other records in this answer, newest first: an erasure of
+   * any one erases them all.
+   *
+   * @generated from field: repeated string other_records = 14;
+   */
+  otherRecords: string[];
 };
 
 /**
@@ -879,6 +963,15 @@ export declare type GetMyAccountResponse = Message<"nwfl.mensa.v1.GetMyAccountRe
    * @generated from field: int32 checks_left = 6;
    */
   checksLeft: number;
+
+  /**
+   * The account is removed, and SubmitSignup takes a new sign-up from this
+   * person: a member's account that ended, or a sign-up that was not approved
+   * and whose record was erased since.
+   *
+   * @generated from field: bool may_sign_up_again = 7;
+   */
+  maySignUpAgain: boolean;
 };
 
 /**
@@ -1481,6 +1574,34 @@ export declare type EraseSignupResponse = Message<"nwfl.mensa.v1.EraseSignupResp
 export declare const EraseSignupResponseSchema: GenMessage<EraseSignupResponse>;
 
 /**
+ * @generated from message nwfl.mensa.v1.GiveOfficerToolsBackRequest
+ */
+export declare type GiveOfficerToolsBackRequest = Message<"nwfl.mensa.v1.GiveOfficerToolsBackRequest"> & {
+  /**
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GiveOfficerToolsBackRequest.
+ * Use `create(GiveOfficerToolsBackRequestSchema)` to create a new message.
+ */
+export declare const GiveOfficerToolsBackRequestSchema: GenMessage<GiveOfficerToolsBackRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GiveOfficerToolsBackResponse
+ */
+export declare type GiveOfficerToolsBackResponse = Message<"nwfl.mensa.v1.GiveOfficerToolsBackResponse"> & {
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GiveOfficerToolsBackResponse.
+ * Use `create(GiveOfficerToolsBackResponseSchema)` to create a new message.
+ */
+export declare const GiveOfficerToolsBackResponseSchema: GenMessage<GiveOfficerToolsBackResponse>;
+
+/**
  * @generated from message nwfl.mensa.v1.CorrectMembershipNumberRequest
  */
 export declare type CorrectMembershipNumberRequest = Message<"nwfl.mensa.v1.CorrectMembershipNumberRequest"> & {
@@ -1796,6 +1917,15 @@ export enum OfficerCheck {
    * @generated from enum value: OFFICER_CHECK_NO_CHECKS_LEFT = 6;
    */
   NO_CHECKS_LEFT = 6,
+
+  /**
+   * They came back after their account ended, and are a member again: the tools
+   * stay off until the Admin gives them back (GiveOfficerToolsBack). With
+   * OFFICER_VERIFY off too. No fresh check is taken meanwhile.
+   *
+   * @generated from enum value: OFFICER_CHECK_HELD = 7;
+   */
+  HELD = 7,
 }
 
 /**
@@ -2307,6 +2437,21 @@ export declare const MembershipService: GenService<{
     methodKind: "unary";
     input: typeof EraseSignupRequestSchema;
     output: typeof EraseSignupResponseSchema;
+  },
+  /**
+   * The Admin only, never for themselves. Whoever signs up again after their
+   * account ended is a member only, once approved; their officer tools stay off.
+   * This gives the officer tools back, for this return alone: after another end
+   * and return they are held again.
+   * request_id names the person's approved sign-up. Not held, or no member now:
+   * FAILED_PRECONDITION.
+   *
+   * @generated from rpc nwfl.mensa.v1.MembershipService.GiveOfficerToolsBack
+   */
+  giveOfficerToolsBack: {
+    methodKind: "unary";
+    input: typeof GiveOfficerToolsBackRequestSchema;
+    output: typeof GiveOfficerToolsBackResponseSchema;
   },
   /**
    * PROFILE-ERASE: the Admin only, never on their own sign-up. Corrects a
