@@ -24,6 +24,7 @@
 // the plain not-found page, and nothing is saved. Astro's origin check refuses a cross-site post first.
 import { personTag } from '../../../../server/person.mjs';
 import ItemHeader from '../../../components/ItemHeader.astro';
+import LookFirst from '../../../components/LookFirst.astro';
 import PasswordNote from '../../../components/PasswordNote.astro';
 import StatusChip from '../../../components/StatusChip.astro';
 import Unavailable from '../../../components/Unavailable.astro';
@@ -37,6 +38,8 @@ import { EDIT_FORM_LIMIT, SUMMARY_MAX, TITLE_MAX, editFormFor, parseDraft } from
 import { EDIT_LINKS, type KeptDraft, ROSTER_WARNING, type RosterOffice, draftKey, keptText, lengthText, mayWriteFor, postingOffices, signInLine } from '../../../lib/editor/writer';
 import { REVIEW_LINKS } from '../../../lib/editor/review';
 import { readForm } from '../../../lib/form';
+import { MADE_ONCE } from '../../../lib/new-id';
+import { type Look, unconfirmed } from '../../../lib/not-confirmed';
 
 export const prerender = false;
 
@@ -88,6 +91,7 @@ let item: EditorItem | undefined;
 let values: KeptDraft = { title: '', summary: '', visibility: 'public', markup: '' };
 let errors: Partial<Record<string, string>> = {};
 let notice: { kind: 'refused' | 'not-allowed' | 'unavailable' | 'changed'; text: string } | undefined;
+let look: Look | undefined;
 /** The base the form was opened from, sent back with each save (round 2). */
 let base = '';
 let problems: Problem[] = [];
@@ -158,7 +162,7 @@ if (kept?.ok) {
               Astro.response.status = 404;
             } else if (error instanceof SignInAgain) view = 'kept';
             else if (error instanceof DraftChanged) {
-              notice = { kind: 'changed', text: 'Nothing was saved: someone else changed this draft since you opened it. Your text is kept below: copy what you need, then open the latest version.' };
+              notice = { kind: 'changed', text: 'Nothing was saved: this draft changed since you opened it, by someone else or by a save of yours that we could not confirm. Your text is kept below: copy what you need, then open the latest version.' };
               Astro.response.status = 409;
             }
             else if (error instanceof NotAllowed) {
@@ -168,7 +172,9 @@ if (kept?.ok) {
               notice = { kind: 'refused', text: `Nothing was saved: ${error.reason}` };
               Astro.response.status = 400;
             } else {
-              notice = { kind: 'unavailable', text: 'Nothing was saved: the site could not reach its records just now. Your text is still here: try Save draft again in a few minutes.' };
+              const unsure = unconfirmed(error, { href: HERE, label: 'Look at this draft' });
+              look = unsure?.look;
+              notice = { kind: 'unavailable', text: unsure?.notice ?? 'Nothing was saved: the site could not reach its records just now. Your text is still here: try Save draft again in a few minutes.' };
               markUnavailable(Astro.response);
             }
           }
@@ -192,6 +198,7 @@ if (kept?.ok) {
 if (view === 'unavailable') markUnavailable(Astro.response);
 
 const saved = view === 'edit' && Astro.request.method === 'GET' && Astro.url.searchParams.get('saved') === '1';
+const already = view === 'edit' && Astro.request.method === 'GET' && Astro.url.searchParams.get('made') === 'already';
 const officeName = roster?.find((o) => o.id === item?.officeId)?.title ?? '';
 const tokens = session ? deps.tokens.get(session.sid, deps.now()) : undefined;
 const line = view === 'edit' ? signInLine(tokens?.expires_at, deps.now()) : undefined;
@@ -208,6 +215,7 @@ const pageTitle = view === 'gone' ? 'Page not found' : (item?.working?.title ?? 
   {view === 'gone'
     ? <><h1>Page not found</h1><p class="lead">This item is no longer there. Nothing was saved.</p></>
     : item && view !== 'kept' ? <ItemHeader item={item} officeName={officeName} /> : <h1>{pageTitle}</h1>}
+  {already && <p class="notice" role="status">{MADE_ONCE}</p>}
   {saved && <p class="notice" role="status">Saved. Only officers can see this version until it is approved.</p>}
   {view === 'kept' && (
     <>
@@ -229,6 +237,7 @@ const pageTitle = view === 'gone' ? 'Page not found' : (item?.working?.title ?? 
   {notice && (
     <p class="notice" role="alert">
       {notice.text}
+      <LookFirst look={look} />
       {notice.kind === 'changed' && <> <a href={HERE} target="_blank" rel="noopener">Open the latest version (opens a new tab)</a></>}
     </p>
   )}

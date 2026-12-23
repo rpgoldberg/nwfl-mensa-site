@@ -554,7 +554,7 @@ describe('wireEditor: auto-save', () => {
     p.c.run(60_000);
     p.sent[0]?.resolve({ status: 409 });
     await settle();
-    expect(p.status.textContent).toBe('Not saved: someone else changed this draft. Your text is kept here.');
+    expect(p.status.textContent).toBe('Not saved: this draft changed since you opened it, by someone else or by a save of yours that we could not confirm. Your text is kept here.');
     expect(p.conflict.hidden).toBe(false);
     expect(p.storage.map.has(KEY)).toBe(true);
     expect(p.leave()).toBe(true);
@@ -563,7 +563,7 @@ describe('wireEditor: auto-save', () => {
   it.each([
     [401, 'Not saved automatically: your sign-in has ended. Your text is kept here: press Save draft.'],
     [422, 'Not saved automatically: it is no longer a draft. Your text is kept here: press Save draft.'],
-    [503, 'Not saved yet: will try again.'],
+    [503, 'Not confirmed yet: will try again.'],
   ])('says what happened on %i', async (status, words) => {
     const p = autoPage();
     p.type('Mine.');

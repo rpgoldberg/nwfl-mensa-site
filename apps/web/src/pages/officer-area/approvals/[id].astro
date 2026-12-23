@@ -31,6 +31,7 @@
 import { personTag } from '../../../../server/person.mjs';
 import ItemArticle from '../../../components/ItemArticle.astro';
 import ItemHeader from '../../../components/ItemHeader.astro';
+import LookFirst from '../../../components/LookFirst.astro';
 import PasswordNote from '../../../components/PasswordNote.astro';
 import Previews from '../../../components/Previews.astro';
 import Unavailable from '../../../components/Unavailable.astro';
@@ -172,7 +173,7 @@ const keptRows = kept ? Object.entries(kept.places).sort(([, a], [, b]) => a - b
     </>
   )}
   {problem === 'unavailable' && <Unavailable what="This piece" />}
-  {outcome?.notice && !outcome.signIn && !outcome.frozen && <p class="notice" role="alert">{outcome.notice}</p>}
+  {outcome?.notice && !outcome.signIn && !outcome.frozen && <p class="notice" role="alert">{outcome.notice} <LookFirst look={outcome.look} /></p>}
   {outcome?.frozen && (
     <p class="notice" role="alert">
       This piece is for {outcome.frozen}, which is now frozen for print. Send it back so the author can pick another edition. <a href="#send-back">Go to Send back</a>
