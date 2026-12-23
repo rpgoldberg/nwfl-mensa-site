@@ -23,7 +23,7 @@ describe('the places for picture reads', () => {
     expect(r.held).toMatchObject({ reads: 4 });
   });
 
-  it('never lets visitors keep a signed-in reader out', async () => {
+  it('keeps some places for signed-in members', async () => {
     const r = room();
     for (let i = 0; i < 3; i += 1) expect(await r.enter(undefined, { until: soon() })).toBeDefined();
     const visitor = r.enter(undefined, { until: soon() });
@@ -53,7 +53,7 @@ describe('the places for picture reads', () => {
 });
 
 describe('the line', () => {
-  it('keeps places for members: visitors alone never fill it', async () => {
+  it('keeps some of its places for signed-in members', async () => {
     const r = room({ reads: 1, visitorReads: 1 });
     const first = await r.enter(undefined, { until: soon() });
     const visitors = Array.from({ length: 10 }, () => r.enter(undefined, { until: soon() }));

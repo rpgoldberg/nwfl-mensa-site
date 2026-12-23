@@ -183,7 +183,7 @@ describe('when there is no room', () => {
     expect(d.asked).toHaveBeenCalledTimes(3);
   });
 
-  it('waits while another web server holds every place of the API, and goes on once it lets go', async () => {
+  it('waits while the API has no place, and goes on once it has one', async () => {
     // Two servers, each with its own room, ask one API with twelve places, nine of them for visitors.
     let held = 0;
     const gates: (() => void)[] = [];
@@ -236,7 +236,7 @@ describe('the bytes of an answer', () => {
     expect(e.room.held.bytes).toBe(0);
   });
 
-  it('are given back by a reader who takes them too slowly: the answer is ended', async () => {
+  it("are given back when a reader's time for a picture is over", async () => {
     vi.useFakeTimers();
     const answer = answered();
     const d = deps(whole, { answer });
@@ -260,7 +260,7 @@ describe('a page of twelve pictures in two tabs', () => {
   const servers: http.Server[] = [];
   afterEach(() => servers.splice(0).forEach((server) => (server.closeAllConnections(), server.close())));
 
-  it('shows all 24 to one signed-in reader, though the api gives a person four places and refuses the fifth', async () => {
+  it('shows all 24 to one signed-in reader, as each reader has a number of places and the others wait', async () => {
     let [now, most, refused] = [0, 0, 0];
     const strict: Api = async (...args) => {
       if (now >= 4) return (refused += 1), { kind: 'busy' };
