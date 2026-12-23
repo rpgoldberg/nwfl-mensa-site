@@ -19,9 +19,10 @@
 // never by colour alone. REOPEN: the Admin and the Membership Officer also see the rejections that
 // can be reopened, and reopen one after a confirmation step; the person's /account then offers the
 // form again (the API removes the account the rejection closed).
+import { nameProblem as nameRule } from '../../server/names.mjs';
 import type { Session } from '../../server/session.mjs';
 import { isAdmin } from './approval-rules';
-import type { EarlierClaim, ProfileRefused, Check, Decision, HandApprovalState, MembershipApi, MyAccount, OfficerCheckState, LateCheck, NameLockState, OfficerToolsState, PendingSignup, RejectedSignup, Route, SignupTryInfo, Typed } from './api/membership';
+import type { Check, Decision, EarlierClaim, HandApprovalState, LateCheck, MembershipApi, MyAccount, NameLockState, OfficerCheckState, OfficerToolsState, PendingSignup, ProfileRefused, RejectedSignup, Route, SignupTryInfo, Typed } from './api/membership';
 import { type SessionReaderDeps, sessionReader } from './api/membership';
 import { ZONE } from './calendar';
 
@@ -95,14 +96,12 @@ const DIGITS = new RegExp(`^[0-9]{1,${MAX_NUMBER_DIGITS}}$`);
 const NUMBER_NOISE = /[\p{Zs}\p{Pd}\u2212]/gu;
 /** The most the number's field takes as typed: the digits with a space or a dash between each. */
 export const MAX_NUMBER_TYPED = 2 * MAX_NUMBER_DIGITS;
-/** Any control character (a NUL, a tab, an escape code): no last name holds one. */
-const CONTROL = /\p{Cc}/u;
-
-/** A name's problem in words, or none: needed, at most 80 characters, no hidden character. */
+/** A name's problem in words, or none: needed, at most 80 characters, no hidden character (server/names.mjs, the API's own rule). */
 function nameProblem(name: string, which: 'first' | 'last', max: number): string | undefined {
-  if (name === '') return `Enter your ${which} name.`;
+  const problem = nameRule(name);
+  if (problem === 'blank') return `Enter your ${which} name.`;
   if ([...name].length > max) return `Keep your ${which} name to ${max} characters or fewer.`;
-  if (CONTROL.test(name)) return `Type your ${which} name again: it has a hidden character that cannot be kept.`;
+  if (problem === 'hidden') return `Type your ${which} name again: it has a hidden character that cannot be kept.`;
   return undefined;
 }
 

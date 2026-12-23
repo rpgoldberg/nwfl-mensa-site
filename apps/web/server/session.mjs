@@ -8,6 +8,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { readCookie } from './cookies.mjs';
 import { DEFAULT_SITE_GROUP_PREFIX, ENROLEE_GROUPS, groupsClaim, internalGroups } from './groups.mjs';
+import { cleanName } from './names.mjs';
 import { SESSION_COOKIE } from './policy.mjs';
 
 export { SESSION_COOKIE };
@@ -81,12 +82,9 @@ export function openValue(sealed, key, purpose) {
  *   enrolee: boolean, officer: boolean, iat: number, exp: number, sliding: boolean }} Session
  */
 
-/** Printable: no control character (C0 or DEL). @param {string} c */
-const printable = (c) => /** @type {number} */ (c.codePointAt(0)) >= 0x20 && c !== '\u007f';
-
-/** @param {unknown} value */
+/** A name from the sign-in, cleaned by the rule for a name (names.mjs), at most 80 characters. @param {unknown} value */
 function displayName(value) {
-  return typeof value === 'string' ? [...value].filter(printable).join('').trim().slice(0, MAX_NAME) : '';
+  return typeof value === 'string' ? [...cleanName(value)].slice(0, MAX_NAME).join('') : '';
 }
 
 /**

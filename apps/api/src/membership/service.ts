@@ -5,7 +5,7 @@
 //   SubmitSignup        a signed-in person: name and email from the token,
 //                       last name and number as typed, both required for
 //                       every sign-up, invited or not (W-SIGNUP D1), with
-//                       no control character in the last name; the first
+//                       nothing hidden in a name (names.ts); the first
 //                       name as typed, optional (PROFILE-ID). A token
 //                       with the invited group (fc INVITE1) opens the
 //                       account with the invite route; it still waits for
@@ -228,6 +228,7 @@ import { type EarlierRow, earlierClaimOf, earlierColumns, earlierJoin } from './
 import { AWAITING_CHECK } from './late-check.js';
 import { handApproval, localStanding } from './local-group.js';
 import { earlierNamesOf, requireChangeLeft } from './name-history.js';
+import { cleanName, nameProblem } from './names.js';
 import { MAX_TRIES, REPLACED, TRY_NUMBER, closeTry, openSignup, replaceable, signupTryOf } from './signup-try.js';
 
 export interface MembershipDeps {
@@ -278,7 +279,7 @@ const NOT_ANSWERED_YET = 'the membership check has not answered yet: wait for it
 const EMAIL = /^[^@\s]+@[^@\s]+$/;
 /** The most characters in a first or a last name (0005, 0028). */
 const MAX_NAME = 80;
-/** Any control character (a NUL, a line break, an escape code), as the site's sign-up form checks (web src/lib/signup.ts). */
+/** Any control character (a NUL, a line break, an escape code), in a name to find (ListMembers). */
 const CONTROL = /\p{Cc}/u;
 const MAX_DISPLAY_NAME = 120;
 /** The one answer to a sign-up that cannot be taken, whatever the reason (MT-19). */
@@ -473,13 +474,13 @@ function accountMessage(row: AccountRow, localGroupStanding = LocalGroupStanding
   });
 }
 
-/** A first or last name as typed: trimmed, needed, at most 80 characters, no control character. Never echoed. */
+/** A first or last name as typed: trimmed, needed, at most 80 characters, by the one rule for a name (names.ts). Never echoed. */
 function nameOf(value: string, which: 'first name' | 'last name'): string {
   const name = value.trim();
-  if (name === '') throw invalid(`a ${which} is needed`);
+  const problem = nameProblem(name);
+  if (problem === 'blank') throw invalid(`a ${which} is needed`);
   if ([...name].length > MAX_NAME) throw invalid(`a ${which} is at most ${MAX_NAME} characters`);
-  // As the site refuses it: no name holds a control character, and a NUL would never reach the database.
-  if (CONTROL.test(name)) throw invalid(`a ${which} has a hidden character`);
+  if (problem === 'hidden') throw invalid(`a ${which} has a hidden character`);
   return name;
 }
 
@@ -729,7 +730,8 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
           // SIGNUP-RETRY: the same one answer, whoever's sign-up it names.
           throw onFile();
         }
-        const name = [...(caller.name ?? '').trim()].slice(0, MAX_DISPLAY_NAME).join('');
+        // Cleaned, not refused: its owner cannot retype it here. With nothing to see it is no name.
+        const name = [...cleanName(caller.name ?? '')].slice(0, MAX_DISPLAY_NAME).join('');
         const email = (caller.email ?? '').trim();
         if (name === '' || email === '') throw precondition('add your name and email to your account first');
         if (email.length > 254 || !EMAIL.test(email)) throw precondition('the email on your account is not an address');
