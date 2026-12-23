@@ -40,7 +40,7 @@ describe('makeOfficerGate', () => {
     expect(asked).toEqual(['tok.en', 'tok.en', 'tok.en', 'tok.en']);
   });
 
-  it('reads the path decoded once, by the site\u2019s own rules, and stands on any path that is refused', async () => {
+  it('reads the path by its clean address', async () => {
     const { visit } = setup(() => Promise.resolve({ officerTools: 'awaiting_check' }));
     for (const path of ['/%6Ffficer-area', '/%6ffficer-area/news', '/officer-area.html', '//officer-area/news', '/%256Ffficer-area/news']) {
       const { response, next } = await visit(path);

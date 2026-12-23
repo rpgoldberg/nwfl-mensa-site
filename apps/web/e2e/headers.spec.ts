@@ -389,7 +389,7 @@ test.describe('the leaving page (LINKS L4)', () => {
     });
   }
 
-  test('no path variant serves the leaving page: not found, or sent to its one address, never stored, never the way out', async () => {
+  test('the leaving page answers at its one address, never stored', async () => {
     const id = LINKS.web.id;
     for (const cookie of ['', `${LINKS_COOKIE}=direct`]) {
       for (const [path, status] of [[`//out/${id}`, 404], [`///out/${id}`, 404], [`/./out/${id}`, 404], [`/%6Fut/${id}`, 301], [`/out/${id}.html`, 301], [`//%6Fut/${id}`, 404]] as const) {

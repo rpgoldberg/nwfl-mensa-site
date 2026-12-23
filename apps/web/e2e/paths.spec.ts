@@ -1,6 +1,6 @@
 // Answer each page at one address only: the table of scripts/path-table.mjs against the built site,
-// signed out, as a member, as an officer, and as an officer who waits for the membership check. Sent straight to the server, each path as written, as
-// cloudflared would pass it on. And every link the site itself makes is a clean address that answers.
+// signed out, as a member, as an officer, and as an officer who waits for the membership check, each path
+// as written. And every link the site itself makes is a clean address that answers.
 import { expect, test } from '@playwright/test';
 import { asker, runTable, TARGETS } from '../scripts/path-table.mjs';
 import { readPath } from '../server/path.mjs';

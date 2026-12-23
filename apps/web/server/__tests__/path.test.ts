@@ -70,7 +70,7 @@ describe('readPath', () => {
   });
 });
 
-/** Stands in for Astro behind the server: it decodes again, reads .html, and answers every page. */
+/** Stands in for Astro behind the server. */
 const seen: string[] = [];
 const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
   seen.push(`${req.method} ${req.url}`);
@@ -115,7 +115,7 @@ describe('one address for each page', () => {
     expect(seen).toEqual([]);
   });
 
-  it('says the same of an address nothing is at: the way there tells nobody what exists', async () => {
+  it('answers the same whether or not a page is there', async () => {
     const ask = asker(await site());
     for (const [path, clean] of [[`/read/${UUID}.html`, `/read/${UUID}`], ['/read/nothing-here.html', '/read/nothing-here'], ['/officer-area/nothing/index.html', '/officer-area/nothing']] as const) {
       expect(await ask('GET', path)).toEqual({ status: 301, location: clean });

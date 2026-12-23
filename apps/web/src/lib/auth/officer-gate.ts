@@ -12,7 +12,7 @@ const AREA = '/officer-area';
 
 export function makeOfficerGate(deps: () => { api: MembershipApi | undefined; readerDeps: SessionReaderDeps }): MiddlewareHandler {
   return async (context, next) => {
-    // The path as the site reads it (path.mjs), its clean address; a refused one, never sent on here, is kept to the gate.
+    // The path by its clean address (path.mjs).
     const address = readPath(new URL(context.request.url).pathname)?.address;
     if (address !== undefined && address !== AREA && !address.startsWith(`${AREA}/`)) return next();
     const session = context.locals.session;

@@ -14,7 +14,7 @@ export function isSignInPath(path: string): boolean {
   return SIGN_IN_PATHS.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 }
 
-/** Gated: the route that will render, or the clean address of the path (a build renders /about as /about.html); a refused path too. */
+/** Gated: the route that will render, or the clean address of the path (a build renders /about as /about.html). */
 function gated(routePattern: string | undefined, pathname: string): boolean {
   const address = readPath(pathname)?.address;
   return isSignInPath(routePattern ?? '') || address === undefined || isSignInPath(address.toLowerCase());
