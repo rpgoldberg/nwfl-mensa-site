@@ -79,11 +79,11 @@ describe('stderrLines: a sidecar’s own lines, redacted', () => {
 });
 
 describe('the sidecar entrypoints', () => {
-  it('both log through stderrLines', async () => {
+  it('all log through stderrLines', async () => {
     const { readFile } = await import('node:fs/promises');
-    for (const file of ['./engine-sidecar.ts', './gate-sidecar.ts']) {
+    for (const file of ['./engine-sidecar.ts', './gate-sidecar.ts', '../render/render-sidecar.ts']) {
       const source = await readFile(new URL(file, import.meta.url), 'utf8');
-      expect(source, file).toMatch(/^const log = stderrLines\(\);$/m);
+      expect(source, file).toMatch(/return \{ holdSignals, log: stderrLines\(\), main: \w+ \};$/m);
       expect(source, file).not.toMatch(/process\.stderr\.write/);
     }
   });

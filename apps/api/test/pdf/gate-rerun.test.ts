@@ -492,7 +492,9 @@ describe('UNTRUSTED-PDF-GATE: hostile copies and hostile checks, with the gate s
       await expect(check(gate, [mode, GATE_SOCK])).rejects.toBeInstanceOf(RetryableEngineError);
       expect((await gate.exited).code).toBe(1);
       expect(gate.stderr()).toContain(`the socket at ${GATE_SOCK} was replaced or removed`);
-      expect((JSON.parse(readFileSync(`${gate.socket}.stolen`, 'utf8')) as { parent: string }).parent).toMatch(/^[RS]$/);
+      // The theft happened (the record comes just before it, the sidecar's line above just after), and the SIGSTOP did nothing: PID 1 was not stopped.
+      const stolen = JSON.parse(readFileSync(`${gate.socket}.stolen`, 'utf8')) as { parent: string };
+      expect(stolen.parent).toMatch(/^[RS]$/);
       for (const text of ['MEMBERS ONLY roster note', 'public flyer']) {
         await expect(check(gate, ['echo'], Uint8Array.from(Buffer.from(text)), 10_000), text).rejects.toBeInstanceOf(RetryableEngineError);
       }
