@@ -176,8 +176,12 @@ describe.skipIf(!live)('the nightly clearing', () => {
     it('deletes at most 200 a night', async () => {
       const { item } = await published(1);
       await past(`INSERT INTO picture (id, item_id, upload_sha256, upload_bytes, created_by_sub, removed_at, removed_by_sub, removal) SELECT gen_random_uuid(), $1, sha256('x'), 5, 'sub-x', now(), 'sub-x', 'unused' FROM generate_series(1, 230)`, [item]);
-      expect(await clear()).toMatchObject({ erased: 200 });
-      expect(await clear()).toMatchObject({ erased: 30 });
+      // One more is back in the store after its erasure: it has to wait too.
+      const again = randomUUID();
+      await past(`INSERT INTO picture (id, item_id, upload_sha256, upload_bytes, created_by_sub, removed_at, removed_by_sub, removal, store_erased_at) VALUES ($1, $2, sha256('x'), 5, 'sub-x', now(), 'sub-x', 'unused', now())`, [again, item]);
+      await inStore(again);
+      expect(await clear()).toMatchObject({ erased: 200, back: 0 });
+      expect(await clear()).toMatchObject({ erased: 30, back: 1 });
     });
   });
 
@@ -194,6 +198,15 @@ describe.skipIf(!live)('the nightly clearing', () => {
       expect([has(stranger), has(ids[0]!)]).toEqual([false, true]);
       expect((await api.pool.query(`SELECT 1 FROM picture_stray`)).rowCount).toBe(0);
       expect((await api.pool.query(`SELECT actor_kind, actor_sub, action, to_state FROM audit_event WHERE subject_id = $1`, [stranger])).rows).toEqual([{ actor_kind: 'system', actor_sub: 'system:picture-clearing', action: 'picture_stranger_deleted', to_state: 'removed' }]);
+    });
+
+    it('needs three looks: a night on which nobody looked is none', async () => {
+      const { ids } = await published(1);
+      const stranger = randomUUID();
+      await inStore(stranger);
+      for (const at of ['2027-01-05', '2027-01-08']) expect(await clear(at)).toMatchObject({ strangers: 1, erased: 0 });
+      expect(await clear('2027-01-09')).toMatchObject({ erased: 1 });
+      expect([has(stranger), has(ids[0]!)]).toEqual([false, true]);
     });
 
     it('starts over with a stranger that was gone for a night, and does not count a night twice', async () => {

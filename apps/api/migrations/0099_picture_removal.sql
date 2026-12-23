@@ -55,10 +55,7 @@ BEGIN
     RAISE EXCEPTION 'no such picture' USING ERRCODE = '22023';
   END IF;
   SELECT * INTO v_was FROM picture p WHERE p.id = p_picture FOR UPDATE;
-  IF v_was.removal = 'taken_down' THEN
-    RETURN false;
-  END IF;
-  -- One the clearing removed before keeps that record; its texts go all the same.
+  -- One removed before, by whomever, keeps that record; texts it still has go all the same, on record.
   IF v_was.removed_at IS NULL THEN
     UPDATE picture SET removed_at = now(), removed_by_sub = p_sub, removal = 'taken_down' WHERE id = p_picture;
   END IF;

@@ -980,6 +980,22 @@ describe.skipIf(!live)('PictureService: pictures', () => {
       expect(await order(item)).toEqual(ids.map((id, at) => (at === 3 ? [next, []] : [id, at === 7 ? [PicturePlace.HOME] : []])));
     }, 60_000);
 
+    it('leaves a place to the picture that was given it after the old one was taken down', async () => {
+      const item = await newSet();
+      const [a, b] = [(await add(item)).pictureId, (await add(item)).pictureId];
+      await save(item, [entry(a, {}, HOME), entry(b)]);
+      await publish(item);
+      await pictures.takeDownPicture({ pictureId: a, reason: PictureRemovalReason.ASKED }, PUB);
+      const { live } = await pictures.getPictureSet({ itemId: item }, PUB);
+      const { working: draft } = await add(item);
+      expect(draft!.pictures.map((one) => one.pictureId)).not.toContain(a);
+      const [, c] = draft!.pictures.map((one) => one.pictureId) as [string, string];
+      expect(live!.pictures[0]!.places.map((p) => p.place)).toEqual([PicturePlace.HOME]);
+      await save(item, [entry(b, {}, HOME), entry(c)]);
+      const { pictureId: next } = await add(item, fresh(), PUB, { replaces: a });
+      expect(await order(item)).toEqual([[next, []], [b, [PicturePlace.HOME]], [c, []]]);
+    });
+
     it('refuses a picture of another set, one the set no longer has, and none', async () => {
       const item = await newSet();
       const { pictureId: gone } = await add(item);
