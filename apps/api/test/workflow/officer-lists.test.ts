@@ -219,6 +219,30 @@ describe.skipIf(!live)('the officers\' lists, with 400 pieces published', () => 
       expect(ids((await content.listWorkingItems(EVERY, PUB)).items)).toContain(replaced.itemId);
     });
 
+    it('never shows a replaced issue in the news: no step gives it a change to write, and with one all the same it is still left out', async () => {
+      const replaced = issues[5]!;
+      for (const step of [
+        () => content.saveDraft({ itemId: replaced.itemId, title: replaced.title, summary: '', visibility: ItemVisibility.PUBLIC, bodyMarkup: 'x' }, PUB),
+        () => content.restore({ itemId: replaced.itemId }, PUB),
+      ]) {
+        await expect(step()).rejects.toMatchObject({ code: Code.FailedPrecondition });
+      }
+      const working = await insertId(
+        api.pool,
+        `INSERT INTO content_version (item_id, n, title, created_by_sub, acting_office_id) SELECT i.id, 2, 'A change', 'sub-author', i.office_id FROM content_item i WHERE i.id = $1 RETURNING id`,
+        [replaced.itemId],
+      );
+      // An issue with a change being written is in the news (above): by hand, as no step does it.
+      await owner.query(`UPDATE content_item SET working_version_id = $2 WHERE id = $1`, [replaced.itemId, working]);
+      try {
+        for (const list of [WorkingItemList.NEWS, WorkingItemList.ISSUES]) expect(ids(await all(list, 100))).not.toContain(replaced.itemId);
+        // The control: it is there to be left out.
+        expect(ids((await content.listWorkingItems({}, PUB)).items)).toContain(replaced.itemId);
+      } finally {
+        await owner.query(`UPDATE content_item SET working_version_id = NULL WHERE id = $1`, [replaced.itemId]);
+      }
+    });
+
     it('lists, with `mine`, only what the caller may write for: their offices\', or every active office\'s for the Admin', async () => {
       const officesOf = async (who: typeof PUB): Promise<Set<string>> => {
         const seen = new Set<string>();
@@ -281,6 +305,74 @@ describe.skipIf(!live)('the officers\' lists, with 400 pieces published', () => 
       await expect(content.listPublishedItems({ ...DOCUMENTS, pageToken: byDate })).rejects.toMatchObject({ code: Code.InvalidArgument });
       await expect(content.listPublishedItems({ ...DOCUMENTS, order: PublishedItemOrder.ISSUE_DATE, pageToken: byTime })).rejects.toMatchObject({ code: Code.InvalidArgument });
       await expect(content.listPublishedItems({ ...DOCUMENTS, order: 9 as PublishedItemOrder })).rejects.toMatchObject({ code: Code.InvalidArgument });
+    });
+  });
+
+  // A reader below the officers (the Webmaster or the Admin without the officers' group) reads through the public's or the
+  // members' lens, which may leave a marked item out. What is left out is in no count, and leaves no gap in a page.
+  describe('4. the counts and the pages rest on what this reader is given', () => {
+    const LONE_WEBMASTER = as('lone-webmaster-token');
+    const LONE_ADMIN = as('lone-admin-token');
+    const { NEWS: news, ISSUES: loaded, UNSPECIFIED: neither } = WorkingItemList;
+    let treasurers: string[];
+    let hidden: string[];
+
+    const wholeMark = (itemId: string): Promise<unknown> =>
+      owner.query(`SELECT redaction_mark_add('content_item', $1, NULL, NULL, 'member_address', 'sub-officer', ARRAY['nwfl-officers'], NULL)`, [itemId]);
+    /** Every page of a request, page by page: each must be full but the last. */
+    const paged = async (request: Record<string, unknown>, pageSize: number, who: typeof PUB): Promise<{ sizes: number[]; found: string[]; totals: number[] }> => {
+      const [sizes, found, totals]: [number[], string[], number[]] = [[], [], []];
+      for (let page = 1; ; page++) {
+        const answer = await content.listWorkingItems({ ...request, pageSize, page }, who);
+        totals.push(answer.total);
+        if (answer.items.length === 0) return { sizes, found, totals };
+        sizes.push(answer.items.length);
+        found.push(...ids(answer.items));
+      }
+    };
+
+    beforeAll(async () => {
+      treasurers = ids((await content.listWorkingItems({ list: news, officeId: offices['treasurer'] as string }, PUB)).items);
+      expect(treasurers.length).toBeGreaterThanOrEqual(4);
+      const issue = ids((await content.listWorkingItems({ list: loaded, pageSize: 3 }, PUB)).items);
+      // The first and the third of the Treasurer's, and the second newest issue: a gap at a page's start and in its middle.
+      hidden = [treasurers[0], treasurers[2], issue[1]] as string[];
+      for (const id of hidden) await wholeMark(id);
+      // A passage the item does not hold (an earlier version did): hidden too, as the lens cannot say what it covers.
+      const drifted = treasurers[3] as string;
+      await owner.query(`SELECT redaction_mark_add('content_item', $1, 'body', 'no such passage', 'member_address', 'sub-officer', ARRAY['nwfl-officers'], NULL)`, [drifted]);
+      hidden.push(drifted);
+    });
+
+    it('counts none of an office whose every item is withheld from the reader', async () => {
+      const only = await draft(PUB);
+      await owner.query(`UPDATE content_item SET office_id = $2 WHERE id = $1`, [only, offices['webmaster']]);
+      await wholeMark(only);
+      const request = { list: news, officeId: offices['webmaster'] as string };
+      expect(await content.listWorkingItems(request, PUB)).toMatchObject({ items: [{ id: only }], total: 1 });
+      for (const paging of [{}, { pageSize: 10 }]) expect(await content.listWorkingItems({ ...request, ...paging }, LONE_WEBMASTER)).toMatchObject({ items: [], total: 0 });
+      await owner.query(`UPDATE content_item SET office_id = $2 WHERE id = $1`, [only, offices['publications']]);
+    });
+
+    it.each([
+      ['the news of one office', () => ({ list: news, officeId: offices['treasurer'] as string }), 2],
+      ['the issues', () => ({ list: loaded }), 50],
+      ['the news the Admin may write', () => ({ list: news, mine: true }), 50],
+      ['published items of one office, in a list', () => ({ list: news, officeId: offices['treasurer'] as string, states: [ItemState.PUBLISHED] }), 2],
+      ['published items, in neither list', () => ({ list: neither, officeId: offices['treasurer'] as string, states: [ItemState.PUBLISHED] }), 2],
+    ] as const)('leaves no gap and no odd number: %s', async (_what, request, pageSize) => {
+      for (const who of [LONE_ADMIN, ADMIN]) {
+        const whole = ids((await content.listWorkingItems(request(), who)).items);
+        const { sizes, found, totals } = await paged(request(), pageSize, who);
+        expect(found).toEqual(whole);
+        expect(sizes.slice(0, -1).every((size) => size === pageSize)).toBe(true);
+        // In neither list there is no count at all.
+        const total = (request()).list === neither ? 0 : whole.length;
+        expect(new Set(totals)).toEqual(new Set([total]));
+        expect((await content.listWorkingItems(request(), who)).total).toBe(total);
+        // The control: the same marks take the items from the one reader, and leave them to the officer.
+        expect(hidden.some((id) => whole.includes(id)), String(who === ADMIN)).toBe(who === ADMIN);
+      }
     });
   });
 });
