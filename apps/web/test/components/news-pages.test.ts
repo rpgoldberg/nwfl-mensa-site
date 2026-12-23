@@ -8,7 +8,7 @@ import http2 from 'node:http2';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Issue as Loaded, issueContract } from '../../../api/src/load/issue';
-import { NOT_ALL, NO_COPY } from '../../src/data/issues';
+import { NOT_ALL, NO_COPY, issuePlace } from '../../src/data/issues';
 import { ContentKind, ContentService, FileAudience, FileRole, ItemState, ItemVisibility } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EventService } from '../../src/gen/nwfl/mensa/v1/event_pb.js';
 import type { Reader } from '../../src/lib/api/client';
@@ -246,6 +246,19 @@ describe('an issue whose title was changed after it was loaded', () => {
     older = true;
     expect(lines((await year(2015)).main)).toHaveLength(12);
     expect((await news()).main).toContain('<h2 id="issue-title">Pensa Mensa, October-November 2026</h2>');
+  });
+});
+
+describe('the address a search result has for an issue or an extra', () => {
+  it('is a line that is there, and is its own: also for extras of the second month of a double issue', async () => {
+    made = [{ period: '2021-06', months: 2, loaded: 1 }, flyer('2021-06'), flyer('2021-07'), flyer('2021-07', { extra: { kind: 'flyer', n: 2 } }), { period: '2022-12', months: 2, loaded: 2 }, flyer('2023-01'), flyer('2019-05', { extra: { kind: 'special-edition' } })];
+    for (const issue of made) {
+      const { title } = issueContract(issue);
+      const [path, anchor] = issuePlace(title, '2026-12-23')!.split('#') as [string, string];
+      const { main } = await year(path.slice('/news/'.length));
+      expect(main.split(`id="${anchor}"`), title).toHaveLength(2);
+      expect(/<a href="\/read\/[^>]*>([^<]*)</.exec(main.split(`id="${anchor}"`)[1]!)?.[1], title).toBe(title);
+    }
   });
 });
 
