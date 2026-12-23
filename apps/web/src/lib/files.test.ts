@@ -228,7 +228,7 @@ describe('serveFile and how busy the site is', () => {
       if (got.status === 200) held.push(got);
       else full = got;
     }
-    expect(held.length).toBeGreaterThanOrEqual(3);
+    expect(held).toHaveLength(2);
     for (const res of [full, await serveFile(live(() => Promise.reject(new ApiBusy('ReadFile'))), FILE)]) {
       expect(res?.status).toBe(503);
       expect(res?.headers.get('retry-after')).toBe('30');
@@ -251,8 +251,10 @@ describe('serveFile and how busy the site is', () => {
       for (const res of answers) await res.body!.cancel();
       return given;
     };
-    expect(await own({ person: 'sample-subject' }, 5)).toBe(4);
-    expect(await own({ visitor: '192.0.2.1' }, 6)).toBe(5);
+    // Two each: here every reader's file is a copy of its own.
+    expect(await own({ person: 'sample-subject' }, 5)).toBe(2);
+    expect(await own({ visitor: '192.0.2.1' }, 6)).toBe(2);
+    expect(await own({ person: 'other-subject' }, 1)).toBe(1);
   });
 
   it('gives visitors no share by address while no request has named one, and says so once', async () => {
@@ -264,6 +266,24 @@ describe('serveFile and how busy the site is', () => {
     // One named visitor, or one named request of somebody signed in, is enough: from then on the unnamed share one share.
     askerOf('sample-subject', '192.0.2.1');
     expect(askerOf(undefined)).toEqual({ who: 'address unnamed', signedIn: false, shareless: false });
+  });
+
+  it('takes a reader who leaves out of the line at once', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const { end } = sharedFiles.fill();
+    const named = { kind: 'pdf', filename: 'x.pdf', size: 5, sha256: 'ab'.repeat(32), audience: 'public', token: false } as const;
+    const server = createSiteServer(async (_req, res) => {
+      const given = await serveFile({ file: () => Promise.reject(new Error('nothing is read')), fileHead: () => Promise.resolve(named) }, FILE);
+      await writeResponse(given, res);
+    });
+    await once(server.listen(0, '127.0.0.1'), 'listening');
+    const socket = net.connect((server.address() as net.AddressInfo).port, '127.0.0.1');
+    socket.write(`GET /documents/${FILE}.pdf HTTP/1.1\r\nHost: localhost\r\n\r\n`);
+    await vi.waitFor(() => expect(sharedFiles.held().waiting).toBe(1));
+    socket.destroy();
+    await vi.waitFor(() => expect(sharedFiles.held().waiting).toBe(0));
+    end();
+    await new Promise((r) => server.close(r));
   });
 
   it('is unavailable, with none of the file sent, when the API breaks off partway', async () => {

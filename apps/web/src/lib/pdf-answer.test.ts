@@ -172,6 +172,22 @@ describe('pdfAnswer', () => {
     await failed;
   });
 
+  it('gives a slow reader longer for the end of a file, which shows here only when all of it is taken', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const size = 2 * MIB;
+    const port = await serve(() => file(size));
+    let answer: http.ServerResponse | undefined;
+    servers[0]!.prependListener('request', (_req, res: http.ServerResponse) => (answer = res));
+    const s = await idle(port);
+    while (!answer?.writableFinished) await new Promise(setImmediate);
+    await new Promise(setImmediate);
+    await vi.advanceTimersByTimeAsync(patience(size) + 5_000);
+    expect(readers()).toBe(1);
+    await vi.advanceTimersByTimeAsync(patience(size, true) - patience(size));
+    while (readers() > 0) await new Promise(setImmediate);
+    s.destroy();
+  });
+
   it('holds nothing for a reader who left before their file came, and the next reader is served', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const made: Array<ReturnType<typeof file>> = [];

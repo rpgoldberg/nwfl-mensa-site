@@ -1,5 +1,6 @@
 // Who may take how much of the memory that files being read may take, and who waits for whom.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PROOF_MAX_BYTES } from './api/editor';
 import { type Asker, FileRoom, REST_MS, ROOM, type Stay } from './file-room';
 
 const MIB = 1024 * 1024;
@@ -74,6 +75,25 @@ describe('a share each', () => {
     expect(await now(address('two'), 'b', LARGE)).toBeDefined();
   });
 
+  it.each([
+    ['person', person],
+    ['address', address],
+  ])('lets one %s bring two large files into memory at once, and read more of what is there already', async (_kind, of) => {
+    const one = of('one');
+    const stays = await crowd(many(5, () => one), (n) => `file ${n}`, LARGE);
+    expect(stays).toHaveLength(2);
+    await now(of('two'), 'shared', LARGE);
+    expect(await now(one, 'shared', LARGE)).toBeDefined();
+    expect(await now(of('three'), 'shared', LARGE)).toBeDefined();
+    // One of theirs is done: there is room for the next.
+    stays[0]!.leave();
+    expect(await now(one, 'file 9', LARGE)).toBeDefined();
+  });
+
+  it('takes the biggest file there is, a proof of 20 MiB', async () => {
+    expect(await now(person(1), 'proof', PROOF_MAX_BYTES)).toBeDefined();
+  });
+
   it('has them wait in a line of their own: nobody else waits behind it', async () => {
     await crowd(many(4, () => person('one')), () => 'a', LARGE);
     const waiting = later(person('one'), 'a', LARGE);
@@ -119,12 +139,30 @@ describe('the parts', () => {
     expect((await crowd(many(10, person), () => 'members', LARGE)).length).toBeGreaterThanOrEqual(4);
   });
 
+  it('leaves signed-in readers that room too when each visitor reads another large file', async () => {
+    expect((await crowd(many(100, address), (n) => `public ${n}`, LARGE)).length).toBeGreaterThanOrEqual(3);
+    expect((await crowd(many(10, person), () => 'members', LARGE)).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('counts a copy again as a visitor\'s, or not, by who comes to it after its rest', async () => {
+    (await now(address(1), 'a', LARGE))?.leave();
+    expect(await now(person(1), 'a', LARGE)).toBeDefined();
+    // Not one of theirs any more: visitors have all of their part for others.
+    expect(await crowd(many(100, address), (n) => `other ${n}`, LARGE)).toHaveLength(3);
+  });
+
   it('keeps places for small files, for signed-in readers and for visitors apart, when large ones fill the rest', async () => {
     await crowd([...many(100, address), ...many(100, person)], (n) => (n < 100 ? 'public' : 'members'), LARGE);
     expect(await now(person('large'), 'members', LARGE)).toBeUndefined();
     const visitors = await crowd(many(20, (n) => address(`small ${n}`)), () => 'small public', SMALL);
     expect(visitors.length).toBeGreaterThanOrEqual(3);
     // Whatever visitors took of theirs, members have their own.
+    expect((await crowd(many(20, (n) => person(`small ${n}`)), () => 'small members', SMALL)).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("never lets visitors' small files take the places kept for members' small files", async () => {
+    await crowd(many(100, person), () => 'members', LARGE);
+    expect((await crowd(many(60, address), (n) => `small ${n}`, SMALL)).length).toBeGreaterThanOrEqual(2);
     expect((await crowd(many(20, (n) => person(`small ${n}`)), () => 'small members', SMALL)).length).toBeGreaterThanOrEqual(3);
   });
 

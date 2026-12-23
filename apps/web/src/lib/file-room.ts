@@ -5,9 +5,9 @@
 // reading), until it closes. A reader comes in for both at once, their place and the copy if it is not there
 // yet: whoever waits holds nothing, so nobody waits for somebody who waits.
 //
-// - Each person signed in, and each address of those who are not, has a share. Past it they wait in a line
-//   of their own; nobody else waits behind them.
-// - Signed-out readers together have a part of the whole, and signed-in readers never wait behind them.
+// - Each person signed in, and each address of those who are not, has a share: of places, and of copies that are in
+//   memory because they came. Past it they wait in a line of their own; nobody else waits behind them.
+// - Signed-out readers together have a part of the whole, for their places and the copies they brought, and signed-in readers never wait behind them.
 // - A part is kept for small files, one for signed-in readers and one for the others.
 // - A copy nobody reads any more rests for a moment (REST_MS), as the usual next step is the same file again:
 //   the viewer, then Download. It goes at once when its memory is wanted.
@@ -15,9 +15,11 @@ const MIB = 1024 * 1024;
 
 export const ROOM = {
   all: 90 * MIB,
-  signedOut: 45 * MIB,
+  signedOut: 52 * MIB,
   person: 20 * MIB,
   address: 24 * MIB,
+  /** The copies one person or one address may have brought: two of the largest files, or one proof. */
+  brought: 20 * MIB,
   /** Files up to `size` have `each` of their own, twice. */
   small: { size: MIB, each: 4 * MIB },
   /** The most of a file one connection holds: Linux's send buffer and node's own. */
@@ -55,12 +57,21 @@ interface Entry<C> {
   copy: C;
   readers: number;
   small: Asker['signedIn'] | undefined;
+  /** Who it counts for while it is read: the reader who came when nobody read it. */
+  by: Asker;
   rest?: NodeJS.Timeout | undefined;
 }
 interface Waiter {
   asker: Asker;
   /** Comes in if there is room now. */
   tryNow(): boolean;
+}
+
+/** Adds to somebody's count; nothing is kept of whoever has none. */
+function add(counts: Map<string, number>, who: string, bytes: number): void {
+  const sum = (counts.get(who) ?? 0) + bytes;
+  if (sum > 0) counts.set(who, sum);
+  else counts.delete(who);
 }
 
 export class FileRoom<C extends Kept> {
@@ -70,6 +81,7 @@ export class FileRoom<C extends Kept> {
   readonly #small = { true: 0, false: 0 };
   readonly #entries = new Map<string, Entry<C>>();
   readonly #held = new Map<string, number>();
+  readonly #brought = new Map<string, number>();
   readonly #line: Waiter[] = [];
   #readers = 0;
   #copies = 0;
@@ -145,10 +157,13 @@ export class FileRoom<C extends Kept> {
     const place = this.#counted(size);
     const isSmall = size <= small.size;
     if (!shareless && (this.#held.get(who) ?? 0) + place > (signedIn ? person : address)) return false;
-    if (!signedIn && this.#signedOut + place > signedOut + (isSmall ? small.each : 0)) return false;
+    const entry = this.#entries.get(key);
+    const brings = entry !== undefined && entry.readers > 0 ? 0 : size;
+    if (!shareless && brings > 0 && (this.#brought.get(who) ?? 0) + brings > this.room.brought) return false;
+    if (!signedIn && this.#signedOut + place + brings > signedOut + (isSmall ? small.each : 0)) return false;
     // What is kept for small files and not used by them is nobody else's.
     const kept = (of: boolean) => (isSmall && of === signedIn ? 0 : Math.max(0, small.each - this.#small[`${of}`]));
-    const need = place + (this.#entries.has(key) ? 0 : size);
+    const need = place + (entry === undefined ? size : 0);
     const free = all - this.#used - kept(true) - kept(false);
     return need <= free + this.#resting(key).reduce((sum, entry) => sum + entry.size, 0);
   }
@@ -165,7 +180,7 @@ export class FileRoom<C extends Kept> {
       this.#gone(old);
     }
     if (entry === undefined) {
-      entry = { key, size, copy: make(), readers: 0, small: isSmall ? signedIn : undefined };
+      entry = { key, size, copy: make(), readers: 0, small: isSmall ? signedIn : undefined, by: asker };
       this.#entries.set(key, entry);
       this.#copies++;
       this.#used += size;
@@ -173,12 +188,13 @@ export class FileRoom<C extends Kept> {
     }
     const mine = entry;
     clearTimeout(mine.rest);
+    if (mine.readers === 0) this.#bring(mine, asker);
     mine.readers++;
     this.#readers++;
     this.#used += place;
     if (!signedIn) this.#signedOut += place;
     if (isSmall) this.#small[`${signedIn}`] += place;
-    this.#held.set(who, (this.#held.get(who) ?? 0) + place);
+    add(this.#held, who, place);
     let left = false;
     return {
       copy: mine.copy,
@@ -191,16 +207,26 @@ export class FileRoom<C extends Kept> {
         this.#used -= place;
         if (!signedIn) this.#signedOut -= place;
         if (isSmall) this.#small[`${signedIn}`] -= place;
-        const held = (this.#held.get(who) as number) - place;
-        if (held > 0) this.#held.set(who, held);
-        else this.#held.delete(who);
+        add(this.#held, who, -place);
         if (--mine.readers === 0) {
+          this.#broughtBack(mine);
           if (mine.copy.whole && this.#entries.get(key) === mine) mine.rest = setTimeout(() => this.#gone(mine), REST_MS).unref();
           else this.#gone(mine);
         }
         this.#next();
       },
     };
+  }
+
+  #bring(entry: Entry<C>, by: Asker): void {
+    entry.by = by;
+    add(this.#brought, by.who, entry.size);
+    if (!by.signedIn) this.#signedOut += entry.size;
+  }
+
+  #broughtBack({ by, size }: Entry<C>): void {
+    add(this.#brought, by.who, -size);
+    if (!by.signedIn) this.#signedOut -= size;
   }
 
   #gone(entry: Entry<C>): void {
