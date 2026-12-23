@@ -6,11 +6,12 @@ import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EventService } from '../../src/gen/nwfl/mensa/v1/event_pb.js';
 import { SeedError, applySeed, assertOutsideRepo, parseSeed, runSeed } from '../../src/seed/seed.js';
 import { type Api, startApi } from '../helpers/api.js';
+import { COMMIT, by, forwarder } from '../helpers/forwarder.js';
 import { APP, APP_PW, live, urlFor } from '../helpers/pg.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -168,6 +169,19 @@ describe.skipIf(!live)('applySeed and runSeed', () => {
     expect(await runSeed([outside], env, (line) => lines.push(line))).toBe(0);
     expect(lines.join('\n')).toMatch(/offices=5 terms=5 venues=3 series=5 occurrences=2/);
     expect(lines.join('\n')).not.toMatch(/Pat |Example Grill/);
+  });
+
+  it('says it is not known when COMMIT got no answer: here the row is there', async () => {
+    const db = (await api.pool.query<{ db: string }>('SELECT current_database() AS db')).rows[0]?.db as string;
+    const through = await forwarder();
+    onTestFinished(() => through.close());
+    through.loseAnswerTo = COMMIT;
+    const file = path.join(dir, 'unanswered.json');
+    writeFileSync(file, JSON.stringify({ offices: [{ slug: 'unanswered', title: 'Unanswered', kind: 'appointed' }] }));
+    const lines: string[] = [];
+    expect(await runSeed([file], { DATABASE_URL: by(through, urlFor(APP, APP_PW, db)) }, (line) => void lines.push(line))).toBe(1);
+    expect(lines).toEqual([expect.stringMatching(/^seed: the database gave no answer to COMMIT: the change may have been made or not \([A-Z_]+\); look before you run it again$/)]);
+    expect((await api.pool.query(`SELECT 1 FROM office WHERE slug = 'unanswered'`)).rowCount).toBe(1);
   });
 
   it('reports a refused row by its code or reason only, and applies nothing', async () => {

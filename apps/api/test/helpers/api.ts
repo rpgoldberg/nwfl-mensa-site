@@ -19,6 +19,7 @@ import { apiInterceptors } from '../../src/grpc/interceptors.js';
 import { createGrpcServer } from '../../src/grpc/server.js';
 import { createStructuredLogger } from '../../src/platform/logger.js';
 import type { SearchLimits } from '../../src/search/limits.js';
+import { type Forwarder, by } from './forwarder.js';
 import { APP, APP_PW, WORKER, WORKER_PW, dockerExec, dropDatabase, freshDatabase, migrate, treeBelow, urlFor, testPool } from './pg.js';
 import { captureLogs, closeHard, listen } from './servers.js';
 import { accountId } from './standing.js';
@@ -145,6 +146,8 @@ export async function startApi(prefix: string, options: {
     search?: Partial<SearchLimits>;
     /** COMPOSE C1-8: migrate only the files numbered below this one (the suite migrates the rest itself, by `api.db`). */
     below?: number;
+    /** The API reaches the database by way of this, not directly. */
+    through?: Forwarder;
   } = {},): Promise<Api> {
   const now = options.now ?? ((): Date => NOW);
   // As auth/config.ts: switched on, with the chapter's group (it refuses to start without one); off, none.
@@ -155,14 +158,15 @@ export async function startApi(prefix: string, options: {
   registerDatabase(db);
   const run = await migrate(db, options.below === undefined ? undefined : await treeBelow(`${db}-tree`, options.below));
   if (run.code !== 0) throw new Error(`migrate failed: ${run.stderr}`);
-  const pool = testPool({ connectionString: urlFor(APP, APP_PW, db), max: 4 });
+  const { lines, sink } = captureLogs();
+  const logger = createStructuredLogger({ sink });
+  const direct = urlFor(APP, APP_PW, db);
+  const pool = testPool({ connectionString: options.through === undefined ? direct : by(options.through, direct), max: 4 }, (fields, message) => logger.warn(fields, message));
   const worker = testPool({ connectionString: urlFor(WORKER, WORKER_PW, db), max: 2 });
   // The member reads at member level because member_account says so (AC6 b), not because of its token groups.
   await pool.query(
     `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ('sub-member', 'member', 'signup', 'sub-approver', now(), '2026-10-01')`,
   );
-  const { lines, sink } = captureLogs();
-  const logger = createStructuredLogger({ sink });
   const server: http2.Http2Server = createGrpcServer({
     routes: apiRoutes({ db: pool, logger, now, officerVerify: mode, ...(options.search === undefined ? {} : { search: options.search }), readiness: { draining: false, startDraining: () => {}, check: () => Promise.resolve({ ready: true, db: 'ok', draining: false }) } }),
     interceptors: apiInterceptors({ logger, verifier: options.verifier ?? fakeVerifier, standing: dbStanding(pool, now, mode?.chapterGroup ?? null), groupPrefix: options.groupPrefix, officerVerify: mode !== null }),

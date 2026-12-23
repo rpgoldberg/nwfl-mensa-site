@@ -125,6 +125,7 @@ import { readRule } from '../approval/service.js';
 import { LOADER } from '../content/replaced.js';
 import { type VersionRow, addEditor, approveVersion, loadItem, loadVersion, publishVersion, readyVersion, withdrawItem } from '../content/workflow.js';
 import { type Db, DatabaseSettingsError, type Env, createPool } from '../db/pool.js';
+import { notKnown } from '../db/errors.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
 import { MAX_ORIGINAL_BYTES, inputsFor, storeOriginal } from '../pdf/store.js';
 import { FileMarkError, addFileMarks } from '../redaction/file-marks.js';
@@ -767,13 +768,6 @@ export async function applyBundle(db: Db, bundle: Bundle): Promise<LoadResult> {
   });
 }
 
-/** The pool of a stdin command. A connection the server ends between two statements fails the next one, and is not an error of its own that ends the process. */
-export function commandPool(env: Env): ReturnType<typeof createPool> {
-  const pool = createPool(env);
-  pool.on('connect', (client) => client.on('error', () => undefined));
-  return pool;
-}
-
 /** What the result line adds: the item set aside, the marks not in the public file, and the cuts looked for. */
 function details(result: LoadResult, { cuts }: Bundle): string {
   const missing = inWords(result.notInPublic);
@@ -800,13 +794,18 @@ export async function runLoad(argv: string[], env: Env, stdin: Stdin, say: (line
   let pool: ReturnType<typeof createPool> | undefined;
   try {
     // Inside the try: refused connection settings (PGSSLMODE) end the run like any failure, never as a crash.
-    pool = commandPool(env);
+    pool = createPool(env);
     const result = await applyBundle(pool, bundle);
     say(`${result.status}: item ${result.itemId}, ${result.publicFileId === '' ? 'no public file' : `public file ${result.publicFileId}`}, members file ${result.membersFileId}, ${result.marks} marks${details(result, bundle)}`);
     return 0;
   } catch (error) {
     if (error instanceof LoadError) {
       say(`load refused, nothing applied: ${error.message}`);
+      return 1;
+    }
+    const open = notKnown('load', error);
+    if (open !== undefined) {
+      say(open);
       return 1;
     }
     // The driver's code only: its message can echo a value it refused.

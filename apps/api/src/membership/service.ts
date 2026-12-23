@@ -1392,12 +1392,9 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         requireAdmin(caller);
         const id = requestId(request.requestId);
         try {
-          const { rows } = await db.query<{ erased: number; access_ended: boolean }>(`SELECT erased, access_ended FROM signup_request_erase($1, $2, $3, $4)`, [
-            id,
-            caller.subject,
-            [...caller.groups],
-            traceId(),
-          ]);
+          const { rows } = await inTransaction(db, (client) =>
+            client.query<{ erased: number; access_ended: boolean }>(`SELECT erased, access_ended FROM signup_request_erase($1, $2, $3, $4)`, [id, caller.subject, [...caller.groups], traceId()]),
+          );
           const row = rows[0] as { erased: number; access_ended: boolean };
           return { erased: row.erased, accessEnded: row.access_ended };
         } catch (error) {
@@ -1412,7 +1409,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         const number = numberOf(request.membershipNumber);
         const reason = reasonOf(request.reason);
         try {
-          await db.query(`SELECT signup_request_correct_number($1, $2, $3, $4, $5, $6)`, [id, number, reason, caller.subject, [...caller.groups], traceId()]);
+          await inTransaction(db, (client) => client.query(`SELECT signup_request_correct_number($1, $2, $3, $4, $5, $6)`, [id, number, reason, caller.subject, [...caller.groups], traceId()]));
           return {};
         } catch (error) {
           throw recordError(error);

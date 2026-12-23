@@ -35,7 +35,7 @@
 // through search_page_put. After each finished run, and in a sweep of its own.
 // ============================================================================
 import pg from 'pg';
-import { type Env, type Warn, onIdleError, poolConfigFromEnv } from '../db/pool.js';
+import { type Env, type Warn, guardPool, poolConfigFromEnv } from '../db/pool.js';
 import { type IsolatedGateOptions, isolatedGate, isolatedText } from './gate-isolated.js';
 import { isolatedRedact } from './isolated.js';
 import { type Redact, type RegenerateOptions, startRegenerator, sweepCopies } from './regenerate.js';
@@ -76,9 +76,9 @@ export function workerPoolConfig(env: Env): pg.PoolConfig {
   return config;
 }
 
-/** The worker's pool; a dropped idle connection is logged (db/pool.ts onIdleError), never fatal. */
+/** The worker's pool; a dropped connection is logged (db/pool.ts guardPool), never fatal. */
 export function createWorkerPool(env: Env, warn?: Warn): pg.Pool {
-  return onIdleError(new pg.Pool(workerPoolConfig(env)), warn);
+  return guardPool(new pg.Pool(workerPoolConfig(env)), warn);
 }
 
 export interface EngineOptions {

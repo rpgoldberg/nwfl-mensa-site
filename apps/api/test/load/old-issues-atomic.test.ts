@@ -172,7 +172,7 @@ describe.skipIf(!live)('an older issue, all or nothing', () => {
     await expect.poll(async () => (await db.owner.query(`SELECT pg_terminate_backend(pid) AS ended FROM pg_stat_activity WHERE application_name = 'lost' AND query ~ 'stored_file|pdf_original|redaction_mark|content_version' AND state = 'idle in transaction'`)).rowCount, { interval: 1, timeout: 20_000 }).toBe(1);
     expect(await run).toBe(1);
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^load failed, nothing applied: (error|57P01)$/);
+    expect(lines[0]).toMatch(/^load failed, nothing applied: (57P01|CONNECTION_ENDED|ECONNRESET)$/);
     expect(await db.snapshot()).toEqual(before);
   });
 

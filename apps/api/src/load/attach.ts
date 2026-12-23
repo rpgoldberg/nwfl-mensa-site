@@ -26,12 +26,13 @@
 //     hash other than the approved one.
 // It prints ids and counts only, never a URL, and a driver error by its code only.
 // ============================================================================
-import { type Db, DatabaseSettingsError, type Env } from '../db/pool.js';
+import { type Db, DatabaseSettingsError, type Env, createPool } from '../db/pool.js';
+import { notKnown } from '../db/errors.js';
 import { inTransaction } from '../db/tx.js';
 import { HEX64, LoadError, REFERENCE, type Stdin, known, matching, object, own, readBundleJson } from './input.js';
 import { ISSUE_SLUG } from './issue.js';
 import { type IssueLinks, LINK_FILES, attachLinks, hasLinks, linksSha256, parseLinks, refuseWithheldTargets, storedLinks, withheldQuotes } from './links.js';
-import { LOADER, approvedFiles, checkPublicInputs, commandPool, findIssue } from './load.js';
+import { LOADER, approvedFiles, checkPublicInputs, findIssue } from './load.js';
 
 export const LINKS_FORMAT = 'nwfl-links/1';
 /** 1000 links of 2 KiB fit well inside this. */
@@ -136,9 +137,9 @@ export async function runAttach(argv: string[], env: Env, stdin: Stdin, say: (li
     say(`links: ${(error as Error).message}`);
     return 2;
   }
-  let pool: ReturnType<typeof commandPool> | undefined;
+  let pool: ReturnType<typeof createPool> | undefined;
   try {
-    pool = commandPool(env);
+    pool = createPool(env);
     const result = await applyLinksBundle(pool, bundle);
     say(
       `${result.status}: item ${result.itemId}, public file ${result.publicFileId} (${result.links.public} links), members file ${result.membersFileId} (${result.links.members} links)`,
@@ -147,6 +148,11 @@ export async function runAttach(argv: string[], env: Env, stdin: Stdin, say: (li
   } catch (error) {
     if (error instanceof LoadError) {
       say(`links refused, nothing applied: ${error.message}`);
+      return 1;
+    }
+    const open = notKnown('links', error);
+    if (open !== undefined) {
+      say(open);
       return 1;
     }
     // The driver's code only: its message can echo a value it refused.
