@@ -676,7 +676,16 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
       expect((await codeOf(() => content().publishEdition({ editionId: id }, ADMIN))).code).toBe(Code.FailedPrecondition);
     });
 
+    /** What ReadFile answers; and GetFileHead must say the same, by hash and size. */
     const readFile = async (fileId: string, who?: ReturnType<typeof as>): Promise<{ code: Code | 'ok' | 'not_ready'; bytes: Buffer }> => {
+      const read = await readBytes(fileId, who);
+      const head = await content()
+        .getFileHead({ fileId }, who)
+        .then(({ answer }) => (answer.case === 'head' ? { code: 'ok', sha256: Buffer.from(answer.value.sha256).toString('hex'), size: Number(answer.value.sizeBytes) } : { code: 'not_ready' }), (error: unknown) => ({ code: ConnectError.from(error).code }));
+      expect(head).toEqual(read.code === 'ok' ? { code: 'ok', sha256: createHash('sha256').update(read.bytes).digest('hex'), size: read.bytes.length } : { code: read.code });
+      return read;
+    };
+    const readBytes = async (fileId: string, who?: ReturnType<typeof as>): Promise<{ code: Code | 'ok' | 'not_ready'; bytes: Buffer }> => {
       const chunks: Buffer[] = [];
       try {
         for await (const m of content().readFile({ fileId }, who)) {

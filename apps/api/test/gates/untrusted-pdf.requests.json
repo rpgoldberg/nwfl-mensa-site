@@ -326,6 +326,17 @@
       }
     ]
   },
+  "ContentService.GetFileHead": {
+    "input": "nwfl.mensa.v1.GetFileHeadRequest",
+    "fields": [
+      {
+        "name": "file_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
+  },
   "ContentService.GetFreezeCheck": {
     "input": "nwfl.mensa.v1.GetFreezeCheckRequest",
     "fields": [

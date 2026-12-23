@@ -137,7 +137,7 @@ describe.skipIf(!live)('EDITOR E1: the workflow authorization matrix', () => {
   it('covers every workflow RPC of ContentService, and PreviewWorkingItem', () => {
     const workflow = ContentService.methods
       .map((method) => method.name)
-      .filter((name) => !['ListPublishedItems', 'GetPublishedItem', 'GetRoster', 'ListPublishedEditions', 'SaveOfficeTerm', 'SaveEdition', 'FreezeEdition', 'ListOpenEditions', 'GetEditionIssue', 'GetEditionLayout', 'SaveEditionLayout', 'SaveStandingPieces', 'GetTreasurerReport', 'SaveTreasurerReport', 'GetMembershipStats', 'SaveMembershipStats', 'GetFreezeCheck', 'ReadFile', 'GetLinkTarget',
+      .filter((name) => !['ListPublishedItems', 'GetPublishedItem', 'GetRoster', 'ListPublishedEditions', 'SaveOfficeTerm', 'SaveEdition', 'FreezeEdition', 'ListOpenEditions', 'GetEditionIssue', 'GetEditionLayout', 'SaveEditionLayout', 'SaveStandingPieces', 'GetTreasurerReport', 'SaveTreasurerReport', 'GetMembershipStats', 'SaveMembershipStats', 'GetFreezeCheck', 'ReadFile', 'GetFileHead', 'GetLinkTarget',
         // NEWS-RENDER R5a: the proof's three, by role in test/render/proof.test.ts (item 20).
         'BuildProof', 'GetProof', 'ReadProof',
         // NEWS-RENDER R5b-1 fix round 1 (B-3): by role in test/render/finals.test.ts.

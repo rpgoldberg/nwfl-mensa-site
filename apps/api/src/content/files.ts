@@ -1,5 +1,5 @@
 // ============================================================================
-// REDACT R3c: ContentService.ReadFile, a PDF's bytes as the caller's audience
+// ContentService.ReadFile and GetFileHead: a PDF's bytes, and what names them, as the caller's audience
 // may have them. The audience comes from the verified caller (auth/caller.ts).
 //
 // A file is served only when its owner is: the live version of a published
@@ -19,14 +19,16 @@
 // "file not found". A hosted final today's lens (under its sign-off) would
 // print otherwise is "not ready": it is being made again (A21.5).
 // ============================================================================
+import { createHash } from 'node:crypto';
 import { Code, ConnectError, type HandlerContext } from '@connectrpc/connect';
 import { type Audience, callerOf } from '../auth/caller.js';
 import type { Db } from '../db/pool.js';
 import type { MessageInitShape } from '@bufbuild/protobuf';
-import type { ReadFileResponseSchema } from '../gen/nwfl/mensa/v1/content_pb.js';
+import { FileAudience, type GetFileHeadResponseSchema, type ReadFileResponseSchema } from '../gen/nwfl/mensa/v1/content_pb.js';
 import { loadLens } from '../redaction/lens.js';
 import { subjectKey } from '../redaction/render.js';
-import { type ReadResult, inputsFor, readPdf } from '../pdf/store.js';
+import { keep } from '../pdf/copy-hash.js';
+import { type HeadResult, type ReadResult, headPdf, inputsFor, readPdf } from '../pdf/store.js';
 import { calendarSource } from '../events/service.js';
 import { type StructuredLogger, createStructuredLogger } from '../platform/logger.js';
 import { proofPdf } from '../render/proof-jobs.js';
@@ -99,22 +101,29 @@ export interface FileDeps {
   read?: (db: Db, fileId: string, audience: string) => Promise<ReadResult>;
   /** R5b-2: the hosted finals' seam (none in the unit tests that stand in for the store). */
   hosted?: typeof hostedFinal;
+  /** The same for GetFileHead. */
+  headOf?: (db: Db, fileId: string, audience: string) => Promise<HeadResult>;
+  hostedHead?: typeof hostedFinalHead;
 }
 
 type Part = MessageInitShape<typeof ReadFileResponseSchema>;
 
 const notFound = (): ConnectError => new ConnectError('file not found', Code.NotFound);
 
-export type Hosted = { kind: 'none' } | { kind: 'withheld' } | { kind: 'not_ready' } | { kind: 'pdf'; pdf: Uint8Array; title: string };
+type HostedNone = { kind: 'none' } | { kind: 'withheld' } | { kind: 'not_ready' };
+export type Hosted = HostedNone | { kind: 'pdf'; pdf: Uint8Array; title: string };
+export type HostedHead = HostedNone | { kind: 'pdf'; jobId: string; size: number; sha256: Buffer; title: string };
 
 /**
- * R5b-2: what a stored final gives this audience: 'none' when the file is no final; 'withheld' (answered as missing)
- * unless its edition is published and it is the hosted copy this audience may have, still kept and within the cap, and then not a byte of it is read; 'not_ready' when it is out of date.
+ * R5b-2: what a stored final gives this audience, with none of it read: 'none' when the file is no final; 'withheld' (answered
+ * as missing) unless its edition is published and it is the hosted copy this audience may have, still kept and within the cap;
+ * 'not_ready' when it is out of date.
  */
-export async function hostedFinal(db: Db, fileId: string, audience: Audience, logger?: StructuredLogger): Promise<Hosted> {
+export async function hostedFinalHead(db: Db, fileId: string, audience: Audience, logger?: StructuredLogger): Promise<HostedHead> {
   const row = (
-    await db.query<{ job_id: string; edition_id: string; copy: string; input_sha256: Buffer; status: string; hosted_public: boolean; hosted_members: boolean }>(
-      `SELECT j.id AS job_id, e.id AS edition_id, j.audience AS copy, j.input_sha256, e.status,
+    await db.query<{ job_id: string; edition_id: string; copy: string; input_sha256: Buffer; status: string; hosted_public: boolean; hosted_members: boolean; size: number | null; sha256: Buffer | null }>(
+      `SELECT j.id AS job_id, e.id AS edition_id, j.audience AS copy, j.input_sha256, e.status, j.sha256,
+              CASE WHEN j.status = 'done' THEN octet_length(p.pdf) END AS size,
               e.public_pdf_file_id IS NOT DISTINCT FROM f.id AS hosted_public, e.members_pdf_file_id IS NOT DISTINCT FROM f.id AS hosted_members
          FROM stored_file f JOIN render_job j ON j.file_id = f.id JOIN render_payload p ON p.job_id = j.id JOIN edition e ON e.id = f.edition_id
         WHERE f.id = $1 AND j.kind = 'final'`,
@@ -124,16 +133,37 @@ export async function hostedFinal(db: Db, fileId: string, audience: Audience, lo
   if (row === undefined) return { kind: 'none' };
   const mayHave = row.copy === 'public' ? row.hosted_public : row.hosted_members && audience !== 'public';
   if (row.status !== 'published' || !mayHave) return { kind: 'withheld' };
-  const pdf = await proofPdf(db, row.job_id, MAX_SERVED_BYTES);
-  if (pdf === undefined) return { kind: 'withheld' };
+  if (row.size === null || row.sha256 === null || row.size > MAX_SERVED_BYTES) return { kind: 'withheld' };
   const edition = (await db.query<EditionRow>(`${EDITION_SELECT} WHERE e.id = $1`, [row.edition_id])).rows[0] as EditionRow;
   const calendar = calendarSource(db, logger ?? createStructuredLogger({ sink: () => {} }));
   if (!row.input_sha256.equals(await frozenFingerprint(db, calendar, edition, row.copy as 'members' | 'public'))) return { kind: 'not_ready' };
-  return { kind: 'pdf', pdf, title: edition.title };
+  return { kind: 'pdf', jobId: row.job_id, size: row.size, sha256: row.sha256, title: edition.title };
 }
 
-export function fileHandlers(deps: FileDeps): { readFile: (request: { fileId: string }, ctx: HandlerContext) => AsyncGenerator<Part> } {
+/** The same, with the final's bytes: read last, once all else says they may be. */
+export async function hostedFinal(db: Db, fileId: string, audience: Audience, logger?: StructuredLogger): Promise<Hosted> {
+  const head = await hostedFinalHead(db, fileId, audience, logger);
+  if (head.kind !== 'pdf') return head;
+  const pdf = await proofPdf(db, head.jobId, MAX_SERVED_BYTES);
+  return pdf === undefined ? { kind: 'withheld' } : { kind: 'pdf', pdf, title: head.title };
+}
+
+const AUDIENCE: Record<Audience, FileAudience> = { public: FileAudience.PUBLIC, members: FileAudience.MEMBERS, officers: FileAudience.OFFICERS };
+const sha256Of = (bytes: Uint8Array): Buffer => createHash('sha256').update(bytes).digest();
+const headPart = (file: { size: number; sha256: Uint8Array }, filename: string, audience: Audience) => ({
+  filename,
+  mimeType: 'application/pdf',
+  sizeBytes: BigInt(file.size),
+  sha256: Uint8Array.from(file.sha256),
+  audience: AUDIENCE[audience],
+});
+
+export function fileHandlers(deps: FileDeps): {
+  readFile: (request: { fileId: string }, ctx: HandlerContext) => AsyncGenerator<Part>;
+  getFileHead: (request: { fileId: string }, ctx: HandlerContext) => Promise<MessageInitShape<typeof GetFileHeadResponseSchema>>;
+} {
   const find = deps.find ?? servableFile;
+  const headOf = deps.headOf ?? ((db: Db, fileId: string, audience: string) => headPdf(db, fileId, audience, MAX_SERVED_BYTES));
   const read = deps.read ?? ((db: Db, fileId: string, audience: string) => readPdf(db, fileId, audience, MAX_SERVED_BYTES));
   return {
     async *readFile(request, ctx): AsyncGenerator<Part> {
@@ -146,7 +176,7 @@ export function fileHandlers(deps: FileDeps): { readFile: (request: { fileId: st
         return;
       }
       if (hosted.kind === 'pdf') {
-        yield* stream(hosted.pdf, fileName(hosted.title, request.fileId), ctx);
+        yield* stream(hosted.pdf, sha256Of(hosted.pdf), fileName(hosted.title, request.fileId), audience, ctx);
         return;
       }
       const file = await find(deps.db, request.fileId, audience);
@@ -157,16 +187,33 @@ export function fileHandlers(deps: FileDeps): { readFile: (request: { fileId: st
         return;
       }
       if (result.kind !== 'pdf') throw notFound();
-      yield* stream(result.pdf, fileName(file.title, request.fileId), ctx);
+      const sha256 = sha256Of(result.pdf);
+      if (result.copy !== undefined) keep(result.copy, sha256);
+      yield* stream(result.pdf, sha256, fileName(file.title, request.fileId), audience, ctx);
+    },
+    // Step for step as readFile, with the heads of what it reads.
+    async getFileHead(request, ctx) {
+      const audience = callerOf(ctx.values).audience;
+      if (!UUID.test(request.fileId)) throw notFound();
+      const hosted = await (deps.hostedHead ?? hostedFinalHead)(deps.db, request.fileId, audience, deps.logger);
+      if (hosted.kind === 'withheld') throw notFound();
+      if (hosted.kind === 'not_ready') return { answer: { case: 'notReady', value: {} } };
+      if (hosted.kind === 'pdf') return { answer: { case: 'head', value: headPart(hosted, fileName(hosted.title, request.fileId), audience) } };
+      const file = await find(deps.db, request.fileId, audience);
+      if (file === null) throw notFound();
+      const result = await headOf(deps.db, request.fileId, audience);
+      if (result.kind === 'not_ready') return { answer: { case: 'notReady', value: {} } };
+      if (result.kind !== 'pdf') throw notFound();
+      return { answer: { case: 'head', value: headPart(result, fileName(file.title, request.fileId), audience) } };
     },
   };
 }
 
 /** The head, then the chunks; a file over the cap is not served. */
 // eslint-disable-next-line @typescript-eslint/require-await -- a generator the handlers delegate to (yield*).
-async function* stream(pdf: Uint8Array, filename: string, ctx: HandlerContext): AsyncGenerator<Part> {
+async function* stream(pdf: Uint8Array, sha256: Buffer, filename: string, audience: Audience, ctx: HandlerContext): AsyncGenerator<Part> {
   if (pdf.length > MAX_SERVED_BYTES) throw notFound();
-  yield { part: { case: 'head', value: { filename, mimeType: 'application/pdf', sizeBytes: BigInt(pdf.length) } } };
+  yield { part: { case: 'head', value: headPart({ size: pdf.length, sha256 }, filename, audience) } };
   for (let at = 0; at < pdf.length; at += CHUNK_BYTES) {
     // A cancelled call, or the server's drain deadline, stops the stream between chunks.
     ctx.signal.throwIfAborted();

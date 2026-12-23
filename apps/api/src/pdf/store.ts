@@ -37,6 +37,7 @@
 // added. inputHash v3 covers the quotes members withhold, so a change to
 // the members' policy remakes the public's copy.
 // ============================================================================
+import { type CopyRow, copyHash } from './copy-hash.js';
 import { createHash } from 'node:crypto';
 import type { Db } from '../db/pool.js';
 import { inTurn, readBytes } from '../db/bytes.js';
@@ -74,7 +75,8 @@ export type CopyRequest = RedactRequest & { links: readonly EngineLink[] };
 export type Inputs = { kind: 'hidden' } | { kind: 'original' } | { kind: 'copy'; hash: Buffer; request: CopyRequest };
 
 export type ReadResult =
-  | { kind: 'pdf'; pdf: Uint8Array; original: boolean }
+  /** copy: the prepared copy's id, when the bytes are one's. */
+  | { kind: 'pdf'; pdf: Uint8Array; original: boolean; copy?: string }
   | { kind: 'not_ready' }
   /** The engine or the gate refused this audience's copy; the reason is for officers. */
   | { kind: 'refused'; reason: string }
@@ -206,27 +208,53 @@ export async function storeOriginal(
   await db.query(`SELECT pdf_original_put($1, $2, $3, $4, $5)`, [input.fileId, Buffer.from(input.bytes), input.sub, [...input.groups], input.trace ?? null]);
 }
 
+/** Which bytes this audience is served for a file: the original by its own hash, or a prepared copy by its row. */
+type Served = { kind: 'original'; size: number; sha256: Buffer } | { kind: 'copy'; size: number; copy: CopyRow };
+
+/** The one decision readPdf and headPdf share. One over `maxBytes` is answered as not found. */
+async function served(tx: Query, fileId: string, audience: string, maxBytes: number): Promise<Served | Exclude<ReadResult, { kind: 'pdf' }>> {
+  const inputs = await inputsFor(tx, fileId, audience);
+  if (inputs === null) return { kind: 'not_found' };
+  if (inputs.kind === 'hidden') return inputs;
+  if (inputs.kind === 'original') {
+    const { size, sha256 } = (
+      await tx.query<{ size: number; sha256: Buffer }>(`SELECT octet_length(pdf_original_read($1, $2)) AS size, (SELECT sha256 FROM stored_file WHERE id = $1) AS sha256`, [fileId, audience])
+    ).rows[0] as { size: number; sha256: Buffer };
+    return size > maxBytes ? { kind: 'not_found' } : { kind: 'original', size, sha256 };
+  }
+  const copy = await tx.query<{ id: string; status: string; size: number | null; reason: string | null }>(
+    `SELECT id, status, octet_length(bytes) AS size, reason FROM pdf_copy WHERE file_id = $1 AND input_hash = $2`,
+    [fileId, inputs.hash],
+  );
+  const row = copy.rows[0];
+  if (row === undefined) return { kind: 'not_ready' };
+  if (row.status !== 'ready') return { kind: 'refused', reason: row.reason as string };
+  const size = row.size as number;
+  return size > maxBytes ? { kind: 'not_found' } : { kind: 'copy', size, copy: { id: row.id, fileId, inputHash: inputs.hash } };
+}
+
 /** This audience's PDF for the file, read in one snapshot. One over `maxBytes` is not read, and answered as not found. */
 export function readPdf(db: Db, fileId: string, audience: string, maxBytes = Infinity): Promise<ReadResult> {
   const read = async (tx: TxClient): Promise<ReadResult> => {
-    const inputs = await inputsFor(tx, fileId, audience);
-    if (inputs === null) return { kind: 'not_found' };
-    if (inputs.kind === 'hidden') return inputs;
-    if (inputs.kind === 'original') {
-      const { size } = (await tx.query<{ size: number }>(`SELECT octet_length(pdf_original_read($1, $2)) AS size`, [fileId, audience])).rows[0] as { size: number };
-      if (size > maxBytes) return { kind: 'not_found' };
-      return { kind: 'pdf', pdf: await readBytes(tx, size, `SELECT substring(pdf_original_read($3, $4) FROM $1 FOR $2) AS piece`, [fileId, audience]), original: true };
+    const which = await served(tx, fileId, audience, maxBytes);
+    if (which.kind === 'original') {
+      return { kind: 'pdf', pdf: await readBytes(tx, which.size, `SELECT substring(pdf_original_read($3, $4) FROM $1 FOR $2) AS piece`, [fileId, audience]), original: true };
     }
-    const copy = await tx.query<{ id: string; status: string; size: number | null; reason: string | null }>(
-      `SELECT id, status, octet_length(bytes) AS size, reason FROM pdf_copy WHERE file_id = $1 AND input_hash = $2`,
-      [fileId, inputs.hash],
-    );
-    const row = copy.rows[0];
-    if (row === undefined) return { kind: 'not_ready' };
-    if (row.status !== 'ready') return { kind: 'refused', reason: row.reason as string };
-    const size = row.size as number;
-    if (size > maxBytes) return { kind: 'not_found' };
-    return { kind: 'pdf', pdf: await readBytes(tx, size, `SELECT substring(bytes FROM $1 FOR $2) AS piece FROM pdf_copy WHERE id = $3`, [row.id]), original: false };
+    if (which.kind !== 'copy') return which;
+    return { kind: 'pdf', pdf: await readBytes(tx, which.size, `SELECT substring(bytes FROM $1 FOR $2) AS piece FROM pdf_copy WHERE id = $3`, [which.copy.id]), original: false, copy: which.copy.id };
   };
   return inTurn(() => inSnapshot(db, read));
+}
+
+/** What readPdf would answer now, by size and sha256, with none of the file read. */
+export type HeadResult = { kind: 'pdf'; size: number; sha256: Buffer } | Exclude<ReadResult, { kind: 'pdf' }>;
+
+export async function headPdf(db: Db, fileId: string, audience: string, maxBytes = Infinity): Promise<HeadResult> {
+  const which = await inSnapshot(db, (tx) => served(tx, fileId, audience, maxBytes));
+  if (which.kind === 'original') return { kind: 'pdf', size: which.size, sha256: which.sha256 };
+  if (which.kind !== 'copy') return which;
+  // Outside the snapshot: a copy's bytes never change, and one that has to wait for its hash holds no connection.
+  const sha256 = await copyHash(db, which.copy);
+  // The copy went while its hash was looked for: the file changed, and the next ask says what it is now.
+  return sha256 === undefined ? { kind: 'not_ready' } : { kind: 'pdf', size: which.size, sha256 };
 }

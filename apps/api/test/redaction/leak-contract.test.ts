@@ -100,6 +100,7 @@ describe.skipIf(!live)('the redaction leak contract', () => {
       // EDITOR A3b: the links a reviewer checks, through the caller's lens.
       GetItemLinks: () => [{ itemId: ids['public'] }, { itemId: ids['whole'] }, { itemId: ids['hidden'] }],
       ReadFile: () => [{ fileId: ids['publicFile'] }, { fileId: ids['wholeFile'] }],
+      GetFileHead: () => [{ fileId: ids['publicFile'] }, { fileId: ids['wholeFile'] }],
       GetLinkTarget: () => [{ linkId: LINK.plain }, { linkId: LINK.phone }, { linkId: LINK.name }],
       // PR2a: the edition picker's list, and the Editor's issue in both audiences (the Admin without the
       // members group is given the public one only).
