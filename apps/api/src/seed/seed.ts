@@ -26,7 +26,7 @@ import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, re
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type pg from 'pg';
-import { createPool, type Env } from '../db/pool.js';
+import { DatabaseSettingsError, createPool, type Env } from '../db/pool.js';
 import { RecurrenceError, parseRule } from '../events/recurrence.js';
 import { isoDate } from '../events/zone.js';
 
@@ -419,17 +419,19 @@ export async function runSeed(argv: string[], env: Env, say: (line: string) => v
     say(`seed: ${(error as Error).message}`);
     return 2;
   }
-  const pool = createPool(env);
+  let pool: ReturnType<typeof createPool> | undefined;
   try {
+    // Inside the try: refused connection settings end the run like any failure, never as a crash.
+    pool = createPool(env);
     const summary = await applySeed(pool, seed);
     say(`seeded: ${Object.entries(summary).map(([key, value]) => `${key}=${value}`).join(' ')}`);
     return 0;
   } catch (error) {
     // The driver's code only: its message can echo the row it refused.
     const code = (error as { code?: unknown }).code;
-    say(`seed failed, nothing applied: ${error instanceof SeedError ? error.message : typeof code === 'string' ? code : 'error'}`);
+    say(`seed failed, nothing applied: ${error instanceof SeedError || error instanceof DatabaseSettingsError ? error.message : typeof code === 'string' ? code : 'error'}`);
     return 1;
   } finally {
-    await pool.end();
+    await pool?.end();
   }
 }

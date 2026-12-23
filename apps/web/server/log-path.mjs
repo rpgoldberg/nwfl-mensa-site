@@ -107,12 +107,12 @@ function decoded(segment) {
 }
 
 /**
- * A segment that is no word of ours: its ids kept, the rest masked.
+ * A segment that is no word of ours: its ids kept, and a dot segment (sentPath), the rest masked.
  *
  * @param {string} segment decoded
  */
 function idsOnly(segment) {
-  if (ID.test(segment)) return segment;
+  if (ID.test(segment) || segment === '.' || segment === '..') return segment;
   return segment
     .split(UUIDS)
     .map((part, i) => (i % 2 === 1 ? part : part === '' ? '' : MASK))
@@ -166,4 +166,20 @@ export function accessPath(pathname, status, oldKey) {
   const cut = masked.length > ACCESS_PATH_MAX;
   const path = cut ? masked.slice(0, ACCESS_PATH_MAX) : masked;
   return { path, ...(noRoute || path !== original ? { path_len: original.length } : {}), ...(cut ? { path_cut: true } : {}) };
+}
+
+/**
+ * What the line adds when the request's path, as it was sent, is not the one the URL resolved it to (a dot
+ * segment, "/x/../news"): `sent`, masked and cut as `path` is. Nothing when the two read the same, or for a
+ * target that is no path on this site.
+ *
+ * @param {string} target the request target as it came in
+ * @param {string} pathname the path the URL read from it
+ * @param {number | undefined} status
+ * @returns {{ sent?: string }}
+ */
+export function sentPath(target, pathname, status) {
+  if (!target.startsWith('/') || logPath(target) === logPath(pathname)) return {};
+  const sent = accessPath(target, status).path;
+  return sent === accessPath(pathname, status).path ? {} : { sent };
 }

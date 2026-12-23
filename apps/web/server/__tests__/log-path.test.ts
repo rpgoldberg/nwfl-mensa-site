@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { routeOf } from '../../e2e/routes';
-import { PARAM_ROUTES, ROUTE_WORDS, accessPath } from '../log-path.mjs';
+import { PARAM_ROUTES, ROUTE_WORDS, accessPath, sentPath } from '../log-path.mjs';
 
 const U = '3f2b6c1e-8d4a-4b7f-9c2e-5a1d0e7b9f64';
 const AT = '@';
@@ -111,6 +111,30 @@ describe('accessPath: the path an access line holds', () => {
     const long = `/news${`/${U}`.repeat(20)}`;
     expect(long.length).toBeGreaterThan(512);
     expect(accessPath(long, 200)).toEqual({ path: long.slice(0, 512), path_cut: true, path_len: long.length });
+  });
+});
+
+describe('sentPath: the path as it was asked for, where the URL reads it as another', () => {
+  it.each<[string, string, number, object]>([
+    // [as sent, as the URL resolves it, the status, what the line adds]
+    ['/x/../officer-area', '/officer-area', 404, { sent: '/*/../officer-area' }],
+    ['/news/./x/%2E%2e/more?code=SECRET', '/news/more', 200, { sent: '/news/./*/../more' }],
+    [`/jane.fakename%40example.com/../news/${U}#SECRET`, `/news/${U}`, 200, { sent: `/*/../news/${U}` }],
+    ['/news/..', '/', 200, { sent: '/news/..' }],
+    // Nothing to add: the same path, or one that is masked to the same.
+    ['/news?q=1', '/news', 200, {}],
+    ['/a\\b', '/a%5Cb', 400, {}],
+    ['//ok/news', '//ok/news', 404, {}],
+    // No path on this site: the line for that says no more (siteServer.mjs).
+    ['*', '', 400, {}],
+    ['http://example.org/robin.fakename', '', 400, {}],
+  ])('%s', (target, pathname, status, expected) => {
+    expect(sentPath(target, pathname, status)).toEqual(expected);
+  });
+
+  it('cuts it as the path itself is cut', () => {
+    const { sent } = sentPath(`/x/..${'/news'.repeat(200)}`, '/news'.repeat(200), 404);
+    expect(sent).toBe(`/*/..${'/news'.repeat(200)}`.slice(0, 512));
   });
 });
 

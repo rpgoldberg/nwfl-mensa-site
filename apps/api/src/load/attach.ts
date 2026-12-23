@@ -26,7 +26,7 @@
 //     hash other than the approved one.
 // It prints ids and counts only, never a URL, and a driver error by its code only.
 // ============================================================================
-import { type Db, type Env, createPool } from '../db/pool.js';
+import { type Db, DatabaseSettingsError, type Env, createPool } from '../db/pool.js';
 import { inTransaction } from '../db/tx.js';
 import { HEX64, LoadError, REFERENCE, type Stdin, known, matching, object, own, readBundleJson } from './input.js';
 import { ISSUE_SLUG } from './issue.js';
@@ -151,7 +151,7 @@ export async function runAttach(argv: string[], env: Env, stdin: Stdin, say: (li
     }
     // The driver's code only: its message can echo a value it refused.
     const code = (error as { code?: unknown }).code;
-    say(`links failed, nothing applied: ${typeof code === 'string' ? code : 'error'}`);
+    say(`links failed, nothing applied: ${error instanceof DatabaseSettingsError ? error.message : typeof code === 'string' ? code : 'error'}`);
     return 1;
   } finally {
     await pool?.end();

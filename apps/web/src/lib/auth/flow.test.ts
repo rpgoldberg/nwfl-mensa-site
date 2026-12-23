@@ -64,6 +64,28 @@ describe('beginSignIn', () => {
     expect(out.kind === 'redirect' && out.cookies[0]).toMatch(new RegExp(`^${AUTH_COOKIE}=v1\\.`));
   });
 
+  it('measures the return address as the cookie carries it: one that grows past 1,024 as it is written gives way to Home', async () => {
+    const d = deps();
+    // As long as the library makes them.
+    d.oidc.startSignIn = async () => ({ location: new URL('https://login.nwflorida.us/auth'), state: 's'.repeat(43), nonce: 'n'.repeat(43), verifier: 'v'.repeat(43) });
+    const begun = async (back: string) => {
+      const out = await beginSignIn(d, { cookieHeader: undefined, back, again: true, fresh: true });
+      const cookie = (out as { cookies: string[] }).cookies[0]!;
+      return { length: cookie.length, back: openTransaction(cookie.split(';')[0], key, NOW)?.back };
+    };
+    // Every character a return may hold, alone and again and again, up to the most one may be asked for.
+    for (let code = 0x21; code < 0x7f; code++) {
+      const long = `/${String.fromCharCode(code).repeat(1023)}`;
+      const { length, back } = await begun(long);
+      expect(JSON.stringify(back).length - 2, String.fromCharCode(code)).toBeLessThanOrEqual(1024);
+      expect(length, String.fromCharCode(code)).toBeLessThan(2048);
+    }
+    expect((await begun(`/news?q=${'"'.repeat(1000)}`)).back).toBe('/');
+    // A long address that stays as long as it was is still returned to.
+    const plain = `/news?q=${'a'.repeat(1016)}`;
+    expect((await begun(plain)).back).toBe(plain);
+  });
+
   it('sends someone already signed in straight back, with no new sign-in', async () => {
     const d = deps();
     const session = newSession({ sub: 'u' }, NOW);

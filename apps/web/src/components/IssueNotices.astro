@@ -1,19 +1,17 @@
 ---
-// What /news and /news/<year> say above the issues of who is reading (A14, PDFVIEW, S2): a sign-in that has run out, a
-// token the API refused, and which password to use wherever a sign-in is offered.
+// What /news and /news/<year> say above the issues of who is reading: that a sign-in has run out (its token's time is
+// over, or the API refused it), and which password to use wherever a sign-in is offered.
 import PasswordNote from './PasswordNote.astro';
-import TokenRefusedNote from './TokenRefusedNote.astro';
+import SignInRunOut from './SignInRunOut.astro';
 
 interface Props {
-  lapsed: boolean;
-  tokenRefused: boolean;
+  runOut: boolean;
   /** Where "Sign in again" leads. */
   signIn: string | undefined;
   /** Where a signed-out reader's notice says to sign in: the same for all of them. */
   membersSignIn: string | undefined;
 }
-const { lapsed, tokenRefused, signIn, membersSignIn } = Astro.props;
+const { runOut, signIn, membersSignIn } = Astro.props;
 ---
-{lapsed && <p class="notice" role="note">Your sign-in has expired for members-only reading. {signIn ? <a href={signIn}>Sign in again</a> : 'Sign in again'}.</p>}
-{(membersSignIn || (lapsed && signIn)) && <PasswordNote />}
-{tokenRefused && <TokenRefusedNote />}
+{runOut && <SignInRunOut signIn={signIn} />}
+{(membersSignIn || (runOut && signIn)) && <PasswordNote />}

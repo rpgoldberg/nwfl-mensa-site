@@ -1,6 +1,6 @@
 import { type MessageInitShape, create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BlockSchema, ContentItemSchema, ContentKind, type ContentItem, FileAudience, FileRole, ItemState, ItemVisibility } from '../gen/nwfl/mensa/v1/content_pb.js';
 import {
   Area,
@@ -900,10 +900,10 @@ describe('liveData.news', () => {
     expect(text).not.toMatch(/1234|members-picnic/);
   });
 
-  it('asks again as the public, once, when the API refuses the token, and says so: never a 503, and no box that sends the reader to sign in again (NOTE-2)', async () => {
+  it('asks again as the public, once, when the API refuses the token, and says so: never a 503, and no box that says the account has no member access', async () => {
     const { reads: r, asked } = api((as) => (as ? new ApiTokenRefused('ListPublishedItems') : publicAnswer()));
     const news = await liveData(r).news(member, { signIn: '/sign-in?return=%2Fnews&again=1' });
-    const box = `<p class="members-note">${NO_MEMBER_ACCESS} <a href="/help">Ask for help</a></p>`;
+    const box = '<p class="members-note">Members-only passage, <a href="/sign-in?return=%2Fnews&amp;again=1">sign in</a> to read.</p>';
     expect(news).toEqual({ ...ANONYMOUS, items: [{ ...ANONYMOUS.items[0]!, bodyHtml: `<p>Hello &amp; welcome</p>${box}` }], tokenRefused: true });
     expect(asked.filter(([, , bearer]) => bearer === undefined).map(([kind]) => kind).sort()).toEqual([ContentKind.DOCUMENT, ContentKind.ARTICLE].sort());
     expect(asked.filter(([, , bearer]) => bearer !== undefined).length).toBeLessThanOrEqual(2);
@@ -1249,8 +1249,11 @@ describe('liveData.file as a signed-in reader', () => {
         },
       }),
     );
-    expect(await live.file(FILE, { bearer: 'member.token', enrolee: true })).toEqual({ kind: 'not_found' });
-    expect(await live.file(FILE, { bearer: 'refused', enrolee: true })).toEqual({ kind: 'not_found' });
+    const onTokenRefused = vi.fn();
+    expect(await live.file(FILE, { bearer: 'member.token', enrolee: true }, { onTokenRefused })).toEqual({ kind: 'not_found' });
+    expect(onTokenRefused).not.toHaveBeenCalled();
+    expect(await live.file(FILE, { bearer: 'refused', enrolee: true }, { onTokenRefused })).toEqual({ kind: 'not_found' });
+    expect(onTokenRefused).toHaveBeenCalledTimes(1);
     expect(await live.file('../x', { bearer: 'member.token', enrolee: true })).toEqual({ kind: 'not_found' });
     expect(asked).toEqual(['member.token', 'refused', undefined]);
     await expect(liveData(reads({ readFile: () => Promise.reject(new ApiTokenRefused('ReadFile')) })).file(FILE)).rejects.toBeInstanceOf(ApiTokenRefused);
@@ -1295,8 +1298,11 @@ describe('liveData.link (LINKS L4)', () => {
         },
       }),
     );
-    expect(await live.link(LINK, { bearer: 'member.token', enrolee: true })).toEqual(ACTIVE);
-    expect(await live.link(LINK, { bearer: 'refused', enrolee: true })).toEqual(ACTIVE);
+    const onTokenRefused = vi.fn();
+    expect(await live.link(LINK, { bearer: 'member.token', enrolee: true }, { onTokenRefused })).toEqual(ACTIVE);
+    expect(onTokenRefused).not.toHaveBeenCalled();
+    expect(await live.link(LINK, { bearer: 'refused', enrolee: true }, { onTokenRefused })).toEqual(ACTIVE);
+    expect(onTokenRefused).toHaveBeenCalledTimes(1);
     // D4: no enrolee group in the claim, or a bearer that is not one b64token: the public's read.
     expect(await live.link(LINK, { bearer: 'officer.token' })).toEqual(ACTIVE);
     expect(await live.link(LINK, { bearer: 'two words', enrolee: true })).toEqual(ACTIVE);
@@ -1445,7 +1451,7 @@ describe('liveData.minutes and liveData.treasurerSummaries as a reader', () => {
       expect(asked).toEqual(['member.token', undefined]);
       expect(got).toMatchObject({ tokenRefused: true });
       expect(got.items.map((one) => one.slug)).toEqual(['open']);
-      expect(got.items[0]!.bodyHtml).toContain('Your account does not have member access yet.');
+      expect(got.items[0]!.bodyHtml).not.toContain('Your account does not have member access yet.');
       await expect(read(liveData(reads({ listPublishedItems: () => Promise.reject(new ApiTokenRefused('ListPublishedItems')) })))).rejects.toBeInstanceOf(ApiTokenRefused);
       await expect(read(liveData(reads({ listPublishedItems: () => Promise.reject(new ApiUnavailable('ListPublishedItems')) })), member)).rejects.toBeInstanceOf(ApiUnavailable);
     });

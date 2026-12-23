@@ -12,6 +12,7 @@ import EventList from '../components/EventList.astro';
 import Icon from '../components/Icon.astro';
 import IssueCard from '../components/IssueCard.astro';
 import ItemFiles from '../components/ItemFiles.astro';
+import SignInRunOut from '../components/SignInRunOut.astro';
 import Unavailable from '../components/Unavailable.astro';
 import { liveData } from '../data';
 import { formatDate } from '../data/format';
@@ -32,10 +33,14 @@ const today = todayCentral(now);
 // members-only one, marked not to forward; the public is told of neither. A signed-in Home is never stored
 // (server/policy.mjs: the session cookie makes it private, no-store); an anonymous one keeps its headers.
 const auth = runtimeDeps();
-const { reader } = readerFor(Astro.locals.session, auth);
+const { reader, lapsed } = readerFor(Astro.locals.session, auth);
+let refused = false;
+const onTokenRefused = () => {
+  refused = true;
+};
 const signIn = signInLink(auth, PUBLIC_ONLY, '/');
 const [week, report, announcements, issues] = live
-  ? await Promise.all([attempt(() => live.events(today, addDays(today, 6))), attempt(() => live.presidentReport(reader, { signIn })), attempt(() => live.announcements(reader, { signIn })), attempt(() => live.issues(reader))])
+  ? await Promise.all([attempt(() => live.events(today, addDays(today, 6))), attempt(() => live.presidentReport(reader, { signIn, onTokenRefused })), attempt(() => live.announcements(reader, { signIn, onTokenRefused })), attempt(() => live.issues(reader, { onTokenRefused }))])
   : [];
 if ([week, report, announcements, issues].some((loaded) => loaded && !loaded.ok)) markUnavailable(Astro.response);
 // W-LOOK2: what ended earlier today has left "Coming up".
@@ -47,6 +52,7 @@ const issue = issues?.ok ? currentIssue(issues.value, today) : undefined;
 <Base {...p}>
   <h1>{SITE_NAME}</h1>
   <p class="lead">Lunches, dinners and good conversation from Pensacola to Panama City. Everyone is welcome to visit.</p>
+  {(lapsed || refused) && <SignInRunOut signIn={signIn} />}
   <div class="cols side">
     <div>
       <section class="card" aria-labelledby="week-title">

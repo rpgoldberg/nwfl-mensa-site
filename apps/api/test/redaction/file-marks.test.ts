@@ -28,6 +28,7 @@ const HOST = 'Ottoline Varga';
 const ABSENT = 'Ysolde Pemberton';
 const STORER = { sub: 'sub-officer', groups: ['nwfl-members', 'nwfl-officers'] };
 const AUTHOR = { sub: 'sub-author', groups: ['nwfl-members'] };
+const HOLDER = { sub: 'sub-holder', groups: ['nwfl-members', 'nwfl-office-editor'] };
 const STRANGER = { sub: 'sub-stranger', groups: ['nwfl-members'] };
 
 describe.skipIf(!live)('file marks (0020)', () => {
@@ -149,8 +150,11 @@ describe.skipIf(!live)('file marks (0020)', () => {
       });
     });
 
-    it("refuses anyone but an officer or the item's writer", async () => {
+    it("refuses anyone but an officer, a holder of the item's office, or the issue loader on an item it wrote", async () => {
       const lost = items['lost']!;
+      // sub-author holds no group; the loader did not write this item.
+      expect(await addFile(lost.item, NAME, 'member_name', [lost.files['public']!], AUTHOR)).toMatch(/^42501: /);
+      expect(await addFile(lost.item, NAME, 'member_name', [lost.files['public']!], { sub: 'system:issue-loader', groups: [] })).toMatch(/^42501: /);
       expect(await addFile(lost.item, NAME, 'member_name', [lost.files['public']!], STRANGER)).toMatch(/^42501: /);
       expect(await addFile(lost.item, NAME, 'member_name', [lost.files['public']!], { sub: '', groups: STORER.groups })).toMatch(/^42501: /);
     });
@@ -161,8 +165,8 @@ describe.skipIf(!live)('file marks (0020)', () => {
         other.item,
         PHONE,
         [other.files['public']],
-        AUTHOR.sub,
-        AUTHOR.groups,
+        HOLDER.sub,
+        HOLDER.groups,
       ]);
       const mark = added.rows[0]!.id;
       expect(await anchors(mark)).toEqual([other.files['public']]);
@@ -178,7 +182,7 @@ describe.skipIf(!live)('file marks (0020)', () => {
         `SELECT actor_sub, payload FROM audit_event WHERE action = 'redaction_mark_add' AND subject_id = $1`,
         [mark],
       );
-      expect(audit.rows).toEqual([{ actor_sub: AUTHOR.sub, payload: { subject_kind: 'content_item', subject_id: other.item, field: 'file', category: 'member_phone', files: 1 } }]);
+      expect(audit.rows).toEqual([{ actor_sub: HOLDER.sub, payload: { subject_kind: 'content_item', subject_id: other.item, field: 'file', category: 'member_phone', files: 1 } }]);
     });
   });
 

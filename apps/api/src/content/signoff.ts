@@ -28,15 +28,16 @@
 // per request (the table's key). The note lives only in its decision row: it
 // is never in an audit row, a log line or an error message, and is read only by
 // a caller who reads the members copy and is the Editor, the Admin or its
-// signer (S-5). Each refusal is audited as signoff_refused in a transaction of
-// its own after it (if that write fails, the refusal stands and a code-only
-// warning is logged); a decision whose audit row cannot be written is refused.
+// signer (S-5). A refusal to a caller in a group that signs is audited as
+// signoff_refused in a transaction of its own after it, up to a set number a
+// person and hour (audit.ts recordRefusal; if that write fails, the refusal
+// stands and a code-only warning is logged); a decision whose audit row cannot be written is refused.
 // ============================================================================
 import { randomUUID } from 'node:crypto';
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, type HandlerContext, type ServiceImpl } from '@connectrpc/connect';
-import { recordAudit } from '../audit/audit.js';
+import { recordAudit, recordRefusal } from '../audit/audit.js';
 import { type Caller, callerOf } from '../auth/caller.js';
 import { EDITOR_OFFICE, requireEditor, requireMembersReader, requirePublisher, requireUser, rolesOf } from '../auth/roles.js';
 import { dbError } from '../db/errors.js';
@@ -182,8 +183,10 @@ const isEditorOrAdmin = (caller: Caller): boolean => {
   const roles = rolesOf(caller);
   return roles.admin || roles.offices.includes(EDITOR_OFFICE);
 };
+/** Whether a group the caller holds now admits a signer. */
+const inSigningGroup = (caller: Caller): boolean => TIER_GROUPS.slice(1).some((group) => caller.groups.includes(group));
 /** Whether the caller may sit at the sign page at all: the Editor, the Admin, or any group that admits a signer. */
-const maySee = (caller: Caller): boolean => isEditorOrAdmin(caller) || TIER_GROUPS.slice(1).some((group) => caller.groups.includes(group));
+const maySee = (caller: Caller): boolean => isEditorOrAdmin(caller) || inSigningGroup(caller);
 
 /** Exclusions (a) and (b), and the group checks: the turns the caller holds, or why none. */
 export function heldTurns(caller: Caller, request: Pick<RequestRow, 'requested_by_sub' | 'notified_by_sub'>): { turns: number[] } | { why: string; message: string } {
@@ -318,10 +321,11 @@ export function signoffHandlers(deps: SignoffDeps): Partial<ServiceImpl<typeof C
     }
   };
 
-  /** S5 (S-10): a refused attempt, audited after the refusal in its own transaction; a failed write is a code-only warning. */
+  /** S5 (S-10): a refused attempt by someone who could sign, audited after the refusal in its own transaction; a failed write is a code-only warning. */
   const auditRefusal = async (caller: Caller, subject: string, payload: Record<string, unknown>): Promise<void> => {
+    if (!inSigningGroup(caller)) return;
     try {
-      await inTransaction(db, (client) => recordAudit(client, caller, { action: 'signoff_refused', subjectKind: 'edition', subjectId: subject, payload }));
+      await inTransaction(db, (client) => recordRefusal(client, caller, { subjectKind: 'edition', subjectId: subject, payload }));
     } catch (error) {
       logger.warn({ event: 'signoff_refused_audit_failed', code: (error as { code?: unknown }).code ?? 'unknown' }, 'a refused sign-off could not be audited');
     }
@@ -335,7 +339,7 @@ export function signoffHandlers(deps: SignoffDeps): Partial<ServiceImpl<typeof C
     readNote: () => string | null,
   ) => {
     requireUser(caller);
-    // Fix round 1 (N-9): every refusal from here on is audited. A bad id is recorded as a fixed word, a bad hash as
+    // Every refusal from here on is audited, for a caller who could sign (auditRefusal). A bad id is recorded as a fixed word, a bad hash as
     // nothing, and the note never.
     const idOk = UUID.test(request.requestId);
     const hexOr = (value: string): string => (HEX.test(value) ? value : '');

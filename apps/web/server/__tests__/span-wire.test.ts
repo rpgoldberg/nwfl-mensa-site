@@ -46,8 +46,13 @@ async function collector(mode: 'ok' | 'refuse' | 'hang' = 'ok'): Promise<Receive
   return receiver;
 }
 
+/**
+ * The site's telemetry, which sends a span 10 ms after it ended. An export past its limit is let go, and a shutdown
+ * past its own lets go what is still out: so a test of what a span carries waits until it has arrived, then shuts
+ * down, and only a test of a collector that does not answer sets short limits.
+ */
 async function webTelemetry(endpoint: string, settings = {}): Promise<Telemetry> {
-  const telemetry = await startTelemetry({ env: { [TRACES_ENDPOINT_ENV]: endpoint, SERVICE_VERSION: '0.1.0' }, traceExport: { scheduledDelayMillis: 10, exportTimeoutMillis: 300, shutdownTimeoutMillis: 500, ...settings } });
+  const telemetry = await startTelemetry({ env: { [TRACES_ENDPOINT_ENV]: endpoint, SERVICE_VERSION: '0.1.0' }, traceExport: { scheduledDelayMillis: 10, ...settings } });
   cleanups.push(() => telemetry.shutdown());
   return telemetry;
 }
@@ -95,8 +100,8 @@ describe('the exported web span', () => {
     expect(b.status).toBe(500);
     const c = await fetch(`${base}/healthz`);
     expect(c.status).toBe(200);
-    await telemetry.shutdown();
     await receiver.waitFor(2);
+    await telemetry.shutdown();
 
     const raw = Buffer.concat(receiver.raw);
     for (const [kind, secret] of Object.entries(SECRETS)) expect(raw.includes(secret), kind).toBe(false);
@@ -136,8 +141,8 @@ describe('the exported web span', () => {
     expect((await fetch(`${base}/newsletter`, { redirect: 'manual' })).status).toBe(301);
     expect((await fetch(`${base}/nwfl.mensa.v1.NewsletterService/Nope`, { method: 'POST' })).status).toBe(404);
     expect((await fetch(`${base}/about`, { method: 'PROPFIND' })).status).toBeGreaterThanOrEqual(400);
-    await telemetry.shutdown();
     await receiver.waitFor(4);
+    await telemetry.shutdown();
     expect(receiver.spans().map((s) => [s.name, s.attributes['http.request.method'], s.attributes['http.response.status_code']])).toEqual([
       ['about', 'GET', 200],
       ['renamed', 'GET', 301],
@@ -151,7 +156,7 @@ describe('the exported web span', () => {
       const receiver = await collector(mode === 'down' ? 'ok' : mode);
       const url = receiver.url;
       if (mode === 'down') await receiver.close();
-      const telemetry = await webTelemetry(url, { maxQueueSize: 8, maxExportBatchSize: 4, shutdownTimeoutMillis: 200 });
+      const telemetry = await webTelemetry(url, { maxQueueSize: 8, maxExportBatchSize: 4, exportTimeoutMillis: 300, shutdownTimeoutMillis: 200 });
       vi.spyOn(console, 'log').mockImplementation(() => undefined);
       const base = await site((_req, res) => res.end('ok'), telemetry);
       const started = performance.now();
@@ -190,11 +195,12 @@ describe('web and API: one trace', () => {
     }, telemetry);
     const res = await fetch(`${base}/search?q=${SECRETS.query}`, { headers: { traceparent: `00-${BROWSER_TRACE}-${BROWSER_SPAN}-01` } });
     expect(res.status).toBe(200);
+    await receiver.waitFor(2, 15_000);
     await telemetry.shutdown();
     await api.shutdown();
-    await receiver.waitFor(2, 15_000);
 
     const spans = receiver.spans();
+    expect(spans).toHaveLength(2);
     const web = spans.find((s) => s.resource['service.name'] === 'nwfl-web');
     const child = spans.find((s) => s.resource['service.name'] === 'nwfl-mensa-api');
     expect(web).toMatchObject({ name: 'search', attributes: { 'http.route': 'search', 'http.response.status_code': 200 } });
@@ -233,8 +239,8 @@ describe('the span status of an answer that did not finish', () => {
     abort.abort();
     await reading;
     await gone;
-    await telemetry.shutdown();
     await receiver.waitFor(2);
+    await telemetry.shutdown();
     const byName = Object.fromEntries(receiver.spans().map((s) => [s.name, s]));
     expect(byName['read']).toMatchObject({ attributes: { 'http.response.status_code': 500 }, status: { code: 2 } });
     expect(byName['out']?.attributes['http.response.status_code']).toBe(499);

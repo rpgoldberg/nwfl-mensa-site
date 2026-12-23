@@ -1,15 +1,16 @@
 // ============================================================================
 // Redaction marks (REDACT R2a), part of RedactionPolicyService.
 //
-//   AddRedactionMark    an officer, or a person who wrote a version of the
-//                       content item, marks a passage (its exact text, in one
-//                       field) or the whole item; it applies at once
+//   AddRedactionMark    an officer, or a holder of the content item's office,
+//                       marks a passage (its exact text, in one field) or the
+//                       whole item; it applies at once. The groups held now
+//                       decide
 //   ListRedactionMarks  officers: one item's or event's marks, and any
 //                       removal waiting
 //   ProposeMarkRemoval  an officer proposes lifting a mark
 //   ApproveMarkRemoval  a different officer approves; only then is it lifted
 //
-// Every write goes through 0014's SECURITY DEFINER functions, the app role's
+// Every write goes through 0014's SECURITY DEFINER functions (0046), the app role's
 // only way to write marks; they hold four-eyes and write the audit rows. The
 // checks here only give a clear refusal first.
 // ============================================================================
@@ -192,8 +193,8 @@ export function markHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof Redac
         const found = await client.query(`SELECT 1 FROM ${kind} WHERE id = $1`, [subject]);
         if (found.rows.length === 0) throw new ConnectError('nothing to mark', Code.NotFound);
         if (!roles.officer) {
-          const wrote = kind === 'content_item' && (await client.query(`SELECT 1 FROM content_version WHERE item_id = $1 AND created_by_sub = $2`, [subject, caller.subject])).rows.length > 0;
-          if (!wrote) throw denied('an officer, or the person who wrote the item, marks it');
+          const office = kind === 'content_item' ? (await client.query<{ slug: string }>(`SELECT o.slug FROM content_item i JOIN office o ON o.id = i.office_id WHERE i.id = $1`, [subject])).rows[0] : undefined;
+          if (office === undefined || !roles.offices.includes(office.slug)) throw denied('an officer, or a holder of the office the piece belongs to, marks it');
         }
         const { rows } = await client.query<MarkRow>(`SELECT ${MARK_COLUMNS} FROM redaction_mark_add($1, $2, $3, $4, $5, $6, $7, $8)`, [
           kind,

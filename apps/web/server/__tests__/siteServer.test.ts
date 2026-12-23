@@ -1132,6 +1132,29 @@ describe('the access line', () => {
     }
   });
 
+  it('adds the path as it was sent, masked the same, where the URL resolves it to another', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const base = await serve((req, res) => {
+        req.url = '/changed-on-the-way';
+        res.end('x');
+      });
+      const { port } = new URL(base);
+      // Node's client sends the path as it is given; fetch would resolve it first.
+      for (const path of ['/robin.fakename/../about?q=SECRET', '/about?q=SECRET']) {
+        await new Promise<void>((resolve, reject) => {
+          http.get({ host: '127.0.0.1', port, path }, (res) => res.resume().on('end', () => resolve())).on('error', reject);
+        });
+      }
+      await settle();
+      const lines = access(log);
+      expect(lines.map((l) => l['sent'])).toEqual(['/*/../about', undefined]);
+      expect(JSON.stringify(lines)).not.toMatch(/SECRET|fakename/);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   // LOGPATH-MASK: the same line shape, with only the site's words and ids in the path, and the original
   // length when a path was masked (and on every 404).
   it('masks what a caller typed into the path, keeping the line\u2019s method, status, ms and trace id', async () => {

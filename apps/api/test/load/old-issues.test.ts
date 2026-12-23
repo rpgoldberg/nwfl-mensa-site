@@ -1,12 +1,13 @@
-// LOAD-OLD: the older issues (nwfl-issue/3) on a migrated database, with the real API, PDF engine and
+// The older issues (nwfl-issue/3) on a migrated database, with the real API, PDF engine and
 // search index. Every person here is made up.
 import { randomUUID } from 'node:crypto';
 import { Code, ConnectError } from '@connectrpc/connect';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { applyLinksBundle, parseLinksBundle } from '../../src/load/attach.js';
 import { type LoadResult, NOTHING_TO_MARK, marksSha256, runLoad } from '../../src/load/load.js';
 import { MEMBER, as } from '../helpers/api.js';
-import { APP, APP_PW, live, urlFor } from '../helpers/pg.js';
+import { APP, APP_PW, live, url, urlFor } from '../helpers/pg.js';
+import { tlsPg } from '../helpers/tls-pg.js';
 import { linesPdf } from '../pdf/fixtures.js';
 import { type IssueDb, issueDb } from './issue-db.js';
 import { ADDRESS, EMAIL, KEPT, MARKS, MEMBERS_ONLY, NAME, PHONE, type V3Options, bundleJson, linksBundleJson, membersPdf, publicInputHash, publicPdf, sha256, stdinOf, v3Json } from './bundle.js';
@@ -138,6 +139,18 @@ describe.skipIf(!live)('an older issue', () => {
       expect(rows).toEqual([{ id: loaded.membersFileId, audience: 'members' }]);
     });
 
+    it('is stored and marked by the loader itself, with no group of any person, one PDF and no other', async () => {
+      const { rows } = await db.api.pool.query(
+        `SELECT action, actor_sub, actor_groups, count(*)::int AS n FROM audit_event
+          WHERE action IN ('pdf_original_store', 'redaction_mark_add') AND (subject_id = $1 OR payload ->> 'subject_id' = $2) GROUP BY 1, 2, 3 ORDER BY 1`,
+        [loaded.membersFileId, loaded.itemId],
+      );
+      const loader = { actor_sub: 'system:issue-loader', actor_groups: [] };
+      expect(rows).toEqual([{ action: 'pdf_original_store', ...loader, n: 1 }, { action: 'redaction_mark_add', ...loader, n: MARKS.length }]);
+      const originals = await db.api.pool.query(`SELECT f.audience FROM pdf_original o JOIN stored_file f ON f.id = o.file_id WHERE f.version_id = $1`, [(await db.version(loaded.itemId)).id]);
+      expect(originals.rows).toEqual([{ audience: 'members' }]);
+    });
+
     it('is not there for the public: its address, its id and its file answer as ones that never existed', async () => {
       const nobody = randomUUID();
       const noItem = await asked(db.content.getPublishedItem({ slug: 'pensa-mensa-1989-06' }, {}));
@@ -202,7 +215,10 @@ describe.skipIf(!live)('an older issue', () => {
 
     it('says in the output that there is no public file', async () => {
       const lines: string[] = [];
-      const env = { NODE_ENV: 'production', DATABASE_URL: urlFor(APP, APP_PW, db.api.db) };
+      // The database behind TLS, as a production program needs it (db/pool.ts).
+      const server = await tlsPg(url as string);
+      onTestFinished(() => server.close());
+      const env = server.production(urlFor(APP, APP_PW, db.api.db));
       const json = JSON.stringify(await v3Json({ period: '1989-08', audience: 'members' }));
       expect(await runLoad(['-'], env, stdinOf(json), (line) => lines.push(line))).toBe(0);
       expect(lines[0]).toMatch(/^loaded: item [0-9a-f-]{36}, no public file, members file [0-9a-f-]{36}, 4 marks$/);

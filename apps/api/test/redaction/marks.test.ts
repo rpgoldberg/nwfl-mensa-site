@@ -1,5 +1,5 @@
-// REDACT R2a: redaction marks (0014) and their RPCs. An officer, or the
-// person who wrote an item, marks a passage or the whole item; that applies at
+// REDACT R2a: redaction marks (0014) and their RPCs. An officer, or a holder of
+// the item's office, marks a passage or the whole item; that applies at
 // once. Removing a mark needs a second, different officer, and the database
 // holds that: the app role cannot write either table, only 0014's SECURITY
 // DEFINER functions can, and the history cannot be rewritten by anyone.
@@ -64,7 +64,7 @@ describe.skipIf(!live)('redaction marks', () => {
     const headers = Object.fromEntries(Object.entries(response.headers).filter(([name]) => name !== 'date'));
     return JSON.stringify({ status: response.status, headers, trailers: response.trailers, body: response.body.toString('hex') });
   };
-  const add = (quote: string, options: { subject?: string; kind?: MarkSubjectKind; field?: MarkField; category?: Category } = {}, who = OFFICER) =>
+  const add = (quote: string, options: { subject?: string; kind?: MarkSubjectKind; field?: MarkField; category?: Category } = {}, who: { headers: Record<string, string> } = OFFICER) =>
     marks.addRedactionMark(
       {
         subjectKind: options.kind ?? MarkSubjectKind.CONTENT_ITEM,
@@ -169,14 +169,23 @@ describe.skipIf(!live)('redaction marks', () => {
       expect(audit.rows).toHaveLength(1);
     });
 
-    it('lets a non-officer add a mark only to an item they wrote, and never to an event', async () => {
+    it('takes a mark from an officer, or from a holder of the item\u2019s own office', async () => {
       const db = api.pool as unknown as pg.Client;
       const call = `SELECT redaction_mark_add($1, $2, 'body', 'a ride', 'member_name', $3, $4, NULL)`;
+      const OFFICE = 'nwfl-office-publications';
       expect(await sqlstate(db, call, ['content_item', item, 'sub-stranger', ['nwfl-members']])).toBe('42501');
-      expect(await sqlstate(db, call.replace("'body'", "'detail'"), ['event_occurrence', event, 'sub-author', ['nwfl-members']])).toBe('42501');
-      // publishItem writes its versions as sub-author.
-      expect(await sqlstate(db, call, ['content_item', item, 'sub-author', ['nwfl-members']])).toBe('ok');
+      // publishItem writes its versions as sub-author: with no group, as a member, and with another office.
+      for (const groups of [[], ['nwfl-members'], ['nwfl-office-treasurer'], ['nwfl-admin'], ['nwfl-office-'], [`${OFFICE}-2`]]) {
+        expect(await sqlstate(db, call, ['content_item', item, 'sub-author', groups]), groups.join()).toBe('42501');
+      }
+      expect(await sqlstate(db, call, ['content_item', item, 'sub-author', null])).toBe('42501');
+      // The loader adds file marks only.
+      expect(await sqlstate(db, call, ['content_item', item, 'system:issue-loader', []])).toBe('42501');
+      expect(await sqlstate(db, call, ['content_item', item, 'sub-holder', [OFFICE]])).toBe('ok');
+      expect(await sqlstate(db, call, ['content_item', item, 'sub-a', ['nwfl-officers']])).toBe('ok');
+      expect(await sqlstate(db, call.replace("'body'", "'detail'"), ['event_occurrence', event, 'sub-holder', [OFFICE]])).toBe('42501');
       expect(await sqlstate(db, call, ['content_item', item, '', ['nwfl-officers']])).toBe('42501');
+      expect(await sqlstate(db, call, ['content_item', '00000000-0000-4000-8000-000000000000', 'sub-holder', [OFFICE]])).toBe('42501');
       expect(await sqlstate(db, call, ['venue', item, 'sub-a', ['nwfl-officers']])).toBe('22023');
     });
 
@@ -249,20 +258,39 @@ describe.skipIf(!live)('redaction marks', () => {
       expect(member).toContain('Pat Example');
     });
 
-    it('lets the item’s writer mark it, and no other non-officer', async () => {
+    it('takes a mark from an officer or a holder of the item’s office in force now', async () => {
       await expect(add('a ride', {}, MEMBER)).rejects.toMatchObject({ code: Code.PermissionDenied });
-      const own = (await publishItem(api.pool, { slug: 'own-item', officeId: office, title: 'Mine', body: { blocks: [paragraph(text('my number 850-555-0177'))] } })).itemId;
-      // A second version, written by the member: the item's writers are its versions' authors.
-      await api.pool.query(
-        `INSERT INTO content_version (item_id, n, title, created_by_sub, acting_office_id) VALUES ($1, 2, 'Mine', 'sub-member', $2)`,
-        [own, office],
-      );
-      const added = await add('850-555-0177', { subject: own }, MEMBER);
-      expect(added.mark?.createdBy).toBe('sub-member');
-      await expect(add(PHONE, { kind: MarkSubjectKind.EVENT_OCCURRENCE, subject: event, field: MarkField.DETAIL }, MEMBER)).rejects.toMatchObject({ code: Code.PermissionDenied });
-      await expect(marks.proposeMarkRemoval({ markId: added.mark?.markId as string }, MEMBER)).rejects.toMatchObject({ code: Code.PermissionDenied });
-      await expect(marks.listRedactionMarks({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: own }, MEMBER)).rejects.toMatchObject({ code: Code.PermissionDenied });
-      await expect(marks.listRedactionMarks({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: own })).rejects.toMatchObject({ code: Code.Unauthenticated });
+      const text0177 = { blocks: [paragraph(text('my number 850-555-0177'))] };
+      const published = (await publishItem(api.pool, { slug: 'own-item', officeId: office, title: 'Mine', body: text0177 })).itemId;
+      const draft = await insertId(api.pool, `INSERT INTO content_item (slug, kind, office_id) VALUES ('own-draft', 'article', $1) RETURNING id`, [office]);
+      const treasurer = await insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('treasurer', 'Treasurer', 'elected') RETURNING id`);
+      const other = await insertId(api.pool, `INSERT INTO content_item (slug, kind, office_id) VALUES ('own-other', 'article', $1) RETURNING id`, [treasurer]);
+      const HOLDER = as('lone-holder-token');
+      // Each has a version written by the member and one written by the holder of the Publications Officer's seat.
+      for (const id of [published, draft, other]) {
+        for (const [n, sub] of [[2, 'sub-member'], [3, 'sub-lone-holder']] as const) {
+          await api.pool.query(`INSERT INTO content_version (item_id, n, title, created_by_sub, acting_office_id) VALUES ($1, $2, 'Mine', $3, $4)`, [id, n, sub, office]);
+          await api.pool.query(`UPDATE content_version SET status = 'discarded' WHERE item_id = $1 AND n = $2`, [id, n]);
+        }
+      }
+      const marksOf = async (id: string) => (await api.pool.query(`SELECT 1 FROM redaction_mark WHERE content_item_id = $1`, [id])).rows.length;
+      for (const id of [published, draft, other]) {
+        await expect(add('850-555-0177', { subject: id }, MEMBER)).rejects.toMatchObject({ code: Code.PermissionDenied });
+        await expect(add('', { subject: id }, MEMBER)).rejects.toMatchObject({ code: Code.PermissionDenied });
+        expect(await marksOf(id)).toBe(0);
+      }
+      expect(await publicBody('own-item')).toContain('850-555-0177');
+      // The item's office, held now; never another office's item, whoever wrote it.
+      await expect(add('850-555-0177', { subject: other }, HOLDER)).rejects.toMatchObject({ code: Code.PermissionDenied });
+      const added = await add('850-555-0177', { subject: published }, HOLDER);
+      expect(added.mark?.createdBy).toBe('sub-lone-holder');
+      expect((await add('850-555-0177', { subject: draft }, HOLDER)).mark?.createdBy).toBe('sub-lone-holder');
+      await expect(add(PHONE, { kind: MarkSubjectKind.EVENT_OCCURRENCE, subject: event, field: MarkField.DETAIL }, HOLDER)).rejects.toMatchObject({ code: Code.PermissionDenied });
+      for (const who of [MEMBER, HOLDER]) {
+        await expect(marks.proposeMarkRemoval({ markId: added.mark?.markId as string }, who)).rejects.toMatchObject({ code: Code.PermissionDenied });
+        await expect(marks.listRedactionMarks({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: published }, who)).rejects.toMatchObject({ code: Code.PermissionDenied });
+      }
+      await expect(marks.listRedactionMarks({ subjectKind: MarkSubjectKind.CONTENT_ITEM, subjectId: published })).rejects.toMatchObject({ code: Code.Unauthenticated });
     });
 
     it('fails closed: a mark that matches nowhere withholds the whole item from an audience that redacts it, until it is removed by two officers', async () => {

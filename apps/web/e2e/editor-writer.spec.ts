@@ -519,7 +519,7 @@ test.describe('writing news, with script', () => {
     await saveTop(page).click();
     await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
     // The notice is in the page as served; the script that drops the copy runs just after it.
-    await expect.poll(() => page.evaluate((key) => sessionStorage.getItem(key), `nwfl-draft:${id}`)).toBeNull();
+    await expect.poll(() => page.evaluate((item) => Object.keys(sessionStorage).filter((name) => name.endsWith(item)), id)).toEqual([]);
     expect(await page.evaluate(() => localStorage.length)).toBe(0);
     await expect(page.getByRole('region', { name: 'Text you had not saved' })).toBeHidden();
   });

@@ -51,7 +51,7 @@ const title = `Issues from ${year}`;
 <Base path={path} title={title} description={`Every issue of Pensa Mensa, our newsletter, that we can share from ${year}.`}>
   <h1>{title}</h1>
   <p class="lead">Pensa Mensa, our newsletter, newest first.</p>
-  <IssueNotices lapsed={lapsed} tokenRefused={list?.tokenRefused ?? false} signIn={signIn} membersSignIn={membersSignIn} />
+  <IssueNotices runOut={lapsed || list?.tokenRefused === true} signIn={signIn} membersSignIn={membersSignIn} />
   {membersSignIn && <p class="more-inside">{before}<a href={membersSignIn}>sign in</a>{after}</p>}
   {loaded && !loaded.ok ? <Unavailable what="The list of issues" /> : (
     <>

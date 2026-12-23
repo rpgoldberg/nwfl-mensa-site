@@ -3,9 +3,8 @@
 // (e2e/api.mjs) answers it as the API would: a member gets each issue's
 // members copy, the members passage, the members article and the members PDF;
 // an officer the same and never an officers article; a pending account the
-// public view with a box saying so; a lapsed token the public view and a line
-// to sign in again; a refused one the public view and a line to ask for help,
-// with no sign-in link that would only be refused again; never a 503. The
+// public view with a box saying so; a lapsed token, or a refused one, the
+// public view and one line to sign in again; never a 503. The
 // stand-in refuses a token on every other RPC, so a route that started
 // forwarding one would fail here. A member's answer carries redacted nodes as
 // well (a privacy mark the API withholds from members): the page still reads
@@ -31,8 +30,7 @@ import { ARTICLES, BOARD_GAMES, MEMBERS_PDF_MARK, MIXED, NEWSLETTER, SOURCE_PDFS
 // As in a11y.spec.ts: WCAG 2.2 A and AA, plus AAA and best practice.
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'wcag2aaa', 'best-practice'];
 const RULE = "Members only, please don't forward";
-const EXPIRED = 'Your sign-in has expired for members-only reading.';
-const REFUSED = 'Members-only reading is not available for this sign-in.';
+const RUN_OUT = 'Your sign-in has run out.';
 const NOT_SHOWN = 'Part of this text is not shown.';
 const NO_ACCESS = 'Your account does not have member access yet.';
 
@@ -107,7 +105,7 @@ test.describe('/news signed in as a member', () => {
     await expect(members).toContainText(ARTICLES.members.body);
     const html = await page.content();
     expect(noneOf(html, NEVER)).toEqual([]);
-    expect(html).not.toContain(EXPIRED);
+    expect(html).not.toContain(RUN_OUT);
   });
 
   test("reads the whole answer as a member's: a redacted node beside the passage, in the members article, or as a whole article says only that a part is not shown", async ({ page }) => {
@@ -120,7 +118,7 @@ test.describe('/news signed in as a member', () => {
     await expect(whole).toContainText(RULE);
     await expect(whole.getByText(NOT_SHOWN)).toBeVisible();
     const html = await page.content();
-    expect(noneOf(html, [NO_ACCESS, 'Members-only passage', EXPIRED, REFUSED])).toEqual([]);
+    expect(noneOf(html, [NO_ACCESS, 'Members-only passage', RUN_OUT])).toEqual([]);
   });
 
   test('/news is private, never stored by any cache, a CDN included', async ({ page }) => {
@@ -271,28 +269,26 @@ test('a lapsed token gives the public view and a line to sign in again: never a 
   await signIn(page, 'lapsed');
   const res = await page.goto('/news');
   expect(res?.status()).toBe(200);
-  await expect(page.getByRole('note').filter({ hasText: EXPIRED })).toBeVisible();
+  await expect(page.getByRole('note').filter({ hasText: RUN_OUT })).toHaveText("Your sign-in has run out. Sign in again to see members' pages.");
   await expect(page.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', '/sign-in?return=%2Fnews&again=1');
   const html = await page.content();
-  expect(noneOf(html, [...MEMBERS_IDS, ...MEMBERS_TEXT, ...NEVER, REFUSED])).toEqual([]);
+  expect(noneOf(html, [...MEMBERS_IDS, ...MEMBERS_TEXT, ...NEVER, NO_ACCESS])).toEqual([]);
   const withheld = await page.request.get(pdf(current!.membersPdf));
   expect(withheld.status()).toBe(404);
 });
 
-test('a refused token gives the public view and a line to ask for help, never one to sign in again, which would only be refused again: never a 503', async ({ page }) => {
+test('a refused token gives the public view and the same line, once: never a 503', async ({ page }) => {
   await page.goto('/news');
   await signIn(page, 'refused');
   const res = await page.goto('/news');
   expect(res?.status()).toBe(200);
-  const note = page.getByRole('note').filter({ hasText: REFUSED });
-  await expect(note).toBeVisible();
-  await expect(note.getByRole('link', { name: 'Ask for help' })).toHaveAttribute('href', '/help');
-  await expect(page.getByRole('link', { name: 'Sign in again' })).toHaveCount(0);
-  await expect(page.locator('main a[href^="/sign-in"]')).toHaveCount(0);
+  const note = page.getByRole('note').filter({ hasText: RUN_OUT });
+  await expect(note).toHaveCount(1);
+  await expect(note.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', '/sign-in?return=%2Fnews&again=1');
   const open = page.getByRole('article').filter({ hasText: ARTICLES.open.title });
-  await expect(open).toContainText(`Members-only passage. ${NO_ACCESS}`);
+  await expect(open).toContainText('Members-only passage, sign in to read.');
   const html = await page.content();
-  expect(noneOf(html, [...MEMBERS_IDS, ...MEMBERS_TEXT, ...NEVER, EXPIRED])).toEqual([]);
+  expect(noneOf(html, [...MEMBERS_IDS, ...MEMBERS_TEXT, ...NEVER, NO_ACCESS])).toEqual([]);
   const withheld = await page.request.get(pdf(current!.membersPdf));
   expect(withheld.status()).toBe(404);
 });
@@ -375,7 +371,7 @@ for (const login of Object.keys(D4_PUBLIC) as (keyof typeof D4_PUBLIC)[]) {
     await expect(open).toContainText(`Members-only passage. ${NO_ACCESS}`);
     await expect(page.locator('main a[href^="/sign-in"]')).toHaveCount(0);
     const html = await page.content();
-    expect(noneOf(html, [...MEMBERS_IDS, ...MEMBERS_TEXT, ...NEVER, RULE.replaceAll("'", '&#39;'), RULE, EXPIRED, REFUSED])).toEqual([]);
+    expect(noneOf(html, [...MEMBERS_IDS, ...MEMBERS_TEXT, ...NEVER, RULE.replaceAll("'", '&#39;'), RULE, RUN_OUT])).toEqual([]);
     expect(res?.headers()['cache-control']).toBe('private, no-store');
     expect(res?.headers()['cdn-cache-control']).toBe('no-store');
     const random = await page.request.get(pdf('00000000-0000-4000-8000-0000000000aa'));
@@ -395,7 +391,7 @@ test('AC6 b: nwfl-users alone in the claim, with member standing in the records,
   await expect(open.getByRole('complementary', { name: 'Members only' })).toContainText(ARTICLES.open.passage);
   await expect(page.getByRole('article').filter({ hasText: ARTICLES.members.title })).toContainText(ARTICLES.members.body);
   const html = await page.content();
-  expect(noneOf(html, [...NEVER, NO_ACCESS, TEASER_NO_ACCESS, EXPIRED, REFUSED])).toEqual([]);
+  expect(noneOf(html, [...NEVER, NO_ACCESS, TEASER_NO_ACCESS, RUN_OUT])).toEqual([]);
   expect(res?.headers()['cache-control']).toBe('private, no-store');
   const members = await page.request.get(pdf(current!.membersPdf));
   expect(members.status()).toBe(200);
@@ -413,7 +409,7 @@ test('a lapsed token on a session with no enrolee group is never told its sign-i
   await expect(page.getByRole('link', { name: 'Sign in again' })).toHaveCount(0);
   await expect(page.locator('main a[href^="/sign-in"]')).toHaveCount(0);
   const html = await page.content();
-  expect(noneOf(html, [...MEMBERS_IDS, ...MEMBERS_TEXT, ...NEVER, EXPIRED, REFUSED])).toEqual([]);
+  expect(noneOf(html, [...MEMBERS_IDS, ...MEMBERS_TEXT, ...NEVER, RUN_OUT])).toEqual([]);
 });
 
 test('anonymous: the public article with its passage hidden behind a sign-in link, and none of the members content', async ({ page }) => {

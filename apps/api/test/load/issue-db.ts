@@ -1,4 +1,4 @@
-// LOAD-OLD: a migrated database with the real API, PDF engine and search index, and what the loader's
+// A migrated database with the real API, PDF engine and search index, and what the loader's
 // tests ask of it: what each reader is told, what is indexed, and whether a refused run left anything.
 import { ConnectError } from '@connectrpc/connect';
 import pg from 'pg';

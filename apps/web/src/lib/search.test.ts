@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ContentKind } from '../gen/nwfl/mensa/v1/content_pb.js';
 import { type SearchHit, SearchHitSchema } from '../gen/nwfl/mensa/v1/search_pb.js';
 import { ApiUnavailable, type Reader, type SearchRead } from './api/client';
-import { LAPSED_NOTE, UNNAMED_VISITOR, VISITOR_BURST, VISITOR_HEADER, hitView, readPage, readQuery, searchView, snippetHtml, visitorKey, visitorLimit } from './search';
+import { UNNAMED_VISITOR, VISITOR_BURST, VISITOR_HEADER, hitView, readPage, readQuery, searchView, snippetHtml, visitorKey, visitorLimit } from './search';
 
 const FILE = 'f0000000-0000-4000-8000-000000000010';
 const START = '';
@@ -381,8 +381,7 @@ describe('searchView', () => {
     expect(tenth).toMatchObject({ heading: 'No more results', message: 'There are no more results.' });
   });
 
-  it("tells a reader whose sign-in has lapsed that only the public copies were searched, on results and on none; never anyone else", async () => {
-    expect(LAPSED_NOTE).toEqual({ lead: 'Your sign-in has expired, so only the public copies were searched.', rest: "to search the members' copies too." });
+  it("marks a search made as the public for a reader whose sign-in has lapsed, on results and on none; never anyone else's", async () => {
     const found = await view(answer({ kind: 'ok', hits: [issue()], hasMore: false }).live, 'q=picnic', { lapsed: true });
     expect(found).toMatchObject({ state: 'results', lapsed: true });
     expect(await view(answer({ kind: 'ok', hits: [], hasMore: false }).live, 'q=zebra', { lapsed: true })).toMatchObject({ state: 'none', lapsed: true });

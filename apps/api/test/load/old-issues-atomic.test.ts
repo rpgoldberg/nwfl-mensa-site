@@ -1,10 +1,11 @@
-// LOAD-OLD: each way of loading an older issue, stopped part way, or run twice at once: all of it lands or
+// Each way of loading an older issue, stopped part way, or run twice at once: all of it lands or
 // none of it does, and one run wins. On a migrated database with the real API; every person here is made up.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import type { Db } from '../../src/db/pool.js';
 import { LoadError, type LoadResult, runLoad } from '../../src/load/load.js';
 import { as } from '../helpers/api.js';
-import { APP, APP_PW, live, urlFor } from '../helpers/pg.js';
+import { APP, APP_PW, live, url, urlFor } from '../helpers/pg.js';
+import { tlsPg } from '../helpers/tls-pg.js';
 import { linesPdf } from '../pdf/fixtures.js';
 import { MARKS, type V3Options, membersPdf, publicPdf, sha256, stdinOf, v3Json } from './bundle.js';
 import { type IssueDb, issueDb } from './issue-db.js';
@@ -152,7 +153,10 @@ describe.skipIf(!live)('an older issue, all or nothing', () => {
   it('prints ids and counts only, for a replacement as for a refusal', async () => {
     const { bundle, first } = await prepare('the full issue after it');
     const lines: string[] = [];
-    const env = { NODE_ENV: 'production', DATABASE_URL: urlFor(APP, APP_PW, db.api.db) };
+    // The database behind TLS, as a production program needs it (db/pool.ts).
+    const server = await tlsPg(url as string);
+    onTestFinished(() => server.close());
+    const env = server.production(urlFor(APP, APP_PW, db.api.db));
     const send = async (options: V3Options) => runLoad(['-'], env, stdinOf(JSON.stringify(await v3Json(options))), (line) => lines.push(line));
     expect(await send(bundle)).toBe(0);
     expect(await send(bundle)).toBe(0);
