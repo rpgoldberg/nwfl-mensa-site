@@ -13,7 +13,7 @@ import { drain } from '../../src/pdf/regenerate.js';
 import { storeOriginal } from '../../src/pdf/store.js';
 import { backfillItems } from '../../src/search/backfill.js';
 import { indexFile } from '../../src/search/pages.js';
-import { type Api, as, dump, insertId, startApi } from '../helpers/api.js';
+import { type Api, as, dump, dumpSteady, insertId, startApi } from '../helpers/api.js';
 import { dbMoment, live } from '../helpers/pg.js';
 import { pagesPdf } from '../search/synthetic.js';
 
@@ -251,7 +251,7 @@ describe.skipIf(!live)('PUBLISH-TRUTH: the site shows what the officers chose', 
 
     it('that is a newsletter article keeps the rule /news documents (D1): the public is given its title and summary, never its text', async () => {
       const { item } = await publish('Bramble article', { visibility: ItemVisibility.MEMBERS, targets: WEB_ONLY, body: 'The bramble code is 4417.' });
-      const given = dump(await get(item.slug));
+      const given = dumpSteady(await get(item.slug));
       expect(given).toContain('Bramble article in short');
       expect(given).not.toContain('4417');
       expect(dump(await find('bramble'))).toContain('Bramble article');

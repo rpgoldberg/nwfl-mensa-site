@@ -25,7 +25,7 @@ import { type Texter, indexFile, indexSweeper } from '../../src/search/pages.js'
 import { parseQuery } from '../../src/search/query.js';
 import { type SearchRow, searchSql } from '../../src/search/sql.js';
 import { TEXT_VERSION } from '../../src/search/text.js';
-import { type Api, MEMBER, OFFICER, as, dump, insertId, startApi } from '../helpers/api.js';
+import { type Api, MEMBER, OFFICER, as, dumpSteady, insertId, startApi } from '../helpers/api.js';
 import { paragraph, publishItem, text } from '../helpers/content.js';
 import { live, url, urlFor } from '../helpers/pg.js';
 import { pagesPdf } from './synthetic.js';
@@ -41,7 +41,7 @@ type Who = { headers?: Record<string, string> };
 const pagesOf = (response: SearchResponse): Array<[string, number]> =>
   response.hits.flatMap((hit) => (hit.hit.case === 'issuePage' ? [[hit.hit.value.fileId, hit.hit.value.page] as [string, number]] : []));
 const slugsOf = (response: SearchResponse): string[] => response.hits.flatMap((hit) => (hit.hit.case === 'newsItem' ? [hit.hit.value.slug] : []));
-const said = (response: SearchResponse): string => dump(response).replaceAll(SNIPPET_START, '').replaceAll(SNIPPET_STOP, '');
+const said = (response: SearchResponse): string => dumpSteady(response).replaceAll(SNIPPET_START, '').replaceAll(SNIPPET_STOP, '');
 
 describe.skipIf(!live)('SearchService.Search: the write side\'s handoffs, closed on the read side', () => {
   let api: Api;

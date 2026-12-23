@@ -12,7 +12,7 @@ import {
   type ContentItem,
   VersionStatus,
 } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
-import { type Api, as, dump, insertId, startApi } from '../helpers/api.js';
+import { type Api, as, dump, dumpSteady, insertId, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
 import { freezeChecked } from '../helpers/content.js';
 
@@ -89,7 +89,7 @@ describe.skipIf(!live)('the publishing workflow', () => {
       expect(approved?.working).toBeUndefined();
       expect(approved?.live).toMatchObject({ status: VersionStatus.APPROVED, number: 1 });
 
-      const publicView = dump((await content.getPublishedItem({ slug: item.slug })).item);
+      const publicView = dumpSteady((await content.getPublishedItem({ slug: item.slug })).item);
       expect(publicView).toContain('At the park');
       expect(publicView).not.toContain('4417');
       expect(dump((await content.getPublishedItem({ slug: item.slug }, MEMBER)).item)).toContain('4417');

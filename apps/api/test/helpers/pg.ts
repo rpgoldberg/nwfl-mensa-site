@@ -32,25 +32,26 @@ export interface ExecResult {
   stderr: string;
 }
 
-export function dockerExec(args: string[], env: Record<string, string> = {}): Promise<ExecResult> {
+/** Runs a command in the database's container, or in `target`. */
+export function dockerExec(args: string[], env: Record<string, string> = {}, target = container as string): Promise<ExecResult> {
   const envArgs = Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
   return new Promise((resolve) => {
-    execFile('docker', ['exec', ...envArgs, container as string, ...args], (error, stdout, stderr) => {
+    execFile('docker', ['exec', ...envArgs, target, ...args], (error, stdout, stderr) => {
       const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1;
       resolve({ code, stdout, stderr });
     });
   });
 }
 
-/** sh /repo/scripts/migrate.sh <dir> as the migrator (or as `env` overrides it). */
-export function migrate(database: string, dir = '/repo/migrations', env: Record<string, string> = {}): Promise<ExecResult> {
+/** sh /repo/scripts/migrate.sh <dir> as the migrator (or as `env` overrides it), in the database's container or in `target`. */
+export function migrate(database: string, dir = '/repo/migrations', env: Record<string, string> = {}, target?: string): Promise<ExecResult> {
   return dockerExec(['sh', '/repo/scripts/migrate.sh', dir], {
     PGHOST: '127.0.0.1',
     PGUSER: MIGRATOR,
     PGPASSWORD: MIGRATOR_PW,
     PGDATABASE: database,
     ...env,
-  });
+  }, target);
 }
 
 /** A temp copy, inside the database's container, of the migrations numbered below `below` (a database left before a later file). */

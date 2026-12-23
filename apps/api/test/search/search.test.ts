@@ -20,7 +20,7 @@ import { textReply } from '../../src/pdf/gate-text.js';
 import { drain } from '../../src/pdf/regenerate.js';
 import { storeOriginal } from '../../src/pdf/store.js';
 import { type Texter, indexFile } from '../../src/search/pages.js';
-import { type Api, MEMBER, OFFICER, as, dump, insertId, startApi } from '../helpers/api.js';
+import { type Api, MEMBER, OFFICER, as, dumpSteady, insertId, startApi } from '../helpers/api.js';
 import { paragraph, publishItem, text } from '../helpers/content.js';
 import { live, url, urlFor } from '../helpers/pg.js';
 import { pagesPdf } from './synthetic.js';
@@ -56,7 +56,7 @@ const newsItems = (response: SearchResponse): Array<{ slug: string; title: strin
   response.hits.flatMap((hit) => (hit.hit.case === 'newsItem' ? [hit.hit.value] : []));
 const keyOf = (hit: SearchHit): string => (hit.hit.case === 'issuePage' ? `${hit.hit.value.fileId}#${hit.hit.value.page}` : hit.hit.case === 'newsItem' ? hit.hit.value.slug : 'none');
 /** Everything a response carries, as text, without the snippet markers: so a withheld word cannot hide behind one. */
-const said = (response: unknown): string => dump(response).replaceAll(START, '').replaceAll(STOP, '');
+const said = (response: unknown): string => dumpSteady(response).replaceAll(START, '').replaceAll(STOP, '');
 const marked = (snippet: string): string[] => [...snippet.matchAll(/([^]*)/g)].map((found) => found[1] as string);
 
 describe.skipIf(!live)('SearchService.Search', () => {

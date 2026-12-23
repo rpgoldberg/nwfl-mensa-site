@@ -199,6 +199,23 @@ export function dump(value: unknown): string {
   );
 }
 
+/** A UUID; hex of 16 digits or more (a hash, a trace or span id); an ISO time. */
+const BY_CHANCE = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?<![0-9a-z])[0-9a-f]{16,}(?![0-9a-z])|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g;
+
+/**
+ * dump() without random ids, hashes and times, for "this short number appears nowhere" checks: their digits
+ * spell any four given ones now and then (a UUID, one time in about 2,200). All else stays, so a leak shows.
+ */
+export function dumpSteady(value: unknown): string {
+  const timeless = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(timeless);
+    if (typeof v !== 'object' || v === null || v instanceof Uint8Array || v instanceof Date) return v;
+    if ((v as { $typeName?: unknown }).$typeName === 'google.protobuf.Timestamp') return '<time>';
+    return Object.fromEntries(Object.entries(v).map(([key, inner]) => [key, timeless(inner)]));
+  };
+  return dump(timeless(value)).replace(BY_CHANCE, '<by chance>');
+}
+
 /**
  * L-ITEM: the link checker's OK on every address waiting that needs no sign-in, as its run would give
  * (a stand-in for the check): Approve then waits only for a yes on a link that needs a sign-in.
