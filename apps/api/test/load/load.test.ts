@@ -18,6 +18,7 @@ import { loadLens } from '../../src/redaction/lens.js';
 import { subjectKey } from '../../src/redaction/render.js';
 import { drain } from '../../src/pdf/regenerate.js';
 import { type Api, MEMBER, OFFICER, as, insertId, startApi } from '../helpers/api.js';
+import { COMMIT, by, forwarder } from '../helpers/forwarder.js';
 import { APP, APP_PW, live, testPool, urlFor, url } from '../helpers/pg.js';
 import { tlsPg } from '../helpers/tls-pg.js';
 import { extractAll } from '../pdf/extract.js';
@@ -420,6 +421,19 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
       expect(lines[0]).toMatch(/^loaded: item [0-9a-f-]{36}, public file [0-9a-f-]{36}, members file [0-9a-f-]{36}, 4 marks$/);
       expect(lines[1]).toBe(lines[0]!.replace(/^loaded/, 'unchanged'));
       for (const quote of [NAME, PHONE, ADDRESS, EMAIL]) expect(lines.join('\n')).not.toContain(quote);
+    });
+
+    it('exits 1 and says it is not known, when COMMIT got no answer: here the issue is loaded', async () => {
+      const through = await forwarder();
+      onTestFinished(() => through.close());
+      through.loseAnswerTo = COMMIT;
+      const json = JSON.stringify(await bundleJson({ period: '2025-12', volume: 29, number: 6 }));
+      const lines: string[] = [];
+      const say = (line: string): void => void lines.push(line);
+      expect(await runLoad(['-'], { DATABASE_URL: by(through, urlFor(APP, APP_PW, database)) }, stdinOf(json), say)).toBe(1);
+      expect(lines).toEqual([expect.stringMatching(/^load: the database gave no answer to COMMIT: the change may have been made or not \([A-Z_]+\); look before you run it again$/)]);
+      expect(await runLoad(['-'], { DATABASE_URL: urlFor(APP, APP_PW, database) }, stdinOf(json), say)).toBe(0);
+      expect(lines[1]).toMatch(/^unchanged: /);
     });
 
     it('exits 1, nothing applied, on a database-side refusal', async () => {

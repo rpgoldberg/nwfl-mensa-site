@@ -10,6 +10,7 @@ import { applyLinksBundle, parseLinksBundle, runAttach } from '../../src/load/at
 import { LOADER, LoadError, type LoadResult, type Mark, applyBundle, parseBundle } from '../../src/load/load.js';
 import { type IssueLinks, linksSha256 } from '../../src/load/links.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
+import { COMMIT, by, forwarder } from '../helpers/forwarder.js';
 import { APP, APP_PW, urlFor, live, url } from '../helpers/pg.js';
 import { tlsPg } from '../helpers/tls-pg.js';
 import { linesPdf } from '../pdf/fixtures.js';
@@ -353,6 +354,29 @@ describe.skipIf(!live)('approved links, through the loader and the links command
         expect(lines[0]).toMatch(/^attached: item [0-9a-f-]{36}, public file [0-9a-f-]{36} \(1 links\), members file [0-9a-f-]{36} \(2 links\)$/);
         expect(lines[1]).toBe(lines[0]!.replace(/^attached/, 'unchanged'));
         expect(lines.join('\n')).not.toContain('example');
+      });
+
+      it('exits 1 and says it is not known, when COMMIT got no answer: here the links are attached', async () => {
+        const fresh = await issue('2024-12');
+        await applyBundle(api.pool, parseBundle(await bundleJson(fresh)));
+        const through = await forwarder();
+        onTestFinished(() => through.close());
+        through.loseAnswerTo = COMMIT;
+        const json = JSON.stringify(
+          linksBundleJson({
+            slug: 'pensa-mensa-2024-12',
+            publicSha256: sha256(fresh.publicPdf).toString('hex'),
+            membersSha256: sha256(fresh.membersPdf).toString('hex'),
+            links: { public: [webLink(81)], members: [] },
+            publicInputHash: publicInputHash(fresh.publicPdf, MARKS, [webLink(81)]),
+          }),
+        );
+        const lines: string[] = [];
+        const say = (line: string): void => void lines.push(line);
+        expect(await runAttach(['-'], { DATABASE_URL: by(through, urlFor(APP, APP_PW, database)) }, stdinOf(json), say)).toBe(1);
+        expect(lines).toEqual([expect.stringMatching(/^links: the database gave no answer to COMMIT: the change may have been made or not \([A-Z_]+\); look before you run it again$/)]);
+        expect(await runAttach(['-'], { DATABASE_URL: urlFor(APP, APP_PW, database) }, stdinOf(json), say)).toBe(0);
+        expect(lines[1]).toMatch(/^unchanged: /);
       });
 
       it('exits 1, nothing applied, on a database-side refusal', async () => {

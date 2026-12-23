@@ -101,6 +101,7 @@ import { readRule } from '../approval/service.js';
 import { LOADER } from '../content/replaced.js';
 import { type VersionRow, addEditor, approveVersion, loadItem, loadVersion, publishVersion, readyVersion, withdrawItem } from '../content/workflow.js';
 import { type Db, DatabaseSettingsError, type Env, createPool } from '../db/pool.js';
+import { notKnown } from '../db/errors.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
 import { MAX_ORIGINAL_BYTES, inputsFor, storeOriginal } from '../pdf/store.js';
 import { FileMarkError, addFileMarks } from '../redaction/file-marks.js';
@@ -619,6 +620,11 @@ export async function runLoad(argv: string[], env: Env, stdin: Stdin, say: (line
   } catch (error) {
     if (error instanceof LoadError) {
       say(`load refused, nothing applied: ${error.message}`);
+      return 1;
+    }
+    const open = notKnown('load', error);
+    if (open !== undefined) {
+      say(open);
       return 1;
     }
     // The driver's code only: its message can echo a value it refused.
