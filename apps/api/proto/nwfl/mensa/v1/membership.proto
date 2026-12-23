@@ -233,6 +233,9 @@ message LateCheck {
   string local_group = 11;
   LocalGroupStanding local_group_standing = 12;
   EarlierClaim earlier_claim = 13;
+  // The names above are not the ones the check was asked about: they were
+  // changed after the approval. first_name_matched is then left out.
+  bool name_changed = 14;
 }
 
 // OFFICER-VERIFY (switched on): what an approver may do with a sign-up by hand.

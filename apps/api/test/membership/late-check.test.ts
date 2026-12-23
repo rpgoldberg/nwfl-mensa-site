@@ -67,10 +67,17 @@ describe.skipIf(!live)('A sign-up the membership check has not answered', () => 
     it('for its first 24 hours it is not approved, confirmed or not, nor granted, by an approver or the Admin; the queue says why', async () => {
       const p = await signUp(on);
       const before = await stored(on, p);
+      // Up to the last minute of the 24 hours.
+      await on.pool.query(`UPDATE signup_request SET created_at = now() - interval '23 hours 59 minutes' WHERE id = $1`, [p.id]);
+      const lastMinute = await stored(on, p);
+      expect(await code(m(on).approveSignup({ requestId: p.id, confirmedWarning: true, seen: await seenOf(on, p.id) }, APPROVER))).toBe(Code.FailedPrecondition);
+      expect(await stored(on, p)).toEqual(lastMinute);
+      await on.pool.query(`UPDATE signup_request SET created_at = now() WHERE id = $1`, [p.id]);
       expect(await queued(on, p.id)).toMatchObject({ verification: Verification.UNCHECKED, awaitingCheck: true });
       for (const who of [APPROVER, ADMIN]) for (const confirmedWarning of [false, true]) expect(await code(m(on).approveSignup({ requestId: p.id, confirmedWarning }, who))).toBe(Code.FailedPrecondition);
       expect(await code(m(on).grantAffiliate({ subject: p.sub }, ADMIN))).toBe(Code.FailedPrecondition);
-      expect(await stored(on, p)).toEqual(before);
+      expect((await stored(on, p)).account).toEqual(before.account);
+      expect(await queued(on, p.id)).toBeDefined();
       // The check answers within the day: then as before, on one click.
       await v(on).reportVerification({ requestId: p.id, outcome: VerificationOutcome.VERIFIED_LOCAL, localGroup: CHAPTER, firstNameMatched: true }, VERIFIER);
       expect((await queued(on, p.id))?.awaitingCheck).toBe(false);
@@ -138,6 +145,23 @@ describe.skipIf(!live)('A sign-up the membership check has not answered', () => 
       expect((await m(on).getMyAccount({}, p.me)).officerTools).toBe(OfficerTools.AWAITING_CHECK);
     });
 
+    it('beside a name changed after the approval it says so, and nothing of the first name: the check was asked about another', async () => {
+      const p = await approvedUnanswered(on);
+      await m(on).updateMyProfile({ firstName: 'Zed', lastName: 'Zero' }, p.me);
+      await v(on).reportVerification({ requestId: p.id, outcome: VerificationOutcome.VERIFIED_LOCAL, localGroup: CHAPTER, firstNameMatched: true }, VERIFIER);
+      for (const who of [APPROVER, ADMIN]) {
+        const card = await late(on, p.id, who);
+        expect(card).toMatchObject({ firstName: 'Zed', lastName: 'Zero', nameChanged: true });
+        expect(card?.firstNameMatched).toBeUndefined();
+        expect(dump(card)).not.toMatch(/"Ann"|Late\d/);
+      }
+      // One name alone is a change too; back to the names that were asked about, it is none.
+      await m(on).updateMyProfile({ firstName: 'Ann', lastName: 'Zero' }, p.me);
+      expect((await late(on, p.id))?.nameChanged).toBe(true);
+      await m(on).updateMyProfile({ firstName: 'Ann', lastName: p.last }, p.me);
+      expect(await late(on, p.id)).toMatchObject({ nameChanged: false, firstNameMatched: true });
+    });
+
     it('a duplicate claim shows the earlier claim beside it, with its email', async () => {
       const first = await signUp(on);
       const p = await approvedUnanswered(on);
@@ -152,7 +176,11 @@ describe.skipIf(!live)('A sign-up the membership check has not answered', () => 
       const report = { requestId: p.id, outcome: VerificationOutcome.VERIFIED_LOCAL, localGroup: CHAPTER, firstNameMatched: true };
       for (let i = 0; i < 2; i += 1) expect(await code(v(on).reportVerification(report, VERIFIER))).toBe('ok');
       expect((await audited(on, p.id)).filter(([a]) => a === 'verification_report_late')).toHaveLength(1);
-      expect(await code(v(on).reportVerification({ ...report, outcome: VerificationOutcome.NOT_FOUND }, VERIFIER))).toBe(Code.FailedPrecondition);
+      // Another answer, whichever part of it differs.
+      for (const other of [{ outcome: VerificationOutcome.NOT_FOUND }, { localGroup: 'Synthetic Coast Mensa' }, { localGroup: '' }, { firstNameMatched: false }]) {
+        expect(await code(v(on).reportVerification({ ...report, ...other }, VERIFIER)), JSON.stringify(other)).toBe(Code.FailedPrecondition);
+      }
+      expect(await late(on, p.id)).toMatchObject({ verification: Verification.VERIFIED_LOCAL, localGroup: CHAPTER, firstNameMatched: true });
       await m(on).removeMember({ subject: p.sub }, APPROVER);
       const { released } = await v(on).listReleasedClaims({}, VERIFIER);
       expect(released.find((r) => r.requestId === p.id)?.kind).toBe(ClaimReleaseKind.ACCOUNT_DELETED);

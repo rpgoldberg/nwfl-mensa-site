@@ -339,7 +339,8 @@ by the handler for a precise answer, and by the database (`0007`).
   after such an approval is kept in `signup_late_check` and listed for the
   approvers (`late_checks`) until one of them has seen it
   (`MarkLateCheckSeen`). It changes neither the sign-up nor the account, and
-  goes with the person's record.
+  goes with the person's record. When the name was changed after the approval,
+  the list says so (`name_changed`): the answer is about the name before.
 - **A decision is on what its card showed** (`src/membership/seen-card.ts`):
   each open sign-up is listed with `seen`, a digest of the whole card and of
   what its decision rests on. ApproveSignup, RejectSignup and GrantAffiliate

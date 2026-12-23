@@ -231,7 +231,7 @@ import {
 } from '../gen/nwfl/mensa/v1/membership_pb.js';
 import { approveAccount } from './approve.js';
 import { type EarlierRow, earlierClaimOf, earlierColumns, earlierJoin } from './earlier-claim.js';
-import { AWAITING_CHECK } from './late-check.js';
+import { ASKED_ABOUT, AWAITING_CHECK, NAME_CHANGED } from './late-check.js';
 import { handApproval, localStanding } from './local-group.js';
 import { earlierNamesOf, requireChangeLeft } from './name-history.js';
 import { cleanName, nameProblem } from './names.js';
@@ -984,10 +984,11 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         const { rows: late } =
           officerVerify === null
             ? { rows: [] }
-            : await db.query<TypedRow & EarlierRow & { id: string; display_name: string; email: string; approved_at: Date; outcome: string; reported_on: string; first_name_matched: boolean | null; local_group: string | null }>(
+            : await db.query<TypedRow & EarlierRow & { id: string; display_name: string; email: string; approved_at: Date; outcome: string; reported_on: string; first_name_matched: boolean | null; local_group: string | null; name_changed: boolean }>(
                 `SELECT s.id, s.display_name, s.email, s.first_name, s.last_name, s.membership_number, s.decided_at AS approved_at,
-                   l.outcome, l.reported_on::text AS reported_on, l.first_name_matched, l.local_group, ${earlierColumns('$1')}
+                   l.outcome, l.reported_on::text AS reported_on, l.first_name_matched, l.local_group, ${NAME_CHANGED} AS name_changed, ${earlierColumns('$1')}
                  FROM signup_late_check l JOIN signup_request s ON s.id = l.request_id
+                   ${ASKED_ABOUT}
                    ${earlierJoin('l.conflicting_request_id')}
                  WHERE l.seen_at IS NULL ORDER BY l.reported_at, s.id`,
                 [historyReader],
@@ -1002,7 +1003,9 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
               approvedAt: timestampFromDate(row.approved_at),
               verification: VERIFICATIONS[row.outcome],
               reportedOn: protoDate(row.reported_on),
-              ...(row.first_name_matched !== null ? { firstNameMatched: row.first_name_matched } : {}),
+              nameChanged: row.name_changed,
+              // The first-name answer is about the name before a change.
+              ...(row.first_name_matched !== null && !row.name_changed ? { firstNameMatched: row.first_name_matched } : {}),
               localGroup: row.local_group ?? '',
               localGroupStanding: localStanding(row.local_group, row.outcome, chapterGroup),
               ...earlierClaimOf(row),

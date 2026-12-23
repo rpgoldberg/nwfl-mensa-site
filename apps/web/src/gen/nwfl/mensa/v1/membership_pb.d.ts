@@ -318,6 +318,14 @@ export declare type LateCheck = Message<"nwfl.mensa.v1.LateCheck"> & {
    * @generated from field: nwfl.mensa.v1.EarlierClaim earlier_claim = 13;
    */
   earlierClaim?: EarlierClaim | undefined;
+
+  /**
+   * The names above are not the ones the check was asked about: they were
+   * changed after the approval. first_name_matched is then left out.
+   *
+   * @generated from field: bool name_changed = 14;
+   */
+  nameChanged: boolean;
 };
 
 /**

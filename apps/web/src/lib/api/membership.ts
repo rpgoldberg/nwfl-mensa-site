@@ -197,6 +197,8 @@ export interface LateCheck extends Typed {
   localGroup?: string;
   localGroupStanding?: LocalGroup;
   earlierClaim?: EarlierClaim;
+  /** The names were changed after the approval: the answer is about the ones before. */
+  nameChanged?: true;
 }
 
 /** What an approver has to look at: the sign-ups that wait, and the answers that came too late. */
@@ -525,6 +527,7 @@ function lateOf(late: LateCheckMessage): LateCheck {
     ...(reportedOn !== undefined ? { reportedOn } : {}),
     ...answersOf(late),
     ...earlierClaimOf(late.earlierClaim),
+    ...(late.nameChanged ? { nameChanged: true as const } : {}),
   };
 }
 

@@ -620,6 +620,8 @@ export const DECISION_REFUSED: Record<Refused, string> = {
 
 /** An answer that came after an approval by hand. */
 export const LATE_CHECK_NOTE = 'An approver approved this sign-up before the membership check answered. This is what it has answered since. Their account has not changed.';
+/** Beside a name changed after the approval. */
+export const LATE_CHECK_NAME_CHANGED = 'The name was changed after the approval. This answer is about the name before that.';
 /** With an answer that did not confirm the person: what is left to do. */
 export const LATE_CHECK_ASK = 'Ask this person about their membership. If they are not a member, tell the Admin, who can end their access.';
 const CONFIRMING: readonly Check[] = ['verified_local', 'verified_other_group'];

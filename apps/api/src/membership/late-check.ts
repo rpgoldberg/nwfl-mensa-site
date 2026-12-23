@@ -5,11 +5,21 @@
 // later is kept here (0048 signup_late_check) and shown to the approvers until
 // one of them has seen it. It changes neither the sign-up nor the account: what
 // an account may read, and whether its officer tools open, stay as they were.
+// A name changed since the approval is not the one the check was asked about:
+// the approvers are told so (which name it was is GetMember's to say).
 // ============================================================================
 import type { TxClient } from '../db/tx.js';
 
 /** Whether the check may still be expected to answer; for signup_request aliased `s`. By the database's clock, as created_at is. */
 export const AWAITING_CHECK = `(s.verification = 'unchecked' AND s.decision = 'pending' AND s.created_at > now() - interval '24 hours')`;
+
+/**
+ * Joins, as `o`, the names an approved sign-up `s` held when it was approved, where they were changed since: those the
+ * check was asked about (a waiting sign-up's names do not change, 0028). No row: the names on file are still the same ones.
+ */
+export const ASKED_ABOUT = `LEFT JOIN LATERAL (SELECT h.id, h.first_name, h.last_name FROM member_name_history h WHERE h.sub = s.sub AND h.changed_at >= s.decided_at ORDER BY h.id LIMIT 1) o ON true`;
+/** Whether the names on file are others than those. */
+export const NAME_CHANGED = `(o.id IS NOT NULL AND (o.first_name, o.last_name) IS DISTINCT FROM (s.first_name, s.last_name))`;
 
 export interface LateAnswer {
   outcome: string;

@@ -1073,7 +1073,7 @@ describe('grpcMembership: MEMBERS-PAGE', () => {
           requests: [{ ...pending, awaitingCheck: true }, pending],
           lateChecks: [
             { ...who, lastName: 'Example', approvedAt: timestampFromDate(approvedAt), verification: Verification.VERIFIED_LOCAL, reportedOn: { year: 2026, month: 12, day: 21 }, firstNameMatched: false, localGroup: 'Madeup Mensa', localGroupStanding: LocalGroupStanding.GUEST },
-            { ...who, verification: Verification.DUPLICATE_CLAIM, earlierClaim: { displayName: 'Ann First', email: 'first@example.org' } },
+            { ...who, verification: Verification.DUPLICATE_CLAIM, nameChanged: true, earlierClaim: { displayName: 'Ann First', email: 'first@example.org' } },
           ],
         }),
         markLateCheckSeen: (req) => {
@@ -1088,7 +1088,7 @@ describe('grpcMembership: MEMBERS-PAGE', () => {
     expect(requests.map((r) => r.awaitingCheck)).toEqual([true, undefined]);
     expect(lateChecks).toEqual([
       { ...who, lastName: 'Example', approvedAt, verification: 'verified_local', reportedOn: '2026-12-21', firstNameMatched: false, localGroup: 'Madeup Mensa', localGroupStanding: 'guest' },
-      { ...who, verification: 'duplicate_claim', earlierClaim: { displayName: 'Ann First', email: 'first@example.org' } },
+      { ...who, verification: 'duplicate_claim', nameChanged: true, earlierClaim: { displayName: 'Ann First', email: 'first@example.org' } },
     ]);
     await api.markLateCheckSeen(PERSON, ID);
     await expect(api.markLateCheckSeen(PERSON, ID)).rejects.toBeInstanceOf(DecisionRefused);

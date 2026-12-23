@@ -88,6 +88,7 @@ import {
   freshCheckOf,
   isMembershipApprover,
   isSignupReopener,
+  LATE_CHECK_NAME_CHANGED,
   LATE_CHECK_NOTE,
   lateCheckAsk,
   lateCheckFacts,
@@ -317,6 +318,7 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
             {lateCheckFacts(r).map(([label, value]) => <div><dt>{label}</dt><dd>{value}</dd></div>)}
             <div class="facts__wide"><dt>Membership check</dt><dd>{checkText(r.verification, r.reportedOn)}</dd></div>
           </dl>
+          {r.nameChanged && <p class="notice" role="note">{LATE_CHECK_NAME_CHANGED}</p>}
           <EarlierClaim claim={r.earlierClaim} id={`late-earlier-${i}`} />
           {lateCheckAsk(r) && <p class="notice" role="note">{lateCheckAsk(r)}</p>}
           <form method="post" action={HERE}>

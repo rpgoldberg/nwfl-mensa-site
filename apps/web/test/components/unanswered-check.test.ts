@@ -162,6 +162,13 @@ describe('an answer that came after an approval by hand', () => {
     expect(text).not.toContain('Ask this person');
   });
 
+  it('says that the name was changed after the approval, so the answer is about the name before', async () => {
+    const { text } = await open({ lateChecks: [{ ...LATE, verification: 'verified_local', nameChanged: true }] });
+    expect(text).toContain('The name was changed after the approval. This answer is about the name before that.');
+    expect(text).not.toContain('First name check');
+    expect((await open({ lateChecks: [LATE] })).text).not.toContain('The name was changed');
+  });
+
   it('for a duplicate claim names the earlier one with its email', async () => {
     const { text } = await open({ lateChecks: [{ ...LATE, verification: 'duplicate_claim', earlierClaim: { displayName: 'Ann First', email: 'first@example.org', firstName: 'Ann' } }] });
     expect(text).toContain('The earlier claim Ann First first@example.org');
