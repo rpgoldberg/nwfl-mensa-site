@@ -684,14 +684,19 @@ async function versionMessage(row: VersionRow, lens: Lens, viewer: Viewer, facts
   });
 }
 
-/** Whether an officer read gives the item: the lens leaves it one of its versions, or it has none (officerItems, and the lists' counts). */
-function itemGiven(itemId: string, versions: ReadonlyArray<{ id: string; on_behalf_of: string | null }>, lens: Lens): boolean {
-  return versions.length === 0 || versions.some((version) => !itemHidden({ id: itemId, on_behalf_of: version.on_behalf_of }, version.id, lens));
+/**
+ * Whether this caller is given an item, and the one place that says so: an officer's read of it, a list's rows, its count
+ * and its page borders all ask here. Its kind is one this api knows, and the lens for the caller's audience leaves it one
+ * of its versions (or it has none).
+ */
+function itemGiven(item: { id: string; kind: string }, versions: ReadonlyArray<{ id: string; on_behalf_of: string | null }>, lens: Lens): boolean {
+  return Object.hasOwn(KINDS, item.kind) && (versions.length === 0 || versions.some((version) => !itemHidden({ id: item.id, on_behalf_of: version.on_behalf_of }, version.id, lens)));
 }
 
 /** An item a list found, with what itemGiven asks about. */
 interface Listed {
   id: string;
+  kind: string;
   live_id: string | null;
   live_behalf: string | null;
   working_id: string | null;
@@ -708,7 +713,7 @@ async function givenIds(client: TxClient, listed: readonly Listed[], caller: Cal
   ];
   const marked = listed.filter((item) => item.marked);
   const lens = await loadLens(client, caller.audience, { items: marked.map((item) => item.id), versions: marked.flatMap(versionsOf).map((version) => version.id) });
-  return listed.filter((item) => itemGiven(item.id, versionsOf(item), lens)).map((item) => item.id);
+  return listed.filter((item) => itemGiven(item, versionsOf(item), lens)).map((item) => item.id);
 }
 
 /**
@@ -749,7 +754,7 @@ async function officerItems(client: TxClient, itemIds: readonly string[], caller
   };
   const kept = items
     .map((item) => ({ item, live: shown(item, item.live_version_id), working: shown(item, item.working_version_id) }))
-    .filter(({ item }) => itemGiven(item.id, [item.live_version_id, item.working_version_id].flatMap((id) => (id === null ? [] : [versions.get(id) as VersionRow])), lens));
+    .filter(({ item }) => itemGiven(item, [item.live_version_id, item.working_version_id].flatMap((id) => (id === null ? [] : [versions.get(id) as VersionRow])), lens));
   const officeOf = new Map(items.map((item) => [item.id, { slug: item.office_slug, title: item.office_title }]));
   const subject = caller.subject as string; // officer reads and writes are for a signed-in person
   const facts = await versionFacts(
@@ -1248,7 +1253,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
              AND ($3::uuid IS NULL OR (CASE WHEN w.status = ANY($1) THEN w.edition_id ELSE l.edition_id END) = $3)
              AND (NOT $5::boolean OR (o.active AND ($6::boolean OR o.slug = ANY($7::text[]))))${list.where}`;
         const { rows } = await client.query<Listed>(
-          `SELECT i.id, l.id AS live_id, l.on_behalf_of AS live_behalf, w.id AS working_id, w.on_behalf_of AS working_behalf,
+          `SELECT i.id, i.kind, l.id AS live_id, l.on_behalf_of AS live_behalf, w.id AS working_id, w.on_behalf_of AS working_behalf,
              EXISTS (SELECT 1 FROM redaction_mark m WHERE m.tenant_id = '${TENANT}' AND m.content_item_id = i.id AND m.status = 'active') AS marked ${from}
              LEFT JOIN LATERAL (SELECT max(a.at) AS at FROM audit_event a WHERE a.item_id = i.id AND a.action NOT LIKE '%\\_read' ESCAPE '\\') c ON true
            ${where}

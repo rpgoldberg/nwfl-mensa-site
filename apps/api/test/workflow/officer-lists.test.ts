@@ -374,5 +374,31 @@ describe.skipIf(!live)('the officers\' lists, with 400 pieces published', () => 
         expect(hidden.some((id) => whole.includes(id)), String(who === ADMIN)).toBe(who === ADMIN);
       }
     });
+
+    // Two reasons at once, on both sides of a page border: marks, for one reader, and a kind this api does not know (as
+    // after a step back from a release that brought one), for everyone.
+    it('leaves out the items of a kind it does not know beside the marked ones, over a page border', async () => {
+      const officeId = offices['webmaster'] as string;
+      const made: string[] = [];
+      for (let n = 0; n < 8; n++) made.push(await draft(PUB));
+      const request = { list: news, officeId };
+      try {
+        await owner.query(`ALTER TABLE content_item DROP CONSTRAINT content_item_kind_check`);
+        await owner.query(`UPDATE content_item SET office_id = $2 WHERE id = ANY($1::uuid[])`, [made, officeId]);
+        const order = ids((await content.listWorkingItems(request, ADMIN)).items);
+        expect(order).toHaveLength(8);
+        // The 1st, 4th and 7th are of the other kind; the 2nd and the 5th are marked. Pages of 2.
+        const unknown = [order[0], order[3], order[6]] as string[];
+        const marked = [order[1], order[4]] as string[];
+        await owner.query(`UPDATE content_item SET kind = 'made_up_kind' WHERE id = ANY($1::uuid[])`, [unknown]);
+        for (const id of marked) await wholeMark(id);
+        const known = order.filter((id) => !unknown.includes(id));
+        expect(await paged(request, 2, ADMIN)).toEqual({ sizes: [2, 2, 1], found: known, totals: [5, 5, 5, 5] });
+        expect(await paged(request, 2, LONE_ADMIN)).toEqual({ sizes: [2, 1], found: known.filter((id) => !marked.includes(id)), totals: [3, 3, 3] });
+        await expect(content.getWorkingItem({ itemId: unknown[0] as string }, ADMIN)).rejects.toMatchObject({ code: Code.NotFound });
+      } finally {
+        await owner.query(`UPDATE content_item SET kind = 'article', office_id = $2 WHERE id = ANY($1::uuid[])`, [made, offices['publications']]);
+      }
+    });
   });
 });
