@@ -14,6 +14,7 @@
 //   RACES       two sessions at once: a freeze, a take-down and a carry wait for each other.
 //   F3          keys, triggers, defaults; a failing CHECK shows no row, to the app role or the owner.
 // Every name, text and id here is made up.
+import { createClient, createRouterTransport } from '@connectrpc/connect';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
@@ -21,8 +22,11 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ContentService, ItemState, ItemVisibility } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
+import { PictureStoreService } from '../../src/gen/media/pictures/v1/picture_store_pb.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
 import { MIGRATOR, MIGRATOR_PW, WORKER, WORKER_PW, dockerExec, dropDatabase, freshDatabase, live, migrate, treeBelow, url, urlFor, withClient } from '../helpers/pg.js';
+import { png } from '../helpers/made-up-pictures.js';
+import { FakePictureStore, putParts } from '../helpers/picture-store.js';
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../migrations');
 const FILE = readdirSync(DIR).find((name) => name.endsWith('_picture_sets.sql')) ?? 'missing_picture_sets.sql';
@@ -891,6 +895,51 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
       await copies(id);
       await takeDown(id);
       expect(await code(pool, STORED, [id])).toBe(STATE);
+    });
+
+    it('stays removed when a late put succeeds in the store after the removal: the id is never used again', async () => {
+      const store = new FakePictureStore();
+      const client = createClient(PictureStoreService, createRouterTransport(store.routes('nwfl')));
+      const bytes = png(40, 30);
+      // Three starts: a picture the database had as stored, one whose first answer was lost, and one lost with its copies written.
+      for (const start of ['stored', 'answer lost', 'copies written']) {
+        const known = start === 'stored';
+        const made = await emptySet();
+        const id = await reserve(made.item);
+        if (!known) store.loseNextAnswer = 'put';
+        const first = client.putPicture(putParts(id, bytes));
+        if (known) await first;
+        else await expect(first).rejects.toMatchObject({ rawMessage: 'UNAVAILABLE' });
+        if (start !== 'answer lost') await copies(id);
+        if (known) {
+          await pool.query(STORED, [id]);
+          await enter(pool, made.item, made.version, id, 1);
+          await publish(made);
+          expect(await served(id, 'public')).toBe(true);
+        }
+        await takeDown(id);
+        expect((await client.deletePicture({ pictureId: id })).objectsDeleted).toBe(6);
+        await pool.query(`UPDATE picture SET store_erased_at = now() WHERE id = $1`, [id]);
+        const removed = await one(`SELECT to_jsonb(p) AS row FROM picture p WHERE id = $1`, [id]);
+
+        // The store has forgotten the erase, and the late put lands.
+        store.restart();
+        expect((await client.putPicture(putParts(id, bytes))).renditions).toHaveLength(5);
+
+        expect(await code(pool, STORED, [id])).toBe(STATE);
+        expect(await code(pool, COPY, [id, 'webp_512', 'image/webp', 5, 5, randomBytes(32)])).toBe(STATE);
+        await expect(reserve(made.item, id)).rejects.toMatchObject({ code: UNIQUE });
+        const other = await emptySet();
+        await expect(reserve(other.item, id)).rejects.toMatchObject({ code: UNIQUE });
+        expect((await enter(pool, made.item, known ? await nextVersion(made) : made.version, id, 1)).code).toBe(STATE);
+        expect([await served(id, 'public'), await served(id, 'members')]).toEqual([false, false]);
+        expect(await one(`SELECT to_jsonb(p) AS row FROM picture p WHERE id = $1`, [id])).toEqual(removed);
+        // What the nightly comparison needs: the store lists it, the database says removed, and a second erase clears it.
+        const { pictureIds } = await client.listPictures({});
+        expect((await pool.query<{ id: string }>(`SELECT id FROM picture WHERE id = ANY ($1) AND removed_at IS NOT NULL`, [pictureIds])).rows).toEqual([{ id }]);
+        expect((await client.deletePicture({ pictureId: id })).objectsDeleted).toBe(6);
+        expect(store.objects.size).toBe(0);
+      }
     });
 
     it('clears what nothing shows any more: replaced at once, unused after a day; never one that is live or in work', async () => {
