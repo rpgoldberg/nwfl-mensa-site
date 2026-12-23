@@ -15,7 +15,7 @@ export { SESSION_COOKIE };
 export const AUTH_COOKIE = '__Host-nwfl-auth';
 export const TRANSACTION_SECONDS = 600;
 
-/** PASSKEY-NOTE: an officer's session lasts 8 hours from sign-in; a member's 14 days, renewed on use. */
+/** PASSKEY-NOTE: an officer's session lasts 8 hours from sign-in (so does any other power holder's); a member's 14 days, renewed on use. */
 export const OFFICER_SECONDS = 8 * 3600;
 export const MEMBER_SECONDS = 14 * 86400;
 const MAX_GROUPS = 20;
@@ -87,16 +87,20 @@ function displayName(value) {
   return typeof value === 'string' ? [...cleanName(value)].slice(0, MAX_NAME).join('') : '';
 }
 
+/** An officer: the nwfl-officers group. @param {readonly string[]} groups internal names */
+const officerOf = (groups) => groups.includes('nwfl-officers');
+
+const SHORT = new Set(['nwfl-officers', 'nwfl-admin', 'nwfl-webmaster', 'nwfl-membership-approvers']);
 /**
- * An officer (the nwfl-officers group) or a member: how long their session may last. Sign-in
- * (newSession) and every read (readSession) decide it the same way.
+ * Whether a session lasts an officer's 8 hours, or a member's: an officer, the Admin, the Webmaster and an
+ * approver, in the officers group or not. Sign-in (newSession) and every read (readSession) decide it the same way.
  *
  * @param {readonly string[]} groups internal names
  */
-const officerOf = (groups) => groups.includes('nwfl-officers');
+const shortOf = (groups) => groups.some((group) => SHORT.has(group));
 
 /**
- * A session from the ID token's claims: officers 8 hours, members 14 days
+ * A session from the ID token's claims: officers (shortOf) 8 hours, members 14 days
  * renewed on use. Only the groups under the chapter's prefix are kept, by
  * their internal nwfl- names (groups.mjs), at most 20.
  *
@@ -109,8 +113,8 @@ export function newSession(claims, now, groupPrefix = DEFAULT_SITE_GROUP_PREFIX)
   // A claim that is not a list of strings throws, so the sign-in is refused (flow.ts), as the API refuses
   // the token. At most 20 are kept, after the rename; the API keeps all, so the web is the stricter side.
   const groups = internalGroups(groupsClaim(claims['groups']), groupPrefix).slice(0, MAX_GROUPS);
-  const officer = officerOf(groups);
-  const lifetime = officer ? OFFICER_SECONDS : MEMBER_SECONDS;
+  const short = shortOf(groups);
+  const lifetime = short ? OFFICER_SECONDS : MEMBER_SECONDS;
   return {
     sid: randomBytes(18).toString('base64url'),
     sub: String(claims['sub']),
@@ -119,10 +123,10 @@ export function newSession(claims, now, groupPrefix = DEFAULT_SITE_GROUP_PREFIX)
     groups,
     member: groups.includes('nwfl-members'),
     enrolee: groups.some((g) => ENROLEE_GROUPS.includes(g)),
-    officer,
+    officer: officerOf(groups),
     iat: now,
     exp: now + lifetime,
-    sliding: !officer,
+    sliding: !short,
   };
 }
 
@@ -163,9 +167,9 @@ export function sessionSetCookie(session, key, now) {
  */
 function withinLimits(session, now) {
   if (typeof session.exp !== 'number' || typeof session.iat !== 'number' || !Array.isArray(session.groups)) return false;
-  const officer = officerOf(session.groups);
-  if (session.exp - now > (officer ? OFFICER_SECONDS : MEMBER_SECONDS)) return false;
-  return session.exp > now && (!officer || now < session.iat + OFFICER_SECONDS);
+  const short = shortOf(session.groups);
+  if (session.exp - now > (short ? OFFICER_SECONDS : MEMBER_SECONDS)) return false;
+  return session.exp > now && (!short || now < session.iat + OFFICER_SECONDS);
 }
 
 /**

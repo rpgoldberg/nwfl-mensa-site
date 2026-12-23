@@ -327,7 +327,11 @@ export async function completeSignIn(d: Deps, { url, cookieHeader }: { url: URL;
     // A session this sign-in replaces (signing in again) ends here, its record with it.
     const replaced = readSession(cookieHeader, d.key, now, d.tokens);
     if (replaced) d.tokens.take(replaced.sid, now);
-    d.tokens.put(session.sid, withExpiry(signedIn.tokens, now), session.exp);
+    if (!d.tokens.put(session.sid, withExpiry(signedIn.tokens, now), session.exp, { person: session.sub, now })) {
+      // No room. Nobody else's sign-in is ended for this one.
+      log(d, 'error', 'sign-in refused', { reason: 'full' });
+      return { kind: 'unavailable' };
+    }
     log(d, 'info', 'signed in', { officer: session.officer, member: session.member });
     return { kind: 'redirect', location: tx.back, cookies: [...cookies, sessionSetCookie(session, d.key, now)], session };
   } catch (err) {
