@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Health, HealthCheckRequestSchema } from '../../src/gen/grpc/health/v1/health_pb.js';
 import { healthRoutes } from '../../src/grpc/health.js';
 import { accessLogInterceptor } from '../../src/grpc/interceptors.js';
+import { MAX_PICTURE_READS, MAX_UPLOADS, MAX_UPLOAD_LOOKS } from '../../src/grpc/picture-calls.js';
 import { MAX_ACTIVE_STREAMS, MAX_CONCURRENT_STREAMS, MAX_EDGE_STREAMS, MAX_EDGE_STREAMS_PER_CLIENT, READ_MAX_BYTES, createGrpcServer } from '../../src/grpc/server.js';
 import { createStructuredLogger } from '../../src/platform/logger.js';
 import { createReadiness } from '../../src/readiness.js';
@@ -150,8 +151,8 @@ describe('the gRPC port after A1-FIX', () => {
       expect((MAX_ACTIVE_STREAMS + MAX_EDGE_STREAMS) * READ_MAX_BYTES).toBeLessThanOrEqual(128 * 1024 * 1024);
     });
 
-    it(`advertises ${MAX_CONCURRENT_STREAMS} concurrent streams per connection: room for both budgets, and no more`, async () => {
-      expect(MAX_CONCURRENT_STREAMS).toBe(MAX_ACTIVE_STREAMS + MAX_EDGE_STREAMS);
+    it(`advertises ${MAX_CONCURRENT_STREAMS} concurrent streams per connection: room for every budget, and no more`, async () => {
+      expect(MAX_CONCURRENT_STREAMS).toBe(MAX_ACTIVE_STREAMS + MAX_EDGE_STREAMS + MAX_PICTURE_READS + MAX_UPLOADS + MAX_UPLOAD_LOOKS);
       const session = http2.connect(baseUrl);
       try {
         await new Promise<void>((resolve) => session.once('remoteSettings', () => resolve()));

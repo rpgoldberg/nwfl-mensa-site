@@ -10,6 +10,7 @@ import { readAuthConfig, verifierFrom } from './auth/config.js';
 import { readConfig } from './config.js';
 import { startFinalsKeeper } from './content/finals.js';
 import { calendarSource } from './events/service.js';
+import { pictureStoreAt } from './pictures/store.js';
 import { NO_PICTURE_STORE } from './render/issue-input.js';
 import { createPool, describeTarget } from './db/pool.js';
 import { createStructuredLogger } from './platform/logger.js';
@@ -36,6 +37,9 @@ logger.info(
   auth.officerVerify !== null ? 'officer powers need member standing' : 'officer powers do not need member standing',
 );
 
+// Event pictures: with no store, pages show without them and none can be added.
+logger.info({ picture_store: config.pictureStore ?? 'none' }, 'picture store');
+
 // The chapter this process serves must be the database's one tenant row (CF-ISO-0, tenant.ts). Checked in
 // the background: with the database down the server starts and reports not ready, as before; only a
 // positive mismatch (another row, no row, several) logs the reason and exits 1.
@@ -58,6 +62,7 @@ const server = await startServer({
   groupPrefix: auth.groupPrefix,
   officerVerify: auth.officerVerify,
   tenantGate,
+  pictures: config.pictureStore === undefined ? undefined : pictureStoreAt(config.pictureStore),
   copyShas: shas,
 });
 

@@ -45,6 +45,7 @@ import {
   RedactionCategory,
   RedactionPolicyService,
 } from '../../src/gen/nwfl/mensa/v1/redaction_pb.js';
+import { PicturePlace, PictureSize } from '../../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { SERVED_SERVICES } from '../../src/grpc/routes.js';
 import { MembershipService } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MembershipVerifierService, VerificationOutcome } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
@@ -169,6 +170,14 @@ describe.skipIf(!live)('the redaction leak contract', () => {
       GetApprovalRules: () => [{}],
       ListApprovalRuleChanges: () => [{}],
     },
+    'nwfl.mensa.v1.PictureService': {
+      GetPictureRule: () => [{}],
+      // No picture here: test/pictures/pictures.test.ts holds their own canaries, with a store.
+      GetPictureSet: () => [{ itemId: '00000000-0000-4000-8000-00000000abcd' }],
+      PreviewPicture: () => [{ pictureId: '00000000-0000-4000-8000-00000000abcd', size: PictureSize.WEBP_512 }],
+      GetPlacedPicture: () => [{ place: PicturePlace.HOME }],
+      ReadPicture: () => [{ pictureId: '00000000-0000-4000-8000-00000000abcd', size: PictureSize.WEBP_512 }],
+    },
     'nwfl.mensa.v1.RedactionPolicyService': {
       GetRedactionPolicy: () => [{}],
       ListRedactionMarks: () => [
@@ -272,6 +281,11 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     'RedactionPolicyService.ApproveMarkRemoval',
     // SOLO-APPROVE: the Admin's switch; it carries a rule and a reason, no content.
     'ApprovalRuleService.SetApprovalRule',
+    // Event pictures: the Admin's switch; two fixed words, no content.
+    'PictureService.SetPictureRule',
+    // The officers' own words, back to the officer who wrote them; read through the lens (test/pictures/pictures.test.ts).
+    'PictureService.AddPicture',
+    'PictureService.SavePictureSet',
   ]);
   const rpcName = (method: DescMethod): string => `${method.parent.name}.${method.name}`;
   const allMethods = (): DescMethod[] => SERVED_SERVICES.flatMap((service) => service.methods);

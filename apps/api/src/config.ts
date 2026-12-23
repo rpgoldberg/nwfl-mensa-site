@@ -12,6 +12,9 @@
 //                        queues them again when not (NEWS-RENDER R5b-1); 1 s to 1 h.
 //   TENANT    nwflorida  the chapter this deployment serves (tenant.ts),
 //                        checked against the tenant row at startup.
+//   PICTURE_STORE_ADDRESS   where the picture store answers, http:// with a host
+//                        and a port (the mesh adds mTLS); none by default: the
+//                        site then shows no picture and takes none.
 //   LINK_ORIGIN  https://nwflorida.us  what a PDF copy's links point to
 //                        (src/pdf/link-annots.ts linkOrigin); a bad one, or
 //                        localhost in production, stops the server and the
@@ -33,6 +36,8 @@ export interface ServiceConfig {
   tenant: string;
   /** LINK_ORIGIN, checked (link-annots.ts linkOrigin). */
   linkOrigin: string;
+  /** PICTURE_STORE_ADDRESS (pictures/store.ts); undefined: no store. */
+  pictureStore: string | undefined;
 }
 
 type Env = Record<string, string | undefined>;
@@ -45,6 +50,14 @@ function port(env: Env, name: string, fallback: number): number {
     throw new Error(`${name} must be a port number between 1 and 65535`);
   }
   return value;
+}
+
+/** `http://host:port` and nothing else; empty counts as none. */
+function pictureStoreAddress(env: Env): string | undefined {
+  const raw = env['PICTURE_STORE_ADDRESS'] ?? '';
+  if (raw === '') return undefined;
+  if (!/^http:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?:[1-9][0-9]{0,4}$/.test(raw) || !URL.canParse(raw)) throw new Error('PICTURE_STORE_ADDRESS must be http://, a host and a port, with no path');
+  return raw;
 }
 
 export function readConfig(env: Env = process.env): ServiceConfig {
@@ -66,5 +79,5 @@ export function readConfig(env: Env = process.env): ServiceConfig {
     throw new Error('FINALS_KEEPER_MS must be a whole number of milliseconds from 1000 to 3600000');
   }
 
-  return { host: env['HOST'] ?? '0.0.0.0', grpcPort, healthPort, logLevel, drainTimeoutMs, finalsKeeperMs, tenant: parseTenant(env['TENANT']), linkOrigin: linkOrigin(env) };
+  return { host: env['HOST'] ?? '0.0.0.0', grpcPort, healthPort, logLevel, drainTimeoutMs, finalsKeeperMs, tenant: parseTenant(env['TENANT']), linkOrigin: linkOrigin(env), pictureStore: pictureStoreAddress(env) };
 }
