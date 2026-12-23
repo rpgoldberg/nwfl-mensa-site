@@ -57,6 +57,7 @@ import {
   REJECTED_CONTACT,
   RETRY_REFUSED,
   RETRY_UNKNOWN,
+  SIGNUP_NOT_SENT,
   SIGNUP_REFUSED,
   type SignupErrors,
   accountView,
@@ -236,7 +237,8 @@ const showForm = view === 'form' || again !== undefined;
 const shownFor = again?.requestId ?? (view === 'form' ? 'first' : undefined);
 const outdated = view !== undefined && invalid !== undefined && sentFor !== shownFor;
 // One message that agrees with the page: wherever tries are spoken of, an old sign-up form is refused in the same words.
-const refusal = outdated ? RETRY_REFUSED.on_file : refused && (sentFor !== 'first' || signupTry !== undefined ? RETRY_REFUSED : SIGNUP_REFUSED)[refused];
+// "an officer will look at it" only while one will.
+const refusal = outdated ? RETRY_REFUSED.on_file : refused === 'on_file' && sentFor === 'first' && view !== undefined && view !== 'waiting' && view !== 'form' ? SIGNUP_NOT_SENT : refused && (sentFor !== 'first' || signupTry !== undefined ? RETRY_REFUSED : SIGNUP_REFUSED)[refused];
 const checked = account?.verifiedOn !== undefined && (view === 'member' || view === 'affiliate' || view === 'lapsed') ? formatDay(account.verifiedOn) : undefined;
 const errors = invalid?.errors ?? {};
 const problems = errorSummary(errors);
@@ -482,7 +484,8 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
       {view === 'rejected' && <p>{contactBefore}<a href="/officers">Membership Officer</a>{contactAfter}</p>}
       {view === 'officer' && <p><a href="/officer-area">Go to the officer area</a></p>}
       <p><a href="/privacy">What we keep about you, and who can see it</a></p>
-      {(view === 'lapsed' || view === 'removed' || view === 'not-club') && <p>If you think this is a mistake, please <a href="/officers">contact an officer</a>.</p>}
+      {view === 'removed' && <p>If you want to join again, or think this is a mistake, please <a href="/officers">contact an officer</a>.</p>}
+      {(view === 'lapsed' || view === 'not-club') && <p>If you think this is a mistake, please <a href="/officers">contact an officer</a>.</p>}
     </>
   )}
   <SignInLinks links={signInLinks} />

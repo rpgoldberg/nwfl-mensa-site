@@ -339,7 +339,7 @@ export const STANDING_TEXT: Record<Exclude<AccountView, 'form'>, string> = {
   member: 'Your account has member access.',
   affiliate: 'Your account has member access as an affiliated officer.',
   lapsed: 'Your member access is paused until an officer completes the yearly membership check.',
-  removed: 'Your account no longer has member access.',
+  removed: 'Your account no longer has member access, and it cannot be used to sign up again.',
   rejected: 'Your sign-up was not approved.',
   officer: 'You need no member account to use the officer area.',
   'not-club': 'This sign-in is not one of the group’s accounts, so there is nothing to sign up for here.',
@@ -360,6 +360,9 @@ export const SIGNUP_REFUSED: Record<'invalid' | 'on_file' | 'profile', string> =
   on_file: 'A sign-up is already on file for this account. An officer will look at it.',
   profile: 'Your sign-in account has no name or email address yet, so the sign-up could not be sent. Please contact an officer for help.',
 };
+
+/** An old form from someone whose sign-up is decided: no officer looks at it. The page says where they stand. */
+export const SIGNUP_NOT_SENT = 'Your sign-up was not sent: this account already has one on file.';
 
 export const ROUTE_TEXT: Record<Route, string> = {
   invite: 'Invited by an officer',

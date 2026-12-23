@@ -434,7 +434,7 @@ test.describe('fix 1: a rejected sign-up (SHOULD-1)', () => {
     await signIn(page, 'turned-down');
     const res = await post(page, ACCOUNT, { firstName: 'Morgan', lastName: 'Fakename', membershipNumber: FAKE_NUMBER });
     expect(res.status()).toBe(409);
-    expect(await res.text()).toContain('A sign-up is already on file for this account.');
+    expect(await res.text()).toContain('Your sign-up was not sent: this account already has one on file.');
   });
 });
 

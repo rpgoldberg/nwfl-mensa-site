@@ -35,12 +35,12 @@ describe('/privacy', () => {
   });
 
   // OFFICER-VERIFY: 580 (was 520): the local group and first-name text and the later erasure text (PROFILE-ERASE).
-  // NAME-HISTORY: 600, for the 20 words on earlier names.
-  it('is a page in the site layout, headed Privacy, under 600 words, and never says draft', () => {
+  // NAME-HISTORY: 600, for the 20 words on earlier names; 620, for the 18 on the sign-in account.
+  it('is a page in the site layout, headed Privacy, under 620 words, and never says draft', () => {
     expect(html).toContain('<title>Privacy | Northwest Florida Mensa</title>');
     expect(html).toMatch(/<h1[^>]*>Privacy<\/h1>/);
     expect(html).toContain('class="skip-link"');
-    expect(text.split(' ').length).toBeLessThan(600);
+    expect(text.split(' ').length).toBeLessThan(620);
     expect(text.split(' ').length).toBeGreaterThan(150);
     expect(text).not.toMatch(/draft/i);
   });
@@ -151,7 +151,7 @@ describe('/privacy', () => {
   });
 
   it('says the Admin erases the rest on request, and what is then left: migration 0036\'s signup_request_erase, which only the Admin may call', () => {
-    expect(text).toContain('If you ask us to remove your record, the Admin also erases your name and email, and your access ends. The dates and decisions stay.');
+    expect(text).toContain('If you ask us to remove your record, the Admin also erases your name and email, and your access ends. The Admin removes your sign-in account too, which is kept apart and holds your name and email address. The dates and decisions stay.');
     expect(text).not.toContain('we remove it by hand');
     const m0036 = readFileSync('../api/migrations/0036_profile_erase.sql', 'utf8');
     const erase = /CREATE FUNCTION signup_request_erase\([\s\S]*?\$fn\$;/.exec(m0036)?.[0] ?? '';
@@ -285,7 +285,7 @@ describe('/privacy', () => {
         'No page on this site shows it to other members or to the public.',
         'How long we keep it Member access lasts 13 months from the last time your membership was confirmed. After that it is paused until an officer confirms it again.',
         "If an officer removes a member's account, we erase their typed names, membership number and local group.",
-        'If you ask us to remove your record, the Admin also erases your name and email, and your access ends. The dates and decisions stay.',
+        'If you ask us to remove your record, the Admin also erases your name and email, and your access ends. The Admin removes your sign-in account too, which is kept apart and holds your name and email address. The dates and decisions stay.',
         'Backups keep erased details for about three months.',
         'Cookies A cookie is a small note a site leaves in your browser.',
         'This site uses cookies only to sign you in and keep you signed in, and to remember your text size, your theme and your choice about links that leave the site.',

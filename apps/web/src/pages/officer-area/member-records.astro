@@ -7,7 +7,9 @@
 //                       names everything that will be erased, says it cannot be undone and, for an
 //                       approved member, that their member access ends with it. The API then erases
 //                       the name, the email, the names and the number of every decided sign-up of
-//                       that person; the date and the decision stay.
+//                       that person; the date and the decision stay. The account at the
+//                       sign-in service is not the site's to erase: the step and the outcome say
+//                       that the Admin removes it there, and to note its email first.
 //   Correct the number  for an approved member whose number is wrong. A form with a labelled field (the
 //                       new number, digits only as at sign-up) and a group of three labelled choices for
 //                       why (fix 1: no free text), then a step that shows the change before it is made.
@@ -152,7 +154,8 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
       <ul aria-labelledby="erase-what">
         {eraseList(erasing).map((line) => <li>{line}</li>)}
       </ul>
-      <p><b>This cannot be undone. Only the date and the decision are kept.{endsAccess(erasing) && ' Their member access ends as well.'}</b></p>
+      <p><b>This cannot be undone. On this site, only the date and the decision are kept.{endsAccess(erasing) && ' Their member access ends as well.'}</b></p>
+      <p class="notice" role="note">Their sign-in account is kept apart from this record. It still holds their name and email address until you remove it too, in the sign-in service. Write down their email address now, to find it there: <b>{erasing.email}</b></p>
       <form method="post" action={HERE}>
         <input type="hidden" name="action" value="erase" />
         <input type="hidden" name="request" value={erasing.requestId} />
