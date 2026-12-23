@@ -20,6 +20,7 @@ import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
 import { askedList, listHref } from '../../../lib/editor/lists';
 import { KIND_WORDS, statusOf } from '../../../lib/editor/status';
+import { openLink } from '../../../lib/editor/picture-links';
 import { EDIT_LINKS, type PostingOffice, type RosterOffice, lastChangeText, mayWriteFor, postingOffices } from '../../../lib/editor/writer';
 import { page } from '../../../lib/site';
 
@@ -104,7 +105,7 @@ const sent = Astro.url.searchParams.get('sent') === '1';
                     <td>{row.office}<br /><span class="hint">{KIND_WORDS[row.item.kind]}</span></td>
                     <td><span class={`chip ${row.status.tone}`}>{row.status.label}</span></td>
                     <td data-last-change>{row.changed}</td>
-                    <td><a class="button button--secondary" href={EDIT_LINKS.edit(row.item.id)} aria-label={`Open ${row.title}`}>Open</a></td>
+                    <td><a class="button button--secondary" href={openLink(row.item)} aria-label={`Open ${row.title}`}>Open</a></td>
                   </tr>
                 ))}
               </tbody>
@@ -119,7 +120,7 @@ const sent = Astro.url.searchParams.get('sent') === '1';
                     <div class="facts__wide"><dt>Status</dt><dd><span class={`chip ${row.status.tone}`}>{row.status.label}</span></dd></div>
                     <div class="facts__wide"><dt>Last change</dt><dd data-last-change>{row.changed}</dd></div>
                   </dl>
-                  <p><a class="button button--secondary" href={EDIT_LINKS.edit(row.item.id)} aria-label={`Open ${row.title}`}>Open</a></p>
+                  <p><a class="button button--secondary" href={openLink(row.item)} aria-label={`Open ${row.title}`}>Open</a></p>
                 </li>
               ))}
             </ul>

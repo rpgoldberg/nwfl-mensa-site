@@ -207,4 +207,6 @@ const ABOUT: readonly [RegExp, string][] = [
   [/who took it/i, 'rights'],
   [/for members only|marked for the public/i, 'shown'],
 ];
+/** The part of the questions page a question stands in, and its id there. */
+export const questionId = (key: string): string => `q-${key}`;
 export const questionOf = (sentence: string): string | undefined => ABOUT.find(([words]) => words.test(sentence))?.[1];

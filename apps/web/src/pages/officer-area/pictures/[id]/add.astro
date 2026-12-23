@@ -112,6 +112,7 @@ const signInAgain = view === 'sign-in' || outcome?.kind === 'sign_in';
       <p class="hint">Sending can take a minute or two. Leave this page open until it says “Added”.</p>
       <p role="status" data-add-status></p>
       <ol class="sending" data-add-list hidden></ol>
+      <p><button class="button button--secondary" type="button" data-add-again hidden>Send again</button></p>
       <script is:inline type="module" src="/scripts/add-pictures.js"></script>
     </form>
   )}

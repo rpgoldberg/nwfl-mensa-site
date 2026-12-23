@@ -88,7 +88,8 @@ export function wireAddPictures(doc) {
   const list = /** @type {HTMLElement | null} */ (form?.querySelector('[data-add-list]') ?? null);
   const status = form?.querySelector('[data-add-status]');
   const button = /** @type {HTMLButtonElement | null} */ (form?.querySelector('button[type="submit"]') ?? null);
-  if (!form || !input || !list || !status || !button) return;
+  const again = /** @type {HTMLButtonElement | null} */ (form?.querySelector('[data-add-again]') ?? null);
+  if (!form || !input || !list || !status || !button || !again) return;
   input.multiple = true;
   const label = form.querySelector('[data-many]');
   if (label) label.textContent = label.getAttribute('data-many');
@@ -100,23 +101,17 @@ export function wireAddPictures(doc) {
     if (sending) event.preventDefault();
   });
 
-  /** @param {File[]} files */
-  const start = async (files) => {
+  /** @typedef {{ file: File, row: HTMLElement, text: HTMLElement }} Row */
+  /** Those that may still get there: not in the set, and not refused for what they are. @type {Row[]} */
+  let left = [];
+
+  /** Sends these and leaves the lines of the others as they are. @param {Row[]} rows */
+  const start = async (rows) => {
     sending = true;
     button.disabled = true;
     input.disabled = true;
-    list.hidden = false;
-    list.replaceChildren();
-    const rows = files.map((file) => {
-      const row = doc.createElement('li');
-      const name = doc.createElement('strong');
-      const text = doc.createElement('span');
-      name.textContent = file.name;
-      row.append(name, text);
-      list.append(row);
-      return { row, text };
-    });
-    const states = await sendAll(files, {
+    again.hidden = true;
+    const states = await sendAll(rows.map(({ file }) => file), {
       send: (file, progress) => post(form.action, file, progress),
       show: (n, line) => {
         const at = rows[n];
@@ -129,21 +124,15 @@ export function wireAddPictures(doc) {
       },
       pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     });
+    left = rows.filter((_row, n) => !['added', 'already', 'problem'].includes(states[n] ?? ''));
+    again.hidden = left.length === 0;
+    again.textContent = left.length === 1 ? `Send ${left[0]?.file.name} again` : `Send the other ${left.length} again`;
     sending = false;
     button.disabled = false;
     input.disabled = false;
     input.value = '';
-    states.forEach((state, n) => {
-      const file = files[n];
-      if (!file || ['added', 'already', 'problem'].includes(state)) return;
-      const again = doc.createElement('button');
-      again.type = 'button';
-      again.className = 'button button--secondary';
-      again.textContent = `Send ${file.name} again`;
-      again.addEventListener('click', () => void start([file]));
-      rows[n]?.row.append(again);
-    });
   };
+  again.addEventListener('click', () => void start(left));
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -152,8 +141,17 @@ export function wireAddPictures(doc) {
       status.textContent = 'Choose a picture first, then press Send.';
       return;
     }
-    const files = chosen.slice(0, MOST);
-    void start(files).then(() => {
+    const rows = chosen.slice(0, MOST).map((file) => {
+      const row = doc.createElement('li');
+      const name = doc.createElement('strong');
+      const text = doc.createElement('span');
+      name.textContent = file.name;
+      row.append(name, text);
+      return { file, row, text };
+    });
+    list.hidden = false;
+    list.replaceChildren(...rows.map(({ row }) => row));
+    void start(rows).then(() => {
       if (chosen.length > MOST) status.textContent += ` You chose ${chosen.length}. Choose the other ${chosen.length - MOST} now and press Send again.`;
     });
   });

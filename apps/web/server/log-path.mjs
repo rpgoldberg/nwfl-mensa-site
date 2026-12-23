@@ -55,6 +55,10 @@ export const PARAM_ROUTES = Object.freeze({
   '/officer-area/figures/[id]/treasurer': 'uuid',
   '/officer-area/figures/[id]/membership': 'uuid',
   '/officer-area/news/[id]': 'uuid',
+  // M5: a size is a word of the site's own, as in /pictures/[id]/[size].
+  '/officer-area/pictures/[id]': 'uuid',
+  '/officer-area/pictures/[id]/[picture]': 'uuid',
+  '/officer-area/pictures/[id]/[picture]/[size]': 'uuid',
   '/officer-area/pictures/[id]/add': 'uuid',
   '/officer-area/news/[id]/autosave': 'uuid',
   '/officer-area/news/[id]/preview': 'uuid',

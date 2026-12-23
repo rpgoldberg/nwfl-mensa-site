@@ -36,6 +36,7 @@ import { runtimeDeps } from '../../../lib/auth/flow';
 import { addDays, todayCentral, whenText } from '../../../lib/calendar';
 import { EDIT_FORM_LIMIT, SUMMARY_MAX, TITLE_MAX, editFormFor, parseDraft } from '../../../lib/editor/form';
 import { EDIT_LINKS, type KeptDraft, ROSTER_WARNING, type RosterOffice, draftKey, keptText, lengthText, mayWriteFor, postingOffices, signInLine } from '../../../lib/editor/writer';
+import { PICTURE_LINKS } from '../../../lib/editor/picture-links';
 import { REVIEW_LINKS } from '../../../lib/editor/review';
 import { readForm } from '../../../lib/form';
 import { MADE_ONCE } from '../../../lib/new-id';
@@ -136,6 +137,8 @@ if (kept?.ok) {
     }
     if (item !== undefined && roster !== undefined) {
       if (!mayWriteFor(postingOffices(session.groups, roster), item)) return Astro.rewrite('/404');
+      // M5: a picture set has no text to edit here.
+      if (item.kind === 'picture_set') return Astro.redirect(PICTURE_LINKS.set(id), 303);
       const form = editFormFor(item);
       if (!form.ok) {
         view = 'cannot-edit';

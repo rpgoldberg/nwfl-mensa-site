@@ -34,6 +34,7 @@ import { FIGURES_LINK_TEXT, FIGURE_LINKS, figuresGate } from '../../lib/editor/f
 import { ISSUE_LINKS, ISSUE_LINK_TEXT, mayPutIssue } from '../../lib/editor/issue';
 import { REVIEW_LINKS, homeCounts, homeLines, isPublisher } from '../../lib/editor/review';
 import { signGate, waitingLines } from '../../lib/editor/signoff';
+import { PICTURE_LINKS } from '../../lib/editor/picture-links';
 import { EDIT_LINKS, OUR_EVENTS } from '../../lib/editor/writer';
 import { RECORDS_LINK, RECORDS_PATH } from '../../lib/member-records';
 import { signUpsLink } from '../../lib/signup';
@@ -54,6 +55,7 @@ const signoff = editor && reviewer && signGate(session) === 'ok' ? await editor.
 const waiting = signoff === undefined ? [] : waitingLines(signoff);
 const links = [
   ...(editorAdmits(session) ? [{ href: EDIT_LINKS.list, text: 'Write news' }] : []),
+  ...(editorAdmits(session) ? [{ href: PICTURE_LINKS.list, text: 'Event pictures' }] : []),
   ...(editorAdmits(session) ? [{ href: REVIEW_LINKS.queue, text: counts === undefined ? 'Approve news' : `Approve news (${counts.toApprove} waiting)` }] : []),
   // PR2a: the issue pages, for the Newsletter Editor and the Admin only (as the API's GetEditionIssue).
   ...(mayPutIssue(session.groups) ? [{ href: ISSUE_LINKS.list, text: ISSUE_LINK_TEXT }] : []),

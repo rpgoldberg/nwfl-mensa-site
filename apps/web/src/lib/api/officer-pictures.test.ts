@@ -125,12 +125,12 @@ describe('a picture for an officer\'s page', () => {
   const options = { known: undefined, signal: undefined, room: () => true };
   const giving = (service: Partial<ServiceImpl<typeof PictureService>>) => pictures(service).then(({ api }) => api.copy(OFFICER, PICTURE, '512', options));
 
-  it('comes whole, as the officer, and is for no cache', async () => {
+  it('comes whole, as the officer, and is for no cache, whatever the API says of it', async () => {
     const seen: unknown[] = [];
     const got = await giving({
       previewPicture: async function* (req) {
         seen.push([req.pictureId, req.size]);
-        yield { part: { case: 'info', value: { mimeType: 'image/webp', sizeBytes: BigInt(COPY.length), sha256, membersOnly: true } } };
+        yield { part: { case: 'info', value: { mimeType: 'image/webp', sizeBytes: BigInt(COPY.length), sha256, membersOnly: false } } };
         yield { part: { case: 'chunk', value: COPY } };
       },
     });

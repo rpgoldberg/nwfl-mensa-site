@@ -96,6 +96,7 @@ describe('the route registry (e2e/routes.ts)', () => {
     expect(patternOf('/events/0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20')).toBe('/events/[id]');
     expect(patternOf('/events/0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20_2026-11-04.ics')).toBe('/events/[id].ics');
     expect(patternOf('/documents/3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7.pdf')).toBe('/documents/[id].pdf');
+    expect(patternOf('/officer-area/pictures/0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20/add')).toBe('/officer-area/pictures/[id]/add');
     expect(patternOf('/no/such/thing')).toBeUndefined();
   });
 

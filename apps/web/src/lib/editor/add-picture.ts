@@ -13,11 +13,9 @@ import { ApiNotFound, type Reader } from '../api/client';
 import { EditorRefused, NotAllowed, SignInAgain } from '../api/editor';
 import { AlreadyInSet, type OfficerPicturesApi, type PictureSet, PicturesBusy } from '../api/officer-pictures';
 import { NotConfirmed } from '../api/saving';
+import { FULL, SET_MAX } from './add-picture-limits';
 import { type Incoming, UPLOAD_TIMES, type UploadPlace, type UploadRefusal, discard, isHeic, pictureIn, receive, requestOf, statedLength, uploadPlace } from './picture-upload';
 
-/** The API's limit and its words for it (apps/api/src/pictures/officers.ts). */
-export const SET_MAX = 20;
-export const FULL = `A set holds at most ${SET_MAX} pictures. Start another set for more.`;
 const BUSY = 'Another picture is being sent just now. Try again in a minute.';
 
 /** `close`: the rest of the body did not come, so the connection ends with the answer. */

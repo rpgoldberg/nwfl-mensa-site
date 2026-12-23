@@ -115,7 +115,9 @@ export function grpcOfficerPictures(config: ApiConfig, log: (line: string) => vo
     add: (as, setId, file) => call('AddPicture', as, async (o) => ({ pictureId: (await pictures.addPicture(parts(setId, file), { ...o, timeoutMs: addTimeoutMs })).pictureId }), setId),
     copy: async (as, pictureId, size, { signal, room }) => {
       try {
-        return await call('PreviewPicture', as, (o) => copyIn(pictures.previewPicture({ pictureId, size: PICTURE_SIZE[size] }, { ...o, ...(signal ? { signal } : {}), timeoutMs: PICTURE_TIMEOUT_MS }), { known: undefined, room }), pictureId);
+        const got = await call('PreviewPicture', as, (o) => copyIn(pictures.previewPicture({ pictureId, size: PICTURE_SIZE[size] }, { ...o, ...(signal ? { signal } : {}), timeoutMs: PICTURE_TIMEOUT_MS }), { known: undefined, room }), pictureId);
+        // Seen before it is approved: never for a cache, whatever the picture itself is.
+        return 'info' in got ? { ...got, info: { ...got.info, membersOnly: true } } : got;
       } catch (error) {
         // Not an officer to the API, or not this officer's: to them there is no such picture.
         if (error instanceof ApiNotFound || error instanceof NotAllowed || error instanceof SignInAgain) return { kind: 'not_found' };

@@ -1,0 +1,213 @@
+---
+// M5: the questions about one picture, in three short parts, the picture beside them. Nothing is ticked before somebody
+// answered; all of it may be saved half done. Each question has an id the set's page links to (q-<question>).
+import NotSavedNote from '../../../../components/NotSavedNote.astro';
+import PasswordNote from '../../../../components/PasswordNote.astro';
+import Unavailable from '../../../../components/Unavailable.astro';
+import Base from '../../../../layouts/Base.astro';
+import { PictureNamesRule, PicturePeopleRule, type PictureRule } from '../../../../gen/nwfl/mensa/v1/pictures_pb.js';
+import { editorAdmits, editorApi, editorReader } from '../../../../lib/api/editor';
+import { officerEventsApi } from '../../../../lib/api/officer-events';
+import { officerPicturesApi } from '../../../../lib/api/officer-pictures';
+import { markUnavailable, signInFirst } from '../../../../lib/api/page';
+import { runtimeDeps } from '../../../../lib/auth/flow';
+import { todayCentral } from '../../../../lib/calendar';
+import { type Answers, CREDIT_MAX, type ChoiceField, PARTS, TEXT_MAX, answersIn, answersOf, factsFrom, mistakesIn, openIn, openText, questionId } from '../../../../lib/editor/picture-facts';
+import { PICTURE_LINKS } from '../../../../lib/editor/picture-links';
+import { type NotSaved, changedSince, notSaved, openSet } from '../../../../lib/editor/picture-page';
+import { answered } from '../../../../lib/editor/picture-set';
+import { readForm } from '../../../../lib/form';
+
+export const prerender = false;
+
+const id = Astro.params.id ?? '';
+const pictureId = Astro.params.picture ?? '';
+const HERE = PICTURE_LINKS.picture(id, pictureId);
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+const session = Astro.locals.session;
+if (!session) return signInFirst(SIGN_IN);
+if (!editorAdmits(session)) return Astro.rewrite('/404');
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+const post = Astro.request.method === 'POST';
+const pictures = officerPicturesApi();
+const { reader } = editorReader(session, runtimeDeps());
+const opened = await openSet({ editor: editorApi(), pictures, reader }, session, id);
+if (opened.view === 'not_found') return Astro.rewrite('/404');
+const all = opened.view === 'set' ? opened.version.pictures.filter((p) => !p.removed) : [];
+const at = all.findIndex((p) => p.pictureId === pictureId);
+const picture = all[at];
+if (opened.view === 'set' && picture === undefined && !post) return Astro.rewrite('/404');
+
+let answers: Answers = answersOf(picture?.facts, picture?.places ?? []);
+let wrong: ReturnType<typeof mistakesIn> = {};
+let failed: NotSaved | undefined;
+let base = opened.view === 'set' ? opened.base : '';
+if (post) {
+  const read = await readForm(Astro.request, 16 * 1024);
+  if (!read.ok) return new Response(read.status === 413 ? 'Too large.' : 'Send the form.', { status: read.status, headers: read.status === 413 ? { Connection: 'close' } : {} });
+  answers = answersIn(read.field);
+  wrong = mistakesIn(answers, read.field);
+  if (Object.keys(wrong).length > 0) Astro.response.status = 400;
+  else if (opened.view === 'set') {
+    const entries = answered(opened.version, pictureId, factsFrom(answers));
+    const current = opened.base;
+    base = read.field('base') ?? '';
+    if (base !== current || entries === undefined) failed = changedSince(id, true);
+    else {
+      try {
+        await pictures!.save(reader!, id, current, entries);
+        const next = read.field('go') === 'next' ? all[at + 1] : undefined;
+        return Astro.redirect(next ? `${PICTURE_LINKS.picture(id, next.pictureId)}?done=saved` : `${PICTURE_LINKS.set(id)}?done=saved#picture-${pictureId}`, 303);
+      } catch (error) {
+        failed = notSaved(error, id, true);
+      }
+    }
+    Astro.response.status = failed.status;
+  } else {
+    base = read.field('base') ?? '';
+    failed = opened.view === 'sign_in' ? { status: 401, text: 'Your sign-in has run out, so nothing was saved. Your answers are still here.', signIn: true } : { status: 503, text: 'Nothing was saved: the site could not reach its records just now. Your answers are still here. Try again in a few minutes.' };
+    Astro.response.status = failed.status;
+  }
+}
+if (opened.view === 'unavailable' && !post) markUnavailable(Astro.response);
+
+const showForm = opened.view === 'set' || post;
+let rule: PictureRule | undefined;
+let events: { id: string; title: string }[] = [];
+if (showForm && reader) [rule, events] = await Promise.all([pictures?.rule(reader).catch(() => undefined), officerEventsApi()?.series(reader).catch(() => []) ?? []]);
+const offices = opened.view === 'set' ? opened.roster : [];
+/** One that was chosen and is no longer listed stays a choice, so that saving does not lose it. */
+const kept = (list: readonly { id: string; title: string }[], chosen: string) => (chosen === '' || list.some((o) => o.id === chosen) ? list : [...list, { id: chosen, title: 'The one chosen before (no longer listed)' }]);
+const saved = !post && Astro.url.searchParams.get('done') === 'saved';
+const thisYear = Number(todayCentral(new Date()).slice(0, 4));
+const years = [...new Set([...Array.from({ length: 12 }, (_unused, n) => String(thisYear - n)), ...(answers.year ? [answers.year] : [])])];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const name = at < 0 ? 'this picture' : `picture ${at + 1} of ${all.length}`;
+const c = answers.choices;
+const people = rule?.people === PicturePeopleRule.NOT_NEEDED ? 'The group shows pictures of people without asking first.' : rule?.people === PicturePeopleRule.MEMBERS_UNTIL_AGREED ? 'Until everybody in it said yes, only members see it.' : 'A picture is used only when everybody who can be recognized said yes.';
+const names = rule?.names === PictureNamesRule.FIRST_NAMES_AGREED ? 'First names may stand under a public picture, if that person said yes to the name too.' : 'No names stand under public pictures.';
+const CROPS = [['top_left', 'Top left'], ['top', 'Top'], ['top_right', 'Top right'], ['left', 'Left'], ['center', 'Middle'], ['right', 'Right'], ['bottom_left', 'Bottom left'], ['bottom', 'Bottom'], ['bottom_right', 'Bottom right']] as const;
+const yesNo = [['no', 'No'], ['yes', 'Yes']] as const;
+const listed = Object.entries(wrong);
+const FIELD_OF: Record<string, string> = { consentOn: 'consentOn', month: 'month', placeSeries: 'placeSeries' };
+---
+<Base path={HERE} title={`About ${name}`} description="The questions about one event picture.">
+  <h1>About {name}</h1>
+  {opened.view === 'set' && <p class="lead">In the set “{opened.title}”.</p>}
+  {opened.view === 'sign_in' && !post && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>}
+  {opened.view === 'sign_in' && !post && <PasswordNote />}
+  {opened.view === 'unavailable' && !post && <Unavailable what="This picture" />}
+  {saved && <p class="notice" role="status">Saved. This is the next picture.</p>}
+  <NotSavedNote what={failed} here={HERE} />
+  {listed.length > 0 && (
+    <>
+      <section class="error-summary" aria-labelledby="error-summary-title" tabindex="-1" data-error-summary>
+        <h2 id="error-summary-title">Nothing is saved yet: please look at these</h2>
+        <ul>{listed.map(([field, text]) => <li><a href={`#${FIELD_OF[field] ?? field}`}>{text}</a></li>)}</ul>
+      </section>
+      <script is:inline type="module" src="/scripts/error-summary.js"></script>
+    </>
+  )}
+  {showForm && (
+    <div class="ask">
+      {picture && <img class="ask__shot" src={PICTURE_LINKS.copy(id, pictureId, '512')} srcset={`${PICTURE_LINKS.copy(id, pictureId, '512')} 512w, ${PICTURE_LINKS.copy(id, pictureId, '1024')} 1024w`} sizes="(min-width: 64rem) 28rem, 92vw" width={picture.width || 4} height={picture.height || 3} alt={picture.facts?.altText || 'The picture these questions are about'} />}
+      <form method="post" action={HERE} class="rule-form editor-form ask__form" novalidate>
+        <input type="hidden" name="base" value={base} />
+        <p>You can save at any time and finish later.</p>
+
+        <h2 id="part-what">{PARTS[0].title}</h2>
+        <p class="hint" data-open="what">{openText(openIn(PARTS[0], answers))}</p>
+        <div class="field" id={questionId('alt')}>
+          <label for="alt">What does it show?</label>
+          <p class="hint" id="alt-hint">For somebody who cannot see it, like “Four people play a board game at a round table”.</p>
+          {wrong.alt && <p class="error" id="alt-error">Problem: {wrong.alt}</p>}
+          <textarea id="alt" name="alt" rows="3" maxlength={TEXT_MAX} aria-describedby="alt-hint">{answers.alt}</textarea>
+        </div>
+        <div class="field" id={questionId('caption')}>
+          <label for="caption">The line under the picture</label>
+          <p class="hint" id="caption-hint">Like “Games night in October”. {names}</p>
+          {wrong.caption && <p class="error">Problem: {wrong.caption}</p>}
+          <input type="text" id="caption" name="caption" maxlength={TEXT_MAX} value={answers.caption} aria-describedby="caption-hint" />
+        </div>
+        <fieldset id={questionId('month')}>
+          <legend>When was it taken?</legend>
+          {wrong.month && <p class="error">Problem: {wrong.month}</p>}
+          <div class="field"><label for="month">Month</label><select id="month" name="month"><option value="">Choose</option>{MONTHS.map((word, n) => <option value={String(n + 1).padStart(2, '0')} selected={answers.month === String(n + 1).padStart(2, '0')}>{word}</option>)}</select></div>
+          <div class="field"><label for="year">Year</label><select id="year" name="year"><option value="">Choose</option>{years.map((y) => <option value={y} selected={answers.year === y}>{y}</option>)}</select></div>
+        </fieldset>
+        <div class="field">
+          <label for="series">Is it one of our regular events?</label>
+          <select id="series" name="series"><option value="">No, or I do not know</option>{kept(events, answers.series).map((e) => <option value={e.id} selected={answers.series === e.id}>{e.title}</option>)}</select>
+        </div>
+        <fieldset id={questionId('rights')}>
+          <legend>Do we have the right to show it?</legend>
+          <div class="choice"><input type="radio" id="rights-own" name="rights" value="own" checked={c.rights === 'own'} /><label for="rights-own">Yes, I took it myself</label></div>
+          <div class="choice"><input type="radio" id="rights-agreed" name="rights" value="agreed" checked={c.rights === 'agreed'} /><label for="rights-agreed">Yes, somebody else took it and agrees</label></div>
+        </fieldset>
+        <div class="field">
+          <label for="credit">Who took it?</label>
+          <p class="hint" id="credit-hint">Only if it was somebody else. Officers see this name; it stands on no page.</p>
+          {wrong.credit && <p class="error">Problem: {wrong.credit}</p>}
+          <input type="text" id="credit" name="credit" maxlength={CREDIT_MAX} value={answers.credit} aria-describedby="credit-hint" autocomplete="off" />
+        </div>
+
+        <h2 id="part-who">{PARTS[1].title}</h2>
+        <p class="hint" data-open="who">{openText(openIn(PARTS[1], answers))}</p>
+        <fieldset id={questionId('people')} aria-describedby="people-hint">
+          <legend>Can anybody in it be recognized?</legend>
+          <p class="hint" id="people-hint">Somebody seen from behind, or far away: no. {people}</p>
+          <div class="choice"><input type="radio" id="people-nobody" name="people" value="nobody" checked={c.people === 'nobody'} /><label for="people-nobody">No, nobody</label></div>
+          <div class="choice"><input type="radio" id="people-all" name="people" value="all" checked={c.people === 'all'} /><label for="people-all">Yes, and all of them said yes to this picture</label></div>
+          <div class="choice"><input type="radio" id="people-not_all" name="people" value="not_all" checked={c.people === 'not_all'} /><label for="people-not_all">Yes, but not all of them said yes, or I have not asked</label></div>
+        </fieldset>
+        <fieldset>
+          <legend>If they said yes: how, when, and to which office?</legend>
+          <div class="choice"><input type="radio" id="how-in_person" name="how" value="in_person" checked={c.how === 'in_person'} /><label for="how-in_person">In person or by phone</label></div>
+          <div class="choice"><input type="radio" id="how-by_email" name="how" value="by_email" checked={c.how === 'by_email'} /><label for="how-by_email">In writing, by email</label></div>
+          <div class="field"><label for="consentOn">The day the last of them said yes</label>{wrong.consentOn && <p class="error">Problem: {wrong.consentOn}</p>}<input type="date" id="consentOn" name="consentOn" value={answers.consentOn} /></div>
+          <div class="field"><label for="consentOffice">The office that asked them</label><select id="consentOffice" name="consentOffice"><option value="">Choose</option>{kept(offices, answers.consentOffice).map((o) => <option value={o.id} selected={answers.consentOffice === o.id}>{o.title}</option>)}</select></div>
+        </fieldset>
+        <fieldset id={questionId('names')}>
+          <legend>Does your text above name anybody?</legend>
+          <div class="choice"><input type="radio" id="names-none" name="names" value="none" checked={c.names === 'none'} /><label for="names-none">No</label></div>
+          <div class="choice"><input type="radio" id="names-first" name="names" value="first" checked={c.names === 'first'} /><label for="names-first">First names only, and each of them said yes to that too</label></div>
+        </fieldset>
+        {([['child', 'Can a child in it be recognized?', 'Such a picture is not used.'], ['home', 'Was it taken at somebody’s home?', ''], ['details', 'Can one read something private?', 'A name badge, a screen, a paper, a house number, a street sign or a car plate.']] as [ChoiceField, string, string][]).map(([key, legend, hint]) => (
+          <fieldset id={questionId(key)} aria-describedby={hint ? `${key}-hint` : undefined}>
+            <legend>{legend}</legend>
+            {hint && <p class="hint" id={`${key}-hint`}>{hint}</p>}
+            {yesNo.map(([value, label]) => <div class="choice"><input type="radio" id={`${key}-${value}`} name={key} value={value} checked={c[key] === value} /><label for={`${key}-${value}`}>{label}</label></div>)}
+          </fieldset>
+        ))}
+
+        <h2 id="part-where">{PARTS[2].title}</h2>
+        <p class="hint" data-open="where">{openText(openIn(PARTS[2], answers))}</p>
+        <fieldset id={questionId('shown')}>
+          <legend>Who may see it?</legend>
+          <div class="choice"><input type="radio" id="shown-members" name="shown" value="members" checked={c.shown === 'members'} /><label for="shown-members">Members only (a new picture starts with this)</label></div>
+          <div class="choice"><input type="radio" id="shown-everyone" name="shown" value="everyone" checked={c.shown === 'everyone'} /><label for="shown-everyone">Everyone, visitors too</label></div>
+        </fieldset>
+        <fieldset id={questionId('places')} aria-describedby="places-hint">
+          <legend>Where on the site?</legend>
+          <p class="hint" id="places-hint">Tick none to keep it in the set only. Each place shows one picture.</p>
+          {([['home', 'Home'], ['about_first', 'About us, the first picture'], ['about_second', 'About us, the second picture'], ['join', 'Join']] as const).map(([value, label]) => <div class="choice"><input type="checkbox" id={`place-${value}`} name={`place_${value}`} checked={answers.places.includes(value)} /><label for={`place-${value}`}>{label}</label></div>)}
+          <div class="choice"><input type="checkbox" id="place-event" name="place_event" checked={answers.placeSeries !== '' || wrong.placeSeries !== undefined} /><label for="place-event">The page of a regular event</label></div>
+          <div class="field"><label for="placeSeries">Which event?</label>{wrong.placeSeries && <p class="error">Problem: {wrong.placeSeries}</p>}<select id="placeSeries" name="placeSeries"><option value="">Choose</option>{kept(events, answers.placeSeries).map((e) => <option value={e.id} selected={answers.placeSeries === e.id}>{e.title}</option>)}</select></div>
+        </fieldset>
+        <fieldset id={questionId('crop')} aria-describedby="crop-hint">
+          <legend>Which part must stay in view?</legend>
+          <p class="hint" id="crop-hint">Home cuts a picture to a wide shape. Choose where the most important part is; if you choose none, the middle stays.</p>
+          <div class="crops">
+            {CROPS.map(([value, label]) => <div class="crops__one"><input type="radio" id={`crop-${value}`} name="crop" value={value} checked={c.crop === value} /><label for={`crop-${value}`}>{label}</label></div>)}
+          </div>
+        </fieldset>
+        <div class="btns">
+          <button class="button button--wide" type="submit" name="go" value="set">Save</button>
+          {at >= 0 && at < all.length - 1 && <button class="button button--secondary button--wide" type="submit" name="go" value="next">Save and go to the next picture</button>}
+        </div>
+      </form>
+    </div>
+  )}
+  <p><a href={PICTURE_LINKS.set(id)}>Back to the set</a></p>
+</Base>

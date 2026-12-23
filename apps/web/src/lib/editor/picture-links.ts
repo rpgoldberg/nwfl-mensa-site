@@ -1,4 +1,7 @@
 // The addresses of the officers' picture pages.
+import type { EditorItem } from '../api/editor';
+import { EDIT_LINKS } from './writer';
+
 const HOME = '/officer-area/pictures';
 export const PICTURE_LINKS = {
   list: HOME,
@@ -7,7 +10,14 @@ export const PICTURE_LINKS = {
   set: (id: string) => `${HOME}/${id}`,
   add: (id: string) => `${HOME}/${id}/add`,
   preview: (id: string) => `${HOME}/${id}/preview`,
+  /** The questions about one picture. */
+  picture: (id: string, picture: string) => `${HOME}/${id}/${picture}`,
+  /** Its bytes, for officers. */
+  copy: (id: string, picture: string, size: '512' | '1024') => `${HOME}/${id}/${picture}/${size}`,
 } as const;
+
+/** Where a piece in the officers' lists opens: a picture set on its own page, everything else in the editor. */
+export const openLink = (item: Pick<EditorItem, 'id' | 'kind'>): string => (item.kind === 'picture_set' ? PICTURE_LINKS.set(item.id) : EDIT_LINKS.edit(item.id));
 
 /** Said beside every way to add a picture. */
 export const KEEP_COPY = 'Keep your own copy. We do not keep the original.';

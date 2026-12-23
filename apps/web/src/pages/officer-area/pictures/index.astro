@@ -1,0 +1,90 @@
+---
+// M5: "Event pictures": the picture sets of the person's offices (every office's, for the Admin), newest change first, each with
+// its status in words and one button. The API has them among "Our news"; this reads that list and keeps the sets.
+// Not signed in: sign in first. Not an officer, the Admin or the Webmaster: the plain not-found page.
+import PasswordNote from '../../../components/PasswordNote.astro';
+import Unavailable from '../../../components/Unavailable.astro';
+import Base from '../../../layouts/Base.astro';
+import { isAdmin } from '../../../lib/approval-rules';
+import { type EditorItem, SignInAgain, editorAdmits, editorApi, editorReader } from '../../../lib/api/editor';
+import { officerPicturesApi } from '../../../lib/api/officer-pictures';
+import { markUnavailable, signInFirst } from '../../../lib/api/page';
+import { runtimeDeps } from '../../../lib/auth/flow';
+import { PICTURE_LINKS, SETS_CLOSED } from '../../../lib/editor/picture-links';
+import { statusOf } from '../../../lib/editor/status';
+import { type RosterOffice, lastChangeText, mayWriteFor, postingOffices } from '../../../lib/editor/writer';
+import { page } from '../../../lib/site';
+
+export const prerender = false;
+
+const HERE = PICTURE_LINKS.list;
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+/** Pages of 50 pieces read for the sets among them. */
+const MOST_PAGES = 4;
+const session = Astro.locals.session;
+if (!session) return signInFirst(SIGN_IN);
+if (!editorAdmits(session)) return Astro.rewrite('/404');
+const p = page(HERE);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+const api = editorApi();
+const { reader } = editorReader(session, runtimeDeps());
+let problem: 'sign-in' | 'unavailable' | undefined;
+let roster: RosterOffice[] = [];
+let sets: EditorItem[] = [];
+let more = false;
+let open = true;
+if (api === undefined) problem = 'unavailable';
+else if (reader === undefined) problem = 'sign-in';
+else {
+  try {
+    const [offices, first, rule] = await Promise.all([api.offices(), api.officerList(reader, 'news', 1), officerPicturesApi()?.rule(reader).catch(() => undefined)]);
+    roster = offices;
+    open = rule?.setsOpen ?? true;
+    more = first.pages > MOST_PAGES;
+    const rest = await Promise.all(Array.from({ length: Math.min(first.pages, MOST_PAGES) - 1 }, (_unused, n) => api.officerList(reader, 'news', n + 2)));
+    sets = [first, ...rest].flatMap((list) => list.items).filter((item) => item.kind === 'picture_set');
+  } catch (error) {
+    problem = error instanceof SignInAgain ? 'sign-in' : 'unavailable';
+  }
+}
+if (problem === 'unavailable') markUnavailable(Astro.response);
+const offices = postingOffices(session.groups, roster);
+const titles = new Map(roster.map((o) => [o.id, o.title]));
+const ours = sets.filter((item) => mayWriteFor(offices, item));
+---
+<Base {...p}>
+  <h1>{p.title}</h1>
+  {problem === 'sign-in' && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>}
+  {problem === 'sign-in' && <PasswordNote />}
+  {problem === 'unavailable' && <Unavailable what="Event pictures" />}
+  {problem === undefined && (
+    <>
+      <p class="lead">Pictures of our events, a set for each event. Another officer looks at a set before anybody else sees it.</p>
+      {!open && <p class="notice" role="note">{SETS_CLOSED}</p>}
+      {offices.length > 0
+        ? <p class="writer-start"><a class="button button--wide" href={PICTURE_LINKS.create}>Start a new set</a></p>
+        : <p>You hold no office that adds pictures, so there is nothing here for you to add. If you think you should, ask the Webmaster.</p>}
+      {offices.length > 0 && ours.length === 0 && <p>There is no set yet.</p>}
+      {ours.length > 0 && (
+        <ul class="picture-sets">
+          {ours.map((item) => {
+            const title = (item.working ?? item.live)?.title ?? '';
+            const status = statusOf(item);
+            return (
+              <li class="card">
+                <h2>{title}</h2>
+                <p><span class={`chip ${status.tone}`}>{status.label}</span></p>
+                <p class="muted">{titles.get(item.officeId)}. Last change: {lastChangeText(item.lastChangedAt)}.</p>
+                <p><a class="button" href={PICTURE_LINKS.set(item.id)}>Open<span class="visually-hidden"> {title}</span></a></p>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {more && <p>Older sets are under <a href="/officer-area/news">Our news</a>.</p>}
+      <p><a href={PICTURE_LINKS.rule}>{isAdmin(session) ? 'Decide what pictures may show' : 'What pictures may show'}</a></p>
+    </>
+  )}
+  <p><a href="/officer-area">Back to the officer area</a></p>
+</Base>

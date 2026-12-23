@@ -140,6 +140,9 @@ const PAGES: readonly Page[] = [
   { path: '/officer-area', title: 'Officer area', description: 'Where officers write reports and approve what goes on the site.' },
   // SOLO-APPROVE: the Admin's alone; never linked for anyone else (robots.txt keeps /officer-area out of search).
   { path: '/officer-area/approval-rules', title: 'Approval setting', description: 'Whether a second person must approve before something is published.' },
+  // M5: the officers' picture sets (robots.txt keeps /officer-area out of search).
+  { path: '/officer-area/pictures', title: 'Event pictures', description: 'Pictures of our events, a set for each, and where each set stands.' },
+  { path: '/officer-area/pictures/new', title: 'Start a new set of pictures', description: 'Name a new set of event pictures.' },
   // EDITOR E3: the writer screens, for the officers, the Admin and the Webmaster (robots.txt keeps /officer-area out of search).
   { path: '/officer-area/news', title: 'Our news', description: "News, announcements and reports your office is writing, and where each one stands." },
   { path: '/officer-area/news/new', title: 'Write something new', description: 'Start a new announcement, news article or President\u2019s report.' },
