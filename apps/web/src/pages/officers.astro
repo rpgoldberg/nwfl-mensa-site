@@ -22,11 +22,14 @@ const loaded = live ? await attempt(() => live.offices()) : { ok: true as const,
 if (!loaded.ok) markUnavailable(Astro.response);
 const roster = rosterView(visibleContent(loaded.ok ? loaded.value : [], { publicOnly: PUBLIC_ONLY }));
 const president = roster.find((o) => o.slug === 'president')?.email;
+// The addresses are named only where at least one is shown below.
+const addresses = !PUBLIC_ONLY && loaded.ok && roster.some((o) => (o.vacant ? president : o.email));
+const description = addresses ? p.description : 'Who holds each office.';
 ---
-<Base {...p}>
+<Base {...p} description={description}>
   <h1>{p.title}</h1>
   <AboutNav path={p.path} />
-  <p class="lead">{p.description}</p>
+  <p class="lead">{description}</p>
   {!live && siteData.isSample && <SampleNotice />}
   {PUBLIC_ONLY ? <PublicOnlyNote what="The officer list" /> : !loaded.ok ? <Unavailable what="The officer list" /> : (
     <ul class="offices" aria-label="Officers">
