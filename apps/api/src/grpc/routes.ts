@@ -23,8 +23,10 @@ import { newsletterRoutes } from '../newsletter/service.js';
 import { MembershipService } from '../gen/nwfl/mensa/v1/membership_pb.js';
 import { MembershipVerifierService } from '../gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { NewsletterService } from '../gen/nwfl/mensa/v1/newsletter_pb.js';
+import { PictureService } from '../gen/nwfl/mensa/v1/pictures_pb.js';
 import { RedactionPolicyService } from '../gen/nwfl/mensa/v1/redaction_pb.js';
 import { SearchService } from '../gen/nwfl/mensa/v1/search_pb.js';
+import { pictureRoutes } from '../pictures/rule.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import type { Readiness } from '../readiness.js';
 import { redactionRoutes } from '../redaction/service.js';
@@ -44,6 +46,7 @@ export const SERVED_SERVICES: readonly DescService[] = [
   RedactionPolicyService,
   ApprovalRuleService,
   SearchService,
+  PictureService,
 ];
 
 export interface ApiDeps {
@@ -70,6 +73,7 @@ export function apiRoutes(deps: ApiDeps): (router: ConnectRouter) => void {
     linkCheckRoutes({ db: deps.db, logger: deps.logger.child({ component: 'linkcheck' }), now }),
     redactionRoutes({ db: deps.db }),
     approvalRoutes({ db: deps.db }),
+    pictureRoutes({ db: deps.db }),
     searchRoutes({ db: deps.db, logger: deps.logger.child({ component: 'search' }), ...(deps.search === undefined ? {} : { limits: deps.search }) }),
   ];
   return (router) => routes.forEach((register) => register(router));

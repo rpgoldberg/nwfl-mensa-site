@@ -148,6 +148,10 @@ describe.skipIf(!live)('the members-only canary', () => {
       GetApprovalRules: () => [{}],
       ListApprovalRuleChanges: () => [{}, { pageSize: 5 }],
     },
+    // Event pictures: the rule is for officers and carries no content.
+    'nwfl.mensa.v1.PictureService': {
+      GetPictureRule: () => [{}],
+    },
     // ARCHIVE-SEARCH S3: the token itself, and the plain words beside it.
     'nwfl.mensa.v1.SearchService': {
       Search: () => [{ query: TOKEN }, { query: 'Picnic or Notice or Officers' }, { query: 'Span or Block or File' }],

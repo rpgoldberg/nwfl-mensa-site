@@ -7,6 +7,7 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import { ApprovalRule, ApprovalRuleService, ApprovalScope } from '../../src/gen/nwfl/mensa/v1/approval_pb.js';
+import { PictureNamesRule, PicturePeopleRule, PictureService } from '../../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
 import { ContentKind, ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
@@ -118,6 +119,7 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
   const redaction = () => api.client(RedactionPolicyService);
   const membership = () => api.client(MembershipService);
   const approval = () => api.client(ApprovalRuleService);
+  const pictures = () => api.client(PictureService);
   const series = () => ({
     slug: 'ov-lunch',
     title: 'Lunch',
@@ -147,6 +149,9 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     ['ApprovalRuleService.GetApprovalRules', (who) => approval().getApprovalRules({}, as(who))],
     ['ApprovalRuleService.ListApprovalRuleChanges', (who) => approval().listApprovalRuleChanges({}, as(who))],
     ['ApprovalRuleService.SetApprovalRule', (who) => approval().setApprovalRule({ scope: ApprovalScope.CONTENT, rule: ApprovalRule.ONE_APPROVER, reason: 'away' }, as(who))],
+    // pictures/rule.ts: requireEditorReader, requireAdmin.
+    ['PictureService.GetPictureRule', (who) => pictures().getPictureRule({}, as(who))],
+    ['PictureService.SetPictureRule', (who) => pictures().setPictureRule({ people: PicturePeopleRule.AGREED_ONLY, names: PictureNamesRule.NONE }, as(who))],
     // events/writes.ts: requireOfficer, requireOwner (requireOffice, or the Admin).
     ['EventService.SaveVenue', (who) => events().saveVenue({ venue: { kind: VenueKind.BUSINESS, name: `Grill ${who}`, businessAddress: '1 Example Way', area: Area.BAY } }, as(who))],
     ['EventService.SaveSeries', (who) => events().saveSeries({ series: { ...series(), slug: `ov-lunch-${who}` } }, as(who))],

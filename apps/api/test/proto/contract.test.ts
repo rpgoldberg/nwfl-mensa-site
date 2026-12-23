@@ -94,9 +94,9 @@ beforeAll(async () => {
 });
 
 describe(`${PKG}: services`, () => {
-  it('declares the nine services and nothing else', () => {
+  it('declares the ten services and nothing else', () => {
     expect(services().map((s) => s.name).sort()).toEqual(
-      ['ApprovalRuleService', 'ContentService', 'EventService', 'LinkCheckService', 'MembershipService', 'MembershipVerifierService', 'NewsletterService', 'RedactionPolicyService', 'SearchService'].sort(),
+      ['ApprovalRuleService', 'ContentService', 'EventService', 'LinkCheckService', 'MembershipService', 'MembershipVerifierService', 'NewsletterService', 'PictureService', 'RedactionPolicyService', 'SearchService'].sort(),
     );
   });
 
@@ -162,6 +162,21 @@ describe(`${PKG}: the approval rule (SOLO-APPROVE)`, () => {
     const get = service('ApprovalRuleService')?.methods.find((m) => m.name === 'GetApprovalRules');
     const setting = get?.output.fields.map(fieldMessage).find((m) => m !== undefined);
     expect(fieldNames(setting)).toEqual(['scope', 'rule', 'set_at', 'revision']);
+  });
+});
+
+describe(`${PKG}: event pictures`, () => {
+  it("has the rule's read and the Admin's one write", () => {
+    expect(service('PictureService')?.methods.map((m) => [m.name, m.idempotency === Idempotency.NO_SIDE_EFFECTS])).toEqual([
+      ['GetPictureRule', true],
+      ['SetPictureRule', false],
+    ]);
+  });
+
+  it('lets nobody open the picture sets, nor says who set the rule', () => {
+    const [get, set] = service('PictureService')?.methods ?? [];
+    expect(fieldNames(set?.input)).toEqual(['people', 'names']);
+    expect(fieldNames(get?.output.fields.map(fieldMessage).find((m) => m !== undefined))).toEqual(['people', 'names', 'set_at', 'sets_open']);
   });
 });
 

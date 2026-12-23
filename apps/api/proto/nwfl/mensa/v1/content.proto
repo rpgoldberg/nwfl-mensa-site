@@ -18,6 +18,8 @@ enum ContentKind {
   CONTENT_KIND_TREASURER_SUMMARY = 5;
   CONTENT_KIND_DOCUMENT = 6;
   CONTENT_KIND_PAGE = 7;
+  // Event pictures: 1 to 20 pictures approved together. Its body stays empty.
+  CONTENT_KIND_PICTURE_SET = 8;
 }
 
 enum ItemState {

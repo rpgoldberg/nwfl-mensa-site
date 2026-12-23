@@ -163,6 +163,9 @@ describe.skipIf(!live)('the redaction leak contract', () => {
       GetApprovalRules: () => [{}],
       ListApprovalRuleChanges: () => [{}],
     },
+    'nwfl.mensa.v1.PictureService': {
+      GetPictureRule: () => [{}],
+    },
     'nwfl.mensa.v1.RedactionPolicyService': {
       GetRedactionPolicy: () => [{}],
       ListRedactionMarks: () => [
@@ -263,6 +266,8 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     'RedactionPolicyService.ApproveMarkRemoval',
     // SOLO-APPROVE: the Admin's switch; it carries a rule and a reason, no content.
     'ApprovalRuleService.SetApprovalRule',
+    // Event pictures: the Admin's switch; two fixed words, no content.
+    'PictureService.SetPictureRule',
   ]);
   const rpcName = (method: DescMethod): string => `${method.parent.name}.${method.name}`;
   const allMethods = (): DescMethod[] => SERVED_SERVICES.flatMap((service) => service.methods);

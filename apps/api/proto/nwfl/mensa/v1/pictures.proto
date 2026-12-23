@@ -1,0 +1,63 @@
+// Event pictures: the group's answers to two questions about them. A picture
+// set itself is a content item (content.proto, CONTENT_KIND_PICTURE_SET) and
+// takes the same steps as every other piece.
+syntax = "proto3";
+
+package nwfl.mensa.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service PictureService {
+  // Officers, the Admin and the Webmaster: what the rule allows now.
+  rpc GetPictureRule(GetPictureRuleRequest) returns (GetPictureRuleResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // The Admin only, recorded. A stricter answer also stops, at once, pictures
+  // that are already published against it. It never opens the picture sets.
+  rpc SetPictureRule(SetPictureRuleRequest) returns (SetPictureRuleResponse);
+}
+
+// When a picture that shows a recognisable person may be shown.
+enum PicturePeopleRule {
+  PICTURE_PEOPLE_RULE_UNSPECIFIED = 0;
+  // Only when everyone recognisable in it said yes (the start).
+  PICTURE_PEOPLE_RULE_AGREED_ONLY = 1;
+  // Without asking first.
+  PICTURE_PEOPLE_RULE_NOT_NEEDED = 2;
+  // To signed-in members only, until everyone in it said yes.
+  PICTURE_PEOPLE_RULE_MEMBERS_UNTIL_AGREED = 3;
+}
+
+// Names in the text under a public picture.
+enum PictureNamesRule {
+  PICTURE_NAMES_RULE_UNSPECIFIED = 0;
+  // None (the start).
+  PICTURE_NAMES_RULE_NONE = 1;
+  // First names, when that person said yes to the name too.
+  PICTURE_NAMES_RULE_FIRST_NAMES_AGREED = 2;
+}
+
+message PictureRule {
+  PicturePeopleRule people = 1;
+  PictureNamesRule names = 2;
+  // When the Admin last changed it; unset while it is still the start's.
+  google.protobuf.Timestamp set_at = 3;
+  // Whether picture sets are open: while not, no set can be sent for approval
+  // and no picture is shown. Nobody opens them from the site.
+  bool sets_open = 4;
+}
+
+message GetPictureRuleRequest {}
+
+message GetPictureRuleResponse {
+  PictureRule rule = 1;
+}
+
+message SetPictureRuleRequest {
+  PicturePeopleRule people = 1;
+  PictureNamesRule names = 2;
+}
+
+message SetPictureRuleResponse {
+  PictureRule rule = 1;
+}
