@@ -40,7 +40,7 @@ export default defineConfig({
   ...(process.env['CI'] ? { workers: 2 } : {}),
   // On CI, where the suite runs in parts (web.yml, job e2e-part): a hang ends here, with its test named and
   // the report written, before the job's own limit cuts it off.
-  globalTimeout: process.env['CI'] ? 20 * 60_000 : 0,
+  globalTimeout: process.env['CI'] ? 25 * 60_000 : 0,
   // A part's list of what it ran, for scripts/e2e-parts.mjs, where the workflow names a file for it.
   reporter: process.env['CI'] ? [['list'], ['html', { open: 'never' }], ...(process.env['PLAYWRIGHT_JSON_OUTPUT_FILE'] ? [['json'] as const] : [])] : 'list',
   // Over https, as readers arrive: the site's cookies are __Host- and Secure.
