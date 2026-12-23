@@ -144,8 +144,8 @@ export interface ApiReads {
    * pages to read at most, each after the last by its page token; one when not given.
    */
   listPublishedItems(kind: ContentKind, pageSize: number, as?: Reader, pages?: number): Promise<ContentItem[]>;
-  /** With a reader, as them (A14); a refused token rejects with ApiTokenRefused. 'beside': as the public, for a signed-in reader's page (file-places.ts). */
-  readFile(id: string, as?: Reader, beside?: 'beside'): Promise<FileRead>;
+  /** With a reader, as them (A14); a refused token rejects with ApiTokenRefused. 'signed-in-public': as the public, for someone signed in (file-places.ts). */
+  readFile(id: string, as?: Reader, who?: 'signed-in-public'): Promise<FileRead>;
   /** LINKS L4. With a reader, as them; a refused token rejects with ApiTokenRefused. */
   getLinkTarget(id: string, as?: Reader): Promise<LinkRead>;
   /** ARCHIVE-SEARCH. `page` is 1-based. With a reader, as them; a refused token rejects with ApiTokenRefused. */
@@ -224,10 +224,10 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
     });
   };
 
-  const readFile = async (id: string, as?: Reader, beside?: 'beside'): Promise<FileRead> => {
+  const readFile = async (id: string, as?: Reader, who?: 'signed-in-public'): Promise<FileRead> => {
     const abort = new AbortController();
     const headers = authorization(as);
-    const leave = await filePlaces.take(headers !== undefined || (beside ?? false));
+    const leave = await filePlaces.take(headers !== undefined || (who ?? false));
     if (leave === undefined) {
       log(JSON.stringify({ level: 'warn', msg: 'no place for the file', rpc: 'ReadFile' }));
       throw new ApiBusy('ReadFile');
