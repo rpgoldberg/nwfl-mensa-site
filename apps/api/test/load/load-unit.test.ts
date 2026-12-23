@@ -154,7 +154,7 @@ describe('parseBundle', () => {
     expect(bundle.office).toBe('editor');
     expect(bundle.approval.reference).toBe('PUBCOPY');
     expect(bundle.approval.membersSha256).toBe(sha256(bundle.pdfs.members).toString('hex'));
-    expect(Buffer.from(bundle.pdfs.public).subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    expect(Buffer.from(bundle.pdfs.public as Uint8Array).subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(Buffer.from(bundle.pdfs.members).subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(bundle.marks).toEqual(MARKS);
   });
@@ -168,7 +168,7 @@ describe('parseBundle', () => {
     ['not an object', () => [], /the bundle must be a JSON object/],
     ['an unknown field', (j: Record<string, unknown>) => ({ ...j, notes: 'x' }), /unknown field notes/],
     ['a __proto__ field', (j: Record<string, unknown>) => ({ ...j, ...(JSON.parse('{"__proto__": {"x": 1}}') as object) }), /unknown field __proto__/],
-    ['another format', (j: Record<string, unknown>) => withPath(j, ['format'], 'nwfl-issue/3'), /format/],
+    ['another format', (j: Record<string, unknown>) => withPath(j, ['format'], 'nwfl-issue/4'), /format must be nwfl-issue\/1, nwfl-issue\/2 or nwfl-issue\/3/],
     ['an unknown issue field', (j: Record<string, unknown>) => withPath(j, ['issue', 'title'], 'Free text'), /issue: unknown field title/],
     ['a period that is not YYYY-MM', (j: Record<string, unknown>) => withPath(j, ['issue', 'period'], '2026-1'), /issue\.period/],
     ['a volume that is not a whole number', (j: Record<string, unknown>) => withPath(j, ['issue', 'volume'], 30.5), /issue\.volume/],

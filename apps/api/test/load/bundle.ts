@@ -169,3 +169,69 @@ export function stdinOf(text: string | Buffer, kind: 'pipe' | 'socket' | 'file' 
     })(),
   };
 }
+
+/** What an nwfl-issue/3 bundle says; the approval is its own unless a field here says otherwise. */
+export interface V3Options {
+  period?: string;
+  /** How many months the issue covers; default 1. */
+  months?: unknown;
+  extra?: unknown;
+  /** Default everyone; with members, the bundle has no public PDF and no publicInputHash. */
+  audience?: 'everyone' | 'members';
+  volume?: number;
+  number?: number;
+  office?: string;
+  reference?: string;
+  marks?: Mark[];
+  /** approval.nothingToMark. */
+  nothingToMark?: unknown;
+  /** approval.nothingCut. */
+  nothingCut?: unknown;
+  /** approval.replaces: the state and the files, by sha256, of the issue the bundle replaces; goneMarks is {} with it unless given. */
+  replaces?: unknown;
+  goneMarks?: unknown;
+  notInPublic?: unknown;
+  publicPdf?: Uint8Array;
+  membersPdf?: Uint8Array;
+  links?: IssueLinks;
+  marksSha256?: string;
+  publicInputHash?: string;
+  membersSha256?: string;
+}
+
+/** An nwfl-issue/3 bundle, as the loader reads it from stdin. */
+export async function v3Json(options: V3Options = {}): Promise<Record<string, unknown>> {
+  const period = options.period ?? '2015-03';
+  const members = options.membersPdf ?? (await membersPdf(period));
+  const forMembers = options.audience === 'members';
+  const pub = options.publicPdf ?? (await publicPdf(period));
+  const marks = options.marks ?? MARKS;
+  const { links } = options;
+  const membersSha = sha256(members).toString('hex');
+  return {
+    format: 'nwfl-issue/3',
+    audience: options.audience ?? 'everyone',
+    issue: {
+      period,
+      months: options.months ?? 1,
+      ...(options.volume === undefined ? {} : { volume: options.volume }),
+      ...(options.number === undefined ? {} : { number: options.number }),
+      ...(options.extra === undefined ? {} : { extra: options.extra }),
+    },
+    office: options.office ?? 'editor',
+    approval: {
+      reference: options.reference ?? 'ARCHIVE',
+      marksSha256: options.marksSha256 ?? marksSha256(marks),
+      ...(forMembers ? {} : { publicInputHash: options.publicInputHash ?? publicInputHash(pub, marks, links?.public ?? []) }),
+      membersSha256: options.membersSha256 ?? membersSha,
+      ...(options.nothingToMark === undefined ? {} : { nothingToMark: options.nothingToMark }),
+      ...(options.nothingCut === undefined ? {} : { nothingCut: options.nothingCut }),
+      ...(options.replaces === undefined ? {} : { replaces: options.replaces, goneMarks: options.goneMarks ?? {} }),
+      ...(options.notInPublic === undefined ? {} : { notInPublic: options.notInPublic }),
+      ...(links === undefined ? {} : { linksSha256: linksSha256({ public: sha256(pub).toString('hex'), members: membersSha }, links) }),
+    },
+    pdfs: { ...(forMembers ? {} : { public: Buffer.from(pub).toString('base64') }), members: Buffer.from(members).toString('base64') },
+    marks: marks.map((mark) => ({ ...mark })),
+    ...(links === undefined ? {} : { links: linksJson(links) }),
+  };
+}

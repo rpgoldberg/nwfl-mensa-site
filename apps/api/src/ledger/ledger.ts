@@ -124,8 +124,15 @@ export interface ItemAsOf {
   withdrawnAt: string | null;
 }
 
-/** The slug the item had in that state: the loader changes it as it withdraws an issue it replaces, in one transaction. A live item's is as it stands. */
-const slugThen = async (db: Query, item: ItemRow, state: string): Promise<string> => (state === 'published' && item.state === 'withdrawn' ? (await setAside(db, item.id))?.slug : undefined) ?? item.slug;
+/**
+ * The slug the item had in that state: the loader changes it as it sets aside an issue it replaces, in one transaction,
+ * and the item's withdrawal is of that moment from then on. So any other state of a set-aside item, live or taken down
+ * by an officer before, is of the time before the change. A live item's slug is as it stands.
+ */
+const slugThen = async (db: Query, item: ItemRow, then: ItemAsOf): Promise<string> => {
+  const asItStands = item.state !== 'withdrawn' || (then.itemState === 'withdrawn' && then.withdrawnAt === item.withdrawn_at?.toISOString());
+  return (asItStands ? undefined : (await setAside(db, item.id))?.slug) ?? item.slug;
+};
 
 /** The published item this audience is given for the version: now, or as of a row's time. */
 export async function renderVersion(db: Query, versionId: string, audience: Audience, asOf?: ItemAsOf): Promise<Rendering> {
@@ -148,7 +155,7 @@ export async function renderVersions(db: Query, versionIds: readonly string[], a
             found.map(
               async (row): Promise<ItemRow> => ({
                 ...row,
-                slug: await slugThen(db, row, asOf.itemState as string),
+                slug: await slugThen(db, row, asOf),
                 state: asOf.itemState as string,
                 withdrawn_at: asOf.withdrawnAt === null ? null : new Date(asOf.withdrawnAt),
               }),
