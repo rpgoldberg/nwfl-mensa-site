@@ -288,10 +288,11 @@ BEGIN
 END
 $fn$;
 
---    What a reader can read of a text: its letters and digits, of any script, in lower case; '' for none. The collation is
---    named, so the answer does not depend on the server's locale. PostgreSQL counts a mark (an accent, a
---    vowel sign) and four fillers as letters too; alone they are nothing to read, so they are taken out, by name. The api's rule for a text nobody sees (src/platform/seen.ts) finds nothing in any character this finds nothing in, but
---    for symbols: an emoji is seen, and is no description. One list of examples tests both (test/helpers/seen-texts.ts).
+--    What a reader can read of a text: its letters and digits, of any script, in lower case; '' for none. The collation
+--    is named, so the answer does not depend on the server's locale. PostgreSQL counts marks (accents, vowel signs) and
+--    four fillers as letters; alone they are nothing to read, so they are taken out by name. A character the api calls
+--    unseen (src/platform/seen.ts) therefore never counts here; a symbol is seen there and does not count here: an emoji
+--    is no description. The tests ask both about every character, and about one list of texts (test/helpers/seen-texts.ts).
 CREATE FUNCTION picture_text_letters(p_text text) RETURNS text
   LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, public, pg_temp AS $fn$
   SELECT lower(regexp_replace(coalesce(p_text, '') COLLATE pg_c_utf8, '[^[:alnum:]]|['
