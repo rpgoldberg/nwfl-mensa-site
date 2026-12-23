@@ -200,8 +200,8 @@ describe.skipIf(!live).each([['on', true], ['off', false]] as const)('signing up
       await m().eraseSignup({ requestId: p.id }, ADMIN);
       const id = await send(p);
       expect(await code(report(p.id, { outcome: O.NOT_FOUND }))).toBe('FailedPrecondition');
-      // One that speaks of the first name, which was erased, is no answer to it at all.
-      expect(await code(report(p.id))).toBe(officerVerify ? 'InvalidArgument' : 'FailedPrecondition');
+      // One that speaks of the first name, which was erased, too.
+      expect(await code(report(p.id))).toBe('FailedPrecondition');
       expect(await card(id)).toMatchObject({ verification: Verification.UNCHECKED });
     });
 

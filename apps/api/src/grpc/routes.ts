@@ -63,6 +63,8 @@ export interface ApiDeps {
   copyShas?: CopyShas;
   /** OFFICER_VERIFY (auth/config.ts): on, with the chapter's own local group; null or absent is off. */
   officerVerify?: OfficerVerify | null;
+  /** CHECK_ID_REQUIRED (auth/config.ts); off when absent. */
+  checkIdRequired?: boolean;
   /** The picture store; without one, pages show without pictures and none can be added. */
   pictures?: PictureStore;
 }
@@ -74,8 +76,8 @@ export function apiRoutes(deps: ApiDeps): (router: ConnectRouter) => void {
     eventRoutes({ db: deps.db, logger: deps.logger.child({ component: 'events' }), now }),
     contentRoutes({ db: deps.db, logger: deps.logger.child({ component: 'content' }), now }),
     newsletterRoutes({ db: deps.db, logger: deps.logger.child({ component: 'newsletter' }) }),
-    membershipRoutes({ db: deps.db, now, officerVerify: deps.officerVerify ?? null }),
-    verifierRoutes({ db: deps.db, now, officerVerify: deps.officerVerify ?? null }),
+    membershipRoutes({ db: deps.db, now, officerVerify: deps.officerVerify ?? null, checkIdRequired: deps.checkIdRequired === true }),
+    verifierRoutes({ db: deps.db, logger: deps.logger.child({ component: 'verifier' }), now, officerVerify: deps.officerVerify ?? null, checkIdRequired: deps.checkIdRequired === true }),
     linkCheckRoutes({ db: deps.db, logger: deps.logger.child({ component: 'linkcheck' }), now }),
     redactionRoutes({ db: deps.db }),
     approvalRoutes({ db: deps.db }),

@@ -141,6 +141,10 @@ export async function startApi(prefix: string, options: {
     groupPrefix?: string;
     /** OFFICER_VERIFY=on; default off. */
     officerVerify?: boolean;
+    /** CHECK_ID_REQUIRED=on; default off. */
+    checkIdRequired?: boolean;
+    /** Another API over the database of this one, which stays its owner: for two releases of the API after one another. */
+    beside?: Pick<Api, 'db'>;
     /** CHAPTER_GROUP_NAME; default the chapter's own. Read only when switched on, as the API reads it. */
     chapterGroup?: string | null;
     /** The search limits to run with, where a suite searches faster than production allows (ARCHIVE-SEARCH S3). */
@@ -157,10 +161,12 @@ export async function startApi(prefix: string, options: {
   const chapterGroup = options.chapterGroup === undefined ? 'Northwest Florida Mensa' : options.chapterGroup;
   if (options.officerVerify === true && chapterGroup === null) throw new Error('switched on needs a chapter group, as the API does');
   const mode: OfficerVerify | null = options.officerVerify === true ? { chapterGroup: chapterGroup as string } : null;
-  const db = await freshDatabase(prefix);
-  registerDatabase(db);
-  const run = await migrate(db, options.below === undefined ? undefined : await treeBelow(`${db}-tree`, options.below));
-  if (run.code !== 0) throw new Error(`migrate failed: ${run.stderr}`);
+  const db = options.beside?.db ?? (await freshDatabase(prefix));
+  if (options.beside === undefined) {
+    registerDatabase(db);
+    const run = await migrate(db, options.below === undefined ? undefined : await treeBelow(`${db}-tree`, options.below));
+    if (run.code !== 0) throw new Error(`migrate failed: ${run.stderr}`);
+  }
   const { lines, sink } = captureLogs();
   const logger = createStructuredLogger({ sink });
   const direct = urlFor(APP, APP_PW, db);
@@ -168,10 +174,10 @@ export async function startApi(prefix: string, options: {
   const worker = testPool({ connectionString: urlFor(WORKER, WORKER_PW, db), max: 2 });
   // The member reads at member level because member_account says so (AC6 b), not because of its token groups.
   await pool.query(
-    `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ('sub-member', 'member', 'signup', 'sub-approver', now(), '2026-10-01')`,
+    `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ('sub-member', 'member', 'signup', 'sub-approver', now(), '2026-10-01') ON CONFLICT (sub) DO NOTHING`,
   );
   const server: http2.Http2Server = createGrpcServer({
-    routes: apiRoutes({ db: pool, logger, now, officerVerify: mode, ...(options.search === undefined ? {} : { search: options.search }), ...(options.pictures === undefined ? {} : { pictures: options.pictures }), readiness: { draining: false, startDraining: () => {}, check: () => Promise.resolve({ ready: true, db: 'ok', draining: false }) } }),
+    routes: apiRoutes({ db: pool, logger, now, officerVerify: mode, checkIdRequired: options.checkIdRequired === true, ...(options.search === undefined ? {} : { search: options.search }), ...(options.pictures === undefined ? {} : { pictures: options.pictures }), readiness: { draining: false, startDraining: () => {}, check: () => Promise.resolve({ ready: true, db: 'ok', draining: false }) } }),
     interceptors: apiInterceptors({ logger, verifier: options.verifier ?? fakeVerifier, standing: dbStanding(pool, now, mode?.chapterGroup ?? null), groupPrefix: options.groupPrefix, officerVerify: mode !== null }),
     // As in production: the gate's verifier also admits edge streams.
     verifier: options.verifier ?? fakeVerifier,
@@ -189,7 +195,7 @@ export async function startApi(prefix: string, options: {
       await closeHard(server);
       await pool.end();
       await worker.end();
-      await dropDatabase(db);
+      if (options.beside === undefined) await dropDatabase(db);
       if (options.below !== undefined) await dockerExec(['sh', '-c', `rm -rf /tmp/${db}-tree`]);
     },
   };
