@@ -414,7 +414,10 @@ describe.skipIf(!live)('PDF store and regeneration (0015)', () => {
       expect(text(await readPdf(pool, id, 'members'))).toBe(`copy:${EMAIL_NAME}`);
     });
 
-    it('gives an audience the original once its policy shows everything, and never a file above its audience', async () => {
+    // Changed with "Give members a prepared copy of every file, officers the original": members whose policy shows
+    // everything used to be given the stored original; they are now given a prepared copy with nothing withheld, and
+    // officers alone the original (members-copy.test.ts holds the rest).
+    it('gives members a prepared copy even when their policy shows everything, officers the original, and never a file above its audience', async () => {
       await propose('members', 'member_address', 'show');
       await propose('members', 'member_email', 'show');
       await propose('members', 'image', 'show');
@@ -424,7 +427,11 @@ describe.skipIf(!live)('PDF store and regeneration (0015)', () => {
       const off = await newFile({ version: v }, pdfBytes('off'), 'officers');
       await storeOriginal(pool, { fileId: id, bytes, ...OFFICER });
       await storeOriginal(pool, { fileId: off, bytes: pdfBytes('off'), ...OFFICER });
-      expect(await readPdf(pool, id, 'members')).toMatchObject({ kind: 'pdf', original: true });
+      expect(await readPdf(pool, id, 'members')).toEqual({ kind: 'not_ready' });
+      await drain(worker, { redact: stub() });
+      expect(await readPdf(pool, id, 'members')).toMatchObject({ kind: 'pdf', original: false });
+      expect(text(await readPdf(pool, id, 'members'))).toBe('copy:');
+      expect(await readPdf(pool, id, 'officers')).toMatchObject({ kind: 'pdf', original: true });
       expect(await sqlstate(pool as unknown as pg.Client, `SELECT pdf_original_read($1, 'members')`, [off])).toBe('42501');
       expect(await readPdf(pool, id, 'public')).toEqual({ kind: 'not_found' });
       await propose('members', 'member_address', 'redact');

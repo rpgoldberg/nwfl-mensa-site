@@ -8,9 +8,9 @@
 //
 //   hidden     a mark hides the item from this audience (its category is
 //              "hide", or a whole-item mark's is anything but "show");
-//   original   every one of the audience's cells is "show";
-//   copy       otherwise: the engine is given the marked passages this
-//              audience redacts. The copy is keyed by a hash of the
+//   original   officers, while every one of their cells is "show";
+//   copy       otherwise, members always: the engine is given the marked
+//              passages this audience redacts (none, when members show all). The copy is keyed by a hash of the
 //              original's sha256, those passages, the image action and the engine version, so
 //              audiences given the same inputs share one copy.
 //
@@ -167,7 +167,8 @@ export async function inputsFor(db: Query, fileId: string, audience: string, asO
   const policy = new Map(cells.map((cell) => [cellKey(audience, cell.category), cell.action]));
   const action = (category: string) => resolveAction(policy, audience, category);
   if (marks.rows.some((mark) => action(mark.category) === 'hide' || (mark.quote === null && action(mark.category) !== 'show'))) return { kind: 'hidden' };
-  if (CATEGORIES.every((category) => action(category) === 'show')) return { kind: 'original' };
+  // Members are always given a prepared copy (cleaned, with the file's links), even when their policy shows everything; officers alone the original.
+  if (audience === 'officers' && CATEGORIES.every((category) => action(category) === 'show')) return { kind: 'original' };
   const quotes = canonicalQuotes(marks.rows.flatMap((mark) => (mark.quote !== null && action(mark.category) === 'redact' ? [mark.quote] : [])));
   // Each link whose target holds none of this audience's passages, as the loader checks them (CONTRACT item 5), and
   // whose rect is a hundredth of a point wide and high once rounded (fix 1, N4: one attached before 0025's CHECK).
