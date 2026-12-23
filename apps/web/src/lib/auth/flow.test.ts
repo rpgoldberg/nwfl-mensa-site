@@ -709,6 +709,50 @@ describe('signOut', () => {
     expect(await beginSignIn(d, { cookieHeader: kept, back: '/about' })).toMatchObject({ location: expect.stringMatching(/^https:\/\/login\.nwflorida\.us\//) });
   });
 
+  // SIGNOUT-NOTOKEN: the tokens live in the server's memory, so after a restart a page left open still shows
+  // Sign out, with a cookie whose tokens are gone. Sign-out does the same for it: our cookies and any
+  // tokens go first, and only then is the end-session URL asked for, with no ID token.
+  describe('with a lapsed session (no ID token held)', () => {
+    const lapsed = [
+      ['its tokens gone (the server restarted)', false, undefined],
+      ['its tokens held without an ID token', true, undefined],
+      ['its tokens held with an empty ID token', true, ''],
+    ] as const;
+
+    it.each(lapsed)('%s: expires our cookies, drops the tokens, and asks for end-session with no ID token', async (_, held, idToken) => {
+      const d = deps();
+      const session = newSession({ sub: 'u', groups: ['nwfl-members'] }, NOW);
+      if (held) d.tokens.put(session.sid, { access_token: 'a', ...(idToken === undefined ? {} : { id_token: idToken }) }, session.exp);
+      let heldAtEnd: unknown = 'not asked';
+      vi.mocked(d.oidc.endSessionUrl).mockImplementationOnce(async () => {
+        heldAtEnd = d.tokens.get(session.sid, NOW);
+        return new URL('https://login.nwflorida.us/application/o/nwfl-site/end-session/?client_id=nwfl-site');
+      });
+      const out = await signOut(d, { cookieHeader: sessionSetCookie(session, key, NOW).split(';')[0]! });
+      expect(out.cookies).toEqual(expired);
+      expect(heldAtEnd).toBeUndefined();
+      expect(d.tokens.get(session.sid, NOW)).toBeUndefined();
+      expect(d.oidc.endSessionUrl).toHaveBeenCalledWith(cfg, { idToken: held ? idToken : undefined });
+      expect(out).not.toHaveProperty('clearSiteData');
+      const next = new URL(out.location).searchParams.get('next')!;
+      expect(next).toBe('/application/o/nwfl-site/end-session/?client_id=nwfl-site');
+    });
+
+    it('with an ID token, the tokens are gone before end-session is asked for, too', async () => {
+      const d = deps();
+      const session = newSession({ sub: 'u', groups: ['nwfl-members'] }, NOW);
+      d.tokens.put(session.sid, { access_token: 'a', id_token: 'id-9' }, session.exp);
+      let heldAtEnd: unknown = 'not asked';
+      vi.mocked(d.oidc.endSessionUrl).mockImplementationOnce(async () => {
+        heldAtEnd = d.tokens.get(session.sid, NOW);
+        return new URL('https://login.nwflorida.us/end');
+      });
+      const out = await signOut(d, { cookieHeader: sessionSetCookie(session, key, NOW).split(';')[0]! });
+      expect(heldAtEnd).toBeUndefined();
+      expect(out.cookies).toEqual(expired);
+    });
+  });
+
   it('comes to the signed-out page directly when the provider offers no logout, or cannot be reached', async () => {
     const d = deps();
     vi.mocked(d.oidc.endSessionUrl).mockResolvedValueOnce(undefined);

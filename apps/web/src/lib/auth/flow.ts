@@ -336,6 +336,8 @@ export interface SignedOut {
  * unfinished provider step; with one still stored, the provider answers
  * end-session with a blank page. It goes on only to a relative `next`, so that
  * carries the end-session path and query, encoded once (SIGNOUT-A).
+ * SIGNOUT-NOTOKEN: the cookies and tokens go first in every case; with no ID token held (a lapsed
+ * session), end-session carries no return address, and the reader stays on the provider's own page.
  * No Clear-Site-Data at all (SIGNOUT):
  * "cookies" would clear the whole registered domain, the provider's cookies (on
  * the profile's issuer origin, server/auth-config.mjs) and the reader's text

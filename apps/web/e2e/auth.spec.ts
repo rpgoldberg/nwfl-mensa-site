@@ -184,7 +184,8 @@ test('sign-out answers a POST only, and only from this site, with a 303 that cle
   expect(next).toMatch(/^\/session\/end\?/);
   const end = new URL(next, IDP_ORIGIN);
   expect(end.origin).toBe(IDP_ORIGIN);
-  expect(end.searchParams.get('post_logout_redirect_uri')).toBe(`${baseURL}/signed-out`);
+  // SIGNOUT-NOTOKEN: this POST carries no session, so no ID token: no return address and no hint, only the client.
+  expect(Object.fromEntries(end.searchParams)).toEqual({ client_id: expect.any(String) });
   expect(ours.headersArray().filter((h) => h.name.toLowerCase() === 'set-cookie').map((h) => h.value)).toEqual([
     '__Host-nwfl-session=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly; Secure',
     '__Host-nwfl-auth=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly; Secure',

@@ -2,7 +2,7 @@
 // page names with pdf.js's core API (never its viewer.html), page by page as each comes near, with a
 // text layer and links; its controls are visible buttons and a page box. Here it runs against small
 // stand-ins (test/viewer-fakes.ts): the browser's part is in e2e/read.spec.ts.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CSS_UNITS,
   FAILED,
@@ -32,6 +32,8 @@ import {
   zoomOut,
 } from '../public/scripts/viewer.js';
 import { NO_TEXT } from '../public/scripts/viewer-find.js';
+import { CUT, HAS_CUT, INK } from '../public/scripts/viewer-picture.js';
+import { badge, lineArt } from '../e2e/picture-samples.mjs';
 import { FakeEl, FakeMutationObserver, FakeObserver, FakeResizeObserver, FakeWin, chosen, fakePdfjs, pick, viewerPage } from './viewer-fakes';
 
 const PAGE = { width: 612 * CSS_UNITS, height: 792 * CSS_UNITS };
@@ -1040,6 +1042,111 @@ describe('READER2', () => {
       expect(layer(1)[0]!.classes.has('viewer-sheet--picture')).toBe(true);
       expect(layer(1).filter((el) => el.classes.has('viewer-photo'))).toEqual([]);
       expect(layer(2).filter((el) => el.classes.has('viewer-photo'))).toEqual([]);
+    });
+
+    // DARKPDF-IMAGES (A1): behind the site's READER_PICTURES flag (data-pictures="sort"), each picture is sorted
+    // from its drawn pixels after the page is drawn, never before (A2), and marked for the dark view (site.css).
+    describe('DARKPDF-IMAGES: pictures sorted for the dark view', () => {
+      const slant = [0.5, 0.1, 0.3, 0.4, 0.8, 0.3];
+      const upright = [0.1, 0.2, 0.1, 0.5, 0.6, 0.2];
+      const timers = () => {
+        const queued: (() => void)[] = [];
+        Object.assign(win, { setTimeout: (fn: () => void) => queued.push(fn), performance: { now: () => 0 } });
+        return queued;
+      };
+      const photosOf = (pages: FakeEl[], n: number) => pages[n]!.querySelector('[data-viewer-layer]')!.children.filter((el) => el.classes.has('viewer-photo'));
+
+      it('with the flag off, nothing is scheduled and nothing changes: the layer is as it was', async () => {
+        const queued = timers();
+        const { io, pages } = await open({ images: { 1: [...upright, ...slant] } });
+        io.near(1);
+        await flush();
+        expect(queued).toEqual([]);
+        const layer = pages[0]!.querySelector('[data-viewer-layer]')!.children;
+        expect(layer.map((el) => el.className)).toEqual(['viewer-sheet', 'viewer-photo', 'viewer-photo', 'textLayer', 'annotationLayer']);
+      });
+
+      it('with it on, sorts after the page is drawn: ink is marked, a badge gets its cut-out, a slanted picture is left', async () => {
+        const queued = timers();
+        const { io, pages } = await open({ images: { 1: [...upright, ...upright, ...slant] } }, (view) => Object.assign(view.root.dataset, { pictures: 'sort' }));
+        io.near(1);
+        await flush();
+        // Drawn and laid out first; nothing is read yet.
+        expect(queued).toHaveLength(1);
+        const [ink, logo, cover] = photosOf(pages, 0);
+        expect([ink, logo, cover].every((p) => p!.className === 'viewer-photo')).toBe(true);
+        Object.assign(ink!, { pixels: lineArt() });
+        Object.assign(logo!, { pixels: badge() });
+        Object.assign(cover!, { pixels: lineArt() });
+        queued.shift()!();
+        // One picture a task: each sorted, then the next queued.
+        await vi.waitFor(() => expect(ink!.classes.has(INK)).toBe(true));
+        expect(logo!.classes.has(HAS_CUT)).toBe(false);
+        expect(queued).toHaveLength(1);
+        while (queued.length > 0) queued.shift()!();
+        expect(logo!.classes.has(HAS_CUT)).toBe(true);
+        expect(cover!.className).toBe('viewer-photo');
+        const layer = pages[0]!.querySelector('[data-viewer-layer]')!.children;
+        expect(layer.map((el) => el.className)).toEqual(['viewer-sheet', `viewer-photo ${INK}`, `viewer-photo ${HAS_CUT}`, `viewer-photo ${CUT}`, 'viewer-photo', 'textLayer', 'annotationLayer']);
+      });
+
+      it('a page drawn again before its turn is not sorted on its old drawing; the new drawing is', async () => {
+        const queued = timers();
+        const { io, pages, parts } = await open({ images: { 1: upright } }, (view) => Object.assign(view.root.dataset, { pictures: 'sort' }));
+        io.near(1);
+        await flush();
+        const [old] = photosOf(pages, 0);
+        Object.assign(old!, { pixels: lineArt() });
+        parts['zoom-in']!.click();
+        await flush();
+        expect(queued).toHaveLength(2);
+        const [fresh] = photosOf(pages, 0);
+        Object.assign(fresh!, { pixels: lineArt() });
+        queued[0]!();
+        queued[1]!();
+        await vi.waitFor(() => expect(fresh!.classes.has(INK)).toBe(true));
+        // The old drawing's turn found it stale: nothing more was queued for it.
+        expect(queued).toHaveLength(2);
+        expect(old!.classes.has(INK)).toBe(false);
+      });
+
+      it('without performance.now it times by the clock; an error in a turn ends it quietly, leaving the picture as it is', async () => {
+        const queued = timers();
+        Object.assign(win, { performance: undefined });
+        const { io, pages } = await open({ images: { 1: [...upright, ...upright] } }, (view) => Object.assign(view.root.dataset, { pictures: 'sort' }));
+        io.near(1);
+        await flush();
+        const [first, second] = photosOf(pages, 0);
+        // Small, so sorting stays far under SLOW_MS by the coarse clock, even under coverage.
+        Object.assign(first!, { pixels: lineArt(), width: 60, height: 45 });
+        Object.assign(second!, { pixels: lineArt(), width: 60, height: 45 });
+        first!.classList.add = () => {
+          throw new Error('no classes here');
+        };
+        let thrown = 0;
+        const add = first!.classList.add;
+        first!.classList.add = (...names: string[]) => {
+          thrown++;
+          add(...names);
+        };
+        queued.shift()!();
+        await vi.waitFor(() => expect(thrown).toBe(1));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        // The turn that failed queued no next one: the second picture is left as printed.
+        expect(queued).toEqual([]);
+        expect(second!.className).toBe('viewer-photo');
+      });
+
+      it('with no timers (an old browser) or no pictures, nothing is sorted', async () => {
+        const { io, pages } = await open({ images: { 1: upright } }, (view) => Object.assign(view.root.dataset, { pictures: 'sort' }));
+        io.near(1, 2);
+        await flush();
+        expect(photosOf(pages, 0).map((p) => p.className)).toEqual(['viewer-photo']);
+        const queued = timers();
+        io.near(2);
+        await flush();
+        expect(queued).toEqual([]);
+      });
     });
   });
 

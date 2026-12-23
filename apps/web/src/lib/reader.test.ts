@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FileRead, Reader } from './api/client';
 import { ApiUnavailable } from './api/client';
-import { MEMBERS_COPY, NEEDS_SCRIPT, PUBLIC_COPY, PUBLIC_TAG, PUBLIC_TAG_NOTE, readPaths, readView, readerPath } from './reader';
+import { MEMBERS_COPY, NEEDS_SCRIPT, PUBLIC_COPY, PUBLIC_TAG, PUBLIC_TAG_NOTE, picturesSorted, readPaths, readView, readerPath } from './reader';
 
 const FILE = '3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7';
 const member: Reader = { bearer: 'member.token' };
@@ -124,5 +124,14 @@ describe('readView', () => {
   it('a body that fails as it is let go changes nothing', async () => {
     const broken: FileRead = { kind: 'pdf', filename: 'x.pdf', size: 1, body: new ReadableStream({ cancel: () => Promise.reject(new Error('gone')) }) };
     expect(await readView({ file: () => Promise.resolve(broken) }, FILE, undefined)).toMatchObject({ kind: 'ok', copy: 'public' });
+  });
+});
+
+// DARKPDF-IMAGES (A1): the dark view's picture sorting is behind one flag the deploy sets, off unless it says exactly "sort".
+describe('picturesSorted', () => {
+  it('is on only when READER_PICTURES is "sort"', () => {
+    expect(picturesSorted({ READER_PICTURES: 'sort' })).toBe(true);
+    for (const value of [undefined, '', 'on', 'true', '1', 'SORT', ' sort']) expect(picturesSorted({ READER_PICTURES: value })).toBe(false);
+    expect(picturesSorted({})).toBe(false);
   });
 });

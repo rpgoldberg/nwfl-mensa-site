@@ -94,12 +94,20 @@ export async function finishSignIn(cfg: AuthConfig, responseUrl: URL, tx: Pick<S
   };
 }
 
-/** RP-initiated logout at the provider, or undefined when it offers none. */
+/**
+ * RP-initiated logout at the provider, or undefined when it offers none. With the ID token: its hint
+ * and the return address (/signed-out). SIGNOUT-NOTOKEN: with none held (the tokens live in the
+ * server's memory, so after a restart a page left open still shows Sign out), the provider accepts no
+ * return address, so the URL names only the client (openid-client adds client_id; Authentik reads the
+ * application from the path) and the reader ends on the provider's own page for this site.
+ * Released together with the provider's sign-out step for this site.
+ */
 export async function endSessionUrl(cfg: AuthConfig, { idToken }: { idToken?: string | undefined }): Promise<URL | undefined> {
   const config = await discover(cfg);
   if (!config.serverMetadata().end_session_endpoint) return undefined;
+  if (!idToken) return client.buildEndSessionUrl(config);
   return client.buildEndSessionUrl(config, {
     post_logout_redirect_uri: cfg.postLogoutRedirectUri,
-    ...(idToken ? { id_token_hint: idToken } : {}),
+    id_token_hint: idToken,
   });
 }
