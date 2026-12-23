@@ -267,7 +267,13 @@ export const OFFICER_CHECK_TEXT: Record<OfficerCheckState, string> = {
     'Your membership is confirmed, with another local group. Your officer tools open when the Admin gives your account affiliate access. Please ask the Admin.',
   awaiting_approver:
     'The new membership check confirmed your membership number and names, but the email on your Mensa membership is different. Your officer tools open once the Membership Officer or another approver confirms with you that it is yours. You do not need to do anything now.',
+  // The approvers' queue has it.
+  no_checks_left:
+    'Your officer tools are still waiting. You have used your three new checks, and the membership check could not confirm your details. The Membership Officer or another approver will look at it. You can also contact the Membership Officer.',
 };
+
+/** How many more new checks a member may ask for. */
+export const checksLeftText = (left: number): string => (left === 1 ? 'You can ask for 1 more check.' : `You can ask for ${left} more checks.`);
 
 /** Fix round 3: an approved account whose tools wait with nothing to check again here (lapsed, removed, no number on file). */
 export const OFFICER_CHECK_CONTACT = 'Your officer tools are waiting for your membership to be confirmed. Please contact the Membership Officer.';
@@ -290,9 +296,17 @@ export const FRESH_CHECK_QUEUED =
 /** Ruling 3: what rejecting such a fresh check does, said where the approver confirms the rejection. */
 export const FRESH_CHECK_REJECT = 'Their account stays as it is, and the officer tools stay closed. They can ask for a new check again from their account page.';
 
-/** Ruling 3: the queue's words for a fresh check held for an approver; none for a first sign-up. */
-export function freshCheckOf(signup: Pick<PendingSignup, 'freshCheck'>): { note: string; reject: string } | undefined {
-  return signup.freshCheck ? { note: FRESH_CHECK_QUEUED, reject: FRESH_CHECK_REJECT } : undefined;
+/** On the queue, a member whose three new checks are used and did not open their officer tools. */
+export const CHECKS_USED_QUEUED =
+  'Already a member: they asked for three new membership checks, so that their officer tools can open, and none did. There is nothing to approve. Contact them to find out what is wrong. Then you can let them ask three more times.';
+/** What giving them more checks does. */
+export const CHECKS_USED_REJECT = 'They can ask for three more checks from their account page. Their account stays as it is, and the officer tools stay closed until a check confirms them.';
+
+/** Ruling 3: the queue's words for an approved member's fresh check; none for a first sign-up. */
+export function freshCheckOf(signup: Pick<PendingSignup, 'freshCheck' | 'handApproval'>): { note: string; reject: string; usedUp: boolean } | undefined {
+  if (!signup.freshCheck) return undefined;
+  const usedUp = signup.handApproval === 'needs_check';
+  return usedUp ? { note: CHECKS_USED_QUEUED, reject: CHECKS_USED_REJECT, usedUp } : { note: FRESH_CHECK_QUEUED, reject: FRESH_CHECK_REJECT, usedUp };
 }
 
 export const FRESH_CHECK_ASKED = 'Thank you. A new membership check has been asked for.';
@@ -394,7 +408,9 @@ export function checkText(verification: Check, verifiedOn: string | undefined): 
  * confirm the person, the membership is confirmed another way, unless the sign-up cannot be approved by
  * hand at all (an invited one, INVITE_UNCONFIRMED).
  */
-export function checkWarning(signup: Pick<PendingSignup, 'verification' | 'earlierClaim' | 'handApproval' | 'awaitingCheck'>): string | undefined {
+export function checkWarning(signup: Pick<PendingSignup, 'verification' | 'earlierClaim' | 'handApproval' | 'awaitingCheck' | 'freshCheck'>): string | undefined {
+  // Nothing to approve, so nothing to do before it.
+  if (freshCheckOf(signup)?.usedUp) return undefined;
   // Still unanswered after its first day. The API says "by hand" only while the officer check is on.
   if (signup.verification === 'unchecked' && signup.handApproval !== undefined && approvableByHand(signup)) {
     return 'The membership check has still not answered. Approve this sign-up only if you know this person is a member.';
@@ -554,7 +570,9 @@ export function approvableByHand(signup: Pick<PendingSignup, 'handApproval' | 'v
 }
 
 /** The note a card carries about approving it by hand, if any. */
-export function approvalNote(signup: Pick<PendingSignup, 'handApproval' | 'verification' | 'awaitingCheck'>): string | undefined {
+export function approvalNote(signup: Pick<PendingSignup, 'handApproval' | 'verification' | 'awaitingCheck' | 'freshCheck'>): string | undefined {
+  // Said by the card's own note (freshCheckOf).
+  if (freshCheckOf(signup)?.usedUp) return undefined;
   return { awaiting: CHECK_AWAITED, open: undefined, as_guest: GUEST_APPROVAL, needs_check: INVITE_UNCONFIRMED, not_as_member: OTHER_GROUP_TEXT }[handApprovalOf(signup)];
 }
 

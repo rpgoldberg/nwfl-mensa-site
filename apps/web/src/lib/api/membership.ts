@@ -84,7 +84,7 @@ export type HandApprovalState = 'open' | 'as_guest' | 'needs_check';
 /** OFFICER-VERIFY: the person's officer tools. */
 export type OfficerToolsState = 'open' | 'awaiting_check' | 'none';
 /** OFFICER-VERIFY (fix round 3): what opens the officer tools of an approved account while they wait. */
-export type OfficerCheckState = 'confirm_details' | 'running' | 'not_confirmed' | 'needs_grant' | 'awaiting_approver';
+export type OfficerCheckState = 'confirm_details' | 'running' | 'not_confirmed' | 'needs_grant' | 'awaiting_approver' | 'no_checks_left';
 /** SIGNUP-RETRY: what the check of a waiting sign-up came to; never which detail, nor why. */
 export type SignupTryInfo = { state: 'not_confirmed'; requestId: string; triesLeft: number } | { state: 'no_tries_left' } | { state: 'could_not_complete' };
 /** NAME-LOCK: why a member's names are kept as they are. */
@@ -149,6 +149,8 @@ export interface MyStanding {
   officerTools: OfficerToolsState;
   /** Fix round 3: for an approved account whose tools wait, what opens them, when the API says. */
   officerCheck?: OfficerCheckState;
+  /** While the details are theirs to send again, how many more checks they may ask for; absent from an older API. */
+  checksLeft?: number;
   /** SIGNUP-RETRY: for a sign-up that waits, what its check came to, when there is something to say. */
   signupTry?: SignupTryInfo;
 }
@@ -384,6 +386,7 @@ const OFFICER_CHECK: Partial<Record<OfficerCheck, OfficerCheckState>> = {
   [OfficerCheck.NOT_CONFIRMED]: 'not_confirmed',
   [OfficerCheck.NEEDS_GRANT]: 'needs_grant',
   [OfficerCheck.AWAITING_APPROVER]: 'awaiting_approver',
+  [OfficerCheck.NO_CHECKS_LEFT]: 'no_checks_left',
 };
 /** NAME-LOCK. Read leniently too: the API refuses a change whatever the page shows. */
 // NAME-FREE: a confirmed name is no longer kept, and the API no longer sends CONFIRMED. One of an earlier release still
@@ -651,7 +654,7 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
 
   const getMyStanding = (as: Reader): Promise<MyStanding> =>
     call('GetMyAccount', as, async (headers) => {
-      const { account, profile, officerTools, officerCheck, signupTry } = await membership.getMyAccount({}, { headers });
+      const { account, profile, officerTools, officerCheck, signupTry, checksLeft } = await membership.getMyAccount({}, { headers });
       const tools = nameOf(TOOLS, officerTools);
       if (account === undefined) return { officerTools: tools };
       const check = OFFICER_CHECK[officerCheck];
@@ -678,6 +681,7 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
         },
         officerTools: tools,
         ...(check !== undefined ? { officerCheck: check } : {}),
+        ...(checksLeft > 0 ? { checksLeft } : {}),
         ...(tried !== undefined ? { signupTry: tried } : {}),
       };
     });

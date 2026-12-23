@@ -195,6 +195,9 @@ export declare type SignupRequest = Message<"nwfl.mensa.v1.SignupRequest"> & {
    * approved member's fresh check that found an email mismatch. It never opens
    * officer tools by itself: ApproveSignup with confirmed_warning confirms the
    * check, RejectSignup declines it, and neither changes the account.
+   * With hand_approval NEEDS_CHECK: a member whose three fresh checks are used
+   * and did not open their officer tools, with what the last one said. There is
+   * nothing to approve; RejectSignup lets them ask three more times.
    *
    * @generated from field: bool fresh_check = 16;
    */
@@ -813,6 +816,14 @@ export declare type GetMyAccountResponse = Message<"nwfl.mensa.v1.GetMyAccountRe
    * @generated from field: nwfl.mensa.v1.SignupTry signup_try = 5;
    */
   signupTry?: SignupTry | undefined;
+
+  /**
+   * With officer_check CONFIRM_DETAILS or NOT_CONFIRMED only: how many more
+   * times a fresh check may be asked for.
+   *
+   * @generated from field: int32 checks_left = 6;
+   */
+  checksLeft: number;
 };
 
 /**
@@ -1689,6 +1700,14 @@ export enum OfficerCheck {
    * @generated from enum value: OFFICER_CHECK_AWAITING_APPROVER = 5;
    */
   AWAITING_APPROVER = 5,
+
+  /**
+   * Three fresh checks were asked for and none opened the tools: an approver
+   * has it now (ListSignupRequests fresh_check), and may give three more.
+   *
+   * @generated from enum value: OFFICER_CHECK_NO_CHECKS_LEFT = 6;
+   */
+  NO_CHECKS_LEFT = 6,
 }
 
 /**
@@ -1952,7 +1971,8 @@ export declare const MembershipService: GenService<{
    * name as sent replace the profile's; the membership number never changes
    * (sent, it must be the one on file, else INVALID_ARGUMENT). The account
    * keeps its standing meanwhile, and the answer carries the same request_id.
-   * While a fresh check runs, and for everyone else with a sign-up on file:
+   * Three fresh checks, then an approver has it (officer_check
+   * NO_CHECKS_LEFT). While a fresh check runs, with none left, and for everyone else with a sign-up on file:
    * ALREADY_EXISTS, as before. NAME-FREE: names the check confirmed before may
    * change here too.
    *

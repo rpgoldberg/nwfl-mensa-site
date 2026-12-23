@@ -61,6 +61,7 @@ import {
   type SignupErrors,
   accountView,
   adminContactHref,
+  checksLeftText,
   errorSummary,
   formatDay,
   freshCheckErrorSummary,
@@ -212,10 +213,11 @@ let account: MyAccount | undefined;
 let officerTools: OfficerToolsState = 'none';
 let officerCheck: OfficerCheckState | undefined;
 let signupTry: SignupTryInfo | undefined;
+let checksLeft: number | undefined;
 let loaded = false;
 if (api !== undefined && reader !== undefined) {
   try {
-    ({ account, officerTools, officerCheck, signupTry } = await api.getMyStanding(reader));
+    ({ account, officerTools, officerCheck, signupTry, checksLeft } = await api.getMyStanding(reader));
     loaded = true;
   } catch (error) {
     problem ??= error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
@@ -416,6 +418,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
       {askAgain && profile && (
         <section aria-labelledby="recheck-title" data-fresh-check>
           <h2 id="recheck-title">Check my membership again</h2>
+          {checksLeft !== undefined && <p data-checks-left><strong>{checksLeftText(checksLeft)}</strong> After that, an officer has to help.</p>}
           {recheckProblems.length > 0 && (
             <>
               <section class="error-summary" aria-labelledby="recheck-error-title" tabindex="-1" data-error-summary>

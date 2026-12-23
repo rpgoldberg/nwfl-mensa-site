@@ -461,8 +461,9 @@ describe('grpcMembership: OFFICER-VERIFY', () => {
   it('reads what opens waiting officer tools, and leaves out a value it does not know', async () => {
     const account = { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP };
     let officerCheck: number = OfficerCheck.CONFIRM_DETAILS;
+    let checksLeft = 0;
     const server = await grpcServer((router) =>
-      router.service(MembershipService, { getMyAccount: () => ({ account, officerTools: OfficerTools.AWAITING_CHECK, officerCheck: officerCheck as OfficerCheck }) }),
+      router.service(MembershipService, { getMyAccount: () => ({ account, officerTools: OfficerTools.AWAITING_CHECK, officerCheck: officerCheck as OfficerCheck, checksLeft }) }),
     );
     const api = grpcMembership(config(server.url), () => {});
     for (const [wire, name] of [
@@ -471,10 +472,15 @@ describe('grpcMembership: OFFICER-VERIFY', () => {
       [OfficerCheck.NOT_CONFIRMED, 'not_confirmed'],
       [OfficerCheck.NEEDS_GRANT, 'needs_grant'],
       [OfficerCheck.AWAITING_APPROVER, 'awaiting_approver'],
+      [OfficerCheck.NO_CHECKS_LEFT, 'no_checks_left'],
     ] as const) {
       officerCheck = wire;
       expect(await api.getMyStanding(PERSON)).toEqual({ account: { status: 'member', route: 'signup' }, officerTools: 'awaiting_check', officerCheck: name });
     }
+    // How many more may be asked for, when the API says.
+    [officerCheck, checksLeft] = [OfficerCheck.NOT_CONFIRMED, 2];
+    expect(await api.getMyStanding(PERSON)).toMatchObject({ officerCheck: 'not_confirmed', checksLeft: 2 });
+    checksLeft = 0;
     // None said, or one a newer API added: the page still loads, with the plain notice.
     for (const wire of [OfficerCheck.UNSPECIFIED, 9]) {
       officerCheck = wire;

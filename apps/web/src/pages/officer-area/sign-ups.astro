@@ -219,7 +219,7 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
     </section>
   ) : confirmed ? (
     <section class="card" aria-labelledby="confirm-title">
-      <h2 id="confirm-title">{freshCheckOf(confirmed) ? 'Reject this new check?' : 'Reject this sign-up?'}</h2>
+      <h2 id="confirm-title">{freshCheckOf(confirmed)?.usedUp ? 'Let this person ask again?' : freshCheckOf(confirmed) ? 'Reject this new check?' : 'Reject this sign-up?'}</h2>
       <p>{confirmed.displayName} ({confirmed.email}).</p>
       <p><b>{freshCheckOf(confirmed)?.reject ?? 'A rejected sign-up is removed from the queue. Only the Admin or the Membership Officer can reopen it, so the person can sign up again.'}</b></p>
       <form method="post" action={HERE}>
@@ -227,7 +227,7 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
         <input type="hidden" name="request" value={confirmed.requestId} />
         <input type="hidden" name="confirmed" value="yes" />
         <div class="btns">
-          <button class="button" type="submit">Yes, reject it</button>
+          <button class="button" type="submit">{freshCheckOf(confirmed)?.usedUp ? 'Yes, let them ask again' : 'Yes, reject it'}</button>
           <a class="button button--secondary" href={HERE}>Cancel</a>
         </div>
       </form>
@@ -248,7 +248,7 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
               {[...pendingFacts(r), ...checkFacts(r)].map(([label, value]) => <div><dt>{label}</dt><dd>{value}</dd></div>)}
               <div class="facts__wide"><dt>Membership check</dt><dd>{checkText(r.verification, r.verifiedOn)}</dd></div>
             </dl>
-            {fresh && <p class="notice" role="note"><strong>A new check:</strong> {fresh.note}</p>}
+            {fresh && <p class="notice" role="note"><strong>{fresh.usedUp ? 'No checks left:' : 'A new check:'}</strong> {fresh.note}</p>}
             {note === INVITE_UNCONFIRMED ? (
               <p class="notice" role="note" id={`signup-unconfirmed-${i}`}><strong>Cannot be approved yet:</strong> {note}</p>
             ) : (
@@ -274,7 +274,7 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
                 <form method="post" action={HERE}>
                   <input type="hidden" name="decision" value="reject" />
                   <input type="hidden" name="request" value={r.requestId} />
-                  <button class="button button--secondary" type="submit" aria-describedby={`signup-${i}`}>Reject</button>
+                  <button class="button button--secondary" type="submit" aria-describedby={`signup-${i}`}>{fresh?.usedUp ? 'Let them ask again' : 'Reject'}</button>
                 </form>
               </div>
             </div>

@@ -91,6 +91,20 @@ describe("the approvers' queue, two claims on one number", () => {
     expect(text.replaceAll('Ann Signin, first@example.org', '').replaceAll('Ann Signin first@example.org', '')).not.toContain('Ann Signin');
   });
 });
+describe('/account, how many new checks are left', () => {
+  const waiting = (officerCheck: string, checksLeft?: number) => {
+    api.current = { getMyStanding: () => Promise.resolve({ account: { status: 'member', route: 'signup', profile: { firstName: 'Zed', lastName: 'Zero', membershipNumber: '1' } }, officerTools: 'awaiting_check', officerCheck, ...(checksLeft ? { checksLeft } : {}) }) };
+    return open(Account, '/account', session('nwfl-users', 'nwfl-officers'));
+  };
+  it('says so by the form, and shows no form once none is left', async () => {
+    expect((await waiting('not_confirmed', 1)).text).toContain('You can ask for 1 more check. After that, an officer has to help.');
+    const none = await waiting('no_checks_left');
+    expect(none.text).toContain('You have used your three new checks');
+    expect(none.main).not.toContain('value="recheck"');
+    // An API from before the limit says no number.
+    expect((await waiting('not_confirmed')).main).not.toContain('data-checks-left');
+  });
+});
 
 describe('/account, a name changed as often as a day allows', () => {
   const standing = { account: { status: 'member', route: 'signup', verifiedOn: '2026-12-01', profile: { firstName: 'Zed', lastName: 'Zero', membershipNumber: '000033001' } } };

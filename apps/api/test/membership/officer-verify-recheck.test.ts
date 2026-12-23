@@ -14,7 +14,7 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import { dbStanding } from '../../src/auth/standing.js';
-import { LocalGroupStanding, MemberStatus, MembershipService, OfficerCheck, OfficerTools, Verification } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
+import { HandApproval, LocalGroupStanding, MemberStatus, MembershipService, OfficerCheck, OfficerTools, Verification } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MembershipVerifierService, VerificationOutcome as O } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { type Api, NOW, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
@@ -633,6 +633,104 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
 
   // The orchestrator's ruling (3): an email-only mismatch never opens officer tools by itself, on a fresh check
   // as on a first sign-up (ruling B). It waits in the approvers' queue for an approver's confirmation.
+  // As a first sign-up's three tries.
+  describe('three fresh checks, then an approver takes over', () => {
+    const queued = async (id: string) => (await m().listSignupRequests({}, as('approver'))).requests.find((r) => r.requestId === id);
+    const ask = (token: string, firstName: string) => code(m().submitSignup({ membershipNumber: '', lastName: 'Madeup', firstName }, as(token)));
+    const left = async (token: string) => {
+      const { officerCheck, checksLeft } = await mine(token);
+      return [officerCheck, checksLeft];
+    };
+    /** An officer whose first name did not match, and who asked three times: each check answers `outcome`. */
+    const usedUp = async (outcome: O, extra: Extra = {}) => {
+      const person = await joined(O.VERIFIED_LOCAL, { localGroup: CHAPTER, firstNameMatched: false });
+      for (const name of ['Sam', 'Samuel', 'Sammy']) {
+        expect(await ask(person.token, name)).toBe('ok');
+        await report(person.id, outcome, extra);
+      }
+      return person;
+    };
+
+    it('counts down, takes no fourth, and hands it to the approvers with what the last check said', async () => {
+      const person = await joined(O.VERIFIED_LOCAL, { localGroup: CHAPTER, firstNameMatched: false });
+      expect(await left(person.token)).toEqual([OfficerCheck.CONFIRM_DETAILS, 3]);
+      for (const [name, still] of [['Sam', 2], ['Samuel', 1]] as const) {
+        expect(await ask(person.token, name)).toBe('ok');
+        expect(await left(person.token)).toEqual([OfficerCheck.RUNNING, 0]);
+        await report(person.id, O.NOT_FOUND);
+        expect(await left(person.token)).toEqual([OfficerCheck.NOT_CONFIRMED, still]);
+        expect(await queued(person.id)).toBeUndefined();
+      }
+      expect(await ask(person.token, 'Sammy')).toBe('ok');
+      await report(person.id, O.NOT_FOUND);
+      expect(await left(person.token)).toEqual([OfficerCheck.NO_CHECKS_LEFT, 0]);
+      const before = await row(person.id);
+      for (const name of ['Sammy', 'Other']) expect(await ask(person.token, name)).toBe('AlreadyExists');
+      expect(await row(person.id)).toEqual(before);
+      expect(await queued(person.id)).toMatchObject({ freshCheck: true, verification: Verification.NOT_FOUND, handApproval: HandApproval.NEEDS_CHECK, firstName: 'Sammy' });
+      expect(await power(person.token)).toBe('PermissionDenied');
+    });
+
+    it('three asked at once: one is taken, and no more than three in all', async () => {
+      const person = await joined(O.VERIFIED_LOCAL, { localGroup: CHAPTER, firstNameMatched: false });
+      for (let round = 0; round < 3; round += 1) {
+        const answers = await Promise.all(['Al', 'Bo', 'Cy'].map((name) => ask(person.token, name)));
+        expect(answers.filter((a) => a === 'ok')).toHaveLength(1);
+        await report(person.id, O.ERROR);
+      }
+      expect(await ask(person.token, 'Di')).toBe('AlreadyExists');
+    });
+
+    it('counts a check that confirmed the number but still not the first name', async () => {
+      const person = await usedUp(O.VERIFIED_LOCAL, { localGroup: CHAPTER, firstNameMatched: false });
+      expect(await left(person.token)).toEqual([OfficerCheck.NO_CHECKS_LEFT, 0]);
+      expect(await queued(person.id)).toMatchObject({ freshCheck: true, verification: Verification.VERIFIED_LOCAL, firstNameMatched: false, handApproval: HandApproval.NEEDS_CHECK });
+    });
+
+    it('is not theirs to approve; an approver gives three more, and never to themselves', async () => {
+      const person = await usedUp(O.NOT_FOUND);
+      const before = (await on.pool.query(`SELECT * FROM member_account WHERE sub = $1`, [person.sub])).rows;
+      for (const confirmedWarning of [false, true]) expect(await code(m().approveSignup({ requestId: person.id, confirmedWarning }, as('approver')))).toBe('FailedPrecondition');
+      expect(await code(m().rejectSignup({ requestId: person.id }, as(person.token)))).toBe('PermissionDenied');
+      expect(await code(m().rejectSignup({ requestId: person.id }, as('approver')))).toBe('ok');
+      expect(await queued(person.id)).toBeUndefined();
+      expect(await left(person.token)).toEqual([OfficerCheck.NOT_CONFIRMED, 3]);
+      expect((await on.pool.query(`SELECT * FROM member_account WHERE sub = $1`, [person.sub])).rows).toEqual(before);
+      expect(await row(person.id)).toMatchObject({ decision: 'approved', verification: 'verified_local', first_name_matched: false });
+      expect(await code(m().rejectSignup({ requestId: person.id }, as('approver')))).toBe('FailedPrecondition');
+      expect(await ask(person.token, 'Samantha')).toBe('ok');
+      await report(person.id, O.VERIFIED_LOCAL, { localGroup: CHAPTER, firstNameMatched: true });
+      expect(await power(person.token)).toBe('ok');
+    });
+
+    it('a third check that confirms everything opens the tools, and is in no queue', async () => {
+      const person = await joined(O.VERIFIED_LOCAL, { localGroup: CHAPTER, firstNameMatched: false });
+      for (const name of ['Sam', 'Samuel']) {
+        await ask(person.token, name);
+        await report(person.id, O.NOT_FOUND);
+      }
+      await ask(person.token, 'Sammy');
+      await report(person.id, O.VERIFIED_LOCAL, { localGroup: CHAPTER, firstNameMatched: true });
+      expect(await power(person.token)).toBe('ok');
+      expect(await queued(person.id)).toBeUndefined();
+      expect(await code(m().rejectSignup({ requestId: person.id }, as('approver')))).toBe('FailedPrecondition');
+    });
+
+    it('a third check that finds another email is still held for an approver to confirm', async () => {
+      const person = await joined(O.VERIFIED_LOCAL, { localGroup: CHAPTER, firstNameMatched: false });
+      for (const name of ['Sam', 'Samuel']) {
+        await ask(person.token, name);
+        await report(person.id, O.NOT_FOUND);
+      }
+      await ask(person.token, 'Sammy');
+      await report(person.id, O.EMAIL_MISMATCH, { localGroup: CHAPTER, firstNameMatched: true });
+      expect((await mine(person.token)).officerCheck).toBe(OfficerCheck.AWAITING_APPROVER);
+      expect(await queued(person.id)).toMatchObject({ verification: Verification.EMAIL_MISMATCH, handApproval: HandApproval.OPEN });
+      expect(await code(m().approveSignup({ requestId: person.id, confirmedWarning: true }, as('approver')))).toBe('ok');
+      expect(await power(person.token)).toBe('ok');
+    });
+  });
+
   describe('a fresh check that finds an email mismatch', () => {
     const fresh = async () => {
       const person = await joined(O.VERIFIED_LOCAL, { localGroup: CHAPTER, firstNameMatched: false });

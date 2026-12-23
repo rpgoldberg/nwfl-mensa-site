@@ -97,6 +97,9 @@ enum OfficerCheck {
   // The fresh check matched the number and the names but not the email: an
   // approver confirms it with the member, as for a first sign-up.
   OFFICER_CHECK_AWAITING_APPROVER = 5;
+  // Three fresh checks were asked for and none opened the tools: an approver
+  // has it now (ListSignupRequests fresh_check), and may give three more.
+  OFFICER_CHECK_NO_CHECKS_LEFT = 6;
 }
 
 // SIGNUP-RETRY: what a person whose sign-up still waits is told of its check.
@@ -191,6 +194,9 @@ message SignupRequest {
   // approved member's fresh check that found an email mismatch. It never opens
   // officer tools by itself: ApproveSignup with confirmed_warning confirms the
   // check, RejectSignup declines it, and neither changes the account.
+  // With hand_approval NEEDS_CHECK: a member whose three fresh checks are used
+  // and did not open their officer tools, with what the last one said. There is
+  // nothing to approve; RejectSignup lets them ask three more times.
   bool fresh_check = 16;
   // SIGNUP-RETRY: which of the person's tries this is, from 1, and how many
   // they have. Both 0 for a fresh check.
@@ -395,7 +401,8 @@ service MembershipService {
   // name as sent replace the profile's; the membership number never changes
   // (sent, it must be the one on file, else INVALID_ARGUMENT). The account
   // keeps its standing meanwhile, and the answer carries the same request_id.
-  // While a fresh check runs, and for everyone else with a sign-up on file:
+  // Three fresh checks, then an approver has it (officer_check
+  // NO_CHECKS_LEFT). While a fresh check runs, with none left, and for everyone else with a sign-up on file:
   // ALREADY_EXISTS, as before. NAME-FREE: names the check confirmed before may
   // change here too.
   //
@@ -548,6 +555,9 @@ message GetMyAccountResponse {
   OfficerCheck officer_check = 4;
   // SIGNUP-RETRY: while the caller's sign-up waits, what its check came to.
   SignupTry signup_try = 5;
+  // With officer_check CONFIRM_DETAILS or NOT_CONFIRMED only: how many more
+  // times a fresh check may be asked for.
+  int32 checks_left = 6;
 }
 
 message GetSignupRequestRequest {

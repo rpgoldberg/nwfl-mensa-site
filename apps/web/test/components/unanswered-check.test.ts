@@ -70,6 +70,21 @@ describe('a sign-up the check has not answered', () => {
     expect((await open({ requests: [SIGNUP] }, form)).text).toContain('Nothing was changed: tick the box by the warning');
   });
 });
+describe('a member who has used their three new checks', () => {
+  const USED: PendingSignup = { ...SIGNUP, displayName: 'Uri Usedup', verification: 'not_found', freshCheck: true, handApproval: 'needs_check' };
+
+  it('is on the queue with one thing to do: let them ask again, asked once more first', async () => {
+    const { text, main } = await open({ requests: [USED] });
+    expect(text).toContain('No checks left: Already a member: they asked for three new membership checks');
+    expect(text).not.toMatch(/Cannot be approved yet|Before approving/);
+    expect(main).not.toContain('type="checkbox"');
+    expect(buttons(main)).toEqual(['Let them ask again']);
+    const step = await open({ requests: [USED] }, { decision: 'reject', request: ID });
+    expect(step.text).toContain('Let this person ask again?');
+    expect(step.text).toContain('They can ask for three more checks from their account page.');
+    expect(buttons(step.main)).toEqual(['Yes, let them ask again']);
+  });
+});
 
 describe('an answer that came after an approval by hand', () => {
   it('is shown with who, when it was approved and what the check said, and that nothing changed', async () => {

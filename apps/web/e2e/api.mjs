@@ -1034,7 +1034,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       const signupTry = signupTryOf(person);
       if (signupTry !== undefined) return { account, officerTools, signupTry };
       const waiting = WAITING_PROFILES[person.sub];
-      if (waiting !== undefined) return { account, profile: { ...waiting, ...RENAMED.get(person.session) }, officerTools, officerCheck: checkOf(person) };
+      if (waiting !== undefined) return { account, profile: { ...waiting, ...RENAMED.get(person.session) }, officerTools, officerCheck: checkOf(person), checksLeft: checkOf(person) === OfficerCheck.CONFIRM_DETAILS ? 3 : 0 };
       return person.sub === SUBJECT.member ? { account, profile: { ...MEMBER_PROFILE, ...RENAMED.get(person.session) }, officerTools } : { account, officerTools };
     },
     updateMyProfile: async (req, ctx) => {

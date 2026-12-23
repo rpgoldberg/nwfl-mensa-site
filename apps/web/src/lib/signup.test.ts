@@ -25,6 +25,9 @@ import {
   GUEST_TEXT,
   INVITE_UNCONFIRMED,
   FRESH_CHECK_ASKED,
+  checksLeftText,
+  CHECKS_USED_QUEUED,
+  CHECKS_USED_REJECT,
   FRESH_CHECK_QUEUED,
   FRESH_CHECK_REJECT,
   freshCheckOf,
@@ -227,8 +230,10 @@ describe('accountView (D3)', () => {
           'Your membership is confirmed, with another local group. Your officer tools open when the Admin gives your account affiliate access. Please ask the Admin.',
         awaiting_approver:
           'The new membership check confirmed your membership number and names, but the email on your Mensa membership is different. Your officer tools open once the Membership Officer or another approver confirms with you that it is yours. You do not need to do anything now.',
+        no_checks_left:
+          'Your officer tools are still waiting. You have used your three new checks, and the membership check could not confirm your details. The Membership Officer or another approver will look at it. You can also contact the Membership Officer.',
       });
-      for (const check of ['confirm_details', 'not_confirmed', 'running', 'needs_grant', 'awaiting_approver'] as const) {
+      for (const check of ['confirm_details', 'not_confirmed', 'running', 'needs_grant', 'awaiting_approver', 'no_checks_left'] as const) {
         expect(officerCheckNotice('awaiting_check', check, account('member'))).toBe(OFFICER_CHECK_TEXT[check]);
       }
     });
@@ -246,6 +251,8 @@ describe('accountView (D3)', () => {
       expect(mayAskFreshCheck('awaiting_check', 'running')).toBe(false);
       expect(mayAskFreshCheck('awaiting_check', 'needs_grant')).toBe(false);
       expect(mayAskFreshCheck('awaiting_check', 'awaiting_approver')).toBe(false);
+      expect(mayAskFreshCheck('awaiting_check', 'no_checks_left')).toBe(false);
+      expect([checksLeftText(1), checksLeftText(3)]).toEqual(['You can ask for 1 more check.', 'You can ask for 3 more checks.']);
       expect(mayAskFreshCheck('awaiting_check', undefined)).toBe(false);
     });
 
@@ -763,8 +770,14 @@ describe('the queue after OFFICER-VERIFY', () => {
 
   // Ruling 3: a fresh check held for an approver says what it is, and what approving and rejecting it do.
   it('says a fresh check is one, and that deciding it never changes the account', () => {
-    expect(freshCheckOf(pending({ verification: 'email_mismatch', freshCheck: true }))).toEqual({ note: FRESH_CHECK_QUEUED, reject: FRESH_CHECK_REJECT });
+    expect(freshCheckOf(pending({ verification: 'email_mismatch', freshCheck: true }))).toEqual({ note: FRESH_CHECK_QUEUED, reject: FRESH_CHECK_REJECT, usedUp: false });
     expect(freshCheckOf(pending({ verification: 'email_mismatch' }))).toBeUndefined();
+    // A member whose three new checks are used: nothing to approve, and three more to give.
+    const used = freshCheckOf(pending({ verification: 'not_found', freshCheck: true, handApproval: 'needs_check' }));
+    expect(used).toEqual({ note: CHECKS_USED_QUEUED, reject: CHECKS_USED_REJECT, usedUp: true });
+    expect(approvalNote(pending({ verification: 'not_found', freshCheck: true, handApproval: 'needs_check' }))).toBeUndefined();
+    expect(checkWarning(pending({ verification: 'duplicate_claim', freshCheck: true, handApproval: 'needs_check' }))).toBeUndefined();
+    for (const words of [CHECKS_USED_QUEUED, CHECKS_USED_REJECT]) expect(words).toContain('three');
     expect(FRESH_CHECK_QUEUED).toBe(
       'Already a member: this is a new membership check they asked for, so that their officer tools can open. Approving confirms the check; rejecting leaves things as they were. Neither changes their account.',
     );
