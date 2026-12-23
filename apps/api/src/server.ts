@@ -43,8 +43,8 @@ export interface ServerOptions {
   groupPrefix?: string;
   /** OFFICER_VERIFY (auth/config.ts): on, with the chapter's own local group; null or absent is off, the default. */
   officerVerify?: OfficerVerify | null;
-  /** CHECK_ID_REQUIRED (auth/config.ts); off when absent. */
-  checkIdRequired?: boolean;
+  /** CHECK_ID_REQUIRED (auth/config.ts). Always said, so that whoever starts the server passes it on. */
+  checkIdRequired: boolean;
   /** Not ready until it is verified (CF-ISO-0, tenant.ts startTenantGate). */
   tenantGate?: { readonly verified: boolean };
   /** The picture store (PICTURE_STORE_ADDRESS). */
@@ -69,7 +69,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const shutdown = new AbortController();
 
   const grpc = createGrpcServer({
-    routes: apiRoutes({ db: options.db, logger, readiness, officerVerify: options.officerVerify ?? null, checkIdRequired: options.checkIdRequired === true, ...(options.copyShas === undefined ? {} : { copyShas: options.copyShas }), ...(options.pictures === undefined ? {} : { pictures: options.pictures }) }),
+    routes: apiRoutes({ db: options.db, logger, readiness, officerVerify: options.officerVerify ?? null, checkIdRequired: options.checkIdRequired, ...(options.copyShas === undefined ? {} : { copyShas: options.copyShas }), ...(options.pictures === undefined ? {} : { pictures: options.pictures }) }),
     interceptors: apiInterceptors({
       logger,
       verifier: options.verifier ?? rejectAllTokens,

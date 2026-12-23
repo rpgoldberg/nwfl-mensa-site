@@ -1,9 +1,9 @@
-// Through the API: each question put to the membership check has its own id, and an answer is taken for the question it names.
+// Through the API: each question put to the membership check has its own id, and an answer belongs to the question it names.
 //   OPEN      the open question's answer is recorded, as before. Listed again unanswered, a question keeps its id.
-//   EARLIER   an answer to an earlier question confirms no name and opens nothing, however often it is sent.
+//   EARLIER   an answer to an earlier question is kept with that question; the open one waits for its own.
 //   REPEAT    the same answer again changes nothing and is answered OK; another one is refused.
 //   UNKNOWN   an id that was not given out for the sign-up is refused, and nothing is recorded.
-//   RELEASES  an API and a checker with ids and without, in every order; CHECK_ID_REQUIRED on and off.
+//   RELEASES  an API and a membership verification service with ids and without, in every order; CHECK_ID_REQUIRED on and off.
 //   ERASED    nothing said of the person stays with the questions.
 // Every person is made up.
 import { type Client, Code, ConnectError } from '@connectrpc/connect';
@@ -45,7 +45,7 @@ describe.skipIf(!live)('A question to the membership check has its own id', () =
     return { id, sub: who.subject, me: as(token), token, last: `Ident${n}`, number: String(770_000_000 + n), email: `ident${n}@example.org` };
   };
   type Person = Awaited<ReturnType<typeof signUp>>;
-  /** The checker's list, all of it: the others waiting are answered, so that this one is reached. */
+  /** The service's list, all of it: the others waiting are answered, so that this one is reached. */
   const given = async (p: Pick<Person, 'id'>, api = loose): Promise<PendingVerification> => {
     for (;;) {
       const { pending } = await v(api).listPendingVerifications({}, VERIFIER);
@@ -97,7 +97,7 @@ describe.skipIf(!live)('A question to the membership check has its own id', () =
   });
 
   describe.each([['not required', () => loose], ['required', () => strict]] as const)('with an id %s', (_what, api) => {
-    it('an answer to the first question, sent again after the member asked under another name, confirms neither that name nor the officer tools', async () => {
+    it('an answer belongs to the question it names: the member asked under another name since, and each question has its own answer', async () => {
       const p = await unanswered();
       expect(await answer(p, p.first, FULL, api())).toBe('ok');
       expect(await ask(p, 'Zed', api())).toBe('ok');
@@ -112,7 +112,7 @@ describe.skipIf(!live)('A question to the membership check has its own id', () =
       expect(await standing(p)).toEqual(OPENED);
     });
 
-    it('an email mismatch about the first name, sent again, is not before an approver as the new name\'s', async () => {
+    it('an email mismatch belongs to the question it names: the approvers see the one about the new name once it is answered', async () => {
       const p = await unanswered();
       expect(await answer(p, p.first, MISMATCH, api())).toBe('ok');
       expect(await ask(p, 'Zed', api())).toBe('ok');
@@ -125,7 +125,7 @@ describe.skipIf(!live)('A question to the membership check has its own id', () =
       expect(await seenOf(loose, p.id)).not.toBe('');
     });
 
-    it('between two fresh checks: the first one\'s answer again is OK and nothing more, another answer to it is refused', async () => {
+    it('between two fresh checks: the same answer to the first one again is OK, another answer to it is refused', async () => {
       const p = await unanswered();
       expect(await ask(p, 'Ann', api())).toBe('ok');
       const second = (await given(p, api())).checkId;
@@ -220,7 +220,39 @@ describe.skipIf(!live)('A question to the membership check has its own id', () =
       expect(await standing(p)).toEqual(OPENED);
     });
 
-    it('a waiting sign-up whose details changed: the answer decides nothing', async () => {
+    it('details that change at the moment the answer comes: it waits for the change, and is then a late one', async () => {
+      const p = await unanswered();
+      expect(await ask(p, 'Ann')).toBe('ok');
+      const old = (await given(p)).checkId;
+      const other = await loose.pool.connect();
+      let sent: Promise<string>;
+      try {
+        await other.query('BEGIN');
+        await other.query(`UPDATE signup_request SET first_name = 'Zed' WHERE id = $1`, [p.id]);
+        sent = answer(p, old);
+        for (let waits = 0; waits === 0; ) waits = (await other.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`)).rowCount ?? 0;
+        await other.query('COMMIT');
+      } finally {
+        other.release();
+      }
+      expect(await sent).toBe('ok');
+      expect((await signup(p))['recheck_requested_at']).not.toBeNull();
+      expect(await standing(p)).toEqual(SHUT);
+      expect((await given(p)).checkId).not.toBe(old);
+    });
+
+    it('an answer closes the question it names and no other: the one before it takes its own later', async () => {
+      const p = await signUp();
+      const first = (await given(p)).checkId;
+      await loose.pool.query(`UPDATE signup_request SET email = 'closes-one@example.org' WHERE id = $1`, [p.id]);
+      const second = (await given(p)).checkId;
+      expect(await answer(p, second)).toBe('ok');
+      expect(Object.fromEntries((await questions(p)).map((q) => [q['id'], q['outcome']]))).toEqual({ [first]: null, [second]: 'verified_local' });
+      expect(await answer(p, first, { outcome: O.NOT_FOUND })).toBe('ok');
+      expect((await signup(p))['verification']).toBe('verified_local');
+    });
+
+    it('a waiting sign-up whose details changed: it goes on waiting, and is listed under a new id', async () => {
       const p = await signUp(['nwfl-users', 'nwfl-invited']);
       const old = (await given(p)).checkId;
       await loose.pool.query(`UPDATE signup_request SET email = 'other-waiting@example.org' WHERE id = $1`, [p.id]);
@@ -387,7 +419,7 @@ describe.skipIf(!live)('A question to the membership check has its own id', () =
   });
 
   describe('RELEASES', () => {
-    /** A checker from before the ids reads none and sends none; so does one that was given its list by an API from before them. */
+    /** A service from before the ids reads none and sends none; so does one that was given its list by an API from before them. */
     const without = '';
     /** Lists on one API, answers on another: the release goes out between the two. */
     const walk = async (listed: () => Api, answered: () => Api, sends: boolean) => {
@@ -396,13 +428,13 @@ describe.skipIf(!live)('A question to the membership check has its own id', () =
       const one = await answer(p, sends ? first.checkId : without, FULL, answered());
       if (one !== 'ok') return { p, codes: [one] };
       await approve(p).catch(() => undefined);
-      // The same again, as a checker that did not hear the answer sends it.
+      // The same again, as a service that did not hear the answer sends it.
       return { p, first: first.checkId, codes: [one, await answer(p, sends ? first.checkId : without, FULL, answered())] };
     };
 
     it.each([
-      ['an API and a checker from before the ids', () => loose, () => loose, false],
-      ['an API with ids, a checker without', () => loose, () => loose, false],
+      ['an API and a service from before the ids', () => loose, () => loose, false],
+      ['an API with ids, a service without', () => loose, () => loose, false],
       ['both with ids, none required', () => loose, () => loose, true],
       ['both with ids, one required', () => strict, () => strict, true],
       ['listed, then the API that requires an id starts, then answered', () => loose, () => strict, true],
@@ -474,7 +506,7 @@ describe.skipIf(!live)('A question to the membership check has its own id', () =
       expect(await answer(p, p.first)).toBe('ok');
       expect((await everything(p)).late).toHaveLength(1);
       expect(await standing(p)).toEqual(SHUT);
-      // Its own answer, from a checker that was given no id.
+      // Its own answer, from a service that was given no id.
       expect(await answer(p, without)).toBe('ok');
       expect(await standing(p)).toEqual(OPENED);
     });

@@ -268,8 +268,8 @@ refused with INVALID_ARGUMENT, nothing is recorded and the sign-up is still
 listed; the log line `a report without check_id is refused` counts them in
 `refused_without_id`. Default off: a report without one is taken as before.
 Any other value refuses to start; the start-up line `check_id_required` names
-the state. The API is released first, then the checker, then the switch goes
-on; before a checker without ids comes back, the switch goes off.
+the state. The API is released first, then the membership verification service,
+then the switch goes on; before a service without ids comes back, it goes off.
 
 OFFICER-VERIFY: an officer power (officers, a seat, Admin, Webmaster,
 membership approvers) needs member standing as well as its group once

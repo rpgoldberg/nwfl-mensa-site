@@ -487,9 +487,10 @@ function accountMessage(row: AccountRow, localGroupStanding = LocalGroupStanding
   });
 }
 
-/** A first or last name as typed: trimmed, needed, at most 80 characters, by the one rule for a name (names.ts). Never echoed. */
+/** Whether a typed name is the one on file, which may be from before the rule for a name. */
 const sameName = (onFile: string | null, typed: string): boolean => onFile === typed || (onFile !== null && cleanName(onFile) === typed);
 
+/** A first or last name as typed: trimmed, needed, at most 80 characters, by the one rule for a name (names.ts). Never echoed. */
 function nameOf(value: string, which: 'first name' | 'last name'): string {
   const name = value.trim();
   const problem = nameProblem(name);
@@ -864,8 +865,8 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             if (number !== '' && (row.membership_number === null || !isSameNumber(number, row.membership_number))) throw invalid(NUMBER_KEPT);
             const lastName = nameOf(request.lastName, 'last name');
             const firstName = nameOf(request.firstName, 'first name');
-            // The answer to the first question may still come, and without its id would be taken for this one's: the names it
-            // is about only. A name from before nameProblem's rule may be typed without what that rule refuses.
+            // Without ids, only the names of the open question may be asked about. A name from before nameProblem's rule may
+            // be typed without what that rule refuses.
             const open = deps.checkIdRequired === true ? undefined : await openQuestion(client, row.id);
             if (open !== undefined && ((open.first !== null && !sameName(open.first, firstName)) || !sameName(open.last, lastName))) throw precondition(NAMES_BEING_CHECKED);
             // NAME-HISTORY: other names are a change, and count as one.

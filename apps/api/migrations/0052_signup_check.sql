@@ -6,8 +6,8 @@
 --                  one sent again changes nothing.
 --
 -- asked_at: empty for a sign-up's first check; for a fresh one, signup_request.recheck_requested_at as it was.
--- digest: of the question's id, the number, the names and the email. Only while the question is the sign-up's open one,
---   and a sign-up has one open question at most.
+-- digest: of the question's id, the number, the names and the email. It marks the sign-up's open question, one at most,
+--   and goes when that is answered or replaced, or with the record.
 --
 -- ERASED: when a sign-up's record is erased, or its number goes with the removal of the account (0036), a trigger on
 -- signup_request takes the digest and what the answers said of the person, in the same statement.

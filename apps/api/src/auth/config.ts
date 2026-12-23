@@ -43,8 +43,8 @@
 //   CHECK_ID_REQUIRED      on or off (default off; unset or empty is off):
 //                          on, a report of the membership check must name the
 //                          question it answers (membership/verifier.ts). On
-//                          only once the checker sends check_id. Any other
-//                          value refuses to start
+//                          only once the membership verification service sends
+//                          check_id. Any other value refuses to start
 //
 // The scope and subject defaults follow the plan's names; the real values come
 // from the Authentik blueprint (I4) and are set here when they differ.

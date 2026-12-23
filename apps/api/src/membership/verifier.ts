@@ -64,9 +64,8 @@
 //                             Each question listed has an id (check-question.ts,
 //                             0052), and a report that names one answers that
 //                             question only: the open one as said above, an
-//                             earlier one is kept as a late answer and
-//                             confirms nothing, an unknown one is
-//                             INVALID_ARGUMENT. A report that names none is
+//                             earlier one is kept as a late answer, an
+//                             unknown one is INVALID_ARGUMENT. A report that names none is
 //                             taken as said above until CHECK_ID_REQUIRED is
 //                             on, then refused (INVALID_ARGUMENT).
 //   ListReleasedClaims        VET: the released claims after a cursor, oldest

@@ -13,7 +13,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { TxClient } from '../db/tx.js';
 import type { LateAnswer } from './late-check.js';
 
-/** A sign-up's details as the checker is given them. */
+/** A sign-up's details as the membership verification service is given them. */
 export interface Given {
   id: string;
   membership_number: string;
@@ -94,7 +94,7 @@ export async function questionNamed(client: TxClient, id: string, requestId: str
   return question.fresh ? 'fresh' : 'first';
 }
 
-/** Which question an answer closes: the one it names, or, from a checker that names none, the sign-up's first or its fresh one. */
+/** Which question an answer closes: the one it names, or, from a service that names none, the sign-up's first or its fresh one. */
 export type Closes = { id: string } | 'first' | 'fresh';
 
 /** Keeps the answer with its question, which is then closed. Nothing when no question is open there. */
