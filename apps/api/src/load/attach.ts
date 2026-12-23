@@ -8,8 +8,8 @@
 // approval: { reference, linksSha256, publicInputHash }. In one transaction,
 // written as system:issue-loader through pdf_links_attach (0024), which audits
 // each file, it attaches the links and nothing else: no content version, file,
-// mark or approval reason changes, so "the loader never revises an issue"
-// still holds. Then it checks the public input hash in the database (store.ts
+// mark or approval reason changes: files are replaced only by an issue bundle
+// that names what it replaces (load.ts). Then it checks the public input hash in the database (store.ts
 // inputHash, which names the links from L3 on).
 //
 // Refused, with nothing applied:
