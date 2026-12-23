@@ -355,7 +355,7 @@ export async function wireViewer(doc, win, pdfjs) {
       const base = first.getViewport({ scale: CSS_UNITS });
       size = { width: base.width, height: base.height };
     } catch (error) {
-      if (/** @type {{ status?: number }} */ (error)?.status !== 503) {
+      if (![429, 503].includes(/** @type {{ status?: number }} */ (error)?.status ?? 0)) {
         say(FAILED);
         return undefined;
       }

@@ -815,6 +815,15 @@ describe('wireViewer', () => {
     expect(parts('again').hidden).toBe(false);
   });
 
+  it('offers to try again too when too much was asked for from one connection (429)', async () => {
+    win.headStatus = 429;
+    void open({ statuses: [429] });
+    await flush();
+    const parts = partsOf(current().root);
+    expect(parts('status').textContent).toBe('The issue could not be opened just now. Please try again in a minute.');
+    expect(parts('again').hidden).toBe(false);
+  });
+
   it.each([404, 500])('offers no second try for anything else (%i)', async (status) => {
     const { parts, viewer } = await open({ statuses: [status] });
     expect(viewer).toBeUndefined();
