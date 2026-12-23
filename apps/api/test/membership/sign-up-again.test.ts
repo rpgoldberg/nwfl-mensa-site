@@ -388,7 +388,7 @@ describe.skipIf(!live).each([['on', true], ['off', false]] as const)('signing up
       await held(p);
     });
 
-    it('while they wait too, and whatever way the return is approved: a retry, a reopening, other claims rejected with it', async () => {
+    it('while they wait too, and whatever way the return is approved: a retry, a reopening, other claims rejected with it, another email address on file', async () => {
       const retry = await removed();
       give(retry, POWERS);
       const first = await send(retry, 'After');
@@ -414,6 +414,14 @@ describe.skipIf(!live).each([['on', true], ['off', false]] as const)('signing up
       await report(id);
       await m().approveSignup({ requestId: id, seen: await seenOf(api, id), rejectOtherClaims: true }, APPROVER);
       await held(claimed, 'with other claims');
+
+      const mismatch = await removed();
+      give(mismatch, POWERS);
+      const other = await send(mismatch, 'After');
+      await report(other, { ...FULL, outcome: O.EMAIL_MISMATCH });
+      expect((await row(other))?.decision).toBe('pending');
+      await approve(other);
+      await held(mismatch, 'another email address on file');
     });
 
     it('a second return is held again, though the first was lifted', async () => {
