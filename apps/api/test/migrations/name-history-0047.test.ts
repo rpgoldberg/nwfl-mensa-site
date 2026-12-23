@@ -188,6 +188,51 @@ describe.skipIf(!live)('schema after NAME-HISTORY (0047)', () => {
       expect(await confirmed(id)).toBe(true);
     });
 
+    // The newest answer about a name counts, whether the person kept the name meanwhile or left it and came back.
+    const ask = (id: string, first: string) => app.query(`UPDATE signup_request SET first_name = $2, recheck_requested_at = now(), recheck_outcome = NULL WHERE id = $1`, [id, first]);
+    const REFUSALS: [string, string][] = [
+      ['the person not found', `recheck_outcome = 'not_found', recheck_requested_at = NULL`],
+      ['the first name not matched', `verification = 'verified_local', verified_on = current_date, first_name_matched = false, recheck_requested_at = NULL, recheck_outcome = NULL`],
+    ];
+    it.each(REFUSALS)('a name confirmed once and refused by a later check (%s) is not confirmed, nor when the person comes back to it', async (_what, refusal) => {
+      for (const leftBefore of [false, true]) {
+        const sub = next();
+        const id = await member(sub);
+        if (leftBefore) {
+          await rename(id, 'Zed', 'Zero');
+          await rename(id, 'Ann', 'Checked');
+        }
+        expect(await confirmed(id)).toBe(true);
+        await ask(id, 'Ann');
+        await app.query(`UPDATE signup_request SET ${refusal} WHERE id = $1`, [id]);
+        expect(await confirmed(id)).toBe(false);
+        await rename(id, 'Zed', 'Zero');
+        await rename(id, 'Ann', 'Checked');
+        expect(await confirmed(id)).toBe(false);
+        // Confirmed again since: that is the newest answer now.
+        await ask(id, 'Ann');
+        await app.query(`UPDATE signup_request SET verification = 'verified_local', verified_on = current_date, first_name_matched = true, recheck_requested_at = NULL, recheck_outcome = NULL WHERE id = $1`, [id]);
+        await rename(id, 'Zed', 'Zero');
+        await rename(id, 'Ann', 'Checked');
+        expect(await confirmed(id)).toBe(true);
+      }
+    });
+
+    it.each(['error', 'duplicate_claim'])('a later check that says nothing of the name (%s) leaves it confirmed', async (outcome) => {
+      const id = await member(next());
+      await ask(id, 'Ann');
+      await app.query(`UPDATE signup_request SET recheck_outcome = $2, recheck_requested_at = NULL WHERE id = $1`, [id, outcome]);
+      expect(await confirmed(id)).toBe(true);
+    });
+
+    it('a name never confirmed is not confirmed on return either; and both names must be the confirmed ones', async () => {
+      const id = await member(next());
+      for (const [first, last, is] of [['Zed', 'Zero', false], ['Ann', 'Zero', false], ['Zed', 'Checked', false], ['Zed', 'Zero', false], ['Ann', 'Zero', false], ['Ann', 'Checked', true]] as const) {
+        await rename(id, first, last);
+        expect(await confirmed(id), `${first} ${last}`).toBe(is);
+      }
+    });
+
     it.each([
       ['confirmed by hand alone', null],
       ['whose first name did not match', { matched: false }],
@@ -217,7 +262,6 @@ describe.skipIf(!live)('schema after NAME-HISTORY (0047)', () => {
     });
 
     it('a fresh check: the names it asks about are confirmed when it says so, and not when it does not', async () => {
-      const ask = (id: string, first: string) => app.query(`UPDATE signup_request SET first_name = $2, recheck_requested_at = now(), recheck_outcome = NULL WHERE id = $1`, [id, first]);
       const sub = next();
       const id = await member(sub);
       await ask(id, 'Annie');

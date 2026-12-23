@@ -12,6 +12,7 @@
 import type { MessageInitShape } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import type { EarlierClaimSchema } from '../gen/nwfl/mensa/v1/membership_pb.js';
+import { STILL_CONFIRMED } from './name-history.js';
 
 export interface EarlierRow {
   /** Null: no earlier sign-up is named. */
@@ -36,7 +37,7 @@ export const earlierColumns = (reader: string): string => `c.created_at AS earli
 
 /** Joins the sign-up `named` by, as `c`, and the name the check confirmed last where it now holds another, as `k`. */
 export const earlierJoin = (named: string): string => `LEFT JOIN (SELECT *, decision = 'rejected' OR erased_at IS NOT NULL AS closed FROM signup_request) c ON c.id = ${named}
-  LEFT JOIN LATERAL (SELECT h.id, h.first_name, h.last_name FROM member_name_history h WHERE h.sub = c.sub AND h.confirmed ORDER BY h.id DESC LIMIT 1) k
+  LEFT JOIN LATERAL (SELECT h.id, h.first_name, h.last_name FROM member_name_history h WHERE h.sub = c.sub AND ${STILL_CONFIRMED} ORDER BY h.id DESC LIMIT 1) k
     ON NOT c.closed AND NOT c.names_confirmed`;
 
 /** The message's field, left out when no earlier sign-up is named. */

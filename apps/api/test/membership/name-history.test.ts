@@ -211,6 +211,19 @@ describe.skipIf(!live)('NAME-HISTORY: the names a member had before', () => {
         for (const earlier of [never, back, unconfirmed]) expect((await (await claim(earlier)).read(ADMIN)).slice(2)).toEqual([false, '', '']);
       });
 
+      it('says nothing of a name a later check refused: not after the person left it, nor while it is on file', async () => {
+        const refused = await newMember('Fay', 'Refused');
+        await refused.rename('Fern', 'Refused');
+        await refused.rename('Fay', 'Refused');
+        // A fresh check about the confirmed name, answered as the verifier's report does (service.ts, verifier.ts).
+        await api.pool.query(`UPDATE signup_request SET recheck_requested_at = now() WHERE id = $1`, [refused.requestId]);
+        await verifier.reportVerification({ requestId: refused.requestId, outcome: VerificationOutcome.NOT_FOUND }, VERIFIER);
+        const { read } = await claim(refused);
+        expect((await read(ADMIN)).slice(2)).toEqual([false, '', '']);
+        await refused.rename('Flo', 'Refused');
+        expect((await read(ADMIN)).slice(2)).toEqual([false, '', '']);
+      });
+
       it('names no one once the earlier claim is erased', async () => {
         const gone = await newMember('Gil', 'Gonebefore');
         await gone.rename('Gus', 'Goneafter');
