@@ -61,6 +61,14 @@
 //                             approved by hand before its check answered is
 //                             kept apart for the approvers (late-check.ts) and
 //                             changes neither the sign-up nor the account.
+//                             Each question listed has an id (check-question.ts,
+//                             0052), and a report that names one answers that
+//                             question only: the open one as said above, an
+//                             earlier one is kept as a late answer and
+//                             confirms nothing, an unknown one is
+//                             INVALID_ARGUMENT. A report that names none is
+//                             taken as said above until CHECK_ID_REQUIRED is
+//                             on, then refused (INVALID_ARGUMENT).
 //   ListReleasedClaims        VET: the released claims after a cursor, oldest
 //                             first, a hundred at most: sign-up ids, kinds and
 //                             times only (0027 records them append-only, in
@@ -78,7 +86,9 @@ import { ClaimReleaseKind, MembershipVerifierService, VerificationOutcome } from
 import type { OfficerVerify } from '../auth/config.js';
 import { confirmsMember } from '../auth/standing-policy.js';
 import { LocalGroupStanding } from '../gen/nwfl/mensa/v1/membership_pb.js';
+import type { StructuredLogger } from '../platform/logger.js';
 import { approveAccount } from './approve.js';
+import { type Given, closeQuestion, listInTurn, questionNamed, questionsFor } from './check-question.js';
 import { givenSinceAsked, keepLateAnswer } from './late-check.js';
 import { signedUpAgain } from './sign-up-again.js';
 import { localStanding } from './local-group.js';
@@ -89,6 +99,9 @@ export interface VerifierDeps {
   now: () => Date;
   /** OFFICER_VERIFY (auth/config.ts): on, with the chapter's own local group; null or absent is off, as before. */
   officerVerify?: OfficerVerify | null;
+  /** CHECK_ID_REQUIRED (auth/config.ts): a report must name the question it answers; off when absent. */
+  checkIdRequired?: boolean;
+  logger: StructuredLogger;
 }
 
 /** The most characters in a reported local group (0033). */
@@ -124,6 +137,10 @@ const RECHECK_LISTED = `${RECHECK} AND membership_number IS NOT NULL
 // And one an answer can belong to: the checker was given it since it was asked for.
 const RECHECK_ANSWERED = `${RECHECK} AND ${givenSinceAsked('signup_request.id')}`;
 
+const NOT_WAITING = 'this sign-up is not waiting for a check';
+const stillPending = async (client: TxClient, id: string): Promise<boolean> =>
+  (await client.query(`SELECT 1 FROM signup_request WHERE id = $1 AND decision = 'pending'`, [id])).rowCount === 1;
+
 /** OFFICER-VERIFY (switched on): the sign-up decided and the account a member from the report's date, as the verifier. */
 async function approveByReport(client: TxClient, caller: Caller, reported: { id: string; sub: string; verified_on: string }): Promise<void> {
   const by = caller.subject as string;
@@ -135,7 +152,10 @@ async function approveByReport(client: TxClient, caller: Caller, reported: { id:
 }
 
 export function verifierRoutes(deps: VerifierDeps): (router: ConnectRouter) => void {
-  const { db } = deps;
+  const { db, logger } = deps;
+  const checkIdRequired = deps.checkIdRequired === true;
+  // Reports refused since the start because they named no question: read before and after the switch.
+  let refusedWithoutId = 0;
   // OFFICER-VERIFY: null is switched off, and then the contract is as before (fix round 1).
   const officerVerify = deps.officerVerify ?? null;
   const tx = async <T>(fn: (client: TxClient) => Promise<T>): Promise<T> => {
@@ -153,25 +173,34 @@ export function verifierRoutes(deps: VerifierDeps): (router: ConnectRouter) => v
         const size = request.pageSize === 0 ? MAX_PENDING_PAGE : Math.min(request.pageSize, MAX_PENDING_PAGE);
         const caller = callerOf(ctx.values);
         return tx(async (client) => {
-          const { rows } = await client.query<{ id: string; membership_number: string; last_name: string; email: string }>(
-            // Switched off, the query is as before. Switched on, the fresh checks asked for are listed with the
-            // first checks, each by when it was asked.
+          await listInTurn(client);
+          const { rows } = await client.query<Omit<Given, 'first_name'>>(
+            // Switched off, no fresh check is listed. Switched on, the fresh checks asked for are listed with the
+            // first checks, each by when it was asked. The rows are held, so that what is asked about is what is on
+            // file; one that is being changed at this moment is left for the next list.
             officerVerify === null
-              ? `SELECT id, membership_number, last_name, email FROM signup_request WHERE ${WAITING} ORDER BY created_at, id LIMIT $1`
+              ? `SELECT id, membership_number, last_name, email FROM signup_request WHERE ${WAITING} ORDER BY created_at, id LIMIT $1 FOR SHARE SKIP LOCKED`
               : `SELECT id, membership_number, last_name, email FROM signup_request WHERE (${WAITING}) OR (${RECHECK_LISTED})
-                 ORDER BY coalesce(recheck_requested_at, created_at), id LIMIT $1`,
+                 ORDER BY coalesce(recheck_requested_at, created_at), id LIMIT $1 FOR SHARE SKIP LOCKED`,
             [size],
           );
           for (const row of rows) await recordAudit(client, caller, { action: 'verification_listed', subjectKind: 'signup_request', subjectId: row.id });
-          const listed = { pending: rows.map((row) => ({ requestId: row.id, membershipNumber: row.membership_number, lastName: row.last_name, email: row.email })) };
+          const list = async (firstNames?: Map<string, string>) => {
+            const given = rows.map((row) => ({ ...row, first_name: firstNames?.get(row.id) ?? '' }));
+            const questions = await questionsFor(client, given);
+            return {
+              pending: given.map((row) => ({
+                requestId: row.id, membershipNumber: row.membership_number, lastName: row.last_name, email: row.email, firstName: row.first_name, checkId: questions.get(row.id) as string,
+              })),
+            };
+          };
           // Switched off, exactly as before (PROFILE-ID: no first name to the verifier); the first name is not even read.
-          if (officerVerify === null) return listed;
+          if (officerVerify === null) return list();
           // OFFICER-VERIFY, switched on: the typed first name too, for the check to compare.
           const { rows: named } = await client.query<{ id: string; first_name: string | null }>(`SELECT id, first_name FROM signup_request WHERE id = ANY($1::uuid[])`, [
             rows.map((row) => row.id),
           ]);
-          const firstNames = new Map(named.map((row) => [row.id, row.first_name ?? '']));
-          return { pending: listed.pending.map((item) => ({ ...item, firstName: firstNames.get(item.requestId) ?? '' })) };
+          return list(new Map(named.map((row) => [row.id, row.first_name ?? ''])));
         });
       },
 
@@ -179,6 +208,12 @@ export function verifierRoutes(deps: VerifierDeps): (router: ConnectRouter) => v
         const outcome = OUTCOMES[request.outcome];
         if (outcome === undefined) throw new ConnectError('outcome is required', Code.InvalidArgument);
         if (!UUID.test(request.requestId)) throw new ConnectError('request_id is not an id', Code.InvalidArgument);
+        if (request.checkId !== '' && !UUID.test(request.checkId)) throw new ConnectError('check_id is not an id', Code.InvalidArgument);
+        if (request.checkId === '' && checkIdRequired) {
+          refusedWithoutId += 1;
+          logger.warn({ request_id: request.requestId, refused_without_id: refusedWithoutId }, 'a report without check_id is refused');
+          throw new ConnectError('check_id is required', Code.InvalidArgument);
+        }
         const conflicting = request.conflictingRequestId === '' ? null : request.conflictingRequestId;
         if (conflicting !== null) {
           if (request.outcome !== VerificationOutcome.DUPLICATE_CLAIM) throw new ConnectError('conflicting_request_id goes with DUPLICATE_CLAIM only', Code.InvalidArgument);
@@ -195,16 +230,41 @@ export function verifierRoutes(deps: VerifierDeps): (router: ConnectRouter) => v
         const confirming = confirmsMember(outcome);
         const localGroup = confirming ? reportedGroup : null;
         const firstNameMatched = officerVerify === null || !confirming ? null : (request.firstNameMatched ?? null);
+        const answer = { outcome, conflicting, firstNameMatched, localGroup };
         const caller = callerOf(ctx.values);
         return tx(async (client) => {
           if (firstNameMatched !== null) {
-            const { rows: typed } = await client.query(`SELECT 1 FROM signup_request WHERE id = $1 AND first_name IS NULL`, [request.requestId]);
+            // One whose record is gone holds no name either: that is refused below, as every answer about it.
+            const { rows: typed } = await client.query(`SELECT 1 FROM signup_request WHERE id = $1 AND first_name IS NULL AND membership_number IS NOT NULL`, [request.requestId]);
             if (typed.length > 0) throw new ConnectError('first_name_matched goes with a sign-up that typed a first name', Code.InvalidArgument);
           }
           if (conflicting !== null) {
             const { rows: earlier } = await client.query(`SELECT 1 FROM signup_request WHERE id = $1`, [conflicting]);
             if (earlier.length === 0) throw new ConnectError('conflicting_request_id names no sign-up', Code.InvalidArgument);
           }
+          /** Kept beside a sign-up approved by hand while its check had not answered, for the approvers; nothing else changes. */
+          const keepLate = async (): Promise<boolean> => {
+            const late = await keepLateAnswer(client, request.requestId, { ...answer, on: todayIn(deps.now()) });
+            if (late === 'kept') {
+              await recordAudit(client, caller, { action: 'verification_report_late', subjectKind: 'signup_request', subjectId: request.requestId, fromState: 'unchecked', toState: outcome });
+            }
+            return late !== undefined;
+          };
+          const named = request.checkId === '' ? undefined : await questionNamed(client, request.checkId, request.requestId, answer, officerVerify !== null);
+          if (named === 'unknown') {
+            logger.warn({ request_id: request.requestId, check_id: request.checkId }, 'a report names a check this sign-up was not given');
+            throw new ConnectError('check_id names no check of this sign-up', Code.InvalidArgument);
+          }
+          if (named === 'repeated') return {};
+          if (named === 'answered') throw new ConnectError(NOT_WAITING, Code.FailedPrecondition);
+          // An earlier question's answer. With OFFICER_VERIFY off an approved sign-up takes none, as before.
+          if ((named === 'first' || named === 'fresh') && (officerVerify !== null || (await stillPending(client, request.requestId)))) {
+            // The first question's is shown to the approvers where the sign-up was approved without it; any other is kept with its question.
+            if (named === 'first') await keepLate();
+            await closeQuestion(client, request.requestId, { id: request.checkId }, answer);
+            return {};
+          }
+          const closes = (which: 'first' | 'fresh') => closeQuestion(client, request.requestId, named === undefined ? which : { id: request.checkId }, answer);
           const { rows } = await client.query<{ id: string; sub: string; route: string | null; verified_on: string }>(
             `UPDATE signup_request s SET verification = $2, verified_on = $3, conflicting_request_id = $4, first_name_matched = $5, local_group = $6
              WHERE id = $1 AND ${WAITING}
@@ -228,17 +288,17 @@ export function verifierRoutes(deps: VerifierDeps): (router: ConnectRouter) => v
               replaces ? [request.requestId, outcome, todayIn(deps.now()), firstNameMatched, localGroup] : [request.requestId, outcome, firstNameMatched, localGroup],
             );
             if (again.length > 0) {
+              await closes('fresh');
               await recordAudit(client, caller, { action: 'recheck_report', subjectKind: 'signup_request', subjectId: request.requestId, fromState: 'asked', toState: outcome });
               return {};
             }
           }
           if (reported === undefined && officerVerify !== null) {
             // Approved by hand while its check had not answered (a fresh check the checker was not given yet is no question it answers). Kept for the approvers; nothing else changes.
-            const late = await keepLateAnswer(client, request.requestId, { outcome, on: todayIn(deps.now()), conflicting, firstNameMatched, localGroup });
-            if (late === 'kept') {
-              await recordAudit(client, caller, { action: 'verification_report_late', subjectKind: 'signup_request', subjectId: request.requestId, fromState: 'unchecked', toState: outcome });
+            if (await keepLate()) {
+              await closes('first');
+              return {};
             }
-            if (late !== undefined) return {};
           }
           if (reported === undefined) {
             // SIGNOUT (C): a retry of the report that landed (the same outcome, earlier sign-up and, OFFICER-VERIFY,
@@ -254,8 +314,9 @@ export function verifierRoutes(deps: VerifierDeps): (router: ConnectRouter) => v
             const found = known[0];
             if (found === undefined) throw new ConnectError('sign-up not found', Code.NotFound);
             if (found.landed) return {};
-            throw new ConnectError('this sign-up is not waiting for a check', Code.FailedPrecondition);
+            throw new ConnectError(NOT_WAITING, Code.FailedPrecondition);
           }
+          await closes('first');
           await recordAudit(client, caller, {
             action: 'verification_report',
             subjectKind: 'signup_request',

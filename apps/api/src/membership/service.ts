@@ -244,6 +244,8 @@ export interface MembershipDeps {
   now: () => Date;
   /** OFFICER_VERIFY (auth/config.ts): on, with the chapter's own local group; null or absent is off. */
   officerVerify?: OfficerVerify | null;
+  /** CHECK_ID_REQUIRED (auth/config.ts): every answer of the membership check names its question; off when absent. */
+  checkIdRequired?: boolean;
 }
 
 const STATUSES: Record<string, MemberStatus> = {
@@ -486,6 +488,8 @@ function accountMessage(row: AccountRow, localGroupStanding = LocalGroupStanding
 }
 
 /** A first or last name as typed: trimmed, needed, at most 80 characters, by the one rule for a name (names.ts). Never echoed. */
+const sameName = (onFile: string | null, typed: string): boolean => onFile === typed || (onFile !== null && cleanName(onFile) === typed);
+
 function nameOf(value: string, which: 'first name' | 'last name'): string {
   const name = value.trim();
   const problem = nameProblem(name);
@@ -860,9 +864,10 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             if (number !== '' && (row.membership_number === null || !isSameNumber(number, row.membership_number))) throw invalid(NUMBER_KEPT);
             const lastName = nameOf(request.lastName, 'last name');
             const firstName = nameOf(request.firstName, 'first name');
-            // The answer to the first question may still come, and would be taken for this one's: the names it is about only.
-            const open = await openQuestion(client, row.id);
-            if (open !== undefined && ((open.first !== null && open.first !== firstName) || open.last !== lastName)) throw precondition(NAMES_BEING_CHECKED);
+            // The answer to the first question may still come, and without its id would be taken for this one's: the names it
+            // is about only. A name from before nameProblem's rule may be typed without what that rule refuses.
+            const open = deps.checkIdRequired === true ? undefined : await openQuestion(client, row.id);
+            if (open !== undefined && ((open.first !== null && !sameName(open.first, firstName)) || !sameName(open.last, lastName))) throw precondition(NAMES_BEING_CHECKED);
             // NAME-HISTORY: other names are a change, and count as one.
             if (firstName !== row.first_name || lastName !== row.last_name) await requireChangeLeft(client, sub);
             await client.query(`UPDATE signup_request SET first_name = $2, last_name = $3, recheck_requested_at = now(), recheck_outcome = NULL WHERE id = $1`, [
