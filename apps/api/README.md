@@ -106,8 +106,10 @@ sampled flag off gets no exported span.
 Coverage is gated at 85 % lines, branches, functions and statements, per file
 (`vitest.config.ts`).
 
-The live suites need a throwaway Postgres. Start one, run, then remove it by
-the id the script printed:
+The live suites need a throwaway Postgres. It is the image the site's cluster
+runs, made with the cluster's locale (`scripts/live-pg.sh`, which also names
+the live major in one place). Start one, run, then remove it by the id the
+script printed:
 
     sh scripts/test-db.sh start > .testdb.env   # or anywhere outside the repo
     set -a; . ./.testdb.env; set +a
@@ -739,7 +741,9 @@ At start it empties its socket directory (its own emptyDir) and logs each
 entry it removed (fix round 4): a socket a dead sidecar left, and whatever
 else is there, so a directory left at the socket's path cannot keep it from
 starting. SIGTERM and SIGINT kill the copy in flight, close the
-listener, remove the socket and exit 0. Arguments: `--socket <path>`,
+listener, remove the socket and exit 0; one that comes while the sidecar's code
+still loads exits 0 before it listens (`src/pdf/sidecar-entry.ts`, all three
+sidecars). Arguments: `--socket <path>`,
 `--timeout-ms <ms>` (per copy, default 300000) and `--engine <module>`
 (another engine child; tests use it, and production accepts it). Three more are
 for tests and refused when `NODE_ENV=production`: `--socket-dir <dir>` (bind
@@ -1368,7 +1372,8 @@ Ops notes:
   same version.
 - yaml 2.9.1, a dev dependency, parses the workflows in the api-gate
   self-check.
-- jose 6.2.13 verifies tokens (RS256 and ES256 only).
+- jose 6.3.1 verifies tokens: RS256 with an RSA key, ES256 with a P-256 key,
+  ES384 with a P-384 key, and nothing else.
 - `@opentelemetry/exporter-trace-otlp-grpc` 0.300.0 is the release built on
   sdk-trace 3.0.0 and core 3.0.0, the versions pinned here; 0.301.x needs
   sdk-trace 3.1.x, so the four move together or not at all.

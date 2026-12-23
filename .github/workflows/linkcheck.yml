@@ -21,7 +21,7 @@ defaults:
 
 jobs:
   test:
-    name: Lint, typecheck, test
+    name: Link checker lint, typecheck, test
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
