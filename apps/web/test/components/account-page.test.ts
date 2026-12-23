@@ -51,6 +51,18 @@ async function send(form: Record<string, string>, standing: object | Error) {
 }
 const refusing = (reason: 'on_file' | 'invalid' | 'profile') => () => Promise.reject(new SignupRefused(reason));
 
+// One text for every kind of "not confirmed", so it names all that may differ and says of none that it did.
+describe('details the check did not confirm', () => {
+  it('names everything to check, the email address on the sign-in among it, and never which one it was', async () => {
+    fake.standing = () => Promise.resolve(left(ID, 2));
+    const res = await container.renderToResponse(Account, { request: new Request('https://example.org/account'), locals: { session } as never });
+    const text = (await res.text()).replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
+    expect(text).toContain('We could not confirm the details you sent. You have 2 tries left. Check your names and your number against your Mensa membership card or renewal email, then send them again below.');
+    expect(text).toContain('The email address you sign in with must also be the one Mensa has for you.');
+    expect(text).toContain("If they are all correct, do not send them again. Please contact the club's Membership Officer .");
+  });
+});
+
 describe('a form the page did not accept', () => {
   it.each<[string, object]>([
     ['while the check runs', waiting()],

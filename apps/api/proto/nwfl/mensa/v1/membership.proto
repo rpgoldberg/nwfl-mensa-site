@@ -105,10 +105,11 @@ enum OfficerCheck {
 // SIGNUP-RETRY: what a person whose sign-up still waits is told of its check.
 enum SignupTryState {
   // Nothing to say: the check has not answered, or an approver has the
-  // sign-up (an email mismatch and another local group among them).
+  // sign-up (another local group among them).
   SIGNUP_TRY_STATE_UNSPECIFIED = 0;
   // The check did not confirm the details; the owner may send them again
-  // (SubmitSignup retry_of). Never which detail, nor why.
+  // (SubmitSignup retry_of). Never which detail, nor why: an email that
+  // differs reads as a person not found does.
   SIGNUP_TRY_STATE_NOT_CONFIRMED = 1;
   // The same, with every try used: an officer helps from here.
   SIGNUP_TRY_STATE_NO_TRIES_LEFT = 2;

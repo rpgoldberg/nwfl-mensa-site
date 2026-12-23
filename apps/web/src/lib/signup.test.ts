@@ -229,7 +229,7 @@ describe('accountView (D3)', () => {
         needs_grant:
           'Your membership is confirmed, with another local group. Your officer tools open when the Admin gives your account affiliate access. Please ask the Admin.',
         awaiting_approver:
-          'The new membership check confirmed your membership number and names, but the email on your Mensa membership is different. Your officer tools open once the Membership Officer or another approver confirms with you that it is yours. You do not need to do anything now.',
+          'Your new membership check needs an officer. The Membership Officer or another approver will look at it, and may contact you. You do not need to do anything now.',
         no_checks_left:
           'Your officer tools are still waiting. You have used your three new checks, and the membership check could not confirm your details. The Membership Officer or another approver will look at it. You can also contact the Membership Officer.',
       });

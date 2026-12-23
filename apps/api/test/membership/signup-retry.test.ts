@@ -1,8 +1,8 @@
 // SIGNUP-RETRY: a person whose sign-up the check did not confirm sends their details again, three tries in all.
 //   SR-1  The owner is told one thing whatever was wrong: not confirmed, and how many tries are left.
 //   SR-2  Tries are counted from the stored rows; an approver's reopening gives three more.
-//   SR-3  Not a try, and no form: a check still running, one that could not be completed, an email mismatch,
-//         another local group, and anything a person decided.
+//   SR-3  Not a try, and no form: a check still running, one that could not be completed, another local group,
+//         and anything a person decided.
 //   SR-4  The API alone enforces it, races included: one wins, the other gets the one answer, one try is used.
 //   SR-5  The verifier sees a new sign-up like any other, the old one never again, and its claim released.
 //   SR-6  The approvers see one open sign-up with its try; a replaced try is never an officer's rejection.
@@ -11,7 +11,7 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
-import { MemberStatus, MembershipService, OfficerTools, SignupDecision, SignupTryState as S } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
+import { MemberStatus, MembershipService, OfficerTools, SignupDecision, SignupTryState as S, Verification } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { ClaimReleaseKind, MembershipVerifierService, VerificationOutcome as O } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { type Api, dump, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
@@ -105,7 +105,7 @@ describe.skipIf(!live).each([
     ).rows;
 
   describe('SR-1: what the owner is told', () => {
-    it('says not confirmed, with the tries left and the sign-up to replace, and the very same for a person not found and a claimed number', async () => {
+    it('says not confirmed, with the tries left and the sign-up to replace, and the very same for a person not found, a claimed number and another email', async () => {
       const other = await signUp();
       const missing = await signUp();
       const claimed = await signUp();
@@ -113,11 +113,14 @@ describe.skipIf(!live).each([
       await report(missing.id, O.NOT_FOUND);
       await report(claimed.id, O.DUPLICATE_CLAIM);
       await report(named.id, O.DUPLICATE_CLAIM, { conflictingRequestId: other.id });
-      for (const p of [missing, claimed, named]) {
+      // The number and the last name belong together, and only the email differs: the owner is not told so.
+      const otherEmail = await signUp();
+      await report(otherEmail.id, O.EMAIL_MISMATCH, { firstNameMatched: true, localGroup: CHAPTER });
+      for (const p of [missing, claimed, named, otherEmail]) {
         const mine = await m().getMyAccount({}, as(p.token));
         expect(mine.account?.status).toBe(MemberStatus.PENDING);
         expect(mine.signupTry).toMatchObject({ state: S.NOT_CONFIRMED, requestId: p.id, triesLeft: 2 });
-        // Nothing but the id differs between the three, whole answers compared.
+        // Nothing but the id differs between the four, whole answers compared.
         expect(dump(mine).replaceAll(p.id, 'ID')).toBe(dump(await m().getMyAccount({}, as(missing.token))).replaceAll(missing.id, 'ID'));
       }
     });
@@ -199,6 +202,23 @@ describe.skipIf(!live).each([
       expect(await rows(p.sub)).toHaveLength(1);
     });
 
+    it('With every try used, another email reads as any other; the approvers see why throughout, and may approve it', async () => {
+      const p = await signUp();
+      const open = [p.id];
+      for (let used = 1; used <= 3; used += 1) {
+        await report(open.at(-1) as string, O.EMAIL_MISMATCH, { firstNameMatched: true, localGroup: CHAPTER });
+        const seen = (await m().listSignupRequests({}, as('approver'))).requests.find((r) => r.requestId === open.at(-1));
+        expect(seen).toMatchObject({ verification: Verification.EMAIL_MISMATCH, tryNumber: used });
+        if (used < 3) open.push(await retry(p, open.at(-1) as string));
+      }
+      const missing = await refused(3);
+      const answer = async (token: string) => dump(await m().getMyAccount({}, as(token)));
+      expect(await answer(p.token)).toBe(await answer(missing.token));
+      expect(await tryOf(p.token)).toMatchObject({ state: S.NO_TRIES_LEFT });
+      await m().approveSignup({ requestId: open.at(-1) as string, confirmedWarning: true }, as('approver'));
+      expect((await account(p.sub))?.status).toBe('member');
+    });
+
     it('a check that could not be completed: said so, with nothing to send', async () => {
       const p = await signUp();
       await report(p.id, O.ERROR);
@@ -207,7 +227,6 @@ describe.skipIf(!live).each([
     });
 
     it.each<[string, O, Extra]>([
-      ['an email mismatch', O.EMAIL_MISMATCH, { firstNameMatched: false, localGroup: CHAPTER }],
       ['another local group', O.VERIFIED_OTHER_GROUP, { firstNameMatched: false, localGroup: 'Boston Mensa' }],
       ['a local match naming another group', O.VERIFIED_LOCAL, { firstNameMatched: false, localGroup: 'Boston Mensa' }],
       ['a local match that says nothing of the first name', O.VERIFIED_LOCAL, { localGroup: CHAPTER }],

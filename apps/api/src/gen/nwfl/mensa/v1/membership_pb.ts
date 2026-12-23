@@ -1781,7 +1781,7 @@ export const OfficerCheckSchema: GenEnum<OfficerCheck> = /*@__PURE__*/
 export enum SignupTryState {
   /**
    * Nothing to say: the check has not answered, or an approver has the
-   * sign-up (an email mismatch and another local group among them).
+   * sign-up (another local group among them).
    *
    * @generated from enum value: SIGNUP_TRY_STATE_UNSPECIFIED = 0;
    */
@@ -1789,7 +1789,8 @@ export enum SignupTryState {
 
   /**
    * The check did not confirm the details; the owner may send them again
-   * (SubmitSignup retry_of). Never which detail, nor why.
+   * (SubmitSignup retry_of). Never which detail, nor why: an email that
+   * differs reads as a person not found does.
    *
    * @generated from enum value: SIGNUP_TRY_STATE_NOT_CONFIRMED = 1;
    */
