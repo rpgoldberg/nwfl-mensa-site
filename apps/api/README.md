@@ -444,8 +444,9 @@ pictures by their content in the same way. `cuts` holds:
   `"painted": [[40, 140, 540, 260]]` it was not taken out but painted over in
   these areas, in its own pixels (left, top, right, bottom, the last two not in
   it). One new picture then stands for it: as large, one colour in every area,
-  and the same everywhere else. Both allow 2 steps a channel, because decoders of
-  one picture differ; so a painted picture is stored without loss, not as a JPEG.
+  and the same everywhere else. An area may vary by 2 steps a channel, the rest by
+  8, because decoders of one JPEG differ by a few. So a painted picture is stored
+  without loss: packed as a JPEG again, it is refused.
 - `{"page": 9, "noWords": true}`: that page has no word in one of the PDFs, or in
   both, and a person has looked at it. Every such page needs this. Where both
   pages are one picture and no more, it may be another one: a scan that had to be
@@ -465,9 +466,8 @@ A marked passage that is not claimed must still be readable as that passage in
 the public PDF, not only as the same words.
 
 The loader cannot see whether a painted area covers all it should, what a scan
-painted over shows, words drawn as lines and shapes,
-or a passage nobody claimed and nobody cut. So people look at the pages before a
-bundle is made.
+painted over shows, words drawn as lines and shapes, or a passage nobody claimed
+and nobody cut. So people look at the pages before a bundle is made.
 
 ### Replacing an issue
 

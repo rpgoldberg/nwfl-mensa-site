@@ -46,8 +46,10 @@ export const MAX_CUTS = 1000;
 const MAX_PAGE = 10_000;
 const MAX_WORDS = 1_000_000;
 const MAX_AREAS = 1000;
-/** How far apart two colours may be, in steps of each channel, to be one: decoders of the same picture differ by as much. */
+/** How far apart the colours of a painted area may be, in steps of each channel. */
 const SAME_COLOUR = 2;
+/** The same for a pixel nobody painted: two decoders of one JPEG were measured up to 5 apart. Too faint a step to read anything in. */
+const SAME_PIXEL = 8;
 
 /** An area of a picture in its own pixels, from its top left corner: [x0, y0, x1, y1], the last two not in it. */
 export type Area = readonly [number, number, number, number];
@@ -327,7 +329,7 @@ function paintedOver(before: Pixels, after: Pixels, areas: readonly Area[]): str
     if (most.some((value, channel) => value - (least[channel] as number) > SAME_COLOUR)) return `area ${k} is not one colour`;
   }
   for (let at = 0; at < before.rgba.length; at++) {
-    if (covered[at >> 2] === 0 && Math.abs((before.rgba[at] as number) - (after.rgba[at] as number)) > SAME_COLOUR) return 'it differs outside the claimed areas';
+    if (covered[at >> 2] === 0 && Math.abs((before.rgba[at] as number) - (after.rgba[at] as number)) > SAME_PIXEL) return 'it differs outside the claimed areas';
   }
   return '';
 }

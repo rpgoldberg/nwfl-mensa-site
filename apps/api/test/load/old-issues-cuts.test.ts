@@ -211,7 +211,7 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
       expect(result).toMatchObject({ status: 'loaded', cuts: { ranges: 1, pictures: 0, painted: 1, noWords: 0 } });
       expect((await db.version(result.itemId)).approval_reason).toContain('(ranges of words 1, pictures 0, pictures painted over 1, pages with no word 0)');
       // As much as two decoders of one picture may differ.
-      const near = (samples: Uint8Array) => samples.forEach((value, i) => (samples[i] = i % 7 === 0 ? value : value > 2 ? value - 2 : value));
+      const near = (samples: Uint8Array) => samples.forEach((value, i) => (samples[i] = value === 255 ? 255 - (i % 3) : value > 8 ? value - 8 : value));
       expect((await db.apply(await painted(AREAS, near))).status).toBe('loaded');
     });
     it('is refused when it was not painted, not all of it, or the claim is larger than the paint', async () => {
@@ -222,7 +222,7 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
       await db.refused(await painted([[4, 8, 65, 20]]), says('area 0 goes past its 64 by 64 pixels'));
     });
     it('is refused when anything else of it changed, or paint is there that nobody claimed', async () => {
-      await db.refused(await painted(AREAS, (samples) => (samples[63 * 64 + 63] = (samples[63 * 64 + 63]! + 3) % 256)), says('it differs outside the claimed areas'));
+      await db.refused(await painted(AREAS, (samples) => (samples[63 * 64 + 63] = (samples[63 * 64 + 63]! + 9) % 256)), says('it differs outside the claimed areas'));
       await db.refused(await painted(AREAS.slice(0, 1)), says('it differs outside the claimed areas'));
     });
     it('is refused with no new picture, with another one beside it, or with one of another size', async () => {
