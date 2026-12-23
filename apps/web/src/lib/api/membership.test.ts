@@ -1008,6 +1008,40 @@ describe('grpcMembership: MEMBERS-PAGE', () => {
     expect(lines.join('')).not.toContain('Zebedee');
   });
 
+  it('NAME-HISTORY: reads the earlier names of a member, of a record and of an earlier claim, with its email', async () => {
+    const at = new Date('2026-12-20T18:00:00Z');
+    const earlierNames = [{ firstName: 'Kai', lastName: 'Before', confirmedByCheck: true, changedAt: timestampFromDate(at) }, { lastName: 'Undated' }];
+    const claim = { displayName: 'Kai Example', email: 'kai@example.org', nameChangedAfterCheck: true };
+    const waiting = { requestId: ID, displayName: 'Lee Example', email: 'lee@example.org', route: AccountRoute.SIGNUP, verification: Verification.DUPLICATE_CLAIM };
+    const server = await grpcServer((router) =>
+      router.service(MembershipService, {
+        getMember: () => ({ member, profile: { firstName: 'Kai', lastName: 'Example', membershipNumber: FAKE_NUMBER }, earlierNames }),
+        listSignupRecords: () => ({ records: [{ requestId: ID, displayName: 'Kai Example', email: 'kai@example.org', decision: SignupDecision.APPROVED, earlierNames }] }),
+        listSignupRequests: () => ({ requests: [{ ...waiting, earlierClaim: { ...claim, confirmedFirstName: 'Kai', confirmedLastName: 'Before' } }, { ...waiting, earlierClaim: claim }] }),
+      }),
+    );
+    const api = grpcMembership(config(server.url), () => {});
+    const names = [{ firstName: 'Kai', lastName: 'Before', confirmed: true, changedAt: at }, { lastName: 'Undated', confirmed: false }];
+    expect((await api.getMember(PERSON, MEMBER_ID))?.earlierNames).toEqual(names);
+    expect((await api.listSignupRecords(PERSON))[0]?.earlierNames).toEqual(names);
+    const read = { displayName: 'Kai Example', email: 'kai@example.org' };
+    expect((await api.listSignupRequests(PERSON)).map((r) => r.earlierClaim)).toEqual([{ ...read, nameChanged: { confirmedName: 'Kai Before' } }, { ...read, nameChanged: {} }]);
+  });
+
+  it("NAME-HISTORY: reads the day's limit on a change, and on a fresh check with another name, as too many", async () => {
+    const limit = () => {
+      throw new ConnectError('a name is changed at most 5 times a day', Code.ResourceExhausted);
+    };
+    const server = await grpcServer((router) => router.service(MembershipService, { updateMyProfile: limit, submitSignup: limit }));
+    const api = grpcMembership(config(server.url), () => {});
+    const names = { firstName: 'Kai', lastName: 'Example' };
+    for (const call of [api.updateMyProfile(PERSON, names), api.submitSignup(PERSON, { ...names, membershipNumber: '' })]) {
+      const error = await call.catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ProfileRefused);
+      expect((error as ProfileRefused).reason).toBe('too_many');
+    }
+  });
+
   it('reads one member by id, and the profile when the API sends it', async () => {
     const seen: string[] = [];
     let profile: object | undefined = { firstName: 'Kai', lastName: FAKE_LAST, membershipNumber: FAKE_NUMBER, localGroup: 'Madeup Mensa' };

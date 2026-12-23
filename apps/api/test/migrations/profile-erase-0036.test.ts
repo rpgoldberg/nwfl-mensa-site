@@ -621,7 +621,7 @@ describe.skipIf(!live)('schema after PROFILE-ERASE (0036)', () => {
         (
           await one<{ rest: unknown }>(
             `SELECT to_jsonb(s) - ARRAY['first_name', 'last_name', 'membership_number', 'first_name_matched', 'local_group', 'recheck_requested_at',
-                                        'recheck_outcome', 'recheck_first_name_matched', 'recheck_local_group'] AS rest FROM signup_request s WHERE id = $1`,
+                                        'recheck_outcome', 'recheck_first_name_matched', 'recheck_local_group', 'names_confirmed'] AS rest FROM signup_request s WHERE id = $1`,
             [key],
           )
         ).rest;
@@ -631,6 +631,8 @@ describe.skipIf(!live)('schema after PROFILE-ERASE (0036)', () => {
       expect(await answers(earlier)).toEqual({ verification: 'verified_other_group', confirmed: true, ...NO_ANSWERS });
       expect([await typed(earlier), await typed(id)]).toEqual([NO_PROFILE, NO_PROFILE]);
       expect([await rest(earlier), await rest(id)]).toEqual(before);
+      // NAME-HISTORY (0047): with no name left, none is confirmed.
+      expect(await one(`SELECT names_confirmed AS c FROM signup_request WHERE id = $1`, [id])).toEqual({ c: false });
     });
 
     it('takes a fresh check held for an approver (an email mismatch) with its answers', async () => {

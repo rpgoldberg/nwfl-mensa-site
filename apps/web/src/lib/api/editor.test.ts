@@ -31,6 +31,7 @@ import {
   FiguresState,
   MinutesState,
   ReportState,
+  WorkingItemList,
 } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { EventOccurrenceSchema, EventSeriesSchema, EventService, OccurrenceStatus, VenueKind, VenueSchema } from '../../gen/nwfl/mensa/v1/event_pb.js';
 import { Audience } from '../../gen/nwfl/mensa/v1/common_pb.js';
@@ -299,6 +300,42 @@ describe('grpcEditor: each call, with the officer\'s bearer, read into the edito
     expect(await api.getWorkingItem(OFFICER, ITEM_ID)).toEqual(EDITOR_ITEM);
     expect(seen).toEqual([{ states: [], officeId: '', editionId: '' }, { states: [ItemState.READY], officeId: OFFICE_ID, editionId: 'e1' }, ITEM_ID]);
     expect(server.headers.map((h) => h['authorization'])).toEqual(['Bearer officer.tok-en', 'Bearer officer.tok-en', 'Bearer officer.tok-en']);
+  });
+
+  // ARCH-SCALE: the officers' two lists, a page at a time.
+  it('reads a page of one of the officers\' lists: only what the person may write for, with how many there are', async () => {
+    const seen: unknown[] = [];
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        listWorkingItems: (req) => {
+          seen.push({ list: req.list, mine: req.mine, pageSize: req.pageSize, page: req.page, states: [...req.states], versionStatuses: [...req.versionStatuses] });
+          return { items: [ITEM], total: 201, list: req.list };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect(await api.officerList(OFFICER, 'issues', 2)).toEqual({ items: [EDITOR_ITEM], total: 201, pages: 5 });
+    expect(await api.officerList(OFFICER, 'news', 1)).toEqual({ items: [EDITOR_ITEM], total: 201, pages: 5 });
+    const asked = { mine: true, pageSize: 50, states: [], versionStatuses: [] };
+    expect(seen).toEqual([{ list: WorkingItemList.ISSUES, page: 2, ...asked }, { list: WorkingItemList.NEWS, page: 1, ...asked }]);
+  });
+
+  it('makes the lists itself from an API that does not know them: everything on one page, from the two reads made before', async () => {
+    const seen: number[][] = [];
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        // As an API from before the lists answers: the new fields are not read, and nothing says which list it is.
+        listWorkingItems: (req) => {
+          seen.push([...req.states]);
+          return { items: req.states.length === 0 ? [ITEM] : [{ id: 'i1', slug: 'pensa-mensa-2019-04', kind: ContentKind.DOCUMENT, officeId: OFFICE_ID, state: ItemState.PUBLISHED }] };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect(await api.officerList(OFFICER, 'news', 1)).toEqual({ items: [EDITOR_ITEM], total: 1, pages: 1 });
+    expect((await api.officerList(OFFICER, 'issues', 3)).items.map((i) => i.slug)).toEqual(['pensa-mensa-2019-04']);
+    const both = [[], [ItemState.PUBLISHED, ItemState.WITHDRAWN]];
+    expect(seen).toEqual([...both, ...both]);
   });
 
   // EDITOR E4: A1's acting office, Publish and the version's new fields; A3b's link gate.
@@ -587,6 +624,7 @@ const CALLS: Record<string, (api: EditorApi) => Promise<unknown>> = {
   ConfirmLinks: (api) => api.confirmLinks(OFFICER, { itemId: ITEM_ID, linksSha256: HASH, answers: [{ url: 'https://club.example/', yes: true, note: '' }] }),
   Withdraw: (api) => api.withdraw(OFFICER, ITEM_ID),
   ListWorkingItems: (api) => api.listWorkingItems(OFFICER),
+  OfficerList: (api) => api.officerList(OFFICER, 'news', 1),
   GetWorkingItem: (api) => api.getWorkingItem(OFFICER, ITEM_ID),
   ListItemHistory: (api) => api.listItemHistory(OFFICER, ITEM_ID),
   PreviewWorkingItem: (api) => api.previewWorkingItem(OFFICER, ITEM_ID),

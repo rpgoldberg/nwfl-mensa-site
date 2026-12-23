@@ -512,6 +512,16 @@ message ListPublishedItemsRequest {
   string office_id = 2;
   int32 page_size = 3;
   string page_token = 4;
+  PublishedItemOrder order = 5;
+}
+
+enum PublishedItemOrder {
+  // The latest published first.
+  PUBLISHED_ITEM_ORDER_UNSPECIFIED = 0;
+  // The newsletter's loaded issues first, newest issue first by the month each
+  // is of (an older issue is loaded long after it was printed); then the rest,
+  // the latest published first. A page token is good for its own order only.
+  PUBLISHED_ITEM_ORDER_ISSUE_DATE = 1;
 }
 
 message ListPublishedItemsResponse {
@@ -552,10 +562,37 @@ message ListWorkingItemsRequest {
   string edition_id = 3;
   // The working version's status: DRAFT, READY or CLEARED; empty means all three.
   repeated VersionStatus version_statuses = 4;
+  // One of the officers' two lists. With it, and neither states nor
+  // version_statuses, items of every state are listed: being written,
+  // published and taken down. An issue the loader replaced by a newer copy is
+  // in neither.
+  WorkingItemList list = 5;
+  // Only the items of active offices the caller may write for: the ones they
+  // hold, or every one for the Admin.
+  bool mine = 6;
+  // 0 lists everything in one answer; at most 100.
+  int32 page_size = 7;
+  // 1-based; 0 is the first. Read only with a page_size.
+  int32 page = 8;
+}
+
+enum WorkingItemList {
+  // Whatever states and version_statuses name.
+  WORKING_ITEM_LIST_UNSPECIFIED = 0;
+  // Everything but the newsletter's loaded issues, and an issue only while a
+  // change to it is being written. Newest change first.
+  WORKING_ITEM_LIST_NEWS = 1;
+  // The newsletter's loaded issues, newest issue first by the month it is of.
+  WORKING_ITEM_LIST_ISSUES = 2;
 }
 
 message ListWorkingItemsResponse {
   repeated ContentItem items = 1;
+  // How many items the request names, on every page together; set only with a list.
+  int32 total = 2;
+  // The list answered. Unspecified from an API that does not know the lists:
+  // it read states and version_statuses alone.
+  WorkingItemList list = 3;
 }
 
 message GetWorkingItemRequest {

@@ -12,6 +12,7 @@ import {
   doneFromQuery,
   doneText,
   endsAccess,
+  earlierNameLines,
   eraseList,
   parseRecordForm,
   recordFacts,
@@ -132,6 +133,15 @@ describe('a record, in words', () => {
     expect(canCorrect({ requestId: ID, displayName: 'Kai Example', email: 'kai@example.org', decision: 'approved', membershipNumber: '000033001' })).toBe(false);
     expect(canCorrect({ ...MEMBER, decision: 'rejected' })).toBe(false);
     expect(canCorrect({ requestId: ID, displayName: 'Kai Example', email: 'kai@example.org', decision: 'approved', status: 'member' })).toBe(false);
+  });
+
+  it('NAME-HISTORY: says each earlier name, its day and whether the check confirmed it, with what an old record lacks left out', () => {
+    const changedAt = new Date('2026-12-20T18:00:00Z');
+    expect(earlierNameLines([{ firstName: 'Jo', lastName: 'Before', confirmed: true, changedAt }, { lastName: 'Alone', confirmed: false }])).toEqual([
+      { name: 'Jo Before', said: 'Changed on December 20, 2026. Confirmed by the membership check.' },
+      { name: 'Alone', said: '' },
+    ]);
+    expect(earlierNameLines()).toEqual([]);
   });
 
   it('names everything an erasure erases, and whether member access ends with it', () => {

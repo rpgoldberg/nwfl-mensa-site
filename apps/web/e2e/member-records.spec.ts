@@ -114,6 +114,9 @@ test.describe('PROFILE-ERASE: the records, as the Admin reads them', () => {
       await expect(fact(c, 'Decision')).toHaveText(record.decision);
       await expect(fact(c, 'Account')).toHaveText(record.account);
     }
+    // NAME-HISTORY: an approved member's earlier names, on that card alone.
+    await expect(card(page, RECORDS.member.name).getByRole('listitem')).toHaveText([...RECORDS.member.earlier]);
+    await expect(page.getByRole('heading', { level: 3, name: 'Earlier names' })).toHaveCount(1);
     // A removed member: the removal erased the profile, so there is none to show.
     const removed = card(page, RECORDS.removed.name);
     await expect(removed.locator('dt')).toHaveText(['Decision', 'Account']);
@@ -148,6 +151,7 @@ test.describe('PROFILE-ERASE: erasing a record', () => {
     await expect(page.getByRole('list', { name: 'This will be erased:' }).getByRole('listitem')).toHaveText([
       `The name and email address from their sign-in: ${RECORDS.member.name}, ${RECORDS.member.email}.`,
       `Their first name and last name: ${RECORDS.member.first} ${RECORDS.member.last}.`,
+      `Their earlier names: ${RECORDS.member.earlierNames}.`,
       `Their membership number: ${RECORDS.member.number}.`,
     ]);
     await expect(main).toContainText('This cannot be undone. Only the date and the decision are kept. Their member access ends as well.');

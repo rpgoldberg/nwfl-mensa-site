@@ -260,8 +260,8 @@ grant. `CHAPTER_GROUP_NAME` (e.g. `Northwest Florida Mensa`, one of
 when off) tells a chapter member from a guest by the local group the
 membership check reported, compared each time a standing is read
 (`src/auth/standing.ts`): only the reported group is stored. Guests follow one
-policy (`guestPolicy`): the public's pages, events as members see them, no
-officer power but by that grant. Every rule of the unit (the invite route for officers, the first
+policy (`guestPolicy`): they read what members read, and hold no officer
+power but by that grant. Every rule of the unit (the invite route for officers, the first
 name, the hand-approval rule, guest approval, approval by the report) applies
 only with the switch on; off, the API behaves as before. One startup line
 names the mode.
@@ -357,6 +357,16 @@ by the handler for a precise answer, and by the database (`0007`).
   `0036` itself erased the members removed before it. Each erasure analyses
   the table again, so `pg_stats` holds no erased value (and since `0037`
   only a superuser is shown that table's statistics at all).
+- **Earlier names** (NAME-HISTORY, `src/membership/name-history.ts`, migration
+  `0047`): when a member changes their name, a trigger keeps the names before
+  the change in `member_name_history`, in the same transaction, with whether
+  the check had confirmed them (`signup_request.names_confirmed` says it of the
+  names on file). The app role can only read the table. The Admin and the
+  Membership Officer read it (`GetMember`, and the Admin's `ListSignupRecords`);
+  where two sign-ups claim one number, every approver is told that the earlier
+  name was changed after the check, and those two are told which name it
+  confirmed. Both erasures empty it. The same names again change nothing, and a
+  person makes at most five changes a day (RESOURCE_EXHAUSTED).
 
 ## Seeding the calendar and roster
 
@@ -1209,6 +1219,18 @@ answers a query with ten hits a page: pages of issues and published items.
   item only while a render of its version now is the row's own sha. This
   check reads no re-record stamp, so a reset `rerecord_seq` makes no row a
   hit.
+- **Two hundred issues** (`sql.ts`, `copy-shas.ts`). What makes a page a hit
+  is asked once a file, not once a page, and the live checks are asked for
+  all the files of a page of hits together. A stored copy's bytes are hashed
+  once: the hash is kept in the process under the row's id, its `xmin` and
+  the time the database server started. Any write to the row changes the
+  `xmin`, and a restore or a failover changes the start, so
+  a copy that changed is hashed again.
+  `startCopyWarmer` hashes the copies served now after a start, and new ones
+  each minute, ahead of the first search.
+- **Order.** Best match first; equal matches newest first, a loaded
+  newsletter issue by the month in its slug (`content/issue-order.ts`), as an
+  older issue is loaded long after it was printed.
 - **Stale rows cost nothing to refuse** (`sql.ts`). A row is no row of the
   statement while its item has an active mark, in a category the audience is
   not shown, written after the row (after the version's last re-record for
@@ -1344,7 +1366,8 @@ Ops notes:
   --inserts`. As the owner, pg_dump (row_security = off) errors on these
   tables, and `COPY ... FROM` is refused for a role under RLS. CNPG's
   backups and the restore drill are physical and not affected.
-- After a roll, this lists exactly the tables of `0037`:
+- After a roll, this lists exactly the tables of `0037` and those a later
+  migration forces it on (the last is `0047`, `member_name_history`):
   `SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relrowsecurity AND relforcerowsecurity ORDER BY 1`.
 - The rollback is `rollback/lgn4_rls_off.sql`, outside `migrations/` so the
   Job never applies it by itself; its header gives the steps (copy it in as

@@ -160,7 +160,11 @@ if (posted) {
         await api.submitSignup(reader, { ...names.value, membershipNumber: '' });
         return Astro.redirect(`${HERE}?asked=1`, 303);
       } catch (error) {
-        if (error instanceof SignupRefused) {
+        if (error instanceof ProfileRefused) {
+          // NAME-HISTORY: the names are another name, and today's changes are used.
+          recheckRefused = 'too_many';
+          Astro.response.status = 409;
+        } else if (error instanceof SignupRefused) {
           recheckRefused = error.reason;
           Astro.response.status = error.reason === 'invalid' ? 400 : 409;
         } else {
