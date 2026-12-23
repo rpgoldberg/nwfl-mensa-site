@@ -79,7 +79,7 @@ describe('newSession (R10)', () => {
   });
 
   // Whoever holds an officer's power, in the officers group or not. Who counts as an officer elsewhere is unchanged.
-  it.each(['nwfl-admin', 'nwfl-webmaster', 'nwfl-membership-approvers'])('gives %s alone 8 hours too, never renewed, at sign-in and on every read', (group) => {
+  it.each(['nwfl-admin', 'nwfl-webmaster', 'nwfl-membership-approvers', 'nwfl-office-membership'])('gives %s alone 8 hours too, never renewed, at sign-in and on every read', (group) => {
     const s = newSession(claims(['nwfl-members', group]), NOW);
     expect(s).toMatchObject({ exp: NOW + 8 * 3600, sliding: false, officer: false });
     const store = new TokenStore<object>();

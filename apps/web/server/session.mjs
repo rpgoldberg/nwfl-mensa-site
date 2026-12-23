@@ -90,10 +90,10 @@ function displayName(value) {
 /** An officer: the nwfl-officers group. @param {readonly string[]} groups internal names */
 const officerOf = (groups) => groups.includes('nwfl-officers');
 
-const SHORT = new Set(['nwfl-officers', 'nwfl-admin', 'nwfl-webmaster', 'nwfl-membership-approvers']);
+const SHORT = new Set(['nwfl-officers', 'nwfl-admin', 'nwfl-webmaster', 'nwfl-membership-approvers', 'nwfl-office-membership']);
 /**
- * Whether a session lasts an officer's 8 hours, or a member's: an officer, the Admin, the Webmaster and an
- * approver, in the officers group or not. Sign-in (newSession) and every read (readSession) decide it the same way.
+ * Whether a session lasts an officer's 8 hours, or a member's: an officer, the Admin, the Webmaster, an approver
+ * and the Membership Officer (who reads the rejected sign-ups), in the officers group or not. Sign-in (newSession) and every read (readSession) decide it the same way.
  *
  * @param {readonly string[]} groups internal names
  */
