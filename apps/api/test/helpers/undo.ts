@@ -8,6 +8,12 @@ import type pg from 'pg';
 const UNDO: Readonly<Record<number, string>> = {
   44: `DROP TABLE issue_report_tick`,
   45: `ALTER TABLE edition_item DROP COLUMN choice_section, DROP COLUMN choice_rank, DROP COLUMN choice_size; DROP TABLE layout_preference`,
+  // The picture sets: the triggers on the content tables go with their functions. The wider kinds and subjects stay, as after 45.
+  46: `DROP FUNCTION content_item_picture_set_kind(), content_version_picture_set() CASCADE;
+       DROP TABLE picture_place, picture_entry, picture_rendition, picture, picture_rule;
+       DROP FUNCTION picture_rule_refuses(text, text, text), picture_set_problems(uuid, text), picture_never_emptied(), picture_guard(), picture_rendition_guard(),
+         picture_draft_only(uuid), picture_entry_guard(), picture_place_guard(), picture_rule_set(text, text, text, text[], text),
+         picture_take_down(uuid, boolean, uuid, text, text[], text), picture_set_clear(uuid, text, text), picture_set_carry(uuid, uuid, text, text[], text), picture_servable(uuid, text)`,
 };
 
 /** Drops migration `from` and every later one listed. Refuses to run past one it does not know. */

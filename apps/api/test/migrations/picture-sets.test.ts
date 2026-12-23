@@ -22,7 +22,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ContentService, ItemState, ItemVisibility } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
-import { MIGRATOR, MIGRATOR_PW, WORKER, WORKER_PW, asSuper, dockerExec, dropDatabase, freshDatabase, live, migrate, treeBelow, url, urlFor, withClient } from '../helpers/pg.js';
+import { MIGRATOR, MIGRATOR_PW, WORKER, WORKER_PW, dockerExec, dropDatabase, freshDatabase, live, migrate, treeBelow, url, urlFor, withClient } from '../helpers/pg.js';
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../migrations');
 const FILE = readdirSync(DIR).find((name) => name.endsWith('_picture_sets.sql')) ?? 'missing_picture_sets.sql';
@@ -229,6 +229,15 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
   };
   const entries = async (version: string) =>
     (await pool.query(`SELECT to_jsonb(e) - 'version_id' - 'position' AS facts, position FROM picture_entry e WHERE version_id = $1 ORDER BY e.position`, [version])).rows as { facts: Record<string, unknown>; position: number }[];
+  /** A state no step can make, written as the superuser with the triggers off. */
+  const pastTheGuards = async (sql: string, values: unknown[]): Promise<void> => {
+    const target = new URL(url as string);
+    target.pathname = `/${api.db}`;
+    await withClient(target.toString(), async (c) => {
+      await c.query(`SET session_replication_role = replica`);
+      await c.query(sql, values);
+    });
+  };
   const served = async (id: string, audience: string): Promise<boolean> => (await one<{ ok: boolean }>(`SELECT picture_servable($1, $2) AS ok`, [id, audience])).ok;
 
   beforeAll(async () => {
@@ -887,15 +896,7 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
     it('clears what nothing shows any more: replaced at once, unused after a day; never one that is live or in work', async () => {
       const clearSet = async (item: string): Promise<string[]> =>
         (await pool.query<{ id: string }>(`SELECT picture_id AS id FROM picture_set_clear($1, 'system:pictures', NULL) ORDER BY 1`, [item])).rows.map((r) => r.id);
-      const age = (id: string) =>
-        asSuper(async () => {
-          const target = new URL(url as string);
-          target.pathname = `/${api.db}`;
-          await withClient(target.toString(), async (c) => {
-            await c.query(`SET session_replication_role = replica`);
-            await c.query(`UPDATE picture SET created_at = now() - interval '25 hours' WHERE id = $1`, [id]);
-          });
-        });
+      const age = (id: string) => pastTheGuards(`UPDATE picture SET created_at = now() - interval '25 hours' WHERE id = $1`, [id]);
       const made = await published(2);
       const [a, b] = made.pictures as [string, string];
       const next = await nextVersion(made);
@@ -947,6 +948,13 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
       expect([await served(off.pictures[0]!, 'public'), await served(off.pictures[0]!, 'members')]).toEqual([false, false]);
       const members = await published(1, { audience: 'members' }, 'members');
       expect([await served(members.pictures[0]!, 'public'), await served(members.pictures[0]!, 'members')]).toEqual([false, true]);
+      // Were a public picture ever in such a set, or in an officers' one, the set would still decide.
+      const wrong = await published(1);
+      const under = async (visibility: string) => {
+        await pastTheGuards(`UPDATE content_version SET visibility = $2, target_newsletter = false WHERE id = $1`, [wrong.version, visibility]);
+        return [await served(wrong.pictures[0]!, 'public'), await served(wrong.pictures[0]!, 'members')];
+      };
+      expect([await under('members'), await under('officers')]).toEqual([[false, true], [false, false]]);
     });
 
     it('nothing the rule no longer allows, from the moment it is switched', async () => {
@@ -1026,8 +1034,9 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
       expect((await pool.query(`SELECT caption, alt_text FROM picture_entry WHERE picture_id = $1`, [made.pictures[0]])).rows).toEqual([{ caption: null, alt_text: null }, { caption: null, alt_text: null }]);
     });
 
-    it('a take-down with blanking waits for a text being written, and blanks it', async () => {
-      const made = await set(1);
+    it('a take-down with blanking waits for a first text being written, and blanks it', async () => {
+      // No text yet: the take-down would find nothing to blank here, were it not for the lock on the picture.
+      const made = await set(1, { caption: null, alt_text: null });
       const { waited, outcome } = await during(
         (a) => a.query(`UPDATE picture_entry SET caption = 'A late caption' WHERE version_id = $1`, [made.version]),
         (b) => run(b, TAKE_DOWN, [made.pictures[0], true, null, 'sub-officer', OFFICER]),
