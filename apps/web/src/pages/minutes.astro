@@ -18,7 +18,7 @@ import { attempt, markUnavailable } from '../lib/api/page';
 import { readerFor, signInLink } from '../lib/auth/bearer';
 import { runtimeDeps } from '../lib/auth/flow';
 import { MEMBERS_RULE } from '../lib/document';
-import TokenRefusedNote from '../components/TokenRefusedNote.astro';
+import SignInRunOut from '../components/SignInRunOut.astro';
 import { visibleContent } from '../lib/content';
 import { page } from '../lib/site';
 
@@ -32,6 +32,7 @@ const { reader, lapsed } = readerFor(Astro.locals.session, auth);
 const signIn = signInLink(auth, PUBLIC_ONLY, '/minutes');
 const minutes = live ? await attempt(() => live.minutes(reader, { signIn })) : undefined;
 if (minutes && !minutes.ok) markUnavailable(Astro.response);
+const runOut = lapsed || (minutes?.ok && minutes.value.tokenRefused);
 const meetings = live ? [] : visibleContent(await siteData.meetings(), { publicOnly: PUBLIC_ONLY });
 const firstOfMonth = new Set(meetings.filter((m, i) => i === 0 || monthOf(meetings[i - 1]!.date) !== monthOf(m.date)));
 ---
@@ -40,8 +41,7 @@ const firstOfMonth = new Set(meetings.filter((m, i) => i === 0 || monthOf(meetin
   <AboutNav path={p.path} />
   <p class="lead">{p.description}</p>
   {!live && siteData.isSample && <SampleNotice />}
-  {lapsed && <p class="notice" role="note">Your sign-in has expired for members-only reading. {signIn ? <a href={signIn}>Sign in again</a> : 'Sign in again'}.</p>}
-  {minutes?.ok && minutes.value.tokenRefused && <TokenRefusedNote />}
+  {runOut && <SignInRunOut signIn={signIn} />}
   {PUBLIC_ONLY ? <PublicOnlyNote what="The minutes list" /> : minutes ? (
     !minutes.ok ? <Unavailable what="The minutes list" />
       : minutes.value.items.length === 0 ? <p>No minutes have been published yet.</p>
