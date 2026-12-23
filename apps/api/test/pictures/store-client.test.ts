@@ -13,7 +13,7 @@ import http2 from 'node:http2';
 import { describe, expect, it } from 'vitest';
 import { PictureStoreService, type PutPictureResponse, PutPictureResponseSchema, Rendition, type RenditionInfo, RenditionInfoSchema } from '../../src/gen/media/pictures/v1/picture_store_pb.js';
 import { createConnectHandler } from '../../src/grpc/server.js';
-import { MAX_COPY_BYTES, MAX_PIECES, NO_STORE, type PictureStore, StoreError, pictureStore, pictureStoreAt } from '../../src/pictures/store.js';
+import { MAX_COPY_BYTES, NO_STORE, type PictureStore, StoreError, pictureStore, pictureStoreAt } from '../../src/pictures/store.js';
 import { png } from '../helpers/made-up-pictures.js';
 import { FakePictureStore } from '../helpers/picture-store.js';
 import { closeHard, listen } from '../helpers/servers.js';
@@ -127,15 +127,17 @@ describe('the picture store client: put', () => {
     expect(await refusal(store.read(id, copies[0]!))).toBe('WRONG_ANSWER final');
   });
 
-  it('ends a read that comes in more pieces than a copy can need, however small they are', async () => {
+  it('ends a read that comes in more pieces than its size can need: one for each KiB, and 16', async () => {
     const id = randomUUID();
     const change: { bytes?: number } = {};
     const store = lying(change);
     const { copies } = await put(store, id);
     const copy = copies.find((one) => one.rendition === 'webp_1600')!;
-    change.bytes = Math.ceil(copy.sizeBytes / (MAX_PIECES - 10));
+    // 140,000 bytes in the store's own chunks of 64 KiB: 3 of them, each cut here, so up to 3 pieces are short.
+    const most = Math.ceil(copy.sizeBytes / 1024) + 16;
+    change.bytes = Math.ceil(copy.sizeBytes / (most - 3));
     expect((await store.read(id, copy)).length).toBe(copy.sizeBytes);
-    change.bytes = Math.floor(copy.sizeBytes / (MAX_PIECES + 10));
+    change.bytes = Math.floor(copy.sizeBytes / (most + 1));
     expect(await refusal(store.read(id, copy))).toBe('WRONG_ANSWER final');
   });
 

@@ -44,8 +44,8 @@ export const COPY_NAMES = Object.keys(COPIES) as CopyName[];
 /** The largest copy a reader is given: a read holds it whole. The largest rendition is given to none (reader.ts). */
 export const MAX_COPY_BYTES = 4 * 1024 * 1024;
 
-/** The most pieces a copy may come in: 1 KiB each on average at the largest size, where the contract's are up to 64 KiB. */
-export const MAX_PIECES = 4096;
+/** The most pieces a copy of this size may come in: 1 KiB each and 16 more, where the contract's are up to 64 KiB. */
+const mostPieces = (sizeBytes: number): number => Math.ceil(sizeBytes / 1024) + 16;
 
 /** One copy as the store described it, and as the database records it. */
 export interface Copy {
@@ -226,7 +226,7 @@ export function pictureStore(transport: Transport, overrides: Partial<StoreLimit
             continue;
           }
           // An empty piece adds nothing, however many come; and very small ones cost more than they carry.
-          if (part.case !== 'chunk' || part.value.length === 0 || chunks.length === MAX_PIECES) throw wrong();
+          if (part.case !== 'chunk' || part.value.length === 0 || chunks.length === mostPieces(copy.sizeBytes)) throw wrong();
           total += part.value.length;
           if (total > copy.sizeBytes) throw wrong();
           chunks.push(part.value);
