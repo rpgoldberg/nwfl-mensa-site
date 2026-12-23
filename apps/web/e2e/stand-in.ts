@@ -68,7 +68,7 @@ export const NEWSLETTER = {
 };
 
 /**
- * ARCH-LIST: the older issues the stand-in API gives to a read that names years (api.mjs OLDER): the lines of
+ * The older issues the stand-in API gives to a read that names years (api.mjs OLDER): the lines of
  * /news/2010, newest first, as the public has them and as a member does.
  */
 export const OLDER = {
@@ -169,7 +169,7 @@ export const CHECK_FACTS = {
 export const VET_WARNINGS = {
   'Kendall Sample': 'The membership verification service did not confirm this person. Confirm the membership another way before approving.',
   'Dana Mismatch': 'The membership verification service did not confirm this email. Confirm with the member that this sign-up is theirs, from your own mailbox, before approving.',
-  'Drew Secondclaim': 'Another account already claimed this number (Jordan Firstclaim, October 28, 2026). Don\u2019t approve until an officer resolves it.',
+  'Drew Secondclaim': 'Another account already claimed this number (Jordan Firstclaim, jordan.first@example.org, October 28, 2026). Don\u2019t approve until an officer resolves it.',
   // Fix 1 (N2): an earlier claim since rejected is named only as closed, with its date.
   'Eli Thirdclaim': 'Another account already claimed this number: an earlier claim (since closed), October 20, 2026. Don\u2019t approve until an officer resolves it.',
   'Remy Incomplete': 'The membership check could not be completed. Confirm the membership another way before approving.',
@@ -206,7 +206,8 @@ export const REJECTED = {
  * sign-in, so browsers in parallel never disturb each other.
  */
 export const RECORDS = {
-  member: { id: 'd1000000-0000-4000-8000-000000000001', name: 'Robin Member', email: 'robin@example.org', first: 'Robin', last: 'Member', number: '000044001', decision: 'Approved on November 6, 2026', account: 'Member' },
+  member: { id: 'd1000000-0000-4000-8000-000000000001', name: 'Robin Member', email: 'robin@example.org', first: 'Robin', last: 'Member', number: '000044001', decision: 'Approved on November 6, 2026', account: 'Member',
+    earlier: ['Bobbie MemberChanged on December 20, 2026.', 'Roberta BeforeChanged on December 19, 2026. Confirmed by the membership check.'], earlierNames: 'Bobbie Member; Roberta Before' },
   removed: { id: 'd1000000-0000-4000-8000-000000000002', name: 'Sage Leaver', email: 'sage@example.org', decision: 'Approved on November 5, 2026', account: 'Removed' },
   rejected: { id: 'd1000000-0000-4000-8000-000000000003', name: 'Toby Declined', email: 'toby@example.org', first: 'Toby', last: 'Declined', number: '000044003', decision: 'Rejected on November 4, 2026', account: 'Removed' },
   reopened: { id: 'd1000000-0000-4000-8000-000000000004', name: 'Uma Again', email: 'uma@example.org', first: 'Uma', last: 'Again', number: '000044004', decision: 'Rejected on November 3, 2026, then reopened', account: 'None' },
@@ -215,7 +216,7 @@ export const RECORDS = {
 } as const;
 
 /** PROFILE-ID: what the duplicate claim's earlier claim typed (api.mjs), shown beside it; none for a claim since closed. */
-export const EARLIER_CLAIM = { 'Drew Secondclaim': { name: 'Jordan Firstclaim', first: 'Jordan', last: 'Firstclaim', number: '000011006' } } as const;
+export const EARLIER_CLAIM = { 'Drew Secondclaim': { name: 'Jordan Firstclaim', email: 'jordan.first@example.org', first: 'Jordie', last: 'Firstclaim', number: '000011006', confirmed: 'Jordan Firstclaim' } } as const;
 
 /** PROFILE-ID: the member "member" login's profile as approved (api.mjs MEMBER_PROFILE); no other member has one. */
 export const MEMBER_PROFILE = { first: 'Jordan', last: 'Example', number: '000033001' } as const;

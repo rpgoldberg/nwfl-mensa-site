@@ -1,4 +1,4 @@
-// ARCH-LIST: the newsletter's issues by year: what a loader's title says, what stands where in a year's list,
+// The newsletter's issues by year: what a loader's title says, what stands where in a year's list,
 // the current issue, and the periods no copy is known of. Made-up issues only.
 import { describe, expect, it } from 'vitest';
 import { EXTRAS, issueContract } from '../../../api/src/load/issue';

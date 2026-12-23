@@ -124,7 +124,7 @@ export class ApiNotFound extends Error {
 export { apiSetup } from '../../../server/api-setup.mjs';
 
 /** What the site reads, and nothing it could write with. */
-/** Years of the newsletter's issues, by the first month of each; an end left out is open (ARCH-LIST). */
+/** Years of the newsletter's issues, by the first month of each; an end left out is open. */
 export interface Years {
   from?: number;
   to?: number;
@@ -138,7 +138,7 @@ export interface ApiReads {
   getRoster(): Promise<Office[]>;
   /**
    * With a reader, as them (A14); a refused token rejects with ApiTokenRefused. `pages` (PUBLISH-TRUTH P5): how many
-   * pages to read at most, each after the last by its page token; one when not given. `years` (ARCH-LIST): only the
+   * pages to read at most, each after the last by its page token; one when not given. `years`: only the
    * newsletter's issues and extras of these years, both included; an API that does not know it leaves none out.
    */
   listPublishedItems(kind: ContentKind, pageSize: number, as?: Reader, pages?: number, years?: Years): Promise<ContentItem[]>;

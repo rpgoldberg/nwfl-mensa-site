@@ -40,7 +40,7 @@ const pdf = (id: string) => `/documents/${id}.pdf`;
 const reader = (id: string) => `/read/${id}`;
 const MEMBERS_IDS = [...NEWSLETTER.issues.map((i) => i.membersPdf), ARTICLES.open.membersPdf];
 /** What only a member may see on /news, and what nobody may. The members articles' titles and summaries are public teasers (D1). */
-// ARCH-LIST: an issue for members only is in a member's list, and nowhere for anyone else.
+// An issue for members only is in a member's list, and nowhere for anyone else.
 const MEMBERS_TEXT = [ARTICLES.open.passage, ARTICLES.members.body, NOT_SHOWN, NEWSLETTER.membersOnly.title];
 const TEASERS = [ARTICLES.members, ARTICLES.withheld];
 const TEASER_BOX = 'Members only, sign in to read.';

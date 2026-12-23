@@ -19,7 +19,7 @@ describe('serveFile', () => {
     expect(await res.text()).toBe('%PDF-1');
   });
 
-  // ARCH-LIST: the older issues stay out of search engines; the newer ones, and any other document, as before.
+  // The older issues stay out of search engines; the newer ones, and any other document, as before.
   it('asks search engines to leave out an issue whose first month is a year ago or more, opened or downloaded', async () => {
     const robots = async (filename: string, options = {}) => (await serveFile(live(() => Promise.resolve({ kind: 'pdf', filename, size: 1, body: body('x') })), FILE, undefined, options)).headers.get('x-robots-tag');
     const [now, past] = [new Date().getFullYear(), new Date().getFullYear() - 2];

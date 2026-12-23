@@ -1,4 +1,4 @@
-// ARCH-LIST: /news/<year>, every issue of one year, read from the stand-in API (e2e/api.mjs OLDER): plain links that
+// /news/<year>, every issue of one year, read from the stand-in API (e2e/api.mjs OLDER): plain links that
 // work without a script, by keyboard and at the largest text size on a narrow phone; extras under their issue or
 // month; the periods with no known copy and the issues for members only in a member's view alone. Made-up issues.
 import AxeBuilder from '@axe-core/playwright';

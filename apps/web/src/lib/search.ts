@@ -146,7 +146,7 @@ export function hitView(hit: SearchHit, query: string): HitView | undefined {
   if (h.case === 'newsItem') {
     const place = PLACES[h.value.kind];
     if (place === undefined) return undefined;
-    // ARCH-LIST: an issue by its title opens at its line in the list. Its date here is the day it was loaded, which says nothing of it.
+    // An issue by its title opens at its line in the list. Its date here is the day it was loaded, which says nothing of it.
     const issue = h.value.kind === ContentKind.DOCUMENT ? issuePlace(h.value.title, todayCentral(new Date())) : undefined;
     if (issue !== undefined) return { kind: 'item', label: h.value.title, href: issue, meta: place.label, snippetHtml: snippetHtml(h.value.snippet) };
     const anchor = ANCHORS[h.value.kind]?.(h.value.slug);

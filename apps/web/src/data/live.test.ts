@@ -616,7 +616,7 @@ describe('liveData.issues (the newsletter)', () => {
     expect(await read('pensa-mensa-1999-01')).toEqual(bySlug);
   });
 
-  // ARCH-LIST: the older issues' titles (apps/api src/load/issue.ts).
+  // The older issues' titles (apps/api src/load/issue.ts).
   it("lists a one-month issue, and an extra as an extra of its month, never as an issue", async () => {
     const issues = await liveData(
       reads({

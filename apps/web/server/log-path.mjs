@@ -57,7 +57,7 @@ export const PARAM_ROUTES = Object.freeze({
   '/officer-area/news/[id]': 'uuid',
   '/officer-area/news/[id]/autosave': 'uuid',
   '/officer-area/news/[id]/preview': 'uuid',
-  // ARCH-LIST: the newsletter's issues of one year.
+  // The newsletter's issues of one year.
   '/news/[year]': 'year',
   '/out/[id]': 'link',
   '/read/[id]': 'uuid',

@@ -143,7 +143,7 @@ describe('hitView', () => {
     expect(at(ContentKind.MINUTES)).toEqual(['/minutes#minutes-spring-picnic', 'Minutes, Tuesday, 3 March 2026']);
   });
 
-  // ARCH-LIST: an issue found by its title is named as the list names it, and opened there, on its year's page.
+  // An issue found by its title is named as the list names it, and opened there, on its year's page.
   it("opens an issue, or an extra, at its line on its year's page, and gives no date: the day it was loaded says nothing of it", () => {
     const at = (title: string) => {
       const view = hitView(news({ kind: ContentKind.DOCUMENT, title }), 'picnic');

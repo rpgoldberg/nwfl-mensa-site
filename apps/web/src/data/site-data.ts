@@ -27,9 +27,9 @@ export interface Issue {
   pdf?: string;
   /** The members copy, /documents/<id>.pdf: only in a member's view of /news, when the API listed it for them (A14). */
   membersPdf?: string;
-  /** An extra of its month, never an issue of its own (ARCH-LIST): what it is, "Flyer 2". */
+  /** An extra of its month, never an issue of its own: what it is, "Flyer 2". */
   extra?: string;
-  /** Loaded for members only: there is no public PDF, and only a member's view lists it (ARCH-LIST). */
+  /** Loaded for members only: there is no public PDF, and only a member's view lists it. */
   membersOnly?: true;
   source: ContentSource;
 }

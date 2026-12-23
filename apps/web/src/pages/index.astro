@@ -45,7 +45,7 @@ const [week, report, announcements, issues] = live
 if ([week, report, announcements, issues].some((loaded) => loaded && !loaded.ok)) markUnavailable(Astro.response);
 // W-LOOK2: what ended earlier today has left "Coming up".
 const coming = week?.ok ? comingUp(week.value, now) : [];
-// ARCH-LIST: the current issue by its own date, as /news finds it. None, or a read that failed: the card names none,
+// The current issue by its own date, as /news finds it. None, or a read that failed: the card names none,
 // and still leads to /news.
 const issue = issues?.ok ? currentIssue(issues.value, today) : undefined;
 ---

@@ -1,5 +1,5 @@
 // ============================================================================
-// ARCH-LIST: the newsletter's issues by year, for /news, /news/<year> and Home.
+// The newsletter's issues by year, for /news, /news/<year> and Home.
 //
 // The titles are the issue loader's (apps/api src/load/issue.ts); issues.test.ts reads
 // back every one it can make. A title is read for the months it names, to order and

@@ -21,7 +21,7 @@
 // form again (the API removes the account the rejection closed).
 import type { Session } from '../../server/session.mjs';
 import { isAdmin } from './approval-rules';
-import type { Check, Decision, HandApprovalState, MembershipApi, MyAccount, OfficerCheckState, NameLockState, OfficerToolsState, PendingSignup, RejectedSignup, Route, SignupTryInfo, Typed } from './api/membership';
+import type { EarlierClaim, ProfileRefused, Check, Decision, HandApprovalState, MembershipApi, MyAccount, OfficerCheckState, NameLockState, OfficerToolsState, PendingSignup, RejectedSignup, Route, SignupTryInfo, Typed } from './api/membership';
 import { type SessionReaderDeps, sessionReader } from './api/membership';
 import { ZONE } from './calendar';
 
@@ -219,9 +219,11 @@ export function rejectedFacts(signup: Pick<RejectedSignup, 'firstName' | 'lastNa
 
 export const PROFILE_SAVED = 'Your profile has been saved.';
 
-export const PROFILE_REFUSED: Record<'invalid' | 'not_member', string> = {
+export const PROFILE_REFUSED: Record<ProfileRefused['reason'], string> = {
   invalid: 'Your profile was not saved. Check your first and last name, and save it again.',
   not_member: 'Your profile can only be changed once your account has member access.',
+  // NAME-HISTORY: the API's MAX_NAME_CHANGES, by the group's own calendar day.
+  too_many: 'Your name was not changed. You have already changed it 5 times today. You can change it again tomorrow.',
 };
 
 /** What /account shows. */
@@ -296,10 +298,11 @@ export function freshCheckOf(signup: Pick<PendingSignup, 'freshCheck'>): { note:
 export const FRESH_CHECK_ASKED = 'Thank you. A new membership check has been asked for.';
 
 /** Fix round 3: the fresh check the API would not take, by the sign-up's own refusals. */
-export const FRESH_CHECK_REFUSED: Record<'invalid' | 'on_file' | 'profile', string> = {
+export const FRESH_CHECK_REFUSED: Record<'invalid' | 'on_file' | 'profile' | 'too_many', string> = {
   invalid: 'The new check was not asked for. Check your names, and try again.',
   on_file: 'A new check could not be asked for: one is already under way, or none is needed. Nothing was changed.',
   profile: 'A new check could not be asked for. Please contact the Membership Officer.',
+  too_many: 'The new check was not asked for. You have already changed your name 5 times today. You can ask again with the name shown below, or change it tomorrow.',
 };
 
 /** OFFICER-VERIFY: a guest member's standing (Ross's GUEST ruling, 11-23). */
@@ -400,8 +403,16 @@ export function checkWarning(signup: Pick<PendingSignup, 'verification' | 'earli
   const earlier = signup.earlierClaim;
   const when = earlier?.signedUpAt === undefined ? '' : `, ${formatMoment(earlier.signedUpAt)}`;
   // Fix 1 (N2): a claim since closed is never named.
-  const which = earlier === undefined ? '' : earlier.closed ? `: an earlier claim (since closed)${when}` : ` (${earlier.displayName}${when})`;
+  const which = earlier === undefined ? '' : earlier.closed ? `: an earlier claim (since closed)${when}` : ` (${[earlier.displayName, earlier.email].filter(Boolean).join(', ')}${when})`;
   return `Another account already claimed this number${which}. Don’t approve until an officer resolves it.`;
+}
+
+/** NAME-HISTORY: an earlier claim whose name was changed after the check confirmed another; none for any other. */
+export function nameChangedText(claim: Pick<EarlierClaim, 'nameChanged'>): string | undefined {
+  if (claim.nameChanged === undefined) return undefined;
+  const { confirmedName } = claim.nameChanged;
+  const which = confirmedName === undefined ? 'The Admin and the Membership Officer can see which name it confirmed.' : `The check confirmed the name ${confirmedName}.`;
+  return `The name was changed after the membership check. ${which}`;
 }
 
 /**

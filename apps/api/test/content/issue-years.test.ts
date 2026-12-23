@@ -1,4 +1,4 @@
-// ARCH-LIST: ListPublishedItems for the newsletter's issues of some years, by the month each is of, over real
+// ListPublishedItems for the newsletter's issues of some years, by the month each is of, over real
 // gRPC against a real Postgres. Each reader is given their own, and a year with nothing for a reader answers
 // as a year with nothing at all. Made-up issues only.
 import { Code, ConnectError } from '@connectrpc/connect';

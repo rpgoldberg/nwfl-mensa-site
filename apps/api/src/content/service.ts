@@ -340,7 +340,7 @@ export function contentRoutes(deps: ContentDeps): (router: ConnectRouter) => voi
         const decoded = byIssue ? pageKey('items-by-issue', request.pageToken, [isIsoDate, isMicroTimestamp, isUuid]) : pageKey('items', request.pageToken, [isMicroTimestamp, isUuid]);
         const after = decoded === undefined || byIssue ? decoded : [NO_ISSUE, ...decoded];
         if (request.officeId !== '' && !UUID.test(request.officeId)) throw new ConnectError('office_id is not an id', Code.InvalidArgument);
-        // The issues of some years (ARCH-LIST), by the same date; NULL for an open end. With neither end, no item is left out.
+        // The issues of some years, by the same date; NULL for an open end. With neither end, no item is left out.
         const [from, to] = issueYears(request.issueYearFrom, request.issueYearTo);
         const query = itemQuery(audience, 'live', issued);
         // Items the lens hides are skipped, and the next page starts after the last item SHOWN, so

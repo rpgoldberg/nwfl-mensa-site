@@ -11,7 +11,7 @@
 // missing one, byte for byte, and not ready is the public's answer too.
 // PDFVIEW: { download: true } (the reader's Download, ?download=1) answers the
 // same file as an attachment under the same name; nothing else changes.
-// ARCH-LIST: an issue whose first month is a year ago or more says noindex, so search engines leave it out.
+// An issue whose first month is a year ago or more says noindex, so search engines leave it out.
 import { oldIssueFile } from '../data/issues';
 import type { LiveData } from '../data/live';
 import { ApiUnavailable, type Reader } from './api/client';

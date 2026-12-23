@@ -1,4 +1,4 @@
-// ARCH-LIST: /news, /news/<year> and Home's newsletter card, rendered by Astro's container from an API on
+// /news, /news/<year> and Home's newsletter card, rendered by Astro's container from an API on
 // loopback that keeps to its contract: a member's token gets every issue, anyone else the public ones alone.
 // Two hundred older issues are loaded after the current one. All issues are made up.
 import { connectNodeAdapter } from '@connectrpc/connect-node';

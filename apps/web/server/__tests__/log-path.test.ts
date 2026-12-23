@@ -15,7 +15,7 @@ describe('accessPath: the path an access line holds', () => {
   const rows: [string, number | undefined, { path: string; path_len?: number; path_cut?: true }][] = [
     // A route's words and its ids, as they were.
     [`/news/${U}`, 200, { path: `/news/${U}` }],
-    // ARCH-LIST: a year of the newsletter, on an answer that found it, and nowhere else.
+    // A year of the newsletter, on an answer that found it, and nowhere else.
     ['/news/2015', 200, { path: '/news/2015' }],
     ['/news/2015', 404, { path: '/news/*', path_len: 10 }],
     ['/news/4321', 200, { path: '/news/*', path_len: 10 }],

@@ -1,4 +1,4 @@
-// ARCH-LIST: /read/<id> of an older issue asks search engines to leave it out, by header and by meta tag; a newer
+// /read/<id> of an older issue asks search engines to leave it out, by header and by meta tag; a newer
 // one's page is as before. Rendered by Astro's container over a stand-in read. Made-up issues only.
 import { experimental_AstroContainer as AstroContainer } from 'astro/container';
 import { describe, expect, it, vi } from 'vitest';

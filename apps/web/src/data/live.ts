@@ -73,7 +73,7 @@ export interface ReaderList {
   tokenRefused: boolean;
 }
 
-/** ARCH-LIST: the issues of some years, as one reader may have them. */
+/** The issues of some years, as one reader may have them. */
 export interface IssueList {
   issues: Issue[];
   /** The API answered as for a member: the list holds the issues for members only too. */
@@ -137,7 +137,7 @@ export interface LiveData {
   announcements(as?: Reader, options?: { signIn?: string | undefined } & Refusable): Promise<NewsItemView[]>;
   /** The newsletter's newest issues and extras, newest first, the current one among them, as the reader may have them. */
   issues(as?: Reader, options?: Refusable): Promise<Issue[]>;
-  /** ARCH-LIST: every issue and extra of these years, newest first, as the reader may have them. */
+  /** Every issue and extra of these years, newest first, as the reader may have them. */
   issuesOf(years: Years, as?: Reader): Promise<IssueList>;
   /** /news: the issues and the articles, as the reader may have them, or as the public with no reader. `signIn`: where Sign in is, for the public box. */
   news(as?: Reader, options?: { signIn?: string | undefined }): Promise<News>;
@@ -279,7 +279,7 @@ function membersPdfs(files: readonly StoredFile[]): FileLink[] {
 
 /** The documents come by issue date (lib/api/client.ts), so these are the newest issues and extras, however many older ones are loaded. */
 const NEWEST_ISSUES = 24;
-/** ARCH-LIST: a year's issues and extras, a page at a time: a year holds some twelve of each. The API takes over a second for 50. */
+/** A year's issues and extras, a page at a time: a year holds some twelve of each. The API takes over a second for 50. */
 const YEAR_PAGE = 49;
 /** Minutes are read a page of 50 at a time (the API's largest page), at most MAX_PAGES pages: every piece for years to come. */
 const MINUTES_PAGE = 50;
@@ -299,7 +299,7 @@ export const ARTICLES_PAGE = 10;
 
 /**
  * An issue of Pensa Mensa, or an extra of one, as the issue loader publishes it: a DOCUMENT whose title names
- * its months, public with its public PDF, or for members only with the members PDF alone (ARCH-LIST), which only
+ * its months, public with its public PDF, or for members only with the members PDF alone, which only
  * a member's view lists (`members`). The title and summary are shown as the API gave them; the slug is never
  * read, since the API may put the item's id there. Anything else is not an issue.
  */

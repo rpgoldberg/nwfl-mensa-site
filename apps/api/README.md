@@ -357,6 +357,16 @@ by the handler for a precise answer, and by the database (`0007`).
   `0036` itself erased the members removed before it. Each erasure analyses
   the table again, so `pg_stats` holds no erased value (and since `0037`
   only a superuser is shown that table's statistics at all).
+- **Earlier names** (NAME-HISTORY, `src/membership/name-history.ts`, migration
+  `0047`): when a member changes their name, a trigger keeps the names before
+  the change in `member_name_history`, in the same transaction, with whether
+  the check had confirmed them (`signup_request.names_confirmed` says it of the
+  names on file). The app role can only read the table. The Admin and the
+  Membership Officer read it (`GetMember`, and the Admin's `ListSignupRecords`);
+  where two sign-ups claim one number, every approver is told that the earlier
+  name was changed after the check, and those two are told which name it
+  confirmed. Both erasures empty it. The same names again change nothing, and a
+  person makes at most five changes a day (RESOURCE_EXHAUSTED).
 
 ## Seeding the calendar and roster
 
@@ -1404,7 +1414,8 @@ Ops notes:
   --inserts`. As the owner, pg_dump (row_security = off) errors on these
   tables, and `COPY ... FROM` is refused for a role under RLS. CNPG's
   backups and the restore drill are physical and not affected.
-- After a roll, this lists exactly the tables of `0037`:
+- After a roll, this lists exactly the tables of `0037` and those a later
+  migration forces it on (the last is `0047`, `member_name_history`):
   `SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relrowsecurity AND relforcerowsecurity ORDER BY 1`.
 - The rollback is `rollback/lgn4_rls_off.sql`, outside `migrations/` so the
   Job never applies it by itself; its header gives the steps (copy it in as

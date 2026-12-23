@@ -42,7 +42,7 @@ else if (view?.kind === 'not_ready') {
 // As the file is served to a signed-in reader: never kept by a shared cache (the site policy keeps it so).
 if (reader !== undefined) Astro.response.headers.set('Cache-Control', 'private, no-store');
 const ok = view?.kind === 'ok' ? view : undefined;
-// ARCH-LIST: an older issue stays out of search engines, here as its file does (src/lib/files.ts).
+// An older issue stays out of search engines, here as its file does (src/lib/files.ts).
 const noindex = ok !== undefined && oldIssueFile(ok.filename, todayCentral(new Date()));
 if (noindex) Astro.response.headers.set('X-Robots-Tag', 'noindex');
 const signIn = ok ? membersSignInLink(Astro.locals.session, auth, PUBLIC_ONLY, ok.read) : undefined;
