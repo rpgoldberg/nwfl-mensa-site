@@ -17,10 +17,12 @@
 // Nothing here writes a log line: the visitor's words reach no log of the site's.
 import { isIP } from 'node:net';
 import { formatDate } from '../data/format';
+import { issuePlace } from '../data/issues';
 import type { LiveData } from '../data/live';
 import { ContentKind } from '../gen/nwfl/mensa/v1/content_pb.js';
 import type { SearchHit } from '../gen/nwfl/mensa/v1/search_pb.js';
 import { ApiUnavailable, type Reader } from './api/client';
+import { todayCentral } from './calendar';
 
 /** The API's limits (apps/api/src/search/query.ts): the site tells the visitor before the API has to. */
 export const MIN_CHARS = 2;
@@ -144,6 +146,9 @@ export function hitView(hit: SearchHit, query: string): HitView | undefined {
   if (h.case === 'newsItem') {
     const place = PLACES[h.value.kind];
     if (place === undefined) return undefined;
+    // ARCH-LIST: an issue by its title opens at its line in the list. Its date here is the day it was loaded, which says nothing of it.
+    const issue = h.value.kind === ContentKind.DOCUMENT ? issuePlace(h.value.title, todayCentral(new Date())) : undefined;
+    if (issue !== undefined) return { kind: 'item', label: h.value.title, href: issue, meta: place.label, snippetHtml: snippetHtml(h.value.snippet) };
     const anchor = ANCHORS[h.value.kind]?.(h.value.slug);
     const date = dateOf(h.value.publishedOn);
     return {
