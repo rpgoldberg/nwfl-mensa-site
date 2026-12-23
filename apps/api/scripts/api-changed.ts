@@ -69,5 +69,5 @@ export function main(argv: readonly string[], { cwd, out, err }: { cwd: string; 
 
 // The command line itself; the test also runs it as a child process.
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exitCode = main(process.argv.slice(2), { cwd: path.resolve(import.meta.dirname, '../../..'), out: (line) => console.log(line), err: (line) => console.error(line) });
+  process.exitCode = main(process.argv.slice(2), { cwd: path.resolve(import.meta.dirname, '../../..'), out: console.log, err: console.error });
 }
