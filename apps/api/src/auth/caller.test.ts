@@ -14,16 +14,16 @@ import { LinkCheckService } from '../gen/nwfl/mensa/v1/link_check_pb.js';
 import {
   ANONYMOUS,
   type Caller,
-  DEFAULT_EDGE_CLIENT_IDS,
   type MemberStanding,
   type TokenVerifier,
   audienceFor,
   authInterceptor,
   callerOf,
-  isEdgePeer,
   noStanding,
   rejectAllTokens,
 } from './caller.js';
+import { CALLERS, CHECKER, STRANGER, TUNNEL, WEB } from '../../test/helpers/callers.js';
+import type { CallerCheck } from './caller-names.js';
 
 describe('audienceFor', () => {
   it.each([
@@ -40,8 +40,6 @@ describe('audienceFor', () => {
   });
 });
 
-const EDGE = DEFAULT_EDGE_CLIENT_IDS[0] as string;
-const WEB = 'nwfl-web.nwfl.serviceaccount.identity.linkerd.cluster.local';
 
 const fakeVerifier: TokenVerifier = {
   verify: (token) => {
@@ -64,7 +62,7 @@ const fakeVerifier: TokenVerifier = {
 };
 const standing: MemberStanding = { standingOf: (subject) => Promise.resolve(subject === 'sub-member' ? 'unconfirmed' : 'none') };
 
-function harness(verifier: TokenVerifier = fakeVerifier, memberStanding: MemberStanding = standing, groupPrefix?: string, officerVerify?: boolean) {
+function harness(verifier: TokenVerifier = fakeVerifier, memberStanding: MemberStanding = standing, groupPrefix?: string, officerVerify?: boolean, callers: CallerCheck = 'unchecked') {
   let seen: Caller | undefined;
   const record = (values: Parameters<typeof callerOf>[0]): void => {
     seen = callerOf(values);
@@ -106,6 +104,7 @@ function harness(verifier: TokenVerifier = fakeVerifier, memberStanding: MemberS
       router: {
         interceptors: [
           authInterceptor({
+            callers,
             verifier,
             standing: memberStanding,
             ...(groupPrefix === undefined ? {} : { groupPrefix }),
@@ -330,45 +329,38 @@ describe('authInterceptor: one kind of caller per service', () => {
   });
 });
 
-describe('authInterceptor: the mesh identity (l5d-client-id) only ever narrows', () => {
-  // linkerd2-proxy v2.359.0 (the proxy of Linkerd edge-26.6.3) sets this header
-  // on every inbound HTTP request from the mTLS peer identity, replacing any
-  // value the client sent, and removes it when there is none
-  // (linkerd/app/inbound/src/http/set_identity_header.rs lines 79-85, applied
-  // in linkerd/app/inbound/src/http/server.rs line 63). The API still never
-  // lets it GRANT anything: it only restricts the edge path.
-  const api = harness();
+describe('authInterceptor: the mesh name (l5d-client-id) only ever narrows', () => {
+  // The proxy beside the service sets this header on every inbound request from the caller's certificate, in place
+  // of anything the client sent, and removes it when there is none (caller.ts). It grants nothing here.
+  const api = harness(fakeVerifier, standing, undefined, undefined, CALLERS);
+  const named = (name: string, token?: string): Record<string, string> => ({ ...(token === undefined ? {} : bearer(token)), 'l5d-client-id': name });
+  const refused = { code: Code.PermissionDenied, rawMessage: 'not served on this path' };
 
-  it('limits a call that arrived through the edge to the agent and verifier services', async () => {
-    await expect(api.events({ ...bearer('officer-token'), 'l5d-client-id': EDGE })).rejects.toMatchObject({ code: Code.PermissionDenied });
-    await expect(api.events({ 'l5d-client-id': EDGE })).rejects.toMatchObject({ code: Code.PermissionDenied });
-    await expect(api.health({ 'l5d-client-id': EDGE })).rejects.toMatchObject({ code: Code.PermissionDenied });
-    expect((await api.newsletter({ ...bearer('agent-token'), 'l5d-client-id': EDGE })).kind).toBe('agent');
-    expect((await api.verifier({ ...bearer('verifier-token'), 'l5d-client-id': EDGE })).kind).toBe('verifier');
-    expect((await api.linkcheck({ ...bearer('linkcheck-token'), 'l5d-client-id': EDGE })).kind).toBe('linkcheck');
+  it('serves each service to its own callers alone, whatever the token', async () => {
+    expect((await api.events(named(WEB, 'officer-token'))).kind).toBe('user');
+    expect((await api.newsletter(named(WEB, 'agent-token'))).kind).toBe('agent');
+    expect((await api.linkcheck(named(WEB, 'linkcheck-token'))).kind).toBe('linkcheck');
+    expect((await api.verifier(named(CHECKER, 'verifier-token'))).kind).toBe('verifier');
+    for (const name of [CHECKER, TUNNEL, STRANGER, `${WEB}, ${WEB}`, '']) {
+      await expect(api.events(named(name, 'officer-token')), name).rejects.toMatchObject(refused);
+      await expect(api.newsletter(named(name, 'agent-token')), name).rejects.toMatchObject(refused);
+      await expect(api.linkcheck(named(name, 'linkcheck-token')), name).rejects.toMatchObject(refused);
+    }
+    for (const name of [WEB, TUNNEL, STRANGER]) await expect(api.verifier(named(name, 'verifier-token')), name).rejects.toMatchObject(refused);
+    await expect(api.verifier(bearer('verifier-token'))).rejects.toMatchObject(refused);
+    await expect(api.events()).rejects.toMatchObject(refused);
   });
 
-  it('gives a forged web identity nothing: the agent still cannot reach EventService, and an anonymous call stays public', async () => {
-    await expect(api.events({ ...bearer('agent-token'), 'l5d-client-id': WEB })).rejects.toMatchObject({ code: Code.PermissionDenied });
-    expect(await api.events({ 'l5d-client-id': WEB })).toEqual(ANONYMOUS);
-    await expect(api.newsletter({ ...bearer('member-token'), 'l5d-client-id': WEB })).rejects.toMatchObject({ code: Code.PermissionDenied });
+  it('gives the right name nothing without the right token', async () => {
+    expect(await api.events(named(WEB))).toEqual(ANONYMOUS);
+    await expect(api.verifier(named(CHECKER))).rejects.toMatchObject({ code: Code.Unauthenticated });
+    await expect(api.verifier(named(CHECKER, 'officer-token'))).rejects.toMatchObject({ code: Code.PermissionDenied });
+    await expect(api.newsletter(named(WEB, 'member-token'))).rejects.toMatchObject({ code: Code.PermissionDenied });
   });
 
-  it('reads the edge identity without regard to case, so a case variant is narrowed too', async () => {
-    await expect(api.events({ 'l5d-client-id': EDGE.toUpperCase() })).rejects.toMatchObject({ code: Code.PermissionDenied });
-    expect((await api.newsletter({ ...bearer('agent-token'), 'l5d-client-id': EDGE.toUpperCase() })).kind).toBe('agent');
-  });
-
-  it('reads a header given as several values, and no header as no edge', () => {
-    const edge = new Set([EDGE]);
-    expect(isEdgePeer([WEB, EDGE.toUpperCase()], edge)).toBe(true);
-    expect(isEdgePeer([WEB], edge)).toBe(false);
-    expect(isEdgePeer(undefined, edge)).toBe(false);
-    expect(isEdgePeer(null, edge)).toBe(false);
-  });
-
-  it('refuses a header carrying several identities, which the proxy never sends', async () => {
-    await expect(api.newsletter({ ...bearer('agent-token'), 'l5d-client-id': `${WEB}, ${EDGE}` })).rejects.toMatchObject({ code: Code.PermissionDenied });
+  it('answers a health check that has no name', async () => {
+    expect(await api.health()).toEqual(ANONYMOUS);
+    await expect(api.health(named(STRANGER))).rejects.toMatchObject(refused);
   });
 });
 

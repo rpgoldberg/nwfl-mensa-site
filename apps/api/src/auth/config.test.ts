@@ -1,14 +1,18 @@
 // Which token clients the service accepts, read from the environment: each
 // client is on only when its issuer is set; issuer and JWKS must be https.
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_EDGE_CLIENT_IDS, rejectAllTokens } from './caller.js';
-import { readAuthConfig, toClientConfigs, verifierFrom } from './config.js';
+import { CALLERS, CALLER_ENV, CHECKER, STRANGER, TUNNEL, WEB, WEB_CANARY } from '../../test/helpers/callers.js';
+import { rejectAllTokens } from './caller.js';
+import { readAuthConfig as readConfig, toClientConfigs, verifierFrom } from './config.js';
 
 const ISS = 'https://login.nwflorida.us/application/o/nwfl-site/';
 
+/** The settings under test, beside the caller names every start needs. */
+const readAuthConfig = (env: Record<string, string | undefined>) => readConfig({ ...CALLER_ENV, ...env });
+
 describe('readAuthConfig', () => {
   it('accepts no client at all when nothing is set: every token is then refused', () => {
-    expect(readAuthConfig({})).toEqual({ clients: [], edgeClientIds: DEFAULT_EDGE_CLIENT_IDS, groupPrefix: 'nwfl-', officerVerify: null });
+    expect(readAuthConfig({})).toEqual({ clients: [], callers: CALLERS, groupPrefix: 'nwfl-', officerVerify: null });
   });
 
   // OFFICER-VERIFY: the switch rolls dark. Unset, empty or off is off; on is on, with the chapter's own local
@@ -95,28 +99,9 @@ describe('readAuthConfig', () => {
       AGENT_OIDC_AUDIENCE: 'def456',
       AGENT_SCOPE: 'newsletter:read',
       AGENT_SUBJECT: 'ak-agent',
-      EDGE_CLIENT_IDS: 'a.nwfl-edge.serviceaccount.identity.linkerd.cluster.local, b.nwfl-edge.serviceaccount.identity.linkerd.mesh.example.org',
     });
     expect(config.clients[0]).toEqual({ kind: 'site', issuer: ISS, audience: 'abc123', jwksUrl: 'https://keys.example.org/site.json' });
     expect(config.clients[1]).toMatchObject({ audience: 'def456', scope: 'newsletter:read', subject: 'ak-agent' });
-    expect(config.edgeClientIds).toEqual(['a.nwfl-edge.serviceaccount.identity.linkerd.cluster.local', 'b.nwfl-edge.serviceaccount.identity.linkerd.mesh.example.org']);
-  });
-
-  it.each([
-    ['a short name', 'cloudflared'],
-    ['another namespace', 'cloudflared.nwfl.serviceaccount.identity.linkerd.cluster.local'],
-    ['the web identity', 'nwfl-web.nwfl.serviceaccount.identity.linkerd.cluster.local'],
-    ['the web service account in the edge namespace', 'nwfl-web.nwfl-edge.serviceaccount.identity.linkerd.cluster.local'],
-    ['the API service account in the edge namespace', 'nwfl-api.nwfl-edge.serviceaccount.identity.linkerd.cluster.local'],
-    ['a capital letter', 'Cloudflared.nwfl-edge.serviceaccount.identity.linkerd.cluster.local'],
-    ['no trust domain', 'cloudflared.nwfl-edge.serviceaccount.identity.linkerd'],
-    ['one good and one typo', 'cloudflared.nwfl-edge.serviceaccount.identity.linkerd.cluster.local,cloudflare'],
-  ])('refuses to start with EDGE_CLIENT_IDS naming %s', (_label, value) => {
-    expect(() => readAuthConfig({ EDGE_CLIENT_IDS: value })).toThrow(/is not an edge identity/);
-  });
-
-  it.each(['', ' ', ', ,'])('refuses to start with EDGE_CLIENT_IDS set but naming no identity (%j): the edge would go unnarrowed', (value) => {
-    expect(() => readAuthConfig({ EDGE_CLIENT_IDS: value })).toThrow(/EDGE_CLIENT_IDS must name at least one identity/);
   });
 
   it.each([
@@ -242,5 +227,78 @@ describe('verifierFrom', () => {
       expect(readAuthConfig({ LINKCHECK_OIDC_AUDIENCE: '', AGENT_SCOPE: ' ' }).clients).toEqual([]);
       expect(readAuthConfig({ LINKCHECK_OIDC_ISSUER: LC, LINKCHECK_OIDC_AUDIENCE: 'abc', LINKCHECK_SCOPE: 'links.check', LINKCHECK_SUBJECT: 'svc' }).clients[0]).toMatchObject({ audience: 'abc', scope: 'links.check', subject: 'svc' });
     });
+  });
+});
+
+describe('who may call, by mesh name (caller-names.ts)', () => {
+  const VARIABLES = ['WEB_CLIENT_IDS', 'EDGE_CLIENT_IDS', 'VERIFIER_CLIENT_IDS'] as const;
+  const identity = (account: string, namespace: string, domain = 'demo.mesh.example'): string => `${account}.${namespace}.serviceaccount.identity.linkerd.${domain}`;
+
+  it('reads the names of each caller, one or several', () => {
+    expect(readConfig(CALLER_ENV).callers).toEqual({ web: [WEB, WEB_CANARY], tunnel: [TUNNEL], verifier: [CHECKER] });
+    expect(readConfig({ ...CALLER_ENV, NODE_ENV: 'production', CALLER_NAMES: 'on' }).callers).toEqual(CALLERS);
+  });
+
+  it.each(VARIABLES)('has no default for %s: unset or naming nobody, it refuses to start, in production and out', (variable) => {
+    for (const value of [undefined, '', ' ', ', ,']) {
+      for (const mode of ['production', undefined]) {
+        expect(() => readConfig({ ...CALLER_ENV, [variable]: value, NODE_ENV: mode }), JSON.stringify([value, mode])).toThrow(`${variable} must name at least one caller`);
+      }
+    }
+  });
+
+  it('runs without names only by CALLER_NAMES=off, which production refuses', () => {
+    expect(readConfig({ CALLER_NAMES: 'off' }).callers).toBe('unchecked');
+    expect(readConfig({ ...CALLER_ENV, CALLER_NAMES: 'off', NODE_ENV: 'development' }).callers).toBe('unchecked');
+    expect(() => readConfig({ ...CALLER_ENV, CALLER_NAMES: 'off', NODE_ENV: 'production' })).toThrow('CALLER_NAMES must not be off in production');
+  });
+
+  it.each(['', 'OFF', 'false', '0', ' off', 'no'])('refuses to start on CALLER_NAMES=%j', (value) => {
+    expect(() => readConfig({ ...CALLER_ENV, CALLER_NAMES: value })).toThrow(/CALLER_NAMES must be on or off/);
+  });
+
+  it.each([
+    ['EDGE_CLIENT_IDS', 'a short name', 'sample-tunnel'],
+    ['EDGE_CLIENT_IDS', 'another namespace', identity('sample-tunnel', 'sample-site')],
+    ['EDGE_CLIENT_IDS', 'the site in the edge namespace', identity('nwfl-web', 'nwfl-edge')],
+    ['EDGE_CLIENT_IDS', 'a capital letter', TUNNEL.replace('s', 'S')],
+    ['EDGE_CLIENT_IDS', 'no trust domain', 'sample-tunnel.nwfl-edge.serviceaccount.identity.linkerd'],
+    ['EDGE_CLIENT_IDS', 'one good and one typo', `${TUNNEL},sample`],
+    ['WEB_CLIENT_IDS', 'the edge namespace', identity('sample-web', 'nwfl-edge')],
+    ['WEB_CLIENT_IDS', 'the API itself', identity('nwfl-api', 'sample-site')],
+    ['WEB_CLIENT_IDS', 'a wildcard', identity('*', 'sample-site')],
+    ['WEB_CLIENT_IDS', 'a name with a tail', `${WEB}.`],
+    ['VERIFIER_CLIENT_IDS', 'the edge namespace', identity('sample-checker', 'nwfl-edge')],
+    ['VERIFIER_CLIENT_IDS', 'the API itself', identity('nwfl-api', 'sample-site')],
+  ])('refuses to start with %s naming %s', (variable, _label, value) => {
+    expect(() => readConfig({ ...CALLER_ENV, [variable]: value })).toThrow(new RegExp(`${variable}: .* is not such a caller`));
+  });
+
+  it('refuses one name for two callers, or twice for one', () => {
+    expect(() => readConfig({ ...CALLER_ENV, VERIFIER_CLIENT_IDS: WEB })).toThrow(/VERIFIER_CLIENT_IDS: .* is named twice/);
+    expect(() => readConfig({ ...CALLER_ENV, WEB_CLIENT_IDS: `${WEB},${WEB}` })).toThrow(/WEB_CLIENT_IDS: .* is named twice/);
+  });
+
+  it('refuses names of two trust domains: one of them can match no caller', () => {
+    expect(() => readConfig({ ...CALLER_ENV, EDGE_CLIENT_IDS: identity('sample-tunnel', 'nwfl-edge', 'cluster.local') })).toThrow(/one trust domain/);
+  });
+
+  // The names a mesh policy lists are the names this service is given: a made-up policy of the deployment's form.
+  it('takes the names as a mesh policy writes them', () => {
+    const policy = `
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: sample-callers
+  namespace: sample-site
+spec:
+  identities:
+    - "${WEB}"
+    - "${TUNNEL}"
+    - "${CHECKER}"
+`;
+    const [web, tunnel, verifier] = [...policy.matchAll(/^ {4}- "([^"]+)"$/gm)].map((match) => match[1]);
+    expect(readConfig({ WEB_CLIENT_IDS: web, EDGE_CLIENT_IDS: tunnel, VERIFIER_CLIENT_IDS: verifier }).callers).toEqual({ web: [WEB], tunnel: [TUNNEL], verifier: [CHECKER] });
+    expect(STRANGER).toMatch(/^[-a-z]+\.[-a-z]+\.serviceaccount\.identity\.linkerd\.demo\.mesh\.example$/);
   });
 });

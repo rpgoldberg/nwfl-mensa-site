@@ -301,16 +301,35 @@ jobs:
             ''|root|0|0:*) echo "::error::the image runs as root"; exit 1 ;;
           esac
 
+      - name: It does not start without its callers' names
+        # src/auth/config.ts: none has a default, and production has no way round them.
+        run: |
+          for off in "" "-e CALLER_NAMES=off"; do
+            if out=$(timeout 60 docker run --rm $off nwfl-mensa-api:ci 2>&1); then echo "::error::it started"; exit 1; fi
+            echo "$out" | grep -E "Error: (WEB_CLIENT_IDS must name at least one caller|CALLER_NAMES must not be off in production)"
+          done
+
       - name: It needs a verified database connection to start
         # src/db/pool.ts: without PGSSLMODE=verify-full and a CA file it exits 1 and says what it needs.
+        env:
+          # Made-up names of the form the mesh gives.
+          WEB_CLIENT_IDS: sample-web.sample-site.serviceaccount.identity.linkerd.demo.mesh.example
+          EDGE_CLIENT_IDS: sample-tunnel.nwfl-edge.serviceaccount.identity.linkerd.demo.mesh.example
+          VERIFIER_CLIENT_IDS: sample-checker.sample-site.serviceaccount.identity.linkerd.demo.mesh.example
         run: |
           code=0
-          out=$(timeout 60 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges nwfl-mensa-api:ci 2>&1) || code=$?
+          out=$(timeout 60 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --env=WEB_CLIENT_IDS --env=EDGE_CLIENT_IDS --env=VERIFIER_CLIENT_IDS nwfl-mensa-api:ci 2>&1) || code=$?
           echo "$out" | tail -5
           [ "$code" = "1" ] || { echo "::error::exit code ${code}, expected 1"; exit 1; }
           echo "$out" | grep -q 'set PGSSLMODE=verify-full' || { echo "::error::it does not say what it needs"; exit 1; }
 
       - name: It serves on a read-only root filesystem and drains on SIGTERM
+        env:
+          # Made-up names of the form the mesh gives.
+          WEB_CLIENT_IDS: sample-web.sample-site.serviceaccount.identity.linkerd.demo.mesh.example
+          EDGE_CLIENT_IDS: sample-tunnel.nwfl-edge.serviceaccount.identity.linkerd.demo.mesh.example
+          VERIFIER_CLIENT_IDS: sample-checker.sample-site.serviceaccount.identity.linkerd.demo.mesh.example
         run: |
           # A throwaway CA certificate: this run reaches no database, but the image starts only with one named.
           ca="$RUNNER_TEMP/smoke-ca.crt"
@@ -318,6 +337,7 @@ jobs:
           chmod 0644 "$ca"
           id=$(docker run -d --read-only --cap-drop ALL --security-opt no-new-privileges \
             -e PGSSLMODE=verify-full -e PGSSLROOTCERT=/etc/smoke-ca.crt -v "$ca:/etc/smoke-ca.crt:ro" \
+            --env=WEB_CLIENT_IDS --env=EDGE_CLIENT_IDS --env=VERIFIER_CLIENT_IDS \
             -p 127.0.0.1::8081 nwfl-mensa-api:ci)
           # On the way out, pass or fail, say how the container ended before removing it.
           trap 'docker inspect "$id" --format "state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}"; docker logs "$id" 2>&1 | tail -30; docker rm -f "$id" >/dev/null' EXIT

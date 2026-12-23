@@ -49,7 +49,7 @@ describe('fileHandlers', () => {
           },
         }),
       ),
-      { router: { interceptors: apiInterceptors({ logger: createStructuredLogger({ level: 'silent' }), verifier: rejectAllTokens }) } },
+      { router: { interceptors: apiInterceptors({ logger: createStructuredLogger({ level: 'silent' }), verifier: rejectAllTokens, callers: 'unchecked' }) } },
     );
     return { calls, files: createClient(ContentService, transport) };
   };

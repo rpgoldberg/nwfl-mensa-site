@@ -225,10 +225,32 @@ No token is public; a token that does not verify is refused. Member-level
 reading comes from `member_account` on each call (AC6 b), not from the
 token's groups; an account unverified for 13 months reads as public.
 `src/auth/roles.ts` holds the own-office rule and the approver checks for the
-write handlers. A call that arrived through the edge (its `l5d-client-id` is
-in `EDGE_CLIENT_IDS`) reaches only the agent, verifier and link checker
-services; the header never grants anything. Every client's audience must
-differ from every other's, or the service refuses to start. With no issuer set, every token is refused.
+write handlers. Every client's audience must differ from every other's, or the
+service refuses to start. With no issuer set, every token is refused.
+
+Only access tokens are taken, each by a mark of its own: a user's has our
+client id as `azp` and `openid` in its `scope`; a machine client's has the
+client's own scope. A user's or the link checker's token may live an hour, the
+verifier's 15 minutes, the agent's a day.
+
+Each service also has its callers, by the mesh name the proxy writes into
+`l5d-client-id` (`src/auth/caller-names.ts`): the verifier's service is the
+verifier's, every other service the site's, which forwards the link checker's
+and the agent's calls. Any other name, several names or none is refused
+`PERMISSION_DENIED` and logged as `caller refused` (service, kind and reason,
+never the name). Health answers with no name too. A name grants nothing: the
+token is checked as well.
+
+| Env | Names |
+|---|---|
+| `WEB_CLIENT_IDS` | the site, all its deployments |
+| `EDGE_CLIENT_IDS` | the edge (cloudflared), in the `nwfl-edge` namespace: served nothing |
+| `VERIFIER_CLIENT_IDS` | the membership verifier |
+
+Each is a comma-separated list of full names,
+`<service account>.<namespace>.serviceaccount.identity.linkerd.<trust domain>`,
+with no default: with one missing, the API does not start. For a run with no
+mesh, `CALLER_NAMES=off` drops the check; `NODE_ENV=production` refuses it.
 
 One deployment serves one chapter (CF-ISO-0). A site token is this chapter's
 only by its issuer and audience (`SITE_OIDC_ISSUER`, `SITE_OIDC_AUDIENCE`),

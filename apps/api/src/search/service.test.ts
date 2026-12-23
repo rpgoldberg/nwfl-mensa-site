@@ -49,7 +49,7 @@ function harness(answer: (text: string, values: unknown[] | undefined) => Answer
     warn: (fields: Record<string, unknown>, message: string) => void logs.push({ level: 'warn', fields, message }),
   } as unknown as StructuredLogger;
   const transport = createRouterTransport(searchRoutes({ db, logger, current, ...(limits === undefined ? {} : { limits }), ...(clock === undefined ? {} : { clock }) }), {
-    router: { interceptors: [authInterceptor({ verifier, standing: { standingOf: (subject) => Promise.resolve(subject === 'sub-lapsed' ? 'none' : subject === 'sub-guest' ? 'guest' : 'chapter') } })] },
+    router: { interceptors: [authInterceptor({ callers: 'unchecked', verifier, standing: { standingOf: (subject) => Promise.resolve(subject === 'sub-lapsed' ? 'none' : subject === 'sub-guest' ? 'guest' : 'chapter') } })] },
   });
   const client = createClient(SearchService, transport);
   const search = (query_: string, token?: string, page = 0) => client.search({ query: query_, page }, token === undefined ? {} : { headers: { authorization: `Bearer ${token}` } });
@@ -105,7 +105,7 @@ describe('search: the handler', () => {
       const db = { query, connect: () => Promise.resolve({ query, release: () => undefined }) } as unknown as Db;
       const logger = { info: () => undefined, warn: () => undefined } as unknown as StructuredLogger;
       const standing = { standingOf: (subject: string) => Promise.resolve(subject === 'sub-guest' ? ('guest' as const) : ('chapter' as const)) };
-      const transport = createRouterTransport(searchRoutes({ db, logger }), { router: { interceptors: [authInterceptor({ verifier, standing, officerVerify: true })] } });
+      const transport = createRouterTransport(searchRoutes({ db, logger }), { router: { interceptors: [authInterceptor({ callers: 'unchecked', verifier, standing, officerVerify: true })] } });
       await createClient(SearchService, transport).search({ query: 'picnic', page: 0 }, { headers: { authorization: `Bearer ${token}` } });
       return statements.find((text) => text.includes('websearch_to_tsquery'));
     };

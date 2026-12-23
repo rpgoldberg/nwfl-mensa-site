@@ -20,11 +20,19 @@
 //   empty or blank (nothing in it that a reader sees: spaces, zero-width
 //   and other hidden characters) also refuses to start, by name: it would
 //   switch that check off, not fall back to the default.
-//   EDGE_CLIENT_IDS        the edge's mesh identities, comma-separated
-//                          (default cloudflared in nwfl-edge). Each must be
-//                          a full identity in the nwfl-edge namespace and
-//                          not the web's or the API's; set but empty, or
-//                          any entry that is not, refuses to start
+//   WEB_CLIENT_IDS, EDGE_CLIENT_IDS, VERIFIER_CLIENT_IDS
+//                          who may call (caller-names.ts): the mesh names of
+//                          the site, the edge (cloudflared) and the membership
+//                          verifier, comma-separated. No default: one missing
+//                          or empty refuses to start. Each is a full name,
+//                          <service account>.<namespace>.serviceaccount.identity.linkerd.<trust domain>:
+//                          the edge's in the nwfl-edge namespace, the others
+//                          not; none the API's own; none in two of them; all
+//                          of one trust domain
+//   CALLER_NAMES           on or off (default on). off: callers are not
+//                          checked by name and the three above are not read,
+//                          for a run with no mesh. NODE_ENV=production
+//                          refuses to start with off
 //   SITE_GROUP_PREFIX      the chapter's Authentik group prefix (default
 //                          nwfl-; e.g. mensa-nwfl-): <prefix>officers is read
 //                          as the internal nwfl-officers (groups.ts). A bad
@@ -46,7 +54,8 @@
 // ============================================================================
 import { type JWTVerifyGetKey, createRemoteJWKSet } from 'jose';
 import { LOCAL_GROUPS, NO_GROUP } from '../membership/local-groups.js';
-import { type ClientKind, DEFAULT_EDGE_CLIENT_IDS, type TokenVerifier, rejectAllTokens } from './caller.js';
+import type { CallerCheck, CallerNames } from './caller-names.js';
+import { type ClientKind, type TokenVerifier, rejectAllTokens } from './caller.js';
 import { parseGroupPrefix } from './groups.js';
 import { type ClientConfig, createJwtVerifier } from './jwt.js';
 import { seenText } from '../platform/seen.js';
@@ -64,7 +73,8 @@ export interface ClientSpec {
 
 export interface AuthConfig {
   clients: ClientSpec[];
-  edgeClientIds: readonly string[];
+  /** Who may call, by mesh name (caller-names.ts); 'unchecked' only outside production, by CALLER_NAMES=off. */
+  callers: CallerCheck;
   /** SITE_GROUP_PREFIX (groups.ts). */
   groupPrefix: string;
   /** OFFICER_VERIFY: on, with the chapter's own local group (CHAPTER_GROUP_NAME); null when off. */
@@ -108,11 +118,44 @@ function claim(env: Env, name: string, fallback: string): string {
   return value;
 }
 
-// A Linkerd identity of a service account in the edge namespace: <sa>.nwfl-edge.serviceaccount.identity.linkerd.<trust domain>.
+// The Linkerd name of a service account: <sa>.<namespace>.serviceaccount.identity.linkerd.<trust domain>.
 const LABEL = '[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?';
-const EDGE_IDENTITY = new RegExp(`^(${LABEL})\\.nwfl-edge\\.serviceaccount\\.identity\\.linkerd\\.${LABEL}(?:\\.${LABEL})*$`);
-// The site's own workloads, never the edge.
-const NOT_EDGE_ACCOUNTS = new Set(['nwfl-web', 'nwfl-api']);
+const MESH_NAME = new RegExp(`^(${LABEL})\\.(${LABEL})\\.serviceaccount\\.identity\\.linkerd\\.(${LABEL}(?:\\.${LABEL})*)$`);
+const EDGE_NAMESPACE = 'nwfl-edge';
+const API_ACCOUNT = 'nwfl-api';
+const CALLER_VARIABLES = { web: 'WEB_CLIENT_IDS', tunnel: 'EDGE_CLIENT_IDS', verifier: 'VERIFIER_CLIENT_IDS' } as const;
+
+/** CALLER_NAMES and the three lists of names (header above). */
+function callersOf(env: Env): CallerCheck {
+  const mode = env['CALLER_NAMES'];
+  if (mode === 'off') {
+    if (env['NODE_ENV'] === 'production') throw new Error('CALLER_NAMES must not be off in production');
+    return 'unchecked';
+  }
+  if (mode !== undefined && mode !== 'on') throw new Error('CALLER_NAMES must be on or off (unset is on)');
+  const domains = new Set<string>();
+  const seen = new Set<string>();
+  const read = (workload: keyof CallerNames): string[] => {
+    const variable = CALLER_VARIABLES[workload];
+    const names = (env[variable] ?? '').split(',').map((name) => name.trim()).filter((name) => name !== '');
+    if (names.length === 0) throw new Error(`${variable} must name at least one caller (it has no default; outside production CALLER_NAMES=off runs without)`);
+    for (const name of names) {
+      const [, account, namespace, domain] = MESH_NAME.exec(name) ?? [];
+      const edge = workload === 'tunnel';
+      if (domain === undefined || account === API_ACCOUNT || (namespace === EDGE_NAMESPACE) !== edge || (edge && account === 'nwfl-web')) {
+        throw new Error(`${variable}: ${name} is not such a caller (<service account>.${edge ? EDGE_NAMESPACE : '<namespace>'}.serviceaccount.identity.linkerd.<trust domain>)`);
+      }
+      if (seen.has(name)) throw new Error(`${variable}: ${name} is named twice`);
+      seen.add(name);
+      domains.add(domain);
+    }
+    return names;
+  };
+  const names: CallerNames = { web: read('web'), tunnel: read('tunnel'), verifier: read('verifier') };
+  // Every workload that calls is in this service's own mesh.
+  if (domains.size !== 1) throw new Error(`${Object.values(CALLER_VARIABLES).join(', ')} must all be of one trust domain`);
+  return names;
+}
 
 export function readAuthConfig(env: Env): AuthConfig {
   const clients: ClientSpec[] = [];
@@ -134,20 +177,10 @@ export function readAuthConfig(env: Env): AuthConfig {
   if (new Set(clients.map((client) => client.audience)).size !== clients.length) {
     throw new Error('the clients audiences must differ: one token must never be valid for two clients');
   }
-  const edge = env['EDGE_CLIENT_IDS'];
-  const edgeClientIds = edge === undefined ? DEFAULT_EDGE_CLIENT_IDS : edge.split(',').map((id) => id.trim()).filter((id) => id !== '');
-  // Set but empty would switch the edge narrowing and the edge budget off.
-  if (edgeClientIds.length === 0) throw new Error('EDGE_CLIENT_IDS must name at least one identity (unset it for the default)');
-  // A typo, or the web's or the API's own identity, would leave the real edge unnarrowed.
-  for (const id of edgeClientIds) {
-    const account = EDGE_IDENTITY.exec(id)?.[1];
-    if (account === undefined || NOT_EDGE_ACCOUNTS.has(account)) {
-      throw new Error(`EDGE_CLIENT_IDS: ${id} is not an edge identity (<service account>.nwfl-edge.serviceaccount.identity.linkerd.<trust domain>)`);
-    }
-  }
+  const callers = callersOf(env);
   // OFFICER-VERIFY: switched off, CHAPTER_GROUP_NAME is not read at all (fix round 1: off is as before).
   const officerVerify = officerVerifyOf(env['OFFICER_VERIFY']) ? { chapterGroup: chapterGroupOf(env['CHAPTER_GROUP_NAME']) } : null;
-  return { clients, edgeClientIds, groupPrefix: parseGroupPrefix(env['SITE_GROUP_PREFIX']), officerVerify };
+  return { clients, callers, groupPrefix: parseGroupPrefix(env['SITE_GROUP_PREFIX']), officerVerify };
 }
 
 /**

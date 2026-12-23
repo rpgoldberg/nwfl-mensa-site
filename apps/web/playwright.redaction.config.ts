@@ -16,7 +16,7 @@ import { ACCOUNTS } from './e2e/stand-in';
 
 // The servers start from Playwright's main process only; a worker loads this file too, and needs none of it.
 const tls: IdpCertificate = process.env['TEST_WORKER_INDEX'] === undefined ? idpCertificate() : { key: '', cert: '', caFile: '' };
-const client = { id: 'nwfl-site-redact', secret: randomBytes(24).toString('base64url') };
+const client = { id: 'nwfl-site', secret: randomBytes(24).toString('base64url') };
 const redirects = { REDIRECT_URI: `${REDACTION.memberSiteUrl}/auth/callback`, POST_LOGOUT_REDIRECT_URI: `${REDACTION.memberSiteUrl}/signed-out` };
 
 export default defineConfig({

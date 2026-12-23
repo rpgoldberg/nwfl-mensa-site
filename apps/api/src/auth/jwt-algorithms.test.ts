@@ -8,6 +8,7 @@ import { type JWK, createLocalJWKSet } from 'jose';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientKind } from './caller.js';
 import { toClientConfigs } from './config.js';
+import { accessTokenClaims } from '../../test/helpers/token-claims.js';
 import { type ClientConfig, createJwtVerifier } from './jwt.js';
 
 const ISS = 'https://login.example.org/application/o/nwfl-site/';
@@ -37,7 +38,7 @@ const b64 = (value: unknown): string => Buffer.from(JSON.stringify(value)).toStr
 /** A token whose header says `alg`, truly signed by `pair` with that algorithm's hash (HS*: keyed with the public key's text). */
 function forge(pair: Pair, alg: string, kid?: string, claims: Record<string, unknown> = {}): string {
   const now = Math.floor(Date.now() / 1000);
-  const text = `${b64({ alg, ...(kid === undefined ? {} : { kid }) })}.${b64({ iss: ISS, aud: 'nwfl-site', sub: SUB, iat: now, exp: now + 300, ...claims })}`;
+  const text = `${b64({ alg, ...(kid === undefined ? {} : { kid }) })}.${b64({ ...accessTokenClaims({ iss: ISS, sub: SUB }), iat: now, exp: now + 300, ...claims })}`;
   const hash = `sha${/(256|384|512)/.exec(alg)?.[1] ?? '256'}`;
   let signature: Buffer;
   if (alg === 'none') signature = Buffer.alloc(0);

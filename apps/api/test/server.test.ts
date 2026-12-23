@@ -7,8 +7,9 @@ import type { Db } from '../src/db/pool.js';
 import { EventService } from '../src/gen/nwfl/mensa/v1/event_pb.js';
 import { RedactionPolicyService } from '../src/gen/nwfl/mensa/v1/redaction_pb.js';
 import type { TokenVerifier } from '../src/auth/caller.js';
-import { MAX_EDGE_STREAMS_PER_CLIENT, READ_MAX_BYTES } from '../src/grpc/server.js';
-import { HEALTH, NEWSLETTER, edgeHeaders, edgeVerifier } from './helpers/edge.js';
+import { READ_MAX_BYTES } from '../src/grpc/server.js';
+import { CALLERS, STRANGER, WEB } from './helpers/callers.js';
+import { HEALTH, callHeaders } from './helpers/calls.js';
 import { createStructuredLogger } from '../src/platform/logger.js';
 import { startTelemetry } from '../src/platform/telemetry.js';
 import { startServer } from '../src/server.js';
@@ -38,7 +39,7 @@ function connectRefused(port: number): Promise<boolean> {
   });
 }
 
-const base = { host: '127.0.0.1', grpcPort: 0, healthPort: 0 };
+const base = { host: '127.0.0.1', grpcPort: 0, healthPort: 0, callers: 'unchecked' as const };
 
 /** Readiness probes only: these tests never reach a handler that needs rows. */
 const fakeDb = (query: () => Promise<unknown>): Db => ({ query }) as unknown as Db;
@@ -115,31 +116,22 @@ describe('startServer', () => {
     expect(await officerRead()).toBe('ok');
   });
 
-  it('hands the configured edge identities and its verifier to the caller gate and the edge admission', async () => {
-    const { sink } = captureLogs();
-    const server = await startServer({ ...base, db: fakeDb(() => Promise.resolve({})), logger: createStructuredLogger({ sink }), edgeClientIds: ['edge.example'], verifier: edgeVerifier });
+  it('hands the configured caller names to the port and logs a refused call as an event of its own', async () => {
+    const { lines, sink } = captureLogs();
+    const server = await startServer({ ...base, db: fakeDb(() => Promise.resolve({})), logger: createStructuredLogger({ sink }), callers: CALLERS });
     const baseUrl = `http://127.0.0.1:${server.grpcPort}`;
-    const viaEdge = (path: string, token?: string): http2.OutgoingHttpHeaders => edgeHeaders(path, token, { 'l5d-client-id': 'edge.example' });
-    const statusOf = (res: Awaited<ReturnType<typeof h2Request>>): unknown => res.trailers['grpc-status'] ?? res.headers['grpc-status'];
-    const session = http2.connect(baseUrl);
-    session.on('error', () => {});
+    const call = async (path: string, name?: string): Promise<unknown> => {
+      const res = await h2Request(baseUrl, callHeaders(path, { name }), new Uint8Array(5));
+      return res.trailers['grpc-status'] ?? res.headers['grpc-status'];
+    };
     try {
-      // Admission: no token is refused at once; the gate: the agent reaches only its own service.
-      expect(statusOf(await h2Request(baseUrl, viaEdge(NEWSLETTER), new Uint8Array(5)))).toBe('16');
-      expect(statusOf(await h2Request(baseUrl, viaEdge(HEALTH, 'agent-token'), new Uint8Array(5)))).toBe('7');
-      // The agent's budget: its streams held, its next call is refused and a site call is not.
-      const held = Array.from({ length: MAX_EDGE_STREAMS_PER_CLIENT }, () => {
-        const stream = session.request(viaEdge(NEWSLETTER, 'agent-token'));
-        stream.on('error', () => {});
-        stream.write(new Uint8Array([0, 0, 0, 0, 10]));
-        return stream;
-      });
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(statusOf(await h2Request(baseUrl, viaEdge(NEWSLETTER, 'agent-token'), new Uint8Array(5)))).toBe('8');
-      expect(statusOf(await h2Request(baseUrl, edgeHeaders(HEALTH, undefined, { 'l5d-client-id': undefined }), new Uint8Array(5)))).toBe('0');
-      held.forEach((stream) => stream.close());
+      expect(await call(HEALTH)).toBe('0');
+      expect(await call(HEALTH, WEB)).toBe('0');
+      expect(await call(HEALTH, STRANGER)).toBe('7');
+      expect(lines.filter((line) => line['msg'] === 'caller refused')).toEqual([
+        expect.objectContaining({ level: 'warn', component: 'grpc', service: 'grpc.health.v1.Health', kind: 'other', reason: 'not one of the callers of this service' }),
+      ]);
     } finally {
-      session.destroy();
       await server.close();
     }
   });

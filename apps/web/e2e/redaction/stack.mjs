@@ -483,6 +483,8 @@ try {
       HEALTH_PORT: String(healthPort),
       LOG_LEVEL: 'warn',
       FINALS_KEEPER_MS: '1000',
+      // No mesh here, so no caller's name to check (apps/api/src/auth/caller-names.ts).
+      CALLER_NAMES: 'off',
       ...(oidc.issuer ? { SITE_OIDC_ISSUER: oidc.issuer } : {}),
       ...(oidc.jwks ? { SITE_OIDC_JWKS_URL: oidc.jwks } : {}),
       ...(oidc.ca ? { NODE_EXTRA_CA_CERTS: oidc.ca } : {}),

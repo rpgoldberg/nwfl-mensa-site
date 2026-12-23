@@ -11,6 +11,7 @@ import { DATABASE_TLS_NEEDED, createPool, poolConfigFromEnv } from '../../src/db
 import { createWorkerPool } from '../../src/pdf/worker.js';
 import { runSeed } from '../../src/seed/seed.js';
 import { APP, APP_PW, WORKER, WORKER_PW, dropDatabase, freshDatabase, live, migrate, url, urlFor } from '../helpers/pg.js';
+import { CALLER_ENV } from '../helpers/callers.js';
 import { type TlsPg, fileWith, tlsPg } from '../helpers/tls-pg.js';
 
 const API = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -77,13 +78,24 @@ describe('a production program and its database connection', () => {
 
     it.each(['src/main.ts', 'src/worker.ts'])('%s stops at once and says what it needs', (program) => {
       const { PATH = '' } = process.env;
-      const env = { ...plain, PATH, HOST: '127.0.0.1', ...(program === 'src/worker.ts' ? { DATABASE_URL: plain.DATABASE_URL.replace('nwfl:', 'nwfl_worker:') } : {}) };
+      const env = { ...plain, ...CALLER_ENV, PATH, HOST: '127.0.0.1', ...(program === 'src/worker.ts' ? { DATABASE_URL: plain.DATABASE_URL.replace('nwfl:', 'nwfl_worker:') } : {}) };
       const run = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings', '--import', './test/helpers/ts-resolve.mjs', program], { cwd: API, env, encoding: 'utf8', timeout: 25_000 });
       const said = `${run.stdout}${run.stderr}`;
       expect(run.signal, said).toBeNull();
       expect(run.status, said).toBe(1);
       expect(said).toContain(DATABASE_TLS_NEEDED);
       expect(said).not.toContain(PASSWORD);
+    });
+
+    // The names of the API's callers (src/auth/config.ts) are asked for first.
+    it('src/main.ts stops at once without its callers\' names, and cannot be told to go without', () => {
+      for (const [extra, need] of [[{}, 'WEB_CLIENT_IDS must name at least one caller'], [{ ...CALLER_ENV, CALLER_NAMES: 'off' }, 'CALLER_NAMES must not be off in production']] as const) {
+        const env = { ...plain, ...extra, PATH: process.env['PATH'] ?? '', HOST: '127.0.0.1' };
+        const run = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings', '--import', './test/helpers/ts-resolve.mjs', 'src/main.ts'], { cwd: API, env, encoding: 'utf8', timeout: 25_000 });
+        const said = `${run.stdout}${run.stderr}`;
+        expect(run.status, said).toBe(1);
+        expect(said).toContain(need);
+      }
     });
 
     // The issue loader and the links command: test/load/load-unit.test.ts and links-unit.test.ts.

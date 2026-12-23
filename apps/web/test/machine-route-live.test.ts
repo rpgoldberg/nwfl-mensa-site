@@ -152,7 +152,7 @@ describe.skipIf(!live)('the machine route in front of the real API', () => {
     const { privateKey, publicKey } = await generateKeyPair('RS256');
     const jwks = createLocalJWKSet({ keys: [{ ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' }] });
     mint = ({ aud, sub, scope }) =>
-      new SignJWT(scope === undefined ? {} : { scope }).setProtectedHeader({ alg: 'RS256', kid: 'k1' }).setIssuer(ISSUER).setAudience(aud).setSubject(sub).setIssuedAt().setExpirationTime('10m').sign(privateKey);
+      new SignJWT({ azp: aud, ...(scope === undefined ? {} : { scope }) }).setProtectedHeader({ alg: 'RS256', kid: 'k1' }).setIssuer(ISSUER).setAudience(aud).setSubject(sub).setIssuedAt().setExpirationTime('10m').sign(privateKey);
     const keys = jwks;
     const jwt = jwtModule.createJwtVerifier([
       { kind: 'linkcheck', issuer: ISSUER, audience: 'nwfl-linkcheck', jwks: keys, scope: 'links.check', subject: 'svc-nwfl-linkcheck' },
@@ -179,7 +179,7 @@ describe.skipIf(!live)('the machine route in front of the real API', () => {
           issuing === 'linkcheck'
             ? { aud: 'nwfl-linkcheck', sub: 'svc-nwfl-linkcheck', scope: 'links.check' }
             : issuing === 'site'
-              ? { aud: 'nwfl-site', sub: randomUUID(), scope: 'links.check' }
+              ? { aud: 'nwfl-site', sub: randomUUID(), scope: 'openid links.check' }
               : { aud: 'nwfl-elsewhere', sub: 'svc-nwfl-linkcheck', scope: 'links.check' };
         void mint(claims).then((token) => {
           issued.push(token);

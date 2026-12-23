@@ -44,9 +44,9 @@
 // A caller of the wrong kind gets PERMISSION_DENIED; no token where one is
 // required gets UNAUTHENTICATED.
 //
-// The mesh identity header l5d-client-id only ever NARROWS: a call that
-// arrived through the edge (cloudflared) may reach the agent, verifier and
-// link checker services and nothing else. linkerd2-proxy v2.359.0, the proxy of Linkerd
+// The mesh identity header l5d-client-id only ever NARROWS: each service is
+// served only to the workloads listed for it (caller-names.ts), and the token
+// is checked all the same. linkerd2-proxy v2.359.0, the proxy of Linkerd
 // edge-26.6.3, sets the header from the mTLS peer identity on every inbound
 // HTTP request, replacing a client-sent value, and removes it when there is no
 // identity (linkerd/app/inbound/src/http/set_identity_header.rs lines 79-85,
@@ -56,6 +56,7 @@
 // on their own, and the mesh policy is the first line.
 // ============================================================================
 import { Code, ConnectError, type ContextValues, type Interceptor, createContextKey } from '@connectrpc/connect';
+import { type CallerCheck, refusedCaller } from './caller-names.js';
 import { DEFAULT_SITE_GROUP_PREFIX, internalGroups, withholdPower } from './groups.js';
 import { type StandingKind, holdsOfficerPower, readsAsMember, readsEventsAsMember } from './standing-policy.js';
 
@@ -110,19 +111,6 @@ export const MACHINE_SERVICES: Readonly<Record<'agent' | 'verifier' | 'linkcheck
   verifier: VERIFIER_SERVICE,
   linkcheck: LINKCHECK_SERVICE,
 });
-const EDGE_SERVICES = new Set(Object.values(MACHINE_SERVICES));
-export const DEFAULT_EDGE_CLIENT_IDS: readonly string[] = ['cloudflared.nwfl-edge.serviceaccount.identity.linkerd.cluster.local'];
-
-/**
- * Whether an l5d-client-id value names an edge identity. Compared without
- * case, and any entry of a list counts: the header only ever narrows, so
- * reading more values as the edge can only refuse more.
- */
-export function isEdgePeer(header: string | readonly string[] | null | undefined, edge: ReadonlySet<string>): boolean {
-  if (header === null || header === undefined) return false;
-  const lower = new Set([...edge].map((id) => id.toLowerCase()));
-  return (typeof header === 'string' ? [header] : header).some((value) => value.split(',').some((id) => lower.has(id.trim().toLowerCase())));
-}
 
 export function audienceFor(groups: readonly string[], member: boolean): Audience {
   if (groups.includes('nwfl-officers')) return 'officers';
@@ -146,8 +134,8 @@ const BEARER = /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/i;
 export interface AuthOptions {
   verifier: TokenVerifier;
   standing?: MemberStanding;
-  /** Mesh identities of the edge (cloudflared). */
-  edgeClientIds?: readonly string[];
+  /** Who may call which service, by mesh name (caller-names.ts). */
+  callers: CallerCheck;
   /** The chapter's group prefix (SITE_GROUP_PREFIX, groups.ts); default nwfl-. */
   groupPrefix?: string;
   /** OFFICER_VERIFY (auth/config.ts): whether an officer power needs member standing too; default off. */
@@ -203,14 +191,12 @@ function admit(service: string, caller: Caller): void {
 
 export function authInterceptor(options: AuthOptions): Interceptor {
   const standing = options.standing ?? noStanding;
-  const edge = new Set(options.edgeClientIds ?? DEFAULT_EDGE_CLIENT_IDS);
   const groupPrefix = options.groupPrefix ?? DEFAULT_SITE_GROUP_PREFIX;
   const officerVerify = options.officerVerify === true;
   return (next) => async (req) => {
     const service = req.service.typeName;
-    const peer = req.header.get('l5d-client-id');
-    // One identity or none: the proxy replaces the header, so a list means it did not.
-    if (peer !== null && (peer.includes(',') || (isEdgePeer(peer, edge) && !EDGE_SERVICES.has(service)))) {
+    // Refused, and logged, before it gets here (grpc/server.ts); checked again, so no route is without it.
+    if (refusedCaller(service, req.header.get('l5d-client-id'), options.callers) !== undefined) {
       throw new ConnectError('not served on this path', Code.PermissionDenied);
     }
     const caller = await establish(req.header.get('authorization'), options.verifier, standing, groupPrefix, officerVerify);

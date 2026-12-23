@@ -15,11 +15,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Health, HealthCheckRequestSchema } from '../../src/gen/grpc/health/v1/health_pb.js';
 import { healthRoutes } from '../../src/grpc/health.js';
 import { accessLogInterceptor } from '../../src/grpc/interceptors.js';
-import { MAX_ACTIVE_STREAMS, MAX_CONCURRENT_STREAMS, MAX_EDGE_STREAMS, MAX_EDGE_STREAMS_PER_CLIENT, READ_MAX_BYTES, createGrpcServer } from '../../src/grpc/server.js';
+import { MAX_ACTIVE_STREAMS, MAX_CONCURRENT_STREAMS, READ_MAX_BYTES, createGrpcServer } from '../../src/grpc/server.js';
 import { createStructuredLogger } from '../../src/platform/logger.js';
 import { createReadiness } from '../../src/readiness.js';
-import type { TokenVerifier } from '../../src/auth/caller.js';
-import { EDGE, HEALTH, LINKCHECK, NEWSLETTER, VERIFIER, createEdgeServer, edgeHeaders } from '../helpers/edge.js';
+import { CALLERS, CHECKER, STRANGER, TUNNEL, WEB } from '../helpers/callers.js';
+import { callHeaders } from '../helpers/calls.js';
 import { grpcFrame, h2Request } from '../helpers/h2.js';
 import { captureLogs, closeHard, listen } from '../helpers/servers.js';
 
@@ -50,6 +50,7 @@ describe('the gRPC port after A1-FIX', () => {
       },
     });
     server = createGrpcServer({
+      callers: 'unchecked',
       routes: healthRoutes(readiness),
       interceptors: [accessLogInterceptor(logger)],
       logger,
@@ -146,12 +147,12 @@ describe('the gRPC port after A1-FIX', () => {
   });
 
   describe('bounds', () => {
-    it('holds at most 128 MiB in request buffers across the whole process, site and edge budgets together', () => {
-      expect((MAX_ACTIVE_STREAMS + MAX_EDGE_STREAMS) * READ_MAX_BYTES).toBeLessThanOrEqual(128 * 1024 * 1024);
+    it('holds at most 128 MiB in request buffers on one connection', () => {
+      expect(MAX_CONCURRENT_STREAMS * READ_MAX_BYTES).toBeLessThanOrEqual(128 * 1024 * 1024);
     });
 
-    it(`advertises ${MAX_CONCURRENT_STREAMS} concurrent streams per connection: room for both budgets, and no more`, async () => {
-      expect(MAX_CONCURRENT_STREAMS).toBe(MAX_ACTIVE_STREAMS + MAX_EDGE_STREAMS);
+    it(`advertises ${MAX_CONCURRENT_STREAMS} concurrent streams per connection: above the budget, so a call past it is refused, not queued`, async () => {
+      expect(MAX_CONCURRENT_STREAMS).toBeGreaterThan(MAX_ACTIVE_STREAMS);
       const session = http2.connect(baseUrl);
       try {
         await new Promise<void>((resolve) => session.once('remoteSettings', () => resolve()));
@@ -204,17 +205,24 @@ describe('the gRPC port after A1-FIX', () => {
   });
 });
 
-// STACK-FIX (blocker), then API-FIX3: an edge stream is admitted only once its
-// bearer token is verified, at stream start, and then to its own client's
-// budget: the agent's four or the verifier's four. A stream with no valid
-// token is refused at once and holds nothing, so neither held streams from the
-// internet nor one client's slow calls can take the other's slots, or the site's.
-describe('edge admission', () => {
+// A call whose mesh name may not call the service is refused at stream start: it holds no slot, reaches no
+// handler, and is logged as an event of its own, with no name, token or path of the caller's.
+describe('callers by name, at stream start', () => {
+  const { lines, sink } = captureLogs();
   let server: http2.Http2Server;
   let baseUrl: string;
+  let handled = 0;
 
   beforeAll(async () => {
-    server = createEdgeServer({ receiveDeadlineMs: 2_000, maxActiveStreams: 3, maxEdgeStreamsPerClient: 2 });
+    const logger = createStructuredLogger({ sink });
+    server = createGrpcServer({
+      callers: CALLERS,
+      logger,
+      interceptors: [accessLogInterceptor(logger)],
+      routes: healthRoutes(createReadiness({ query: () => ((handled += 1), Promise.resolve({})) })),
+      receiveDeadlineMs: 2_000,
+      maxActiveStreams: 2,
+    });
     baseUrl = await listen(server);
   });
 
@@ -222,164 +230,63 @@ describe('edge admission', () => {
     await closeHard(server);
   });
 
-  const statusOf = (res: Awaited<ReturnType<typeof h2Request>>): string | undefined =>
-    (res.trailers['grpc-status'] ?? res.headers['grpc-status']) as string | undefined;
-  const call = async (headers: http2.OutgoingHttpHeaders): Promise<string | undefined> => statusOf(await h2Request(baseUrl, headers, grpcFrame(new Uint8Array())));
-
-  /** Opens `count` streams that announce a body and never send it, the way the starvation probes do. */
-  const hold = async (count: number, headers: http2.OutgoingHttpHeaders) => {
-    const sessions = [http2.connect(baseUrl), http2.connect(baseUrl)];
-    sessions.forEach((session) => session.on('error', () => {}));
-    const streams: http2.ClientHttp2Stream[] = [];
-    for (let i = 0; i < count; i += 1) {
-      const stream = (sessions[i % 2] as http2.ClientHttp2Session).request(headers);
-      stream.on('error', () => {});
-      stream.write(new Uint8Array([0, 0, 0, 0, 10]));
-      streams.push(stream);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    return {
-      open: (): number => streams.filter((stream) => !stream.closed).length,
-      release: async (): Promise<void> => {
-        streams.forEach((stream) => stream.close());
-        sessions.forEach((session) => session.destroy());
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      },
-    };
+  const call = async (headers: http2.OutgoingHttpHeaders): Promise<string | undefined> => {
+    const res = await h2Request(baseUrl, headers, checkFrame());
+    return (res.trailers['grpc-status'] ?? res.headers['grpc-status']) as string | undefined;
   };
 
-  it('refuses an edge stream with no valid token at once, so held ones take no slot from the agent or the verifier', async () => {
-    const anonymous = await hold(20, edgeHeaders(NEWSLETTER));
-    const forged = await hold(20, edgeHeaders(VERIFIER, 'forged-token'));
-    try {
-      expect(anonymous.open() + forged.open()).toBe(0);
-      for (let i = 0; i < 5; i += 1) {
-        expect(await call(edgeHeaders(NEWSLETTER, 'agent-token'))).toBe('0');
-        expect(await call(edgeHeaders(VERIFIER, 'verifier-token'))).toBe('0');
-      }
-      expect(await call(edgeHeaders(NEWSLETTER))).toBe('16');
-    } finally {
-      await anonymous.release();
-      await forged.release();
+  it('answers a health check with no name and the site\'s, and nothing else with no name', async () => {
+    expect(await call(callHeaders(CHECK))).toBe('0');
+    expect(await call(callHeaders(CHECK, { name: WEB }))).toBe('0');
+    for (const service of ['EventService/ListVenues', 'MembershipVerifierService/ListPendingVerifications', 'NewsletterService/ListEditions', 'NoSuch/Get']) {
+      expect(await call(callHeaders(`/nwfl.mensa.v1.${service}`)), service).toBe('7');
     }
   });
 
-  it('gives the agent and the verifier a budget each: one client full leaves the other and the site served', async () => {
-    const agent = await hold(2, edgeHeaders(NEWSLETTER, 'agent-token'));
+  it('logs each refusal once, with service, kind and reason, and never the name, the token or a made-up path', async () => {
+    const before = handled;
+    lines.length = 0;
+    for (const name of [STRANGER, TUNNEL, CHECKER, `${WEB}, ${STRANGER}`]) expect(await call(callHeaders(CHECK, { name, token: CANARY })), name).toBe('7');
+    expect(await call(callHeaders(`/${CANARY.replaceAll('-', '')}/Get`, { name: WEB, token: CANARY }))).toBe('7');
+    expect(handled).toBe(before);
+    expect(lines.filter((line) => line['msg'] === 'caller refused').map(({ service, kind, reason }) => [service, kind, reason])).toEqual([
+      ['grpc.health.v1.Health', 'other', 'not one of the callers of this service'],
+      ['grpc.health.v1.Health', 'tunnel', 'not one of the callers of this service'],
+      ['grpc.health.v1.Health', 'verifier', 'not one of the callers of this service'],
+      ['grpc.health.v1.Health', 'several', 'several caller names'],
+      ['unknown', 'web', 'no such service'],
+    ]);
+    const events = JSON.stringify(lines.filter((line) => line['msg'] === 'caller refused'));
+    for (const secret of ['serviceaccount', 'CANARY']) expect(events).not.toContain(secret);
+  });
+
+  it('gives a refused stream no slot, however many are held open', async () => {
+    const session = http2.connect(baseUrl);
+    session.on('error', () => {});
+    const held = Array.from({ length: 10 }, () => {
+      const stream = session.request(callHeaders(CHECK, { name: STRANGER }));
+      stream.on('error', () => {});
+      stream.write(new Uint8Array([0, 0, 0, 0, 10]));
+      return stream;
+    });
     try {
-      expect(agent.open()).toBe(2);
-      expect(await call(edgeHeaders(NEWSLETTER, 'agent-token'))).toBe('8');
-      expect(await call(edgeHeaders(VERIFIER, 'verifier-token'))).toBe('0');
-      expect(await call(grpcHeaders())).toBe('0');
-    } finally {
-      await agent.release();
-    }
-    expect(await call(edgeHeaders(NEWSLETTER, 'agent-token'))).toBe('0');
-  });
-
-  it('gives the link checker a budget of its own (L-ITEM): it full leaves the agent, the verifier and the site served', async () => {
-    const linkcheck = await hold(2, edgeHeaders(LINKCHECK, 'linkcheck-token'));
-    try {
-      expect(linkcheck.open()).toBe(2);
-      expect(await call(edgeHeaders(LINKCHECK, 'linkcheck-token'))).toBe('8');
-      expect(await call(edgeHeaders(NEWSLETTER, 'agent-token'))).toBe('0');
-      expect(await call(edgeHeaders(VERIFIER, 'verifier-token'))).toBe('0');
-      expect(await call(grpcHeaders())).toBe('0');
-    } finally {
-      await linkcheck.release();
-    }
-    expect(await call(edgeHeaders(LINKCHECK, 'linkcheck-token'))).toBe('0');
-  });
-
-  it('refuses at once a link checker stream for any other service, and any other token on its service', async () => {
-    const elsewhere = await hold(4, edgeHeaders(VERIFIER, 'linkcheck-token'));
-    expect(elsewhere.open()).toBe(0);
-    await elsewhere.release();
-    for (const path of [NEWSLETTER, VERIFIER, HEALTH]) expect(await call(edgeHeaders(path, 'linkcheck-token'))).toBe('7');
-    for (const token of ['agent-token', 'verifier-token', 'site-token']) expect(await call(edgeHeaders(LINKCHECK, token))).toBe('7');
-    expect(await call(edgeHeaders(LINKCHECK))).toBe('16');
-  });
-
-  it('refuses at once an edge stream whose token belongs to another service or a site user, so it holds no slot either', async () => {
-    const elsewhere = await hold(4, edgeHeaders(HEALTH, 'agent-token'));
-    expect(elsewhere.open()).toBe(0);
-    await elsewhere.release();
-    expect(await call(edgeHeaders(VERIFIER, 'agent-token'))).toBe('7');
-    expect(await call(edgeHeaders(NEWSLETTER, 'verifier-token'))).toBe('7');
-    expect(await call(edgeHeaders(NEWSLETTER, 'site-token'))).toBe('7');
-    expect(await call(edgeHeaders(HEALTH, 'agent-token'))).toBe('7');
-  });
-
-  it('counts a case variant and a list naming the edge as edge calls', async () => {
-    expect(await call(edgeHeaders(NEWSLETTER, undefined, { 'l5d-client-id': EDGE.toUpperCase() }))).toBe('16');
-    expect(await call(edgeHeaders(NEWSLETTER, undefined, { 'l5d-client-id': `web.example, ${EDGE}` }))).toBe('16');
-  });
-
-  it('does not let site calls use the edge budgets either', async () => {
-    const site = await hold(3, grpcHeaders());
-    try {
-      expect(await call(grpcHeaders())).toBe('8');
-      expect(await call(edgeHeaders(NEWSLETTER, 'agent-token'))).toBe('0');
-    } finally {
-      await site.release();
-    }
-  });
-
-  it('counts nothing for a stream that closed while its token was being checked, so slots never leak', async () => {
-    // A verifier that answers only when told: the streams close first.
-    const waiting: Array<() => void> = [];
-    const slow: TokenVerifier = {
-      verify: (token) =>
-        new Promise((resolve, reject) => {
-          waiting.push(() => (token === 'agent-token' ? resolve({ client: 'agent', subject: 'svc-nwfl-newsletter', groups: [], scopes: ['newsletter.read'] }) : reject(new Error('no'))));
-        }),
-    };
-    const gated = createEdgeServer({ verifier: slow, maxEdgeStreamsPerClient: 2 });
-    const url = await listen(gated);
-    try {
-      const session = http2.connect(url);
-      session.on('error', () => {});
-      for (const token of ['agent-token', 'agent-token', 'agent-token', 'forged']) {
-        const stream = session.request(edgeHeaders(NEWSLETTER, token));
-        stream.on('error', () => {});
-        stream.close();
-      }
       await new Promise((resolve) => setTimeout(resolve, 100));
-      waiting.splice(0).forEach((answer) => answer());
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      // Both of the agent's slots are still free.
-      const held = [0, 1].map(() => {
-        const stream = session.request(edgeHeaders(NEWSLETTER, 'agent-token'));
-        stream.on('error', () => {});
-        stream.write(new Uint8Array([0, 0, 0, 0, 10]));
-        return stream;
-      });
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      waiting.splice(0).forEach((answer) => answer());
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(held.filter((stream) => !stream.closed)).toHaveLength(2);
+      expect(await call(callHeaders(CHECK, { name: WEB }))).toBe('0');
+    } finally {
       held.forEach((stream) => stream.close());
       session.destroy();
-    } finally {
-      await closeHard(gated);
     }
-  });
-
-  it('splits the edge into three client budgets of four (the agent, the verifier, the link checker), twelve in all', () => {
-    expect(MAX_EDGE_STREAMS_PER_CLIENT).toBe(4);
-    expect(MAX_EDGE_STREAMS).toBe(3 * MAX_EDGE_STREAMS_PER_CLIENT);
   });
 });
 
-// One connection can hold both budgets at once: the mesh proxy may carry all
-// of the pod's traffic over a single connection, and then a per-connection cap
-// below the two budgets would bind first and starve the site behind the edge.
-describe('the per-connection cap and the budgets, on one connection', () => {
+// The mesh proxy may carry all of the pod's traffic over a single connection: a per-connection cap at or below
+// the budget would then queue a call that should be refused at once.
+describe('the per-connection cap and the budget, on one connection', () => {
   let server: http2.Http2Server;
   let baseUrl: string;
 
   beforeAll(async () => {
-    server = createEdgeServer({ receiveDeadlineMs: 5_000 });
+    server = createGrpcServer({ callers: 'unchecked', routes: healthRoutes(createReadiness({ query: () => Promise.resolve({}) })), receiveDeadlineMs: 5_000 });
     baseUrl = await listen(server);
   });
 
@@ -429,27 +336,7 @@ describe('the per-connection cap and the budgets, on one connection', () => {
     };
   };
 
-  it('runs the full edge budget and the full site budget on a single connection', async () => {
-    const session = http2.connect(baseUrl);
-    session.on('error', () => {});
-    const { hold, open, release } = holder(session);
-    try {
-      await new Promise<void>((resolve) => session.once('remoteSettings', () => resolve()));
-      hold(MAX_EDGE_STREAMS_PER_CLIENT, edgeHeaders(NEWSLETTER, 'agent-token'));
-      hold(MAX_EDGE_STREAMS_PER_CLIENT, edgeHeaders(VERIFIER, 'verifier-token'));
-      hold(MAX_EDGE_STREAMS_PER_CLIENT, edgeHeaders(LINKCHECK, 'linkcheck-token'));
-      hold(MAX_ACTIVE_STREAMS - 1);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(open()).toBe(MAX_EDGE_STREAMS + MAX_ACTIVE_STREAMS - 1);
-      // The site's last slot, on the same connection: served, not queued behind the cap.
-      expect(await check(session)).toBe('0');
-    } finally {
-      await release();
-      session.destroy();
-    }
-  });
-
-  it('refuses a site call over its budget at once, on the same connection, instead of queueing it', async () => {
+  it('refuses a call over the budget at once, on the same connection, instead of queueing it', async () => {
     const session = http2.connect(baseUrl);
     session.on('error', () => {});
     const { hold, open, release } = holder(session);
