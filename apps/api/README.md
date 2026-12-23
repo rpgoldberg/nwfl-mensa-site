@@ -186,6 +186,17 @@ This repository's whole history is meant to be publishable.
 
 ## Contract
 
+A kind of piece the API does not know is on no list, page, search, issue or
+officers' screen of it: the reads take only the kinds on one list
+(`src/content/readable.ts` `LISTED_KINDS`), so rolling the API back past the
+release that brought a kind shows nothing of it
+(`test/content/unknown-kinds.test.ts`).
+
+`proto/media/pictures/v1/picture_store.proto` is the picture store's contract,
+vendored as agreed with its service: never edited here, and pinned by its hash
+in `test/pictures/store-contract.test.ts`. The tests use a store in memory in
+its place (`test/helpers/picture-store.ts`).
+
 `proto/nwfl/mensa/v1` holds the API: `EventService`, `ContentService`,
 `MembershipService`, `NewsletterService`, `MembershipVerifierService` and
 `SearchService`. The
@@ -1333,6 +1344,21 @@ The rules the database itself enforces:
   and times each event, and its payload never holds a membership number or a
   last name under any spelling; `content_version_editor` is append-only and a
   version is never deleted;
+- a picture set (0049, event pictures) goes to ready, approval and publishing
+  only while every question about each picture is answered, in texts a reader
+  can see, and only at READ COMMITTED; from ready on its
+  pictures, texts and places are frozen; it is never for the newsletter, an
+  edition (a pin, its layout, every issue) or email; a picture that is taken down is refused to everyone at
+  once and for good, and its id is never used again; a version made from the
+  live one keeps its pictures but a removed one. Two open questions of the
+  group (may a picture show people who were not asked; may a public text name
+  anyone) are one row, `picture_rule`, which only the Admin changes
+  (`picture_rule_set`, audited); it starts at the stricter answers. Sets start
+  CLOSED: none becomes ready, approved or published and no picture is given out
+  until the app role may call `picture_take_down` (a later migration, with the
+  API's own call) and the schema's owner runs `SELECT picture_sets_open(true,
+  'system:<the release>', NULL)`, a step taken once the API that shows sets is
+  live; the app role cannot run it;
 - a member's home has no street address, city or link; a `.docx` is
   officers-only; an edition's hosted PDF is a public file of that edition;
 - a sign-up keeps the first name, last name and membership number it typed
