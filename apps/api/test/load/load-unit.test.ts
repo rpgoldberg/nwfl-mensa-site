@@ -14,6 +14,7 @@ import {
   stdinKind,
 } from '../../src/load/load.js';
 import { MAX_ORIGINAL_BYTES } from '../../src/pdf/store.js';
+import { DATABASE_TLS_NEEDED } from '../../src/db/pool.js';
 import { MARKS, NAME, PHONE, bundleJson, membersPdf, sha256, stdinOf } from './bundle.js';
 
 const NO_DB = { DATABASE_URL: 'postgres://nobody:nothing@127.0.0.1:1/none' };
@@ -339,5 +340,12 @@ describe('runLoad before the database', () => {
     const { code, lines } = await run(['-'], { ...NO_DB, PGSSLMODE: 'prefer' }, stdinOf(JSON.stringify(json)));
     expect(code).toBe(1);
     expect(lines).toEqual(['load failed, nothing applied: error']);
+  });
+
+  it('exits 1 in production mode, saying what it needs, when the connection would not be verified', async () => {
+    const json = await bundleJson({ period: '2025-04' });
+    const { code, lines } = await run(['-'], { ...PRODUCTION, PGSSLMODE: 'require' }, stdinOf(JSON.stringify(json)));
+    expect(code).toBe(1);
+    expect(lines).toEqual([`load failed, nothing applied: ${DATABASE_TLS_NEEDED}`]);
   });
 });

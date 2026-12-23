@@ -1,4 +1,4 @@
-// The picture sets' migration (event pictures, M1): sets, pictures, their facts and places, and removal. Its number is
+// The picture sets' migration (event pictures): sets, pictures, their facts and places, and removal. Its number is
 // read from its file name, so it can be renumbered without touching this file. In order:
 //   AS WRITTEN  the F3 note in its header, the lock timeout first, no key action, rule or domain, no row of ours changed.
 //   APPLY       fresh and on top of the tree below it, once; exactly five tables, each under 0037's row security.
@@ -6,7 +6,7 @@
 //   PICTURE     an id is used once and never leaves; reserved, stored with all five copies, removed, erased.
 //   CLOSED      sets start closed, and only the schema's owner opens them, audited; closed, none moves on and none is served.
 //   READY       every fact answered, or the version does not become ready; asked again at approval and at publishing.
-//   RULES       PIC-PEOPLE and PIC-NAMES: each answer is one row the Admin switches, never a second migration.
+//   RULES       people who have not said yes, names under a public picture: each answer is one row the Admin switches, never a second migration.
 //   FREEZE      nothing about a picture changes from "ready" on, but the blanking of a removed picture's texts.
 //   NEWSLETTER  a set never goes to the newsletter, an edition, its layout, every issue or email; its kind never changes.
 //   CARRY       a version made from the live one keeps its pictures, but for a removed one.
@@ -24,10 +24,11 @@ import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PictureStoreService } from '../../src/gen/media/pictures/v1/picture_store_pb.js';
 import { type Api, insertId, startApi } from '../helpers/api.js';
-import { MIGRATOR, MIGRATOR_PW, WORKER, WORKER_PW, dockerExec, dropDatabase, freshDatabase, live, migrate, treeBelow, url, urlFor, withClient } from '../helpers/pg.js';
+import { APP, APP_PW, MIGRATOR, MIGRATOR_PW, WORKER, WORKER_PW, dockerExec, dropDatabase, freshDatabase, live, migrate, treeBelow, url, urlFor, withClient } from '../helpers/pg.js';
 import { BLANK, KEPT, SYMBOLS } from '../helpers/seen-texts.js';
 import { seenText } from '../../src/platform/seen.js';
 import { png } from '../helpers/made-up-pictures.js';
+import { REMOVALS, grantRemovals } from '../helpers/picture-grants.js';
 import { FakePictureStore, putParts } from '../helpers/picture-store.js';
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../migrations');
@@ -58,7 +59,7 @@ describe('the picture sets migration as written', () => {
 
   it('carries the F3 note in its header: row security, key actions, triggers, domain CHECKs and defaults', () => {
     const header = sql().split('\n').filter((line) => line.startsWith('--')).join('\n');
-    for (const said of [/F3/, /LISTED/, /NO ACTION/, /[Tt]riggers/, /[Nn]o domain/, /[Dd]efaults/, /PIC-PEOPLE/, /PIC-NAMES/]) expect(header).toMatch(said);
+    for (const said of [/F3/, /LISTED/, /NO ACTION/, /[Tt]riggers/, /[Nn]o domain/, /[Dd]efaults/, /people who have not said yes/, /may a public text name/]) expect(header).toMatch(said);
   });
 
   it('waits 5 s at most for a lock, as its first statement', () => {
@@ -251,6 +252,7 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
   beforeAll(async () => {
     api = await startApi('nwfl_pictures');
     pool = api.pool;
+    await grantRemovals(api.db);
     owner = new pg.Client({ connectionString: urlFor(MIGRATOR, MIGRATOR_PW, api.db) });
     worker = new pg.Client({ connectionString: urlFor(WORKER, WORKER_PW, api.db) });
     await owner.connect();
@@ -339,6 +341,19 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
       ]);
       const whole = await owner.query<{ t: string; p: string }>(`SELECT table_name AS t, privilege_type AS p FROM information_schema.table_privileges WHERE grantee = 'nwfl' AND table_name = ANY ($1) ORDER BY 1, 2`, [TABLES]);
       expect(whole.rows.map((r) => `${r.t} ${r.p}`)).toEqual(['picture SELECT', 'picture_entry DELETE', 'picture_entry SELECT', 'picture_place DELETE', 'picture_place SELECT', 'picture_rendition SELECT', 'picture_rule SELECT']);
+    });
+
+    it('gives the app role no take-down and no clearing until the api calls them', async () => {
+      const fresh = await freshDatabase('nwfl_pictures_acl');
+      try {
+        expect((await migrate(fresh)).code).toBe(0);
+        const may = (role: string, password: string): Promise<boolean[]> =>
+          withClient(urlFor(role, password, fresh), async (c) => (await c.query<{ ok: boolean }>(`SELECT has_function_privilege(current_user, f, 'EXECUTE') AS ok FROM unnest($1::text[]) f`, [[...REMOVALS, 'picture_servable(uuid, text)']])).rows.map((r) => r.ok));
+        expect(await may(APP, APP_PW)).toEqual([false, false, true]);
+        expect(await may(MIGRATOR, MIGRATOR_PW)).toEqual([true, true, true]);
+      } finally {
+        await dropDatabase(fresh);
+      }
     });
 
     it('gives the worker nothing, and nobody but the app role a call', async () => {
@@ -734,7 +749,7 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
     });
   });
 
-  describe('RULES: PIC-PEOPLE and PIC-NAMES, whatever the answer', () => {
+  describe('RULES: people who have not said yes, and names, whatever the answer', () => {
     /** Whether a public and a members picture with these facts can be made ready. */
     const passes = async (facts: Record<string, unknown>): Promise<string> => {
       const results = [];

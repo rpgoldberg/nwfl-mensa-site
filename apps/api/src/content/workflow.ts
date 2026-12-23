@@ -209,6 +209,9 @@ export async function loadItemAs(client: TxClient, caller: Caller, itemId: strin
   return loadItem(client, id);
 }
 
+/** A piece's web address, as content_item's own CHECK has it (0003). */
+const SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/;
+
 // Marker syntax: a members span, or a ::: fence line. A title or summary is always public.
 const MARKER = /:members\[|^\s*:::/m;
 
@@ -803,8 +806,13 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         const office = rows[0];
         if (office === undefined) throw invalid('unknown office');
         const { onBehalfOf } = requireOffice(caller, office.slug);
-        const item = (await client.query<{ id: string }>(`INSERT INTO content_item (slug, kind, office_id) VALUES ($1, $2, $3) RETURNING id`, [request.slug, kind, request.officeId]))
-          .rows[0] as { id: string };
+        // The form is checked here; for a taken address (this instant's included) the unique rule decides, and the insert
+        // adds nothing.
+        if (!SLUG.test(request.slug)) throw invalid('a web address has small letters, digits and hyphens only, and is at most 100 characters');
+        const item = (
+          await client.query<{ id: string }>(`INSERT INTO content_item (slug, kind, office_id) VALUES ($1, $2, $3) ON CONFLICT (slug) DO NOTHING RETURNING id`, [request.slug, kind, request.officeId])
+        ).rows[0];
+        if (item === undefined) throw new ConnectError('already exists', Code.AlreadyExists);
         const version = (
           await client.query<{ id: string }>(
             `INSERT INTO content_version (item_id, n, title, on_behalf_of, created_by_sub, acting_office_id) VALUES ($1, 1, $2, $3, $4, $5) RETURNING id`,

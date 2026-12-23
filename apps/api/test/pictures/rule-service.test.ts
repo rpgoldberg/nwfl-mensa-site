@@ -1,4 +1,4 @@
-// PictureService's rule (pictures/rule.ts): officers read the group's answers to PIC-PEOPLE and PIC-NAMES, the Admin
+// PictureService's rule (pictures/rule.ts): officers read the group's answers about people and names, the Admin
 // alone changes them, and nobody opens the picture sets from here. Every person is made up.
 import { type Client, Code } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

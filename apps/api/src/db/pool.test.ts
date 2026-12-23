@@ -29,9 +29,9 @@ describe('sslFromEnv', () => {
 });
 
 describe('poolConfigFromEnv', () => {
-  it('uses DATABASE_URL when present and lets PGSSLMODE win', () => {
-    const config = poolConfigFromEnv({ DATABASE_URL: 'postgres://u:p@h:5/d?sslmode=disable', PGSSLMODE: 'require' });
-    expect(config.connectionString).toBe('postgres://u:p@h:5/d?sslmode=disable');
+  it('uses DATABASE_URL when present, with the TLS PGSSLMODE names', () => {
+    const config = poolConfigFromEnv({ DATABASE_URL: 'postgres://u:p@h:5/d', PGSSLMODE: 'require' });
+    expect(config.connectionString).toBe('postgres://u:p@h:5/d');
     expect(config.ssl).toEqual({ rejectUnauthorized: false });
   });
 

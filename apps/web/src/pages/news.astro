@@ -12,10 +12,9 @@
 // S2: with that line, or the one to sign in again, the page says once which password to use.
 // A14: read with a signed-in reader's token (src/lib/auth/bearer.ts), the page
 // shows what the API sent that reader: a member gets each issue's members copy
-// and the newsletter's members articles and passages. A lapsed token gives the
-// public view and a line to sign in again (an enrolee's session only: one with
-// no nwfl enrolee group is told it has no member access); a token the API refuses, the public
-// view and a line to ask for help, since signing in again would be refused too.
+// and the newsletter's members articles and passages. A lapsed token, or one the API
+// refuses, gives the public view and one line to sign in again (an enrolee's session only: one with
+// no nwfl enrolee group is told it has no member access).
 // The articles section appears only once one is published, so the public page
 // is unchanged till then. Articles the API cannot give a signed-in reader leave
 // the issues listed, with a line saying so in their place and a 503, as Home
@@ -28,7 +27,7 @@ import ItemFiles from '../components/ItemFiles.astro';
 import CopyNotice from '../components/CopyNotice.astro';
 import PasswordNote from '../components/PasswordNote.astro';
 import SampleNotice from '../components/SampleNotice.astro';
-import TokenRefusedNote from '../components/TokenRefusedNote.astro';
+import SignInRunOut from '../components/SignInRunOut.astro';
 import Unavailable from '../components/Unavailable.astro';
 import { liveData, siteData } from '../data';
 import { formatDate } from '../data/format';
@@ -53,6 +52,7 @@ const membersSignIn = membersSignInLink(Astro.locals.session, auth, PUBLIC_ONLY,
 const loaded = live ? await attempt(() => live.news(reader, { signIn })) : { ok: true as const, value: undefined };
 const news = loaded.ok ? loaded.value : undefined;
 if (!loaded.ok || news?.itemsUnavailable) markUnavailable(Astro.response);
+const runOut = lapsed || news?.tokenRefused;
 const shown = newsIssues(news?.issues ?? [], visibleContent(await siteData.issues(), { publicOnly: PUBLIC_ONLY }));
 const current = currentIssue(shown.issues);
 const past = issuesByYear(shown.issues);
@@ -66,9 +66,8 @@ const items = news?.items ?? [];
 <Base {...p}>
   <h1>{p.title}</h1>
   <p class="lead">Pensa Mensa, our newsletter: {p.description.charAt(0).toLowerCase()}{p.description.slice(1)}</p>
-  {lapsed && <p class="notice" role="note">Your sign-in has expired for members-only reading. {signIn ? <a href={signIn}>Sign in again</a> : 'Sign in again'}.</p>}
-  {(membersSignIn || (lapsed && signIn)) && <PasswordNote />}
-  {news?.tokenRefused && <TokenRefusedNote />}
+  {runOut && <SignInRunOut signIn={signIn} />}
+  {(membersSignIn || (runOut && signIn)) && <PasswordNote />}
   {!loaded.ok ? <Unavailable what="The list of issues" /> : (
     <>
       {shown.sample && siteData.isSample && <SampleNotice />}

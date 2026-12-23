@@ -11,6 +11,7 @@
 //       - any other word holding pdf_original appears only in src/pdf/ or as frozen in PDF_ORIGINAL_SEEN;
 //       - pdf/store is imported (statically, dynamically, by require, or named in any string) only by
 //         the frozen STORE_IMPORTERS, never as a namespace or default import;
+//       - the picture code and src/pdf/ import nothing from each other;
 //       - no import() or require() takes anything but a plain string, so no path is built at run time.
 //   (b) the migrations, read as text with nothing blanked: EXECUTE on pdf_original_put, any write on
 //       pdf_original, or membership in nwfl, granted to a role beyond today's; an owner change on
@@ -57,6 +58,13 @@ const REQUEST_BYTES_EXEMPT: ReadonlyMap<string, string> = new Map([
   ['nwfl.mensa.v1.PublishRequest.content_hash', 'the sha256 the publisher saw; the handler compares it with the stored hash (content/workflow.ts)'],
   // EDITOR A3b: the same kind of check on the link list.
   ['nwfl.mensa.v1.ConfirmLinksRequest.links_sha256', 'the sha256 of the link list the reviewer read; the handler compares it with the list as it stands (content/link-gate.ts)'],
+  // Event pictures: the picture store's messages. This api sends them and serves none of them, so they bring no bytes in.
+  ['media.pictures.v1.PutPictureRequest.Head.sha256', 'the sha256 of the picture this api sends on to the store; it is the caller here, never the server'],
+  ['media.pictures.v1.PutPictureRequest.chunk', "a picture on its way out to the store, which decodes it in its own process; this api is the caller, never the server, and keeps none of it"],
+  // PictureService: what an officer sends, and what a reader has already.
+  ['nwfl.mensa.v1.AddPictureRequest.Head.sha256', 'the sha256 of the picture being sent; compared with the pictures already in the set, recorded, and passed to the store (pictures/officers.ts)'],
+  ['nwfl.mensa.v1.AddPictureRequest.chunk', 'a picture on its way in: passed on to the store as it comes and never gathered, saved or read here (pictures/upload.ts, store.ts); the picture code cannot reach the parser (pictureProblems)'],
+  ['nwfl.mensa.v1.ReadPictureRequest.known_sha256', 'the sha256 of the copy the reader has; compared with the recorded one (pictures/reader.ts)'],
 ]);
 /** The two tests that lift the gate, pinned HERE (not in untrusted.ts), each with the title one real test must start with. */
 export const LIFT_TESTS = [
@@ -132,6 +140,23 @@ export function sourceProblems(files: ReadonlyArray<{ file: string; source: stri
     }
     for (const match of source.matchAll(/\b(import|require)\s*\(\s*(?!(['"])[^'"`$+]*\2\s*\))/g)) {
       found.push(violation(`${match[1]}() takes something other than a plain string, so its path could be built at run time`, at(match.index)));
+    }
+  }
+  return found;
+}
+
+/** Where a picture's bytes may be: the picture code, and the generated code of the picture store. */
+const PICTURES = /^src\/(?:pictures\/|gen\/media\/pictures\/)/;
+
+/** Pictures and PDFs share no code: neither side imports the other, so a picture's bytes have no way to the parser. */
+export function pictureProblems(files: ReadonlyArray<{ file: string; source: string }>): string[] {
+  const found: string[] = [];
+  for (const { file, source } of files) {
+    const from = PICTURES.test(file) ? 'pictures' : file.startsWith('src/pdf/') ? 'pdf' : undefined;
+    if (from === undefined) continue;
+    for (const match of source.matchAll(/(['"`])(\.[^'"`\n]*)\1/g)) {
+      const to = target(file, match[2] as string) ?? '';
+      if (from === 'pictures' ? /^src\/pdf(?:\/|$)/.test(to) : PICTURES.test(`${to}/`)) found.push(violation(`${file} names ${to}: the picture code and the PDF code import nothing from each other`, `${file}:${lineOf(source, match.index)}`));
     }
   }
   return found;
@@ -344,7 +369,7 @@ describe('UNTRUSTED-PDF-GATE', () => {
     const set = descriptors();
     const problems = [...lift.problems];
     if (!lift.lifted) {
-      problems.push(...sourceProblems(readTree('src', isSource)));
+      problems.push(...sourceProblems(readTree('src', isSource)), ...pictureProblems(readTree('src', isSource)));
       problems.push(...migrationProblems(readTree('migrations', (name) => name.endsWith('.sql'))));
       problems.push(...requestBytes(set));
     }
@@ -391,6 +416,27 @@ describe('UNTRUSTED-PDF-GATE: each check catches what it guards', () => {
       violation('pdf/store is imported whole (a namespace, default, dynamic or require import), which hands out storeOriginal under another name', 'src/content/files.ts:1'),
     ]);
     expect(sourceProblems([{ file: 'src/content/files.ts', source: "import store from '../pdf/store.js';\nconst s = await import('../pdf/store.js');" }])).toHaveLength(2);
+  });
+
+  it('(a) flags an import between the picture code and the PDF code, either way, and no other', () => {
+    expect(
+      pictureProblems([
+        { file: 'src/pictures/upload.ts', source: "import { x } from './store.js';\nimport { readPdf } from '../pdf/store.js';" },
+        { file: 'src/pictures/deep/a.ts', source: "const m = await import('../../pdf/engine.js');" },
+        { file: 'src/gen/media/pictures/v1/picture_store_pb.ts', source: "export * from '../../../../pdf/pages.js';" },
+        { file: 'src/pdf/engine.ts', source: "import { y } from '../pictures/store.js';\nimport z from '../gen/media/pictures/v1/picture_store_pb.js';\nimport { i } from './images.js';" },
+        { file: 'src/content/files.ts', source: "import { a } from '../pdf/store.js';\nimport { b } from '../pictures/set.js';" },
+        { file: 'src/pictures/reader.ts', source: "import { b } from '../content/redact.js';\nconst words = 'a pdf/ in a sentence';" },
+      ]),
+    ).toEqual(
+      [
+        ['src/pictures/upload.ts', 'src/pdf/store', 2],
+        ['src/pictures/deep/a.ts', 'src/pdf/engine', 1],
+        ['src/gen/media/pictures/v1/picture_store_pb.ts', 'src/pdf/pages', 1],
+        ['src/pdf/engine.ts', 'src/pictures/store', 1],
+        ['src/pdf/engine.ts', 'src/gen/media/pictures/v1/picture_store_pb', 2],
+      ].map(([file, to, line]) => violation(`${file} names ${to}: the picture code and the PDF code import nothing from each other`, `${file}:${line}`)),
+    );
   });
 
   it('(b) flags grants, writes, memberships and owner changes for any role but today\'s, with nothing blanked', () => {

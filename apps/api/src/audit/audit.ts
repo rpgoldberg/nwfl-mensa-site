@@ -4,6 +4,9 @@
 // row (0007). The row names the actor by subject and carries the actor's nwfl-
 // groups as they were, the trace id of the call, and the subject. Bodies never
 // go here (R15), and the payload CHECK refuses membership inputs.
+//
+// recordRefusal keeps at most MAX_REFUSALS_PER_HOUR a person and hour; the
+// access log has a line for every call.
 // ============================================================================
 import { trace } from '@opentelemetry/api';
 import type { Caller } from '../auth/caller.js';
@@ -54,4 +57,20 @@ export async function recordAudit(client: TxClient, caller: Caller, record: Audi
       JSON.stringify(record.payload ?? {}),
     ],
   );
+}
+
+/** The refused sign-offs kept of one person in an hour. */
+export const MAX_REFUSALS_PER_HOUR = 20;
+
+/** One refused sign-off, in a transaction of its own; past the hour's limit nothing is written. */
+export async function recordRefusal(client: TxClient, caller: Caller, record: Omit<AuditRecord, 'action'>): Promise<void> {
+  // One at a time for each person, so calls sent together cannot each find room for one more.
+  await client.query(`SELECT pg_advisory_xact_lock(hashtext('signoff_refused:' || $1))`, [caller.subject]);
+  // The words of audit_event_signoff_refused's own condition (0046), so the count reads that index.
+  const { rows } = await client.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM audit_event WHERE action = 'signoff_refused' AND actor_sub = $1 AND at > now() - interval '1 hour'`,
+    [caller.subject],
+  );
+  if ((rows[0]?.n ?? 0) >= MAX_REFUSALS_PER_HOUR) return;
+  await recordAudit(client, caller, { ...record, action: 'signoff_refused' });
 }

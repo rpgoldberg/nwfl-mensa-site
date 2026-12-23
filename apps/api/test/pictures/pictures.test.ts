@@ -30,6 +30,7 @@ import { type Api, MEMBER, OFFICER, as, dump, insertId, startApi } from '../help
 import { animatedPng, heic, jpeg, png } from '../helpers/made-up-pictures.js';
 import { openSets } from '../helpers/picture-sets.js';
 import { FakePictureStore } from '../helpers/picture-store.js';
+import { grantRemovals } from '../helpers/picture-grants.js';
 import { live, url, withClient } from '../helpers/pg.js';
 
 const PUB = as('pub-token');
@@ -193,6 +194,7 @@ describe.skipIf(!live)('PictureService: pictures', () => {
 
   beforeAll(async () => {
     api = await startApi('nwfl_pictures', { pictures: store });
+    await grantRemovals(api.db);
     content = api.client(ContentService);
     pictures = api.client(PictureService);
     office = await insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('publications', 'Publications Officer', 'appointed') RETURNING id`);

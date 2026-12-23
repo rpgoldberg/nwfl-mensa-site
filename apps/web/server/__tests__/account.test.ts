@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { accountHtml, escapeHtml, officerAreaFor, roleFor, stampAccount } from '../account.mjs';
+import { personTag } from '../person.mjs';
 
 const member = { sid: 's', sub: 'u', name: 'Jordan Example', groups: ['nwfl-members'], member: true, enrolee: true, officer: false, iat: 1, exp: 2, sliding: true };
 const officer = { ...member, name: 'Alex Sample', officer: true, groups: ['nwfl-members', 'nwfl-officers'] };
@@ -33,6 +34,12 @@ describe('accountHtml (the header’s account area)', () => {
     const links = [...html.matchAll(/<a class="hbtn" href="([^"]+)">([^<]+)<\/a>|<button class="hbtn" type="submit">([^<]+)<\/button>/g)].map((m) => m[2] ?? m[3]);
     expect(links).toEqual(['Your account', 'Officer area', 'Sign out']);
     expect(html).toContain('<form class="sign-out" method="post" action="/sign-out"><button class="hbtn" type="submit">Sign out</button></form>');
+  });
+
+  it('carries the short tag of the person, for what a tab keeps of theirs, and never the subject; none signed out', () => {
+    const html = accountHtml(officer, { back: '/', signIn: true });
+    expect(/^<div class="account" data-account="signed-in" data-person="([0-9a-f]{16})">/.exec(html)?.[1]).toBe(personTag(officer.sub));
+    expect(accountHtml(undefined, { back: '/', signIn: true })).not.toContain('data-person');
   });
 
   it('keeps the wide screen\u2019s row: the name, Your account, the Officer area and Sign out, in that order', () => {

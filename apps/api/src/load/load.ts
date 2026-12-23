@@ -36,7 +36,7 @@
 //     the issue while the PDF engine withholds the passages. A quote in
 //     neither PDF is refused (fail closed), named by its place, not its text.
 //   - The writer is system:issue-loader, with no groups: pdf_original_put
-//     (0015) and redaction_mark_add_file (0020) accept the version's writer,
+//     (0015) and redaction_mark_add_file (0020) accept it for a version it wrote,
 //     so no officer's claim is ever made or audited. The approval is
 //     self_breakglass, its reason naming the operator's approval reference,
 //     the marks hash, the public input hash and the members PDF's sha256
@@ -100,7 +100,7 @@ import { canonicalJson } from '../content/hash.js';
 import { readRule } from '../approval/service.js';
 import { LOADER } from '../content/replaced.js';
 import { type VersionRow, addEditor, approveVersion, loadItem, loadVersion, publishVersion, readyVersion, withdrawItem } from '../content/workflow.js';
-import { type Db, type Env, createPool } from '../db/pool.js';
+import { type Db, DatabaseSettingsError, type Env, createPool } from '../db/pool.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
 import { MAX_ORIGINAL_BYTES, inputsFor, storeOriginal } from '../pdf/store.js';
 import { FileMarkError, addFileMarks } from '../redaction/file-marks.js';
@@ -389,7 +389,7 @@ async function loadIssue(client: TxClient, bundle: Bundle, contract: ReturnType<
     );
     await recordAudit(client, LOADER_CALLER, { ...common, action: 'file_added', subjectKind: 'stored_file', subjectId: ids[audience], payload: { audience } });
   }
-  // As the version's writer, with no groups (0015 pdf_original_put, 0020 redaction_mark_add_file).
+  // As the issue loader, with no groups (pdf_original_put and redaction_mark_add_file, 0046).
   for (const audience of FILE_AUDIENCES) await storeOriginal(client, { fileId: ids[audience], bytes: bundle.pdfs[audience], sub: LOADER, groups: [] });
   await addFileMarks(client, { itemId, marks: bundle.marks, sub: LOADER, groups: [] }).catch((error: unknown) => {
     throw error instanceof FileMarkError ? new LoadError(error.message) : error;
@@ -623,7 +623,7 @@ export async function runLoad(argv: string[], env: Env, stdin: Stdin, say: (line
     }
     // The driver's code only: its message can echo a value it refused.
     const code = (error as { code?: unknown }).code;
-    say(`load failed, nothing applied: ${typeof code === 'string' ? code : 'error'}`);
+    say(`load failed, nothing applied: ${error instanceof DatabaseSettingsError ? error.message : typeof code === 'string' ? code : 'error'}`);
     return 1;
   } finally {
     await pool?.end();

@@ -8,7 +8,7 @@
 // members copy, or a member's or officer's copy of a public file), so the page
 // can say so. Every path it gives is built from the id, a
 // file id or nothing; no URL ever comes from the query.
-import type { LiveData } from '../data/live';
+import type { LiveData, Refusable } from '../data/live';
 import type { FileRead, Reader } from './api/client';
 
 export const PUBLIC_COPY = 'Public copy: some personal details are hidden for privacy. Members can sign in for the full issue.';
@@ -60,11 +60,12 @@ async function letGo(read: FileRead): Promise<void> {
 /**
  * What /read/<id> shows this reader: their copy and which it is, not ready, or not found. A signed-in
  * reader's copy is the public's when the public may have the same file; otherwise it is a members copy.
- * The API being unavailable is let through (ApiUnavailable), for the page to say so.
+ * The API being unavailable is let through (ApiUnavailable), for the page to say so; a token it refused is
+ * told to `onTokenRefused`.
  */
-export async function readView(live: Pick<LiveData, 'file'> | undefined, id: string | undefined, as: Reader | undefined): Promise<ReadView> {
+export async function readView(live: Pick<LiveData, 'file'> | undefined, id: string | undefined, as: Reader | undefined, refusable: Refusable = {}): Promise<ReadView> {
   if (live === undefined || id === undefined || !FILE_ID.test(id)) return { kind: 'not_found' };
-  const mine = await live.file(id, as);
+  const mine = await live.file(id, as, refusable);
   await letGo(mine);
   if (mine.kind !== 'pdf') return { kind: mine.kind };
   let copy: Copy = 'public';

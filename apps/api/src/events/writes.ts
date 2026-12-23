@@ -10,7 +10,8 @@
 //                 writing a stored occurrence over it (a cancellation, a move).
 // A new venue or series starts active. A series date's first change takes the
 // series' venue when it sends none, unless the request says the venue is
-// decided later (EDITOR E6): then it has none, in the same write.
+// decided later (EDITOR E6): then it has none, in the same write. A save that
+// does not say who can see a date keeps the stored date's own answer.
 //
 // URLs (EDITOR A3a): a venue's or an occurrence's url, and every bare URL in an
 // occurrence's detail, must pass the strict URL rule (links/rule.ts), or the
@@ -355,7 +356,8 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
         if (request.venueDecidedLater && occurrence.venueId !== '') throw invalid('venue_id must be empty when the venue is decided later');
         const startsAt = occurrence.startsAt !== undefined ? timestampDate(occurrence.startsAt) : (existing?.starts_at ?? generatedStart);
         if (startsAt === null) throw invalid('starts_at is required');
-        const visibility = VISIBILITY_NAMES.get(occurrence.visibility) ?? series?.visibility ?? existing?.visibility;
+        // Not said: who could see the stored date still can, and no one else; a date's first save takes the series'.
+        const visibility = VISIBILITY_NAMES.get(occurrence.visibility) ?? existing?.visibility ?? series?.visibility;
         if (visibility === undefined) throw invalid('visibility is required');
         checkUrls(orNull(occurrence.url), detail);
         const values = [

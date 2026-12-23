@@ -1,0 +1,10 @@
+---
+// A reader whose sign-in has run out, or whose token the API refuses, is shown the public's view of a page
+// that differs by reader; this says so, once a page, with the way back in (signInLink, bearer.ts), so the
+// page never passes for a member's. In plain words where sign-in is not offered.
+interface Props {
+  signIn: string | undefined;
+}
+const { signIn } = Astro.props;
+---
+<p class="notice run-out" role="note">Your sign-in has run out. {signIn ? <a href={signIn}>Sign in again</a> : 'Sign in again'} to see members' pages.</p>

@@ -1,7 +1,7 @@
 // ============================================================================
 // PictureService's rule: the group's answers to the two open questions about
-// event pictures (PIC-PEOPLE: may a picture show people who did not say yes;
-// PIC-NAMES: may the text under a public one name anyone). One row, picture_rule;
+// event pictures (may a picture show people who did not say yes;
+// may the text under a public one name anyone). One row, picture_rule;
 // the database applies it when a set is made ready, approved, published and
 // each time a picture is asked for, so a stricter answer works at once.
 //
