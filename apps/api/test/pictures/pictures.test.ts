@@ -900,6 +900,19 @@ describe.skipIf(!live)('PictureService: pictures', () => {
       expect((await refusal(down(draft, MEMBER))).rawMessage).toBe((await refusal(down(randomUUID(), MEMBER))).rawMessage);
     });
 
+    it('is not for an officer whose tools are held back, until they are given back', async () => {
+      const { id } = await shown();
+      await asRoot(`INSERT INTO officer_tools_hold (sub) VALUES ('sub-treasurer')`);
+      try {
+        expect((await refusal(down(id, TREASURER))).code).toBe(Code.NotFound);
+        expect((await read(id)).bytes.length).toBeGreaterThan(0);
+      } finally {
+        await asRoot(`SET session_replication_role = replica; DELETE FROM officer_tools_hold WHERE sub = 'sub-treasurer'`);
+      }
+      await down(id, TREASURER);
+      expect((await refusal(read(id))).code).toBe(Code.NotFound);
+    });
+
     it('needs a reason from the list and a picture; again it answers the same and changes nothing', async () => {
       const { id } = await shown();
       for (const reason of [REASON.UNSPECIFIED, 9 as PictureRemovalReason]) expect((await refusal(down(id, PUB, reason))).code).toBe(Code.InvalidArgument);
