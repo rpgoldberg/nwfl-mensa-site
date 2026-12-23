@@ -95,7 +95,9 @@ const session = { sid: 's', name: 'Sunny Madeup', groups: ['nwfl-users', 'nwfl-a
 let container: AstroContainer;
 beforeAll(async () => {
   container = await AstroContainer.create();
-});
+  // Every page is loaded here, so no test's own time pays for it.
+  for (const page of new Set(SAVES.map((save) => save.page))) await PAGES[`../../src/pages/${page}.astro`]!();
+}, 120_000);
 beforeEach(() => {
   fake.sent = [];
   vi.useFakeTimers({ now: new Date('2026-12-23T18:00:00Z'), toFake: ['Date'] });
