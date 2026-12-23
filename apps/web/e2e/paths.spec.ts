@@ -1,12 +1,13 @@
 // Answer each page at one address only: the table of scripts/path-table.mjs against the built site,
 // signed out, as a member, as an officer, and as an officer who waits for the membership check, each path
 // as written. And every link the site itself makes is a clean address that answers.
+import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { asker, runTable, TARGETS } from '../scripts/path-table.mjs';
 import { readPath } from '../server/path.mjs';
 import { signInCookie } from './http-signin.mjs';
 import { crawlSeeds } from './routes';
-import { BACKEND_URL, SITE_URL } from './servers';
+import { BACKEND_URL, SITE_URL, TLS_CERT_FILE } from './servers';
 import { BOARD_GAMES, LINKS, NEWSLETTER, centralToday } from './stand-in';
 
 const issue = NEWSLETTER.issues[0]!;
@@ -20,7 +21,7 @@ const targets = [
 for (const who of [undefined, 'member', 'officer', 'officer-unverified'] as const) {
   test(`every way to write an address is not found or sent to the clean one: ${who ?? 'signed out'}`, async () => {
     test.setTimeout(120_000);
-    const cookie = who === undefined ? {} : { Cookie: await signInCookie(SITE_URL, who) };
+    const cookie = who === undefined ? {} : { Cookie: await signInCookie(SITE_URL, who, readFileSync(TLS_CERT_FILE, 'utf8')) };
     const ask = asker(BACKEND_URL, { Host: new URL(SITE_URL).host, 'X-Forwarded-Proto': 'https', Origin: SITE_URL, ...cookie });
     // Whoever asks, the clean address answers as it should for them, before the table and after it.
     const officers = {

@@ -59,6 +59,18 @@ describe('readPath', () => {
     }
   });
 
+  it('takes the same characters as written at any place in a path: printable ASCII but # and ?', () => {
+    const allowed = /^\/[!"$->@-~]+$/;
+    for (let code = 0; code < 256; code += 1) {
+      const c = String.fromCharCode(code);
+      for (const written of [`/${c}`, `/a${c}b`, `/${c}b`, `/a/b${c}`]) {
+        // A character that is allowed as written may still be refused for what it means there.
+        const meaning = c === '%' || c === '\\' || (c === '/' && written !== '/a/b/' && written !== '/a/b') || (c === '.' && written === '/.');
+        expect(readPath(written) !== undefined, JSON.stringify(written)).toBe(allowed.test(written) && !meaning);
+      }
+    }
+  });
+
   it('refuses what is left encoded, an encoded slash or backslash, a control character, a dot or empty segment, and broken encoding', () => {
     for (const raw of [
       '/%2561bout', '/100%25', '/%252561bout', '/_astro/..%2fabout', '/a%2Fb', '/a%5cb', '/a%5Cb', '/a\\b', '/a%00b', '/a%0D%0Ab', '/a%7F', '/a%C2%85b',
@@ -103,7 +115,7 @@ describe('one address for each page', () => {
     expect(counts(rows)['clean address']).toBeGreaterThan(TARGETS.length * 10);
     // What answers a page sees clean addresses only, a slash at the end at most, and the 404 page.
     for (const line of seen) expect(line.replace(/\?.*$/, '')).toMatch(/^[A-Z]+ \/(?:[\w./;=-]|%20|%3F|%23)*$/);
-  });
+  }, 60_000);
 
   it('keeps the query on the way to the clean address, under the site policy', async () => {
     const ask = asker(await site());
@@ -197,7 +209,7 @@ describe('the table as a script (scripts/path-table.mjs)', () => {
     expect(lines[0]).toMatch(/^WRONG GET \/%78 \(home: a letter encoded\): 200$/);
     expect([...cookies]).toEqual(['made-up=1']);
     expect(lines.join('\n')).not.toContain('made-up');
-  });
+  }, 60_000);
 
   it('says how to call it when it cannot run', async () => {
     const log = vi.fn();

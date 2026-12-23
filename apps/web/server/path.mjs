@@ -42,8 +42,8 @@ function readSegment(segment) {
  */
 export function readPath(written) {
   if (written === '/') return { path: '/', address: '/' };
-  // Printable ASCII, no space, query or fragment, as every address is written.
-  if (!/^\/[!"$->@-~]+$/.test(written)) return undefined;
+  // As every address is written: printable ASCII (0x21 to 0x7e), and neither # nor ?.
+  if (!written.startsWith('/') || /[^\x21-\x7e]|[#?]/.test(written)) return undefined;
   const slash = written.endsWith('/') ? '/' : '';
   /** @type {string[]} */
   const segments = [];

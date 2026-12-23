@@ -295,7 +295,9 @@ describe(`${PKG}: the membership verifier`, () => {
   // PROFILE-ID: the owner (GetMyAccount) and the approvers (the queue and the rejections) see it too.
   // PROFILE-ERASE: the Admin's list of decided sign-ups shows them (ListSignupRecords out); the names never go
   // in there, and only the number goes in, by the Admin's correction (CorrectMembershipNumber in, below).
+  // MEMBERS-PAGE: and one member's profile, which the API gives the Admin and the Membership Officer alone.
   const NUMBER_CARRIERS = [
+    'MembershipService.GetMember out',
     'MembershipService.GetMyAccount out',
     'MembershipService.ListRejectedSignups out',
     'MembershipService.ListSignupRecords out',
@@ -411,6 +413,7 @@ describe(`${PKG}: rules by name as well as by type`, () => {
     // PROFILE-ERASE: "never in to change it" now has one exception, the Admin's correction (PID-S1).
     expect(carriers.sort()).toEqual([
       'MembershipService.CorrectMembershipNumber in',
+      'MembershipService.GetMember out',
       'MembershipService.GetMyAccount out',
       'MembershipService.ListRejectedSignups out',
       'MembershipService.ListSignupRecords out',

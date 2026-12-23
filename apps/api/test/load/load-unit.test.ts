@@ -36,6 +36,46 @@ function withPath(json: Record<string, unknown>, path: string[], value: unknown)
   return copy;
 }
 
+describe('a bundle that replaces a loaded issue (approval.revises)', () => {
+  const REVISES = 'a'.repeat(64);
+
+  it('refuses one that names its own public PDF, and takes one that names another', async () => {
+    const json = await bundleJson({ goneMarks: {} });
+    const own = sha256(Buffer.from((json['pdfs'] as { public: string }).public, 'base64')).toString('hex');
+    expect(() => parseBundle(withPath(json, ['approval', 'revises'], own))).toThrow(/approval\.revises names the bundle's own public PDF/);
+    expect(parseBundle(withPath(json, ['approval', 'revises'], REVISES)).approval).toMatchObject({ revises: REVISES, goneMarks: {}, notInPublic: {} });
+    expect(Object.hasOwn(parseBundle(await bundleJson()).approval, 'revises')).toBe(false);
+  });
+
+  it('refuses the members PDF as its public one; a first load takes it as it always did', async () => {
+    const same = await membersPdf('same');
+    const files = { publicPdf: same, membersPdf: same };
+    const json = await bundleJson({ ...files, revises: REVISES, goneMarks: {} });
+    expect(() => parseBundle(json)).toThrow(/public PDF is the members PDF/);
+    expect(parseBundle(await bundleJson(files)).approval.membersSha256).toBe(sha256(same).toString('hex'));
+  });
+
+  it.each([
+    ['no goneMarks', undefined, undefined, /approval\.goneMarks must be a JSON object/],
+    ['goneMarks that are a number', 4, undefined, /approval\.goneMarks must be a JSON object/],
+    ['an unknown category', { nickname: 1 }, undefined, /approval\.goneMarks: unknown field nickname/],
+    ['a count that is not a whole number', { member_name: 1.5 }, undefined, /approval\.goneMarks\.member_name must be a whole number from 0 to 1000/],
+    ['a count below 0', { member_name: -1 }, undefined, /approval\.goneMarks\.member_name must be/],
+    ['a notInPublic that is a list', {}, [], /approval\.notInPublic must be a JSON object/],
+    ['a null notInPublic', {}, null, /approval\.notInPublic must be a JSON object/],
+  ])('refuses %s', async (_label, goneMarks, notInPublic, message) => {
+    const json = await bundleJson({ revises: REVISES, goneMarks, notInPublic });
+    expect(() => parseBundle(json)).toThrow(message);
+  });
+
+  it('leaves both counts unknown fields without revises', async () => {
+    const goneMarks = await bundleJson({ goneMarks: {} });
+    const notInPublic = await bundleJson({ notInPublic: {} });
+    expect(() => parseBundle(goneMarks)).toThrow(/approval: unknown field goneMarks/);
+    expect(() => parseBundle(notInPublic)).toThrow(/approval: unknown field notInPublic/);
+  });
+});
+
 describe('the source: stdin only', () => {
   it.each([
     ['no argument', []],
@@ -140,6 +180,9 @@ describe('parseBundle', () => {
     ['an input hash that is not hex', (j: Record<string, unknown>) => withPath(j, ['approval', 'publicInputHash'], 'A'.repeat(64)), /approval\.publicInputHash/],
     ['a members hash that is not hex', (j: Record<string, unknown>) => withPath(j, ['approval', 'membersSha256'], 'f'.repeat(63)), /approval\.membersSha256/],
     ['no members hash', (j: Record<string, unknown>) => withPath(j, ['approval', 'membersSha256'], undefined), /approval\.membersSha256/],
+    ['a revises that is not a sha256', (j: Record<string, unknown>) => withPath(j, ['approval', 'revises'], 'A'.repeat(64)), /approval\.revises must be 64 lower-case hex digits/],
+    ['an empty revises', (j: Record<string, unknown>) => withPath(j, ['approval', 'revises'], null), /approval\.revises must be 64/],
+    ['a revises outside the approval', (j: Record<string, unknown>) => ({ ...j, revises: 'a'.repeat(64) }), /unknown field revises/],
     ['an unknown approval field', (j: Record<string, unknown>) => withPath(j, ['approval', 'by'], 'x'), /approval: unknown field by/],
     ['a PDF that is not base64', (j: Record<string, unknown>) => withPath(j, ['pdfs', 'public'], '%PDF-1.7 raw'), /pdfs\.public/],
     ['a PDF that is not a PDF', (j: Record<string, unknown>) => withPath(j, ['pdfs', 'members'], Buffer.from('<html>').toString('base64')), /pdfs\.members.*not a PDF/],

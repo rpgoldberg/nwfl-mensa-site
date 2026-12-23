@@ -6,6 +6,7 @@
 // round may mend (used, or a slow or broken path to the provider), with a current transaction, starts one fresh sign-in first,
 // marked in its own transaction so it is never taken twice running.
 import { timingSafeEqual } from 'node:crypto';
+import { readPath } from '../../../server/path.mjs';
 import { safeBack } from '../../../server/prefs.mjs';
 import {
   AUTH_COOKIE,
@@ -161,6 +162,19 @@ function signInElsewhere(config: AuthConfig, host: string | null | undefined, to
   return `${home.origin}/sign-in${query ? `?${query}` : ''}`;
 }
 
+/** The pages of signing in and out: nothing to come back to once signed in. */
+const SIGN_PAGES = ['/sign-in', '/sign-out', '/signed-out', '/auth'];
+
+/**
+ * SIGNIN-RETURN: where sign-in returns to. The header's link names the page it is on; from "You're signed out"
+ * (or any page above, however its URL spells it) that is home, or the reader would be back on that page, signed in.
+ */
+function signInBack(back: string | null | undefined): string {
+  const to = safeBack(back);
+  const route = (readPath(to.replace(/\?.*$/, ''))?.address ?? '/').toLowerCase();
+  return SIGN_PAGES.some((page) => route === page || route.startsWith(`${page}/`)) ? '/' : to;
+}
+
 /**
  * `again`: a fresh sign-in even for someone signed in, for a new token ("Sign in again" on /news, A14).
  * `host`: the Host the reader asked for (S2): on another host (signInElsewhere), sign-in starts on the profile's.
@@ -182,7 +196,7 @@ export async function beginSignIn(
     log(d, 'error', 'sign-in is not set up', { reason: d.setup.enabled ? 'SESSION_KEY is not set' : d.setup.reason });
     return { kind: 'unavailable' };
   }
-  const to = safeBack(back);
+  const to = signInBack(back);
   const elsewhere = signInElsewhere(d.setup.config, host, to, again, fresh);
   if (elsewhere) return { kind: 'redirect', location: elsewhere, cookies: [], cache: 'private, no-store' };
   if (!again && readSession(cookieHeader, d.key, now, d.tokens)) return { kind: 'redirect', location: to, cookies: [] };

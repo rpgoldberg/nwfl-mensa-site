@@ -10,9 +10,10 @@ import https from 'node:https';
  * @param {Map<string, Map<string, string>>} jar
  * @param {URL} url
  * @param {string} [form] a form body to post
+ * @param {string} [ca] the one certificate trusted over https (PEM)
  * @returns {Promise<{ status: number, location: string | undefined, body: string }>}
  */
-function ask(jar, url, form) {
+function ask(jar, url, form, ca) {
   const cookies = jar.get(url.host) ?? new Map();
   jar.set(url.host, cookies);
   const headers = {
@@ -37,8 +38,7 @@ function ask(jar, url, form) {
         resolve({ status: res.statusCode ?? 0, location: res.headers.location, body });
       });
     };
-    // The test TLS edge's certificate is made at start and signed by nobody.
-    const req = url.protocol === 'https:' ? https.request(url, { ...options, rejectUnauthorized: false }, read) : http.request(url, options, read);
+    const req = url.protocol === 'https:' ? https.request(url, { ...options, ca }, read) : http.request(url, options, read);
     req.on('error', reject);
     req.end(form);
   });
@@ -47,16 +47,17 @@ function ask(jar, url, form) {
 /**
  * @param {string} site the site's own address (the test TLS edge)
  * @param {string} login one of the provider's made-up people
+ * @param {string} [ca] the test TLS edge's own certificate, PEM (e2e/servers.ts TLS_CERT_FILE)
  * @returns {Promise<string>} the Cookie header of their session
  */
-export async function signInCookie(site, login) {
+export async function signInCookie(site, login, ca) {
   /** @type {Map<string, Map<string, string>>} */
   const jar = new Map();
   let url = new URL('/sign-in?return=%2Fabout', site);
   /** @type {string | undefined} */
   let form;
   for (let step = 0; step < 15; step += 1) {
-    const answer = await ask(jar, url, form);
+    const answer = await ask(jar, url, form, ca);
     form = undefined;
     if (answer.location !== undefined) {
       url = new URL(answer.location, url);

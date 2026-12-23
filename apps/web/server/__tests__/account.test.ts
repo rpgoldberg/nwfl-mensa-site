@@ -11,7 +11,7 @@ describe('accountHtml (the header’s account area)', () => {
 
   it('PASSKEY-NOTE: offers "Sign in with a passkey" to a reader who is not signed in, coming back to the same page: a person icon over the words', () => {
     const html = accountHtml(undefined, { back: '/search?q=lunch', signIn: true });
-    expect(html).toMatch(/^<div class="account" data-account="anon"><a class="hbtn hbtn--primary hbtn--stack" href="\/sign-in\?return=%2Fsearch%3Fq%3Dlunch"><svg [^>]*aria-hidden="true"[^>]*>.*<\/svg><span class="hbtn__word">Sign in <span class="hbtn__more">with a passkey<\/span><\/span><\/a><\/div>$/);
+    expect(html).toMatch(/^<div class="account" data-account="anon"><a class="hbtn hbtn--primary hbtn--stack" href="\/sign-in\?return=%2Fsearch%3Fq%3Dlunch" rel="nofollow"><svg [^>]*aria-hidden="true"[^>]*>.*<\/svg><span class="hbtn__word">Sign in <span class="hbtn__more">with a passkey<\/span><\/span><\/a><\/div>$/);
     // One name, read once: the words are the link's only text (the icon is hidden), with no aria-label beside them.
     expect(html).not.toContain('aria-label');
     expect(html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).toBe('Sign in with a passkey');

@@ -6,7 +6,7 @@
 // rules: a __Host- cookie needs a secure origin, and WebKit refuses one over
 // http even on loopback. Never part of the image.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
@@ -31,6 +31,12 @@ try {
   tls = { key: readFileSync(key), cert: readFileSync(cert) };
 } finally {
   rmSync(dir, { recursive: true, force: true });
+}
+// The certificate, never the key, for a client that trusts this edge and no other (e2e/http-signin.mjs).
+const certFile = process.env['TLS_CERT_FILE'];
+if (certFile) {
+  mkdirSync(path.dirname(certFile), { recursive: true });
+  writeFileSync(certFile, tls.cert);
 }
 
 https
