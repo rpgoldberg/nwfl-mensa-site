@@ -357,8 +357,9 @@ export interface SignedOut {
  * the profile's issuer origin, server/auth-config.mjs) and the reader's text
  * size and theme; "cache" held the installed app's navigation while the browser
  * cleared, and there is nothing members-only to clear, as every such answer is
- * private, no-store (server/policy.mjs); "storage" has nothing to clear, as the
- * site keeps nothing in the browser's storage. e2e/signout.spec.ts pins both.
+ * private, no-store (server/policy.mjs); "storage" is not needed: all the site keeps there is
+ * an officer's unsent text and answers, which the page's own script drops as Sign out is pressed
+ * (public/scripts/tab-copies.js). e2e/signout.spec.ts pins both.
  */
 export async function signOut(d: Deps, { cookieHeader }: { cookieHeader: string | null | undefined }): Promise<SignedOut> {
   const now = d.now();
