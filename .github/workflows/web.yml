@@ -133,12 +133,24 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e/main.${{ matrix.browser }}-${{ matrix.shard }}.json
         run: sh scripts/capped.sh npm run e2e -- $PROJECTS --shard="$SHARD/$SHARDS"
       - name: Hand this part's list of tests to the last job
+        id: list
+        # GitHub's storage fails now and then: the next step tries once more.
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: web-e2e-part-${{ matrix.browser }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e/
           if-no-files-found: error
           # A re-run of a failed part replaces its own.
+          overwrite: true
+          retention-days: 7
+      - name: Hand this part's list of tests to the last job, once more
+        if: steps.list.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: web-e2e-part-${{ matrix.browser }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e/
+          if-no-files-found: error
           overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -190,12 +202,24 @@ jobs:
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/e2e/public-only.json
       - name: Hand this part's list of tests to the last job
+        id: list
+        # GitHub's storage fails now and then: the next step tries once more.
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: web-e2e-part-real
           path: ${{ runner.temp }}/e2e/
           if-no-files-found: error
           # A re-run of a failed part replaces its own.
+          overwrite: true
+          retention-days: 7
+      - name: Hand this part's list of tests to the last job, once more
+        if: steps.list.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: web-e2e-part-real
+          path: ${{ runner.temp }}/e2e/
+          if-no-files-found: error
           overwrite: true
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

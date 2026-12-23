@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 
 const ROOT = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
 const DIR = path.join(ROOT, '.github', 'workflows');
@@ -136,6 +137,11 @@ describe('dependabot.yml', () => {
   it('holds pdf.js minors and majors (PDFJS-6.5) but lets its patches through, and stops the TypeScript and @types/node majors (DEP-89)', () => {
     expect(ignores('npm')).toEqual(['@playwright/test 1.65.x', '@types/node major', 'pdfjs-dist minor+major', 'typescript major']);
     expect(t).toMatch(/^ {6}# .*PDFJS-6\.5.*\n(?: {6}# .*\n)* {6}- dependency-name: "pdfjs-dist"$/m);
+  });
+
+  it('gives Playwright a pull request of its own: its icon script names the same version by hand, so its update is never ready as it comes and must not hold up the others', () => {
+    const { updates } = parse(t) as { updates: { 'package-ecosystem': string; groups: Record<string, Record<string, unknown>> }[] };
+    expect(updates.find((block) => block['package-ecosystem'] === 'npm')!.groups).toEqual({ 'npm-minor-patch': { 'exclude-patterns': ['@playwright/test'], 'update-types': ['minor', 'patch'] } });
   });
 
   it('stops the postgres image majors, so the migration image stays on the live major (DEP-89)', () => {
