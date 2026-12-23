@@ -272,6 +272,34 @@ describe('waiting', () => {
   });
 });
 
+describe('a popular issue', () => {
+  it('goes on being read by many while others wait for issues of their own', async () => {
+    // Twelve visitors read one large issue after another; one visitor a second comes for the popular one and reads for two seconds.
+    let over = false;
+    for (let n = 0; n < 12; n++) {
+      void (async () => {
+        for (let i = 0; !over; i++) {
+          const stay = await room.enter(address(`own ${n}`), `own ${n} ${i}`, LARGE, make, 45_000);
+          if (stay) await new Promise((resolve) => setTimeout(resolve, 20_000));
+          stay?.leave();
+        }
+      })();
+    }
+    let read = 0;
+    for (let n = 0; n < 180; n++) {
+      void room.enter(address(n), 'popular', LARGE, make, 45_000).then((stay) => {
+        if (!stay) return;
+        read++;
+        setTimeout(stay.leave, 2_000);
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    over = true;
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(read).toBeGreaterThan(150);
+  });
+});
+
 describe('a copy nobody reads any more', () => {
   it('rests fifteen seconds, and is the same copy for whoever comes meanwhile', async () => {
     const first = (await now(person(1), 'a', LARGE)) as Stay<Copy>;
