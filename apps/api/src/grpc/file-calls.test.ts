@@ -45,4 +45,28 @@ describe('fileCallInterceptor', () => {
     call.close();
     expect(seen).toEqual({ ended: 0, released: 1 });
   });
+
+  it('lets the source of a stream go when its reader leaves, and when the call is closed', async () => {
+    for (const leave of ['reader', 'closed'] as const) {
+      const { seen, call } = place();
+      let letGo = 0;
+      async function* source() {
+        try {
+          yield await Promise.resolve('a');
+          yield 'b';
+        } finally {
+          letGo += 1;
+        }
+      }
+      const contextValues = createContextValues().set(REQUEST_INFO, { id: 'a', reached: false, file: call });
+      const answer = (await fileCallInterceptor()(() => Promise.resolve({ stream: true, message: source() } as never))({ contextValues } as never)) as unknown as { message: AsyncGenerator<string> };
+      expect(await answer.message.next()).toEqual({ value: 'a', done: false });
+      expect(letGo).toBe(0);
+      if (leave === 'reader') await answer.message.return(undefined);
+      call.close();
+      if (leave === 'closed') await expect(answer.message.next()).rejects.toMatchObject({ code: Code.Canceled });
+      expect(letGo).toBe(1);
+      expect(seen).toEqual({ ended: 0, released: 1 });
+    }
+  });
 });

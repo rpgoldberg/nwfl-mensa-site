@@ -27,6 +27,8 @@ describe.skipIf(!live)('the bytes of a file read', () => {
   /** The longest value any query has answered since the test began. */
   let longest = 0;
   let db: Db;
+  /** Runs once, when a read has been given its first piece. */
+  let afterFirstPiece: (() => Promise<unknown>) | undefined;
 
   const note = <T extends { rows: Record<string, unknown>[] }>(result: T): T => {
     for (const row of result.rows ?? []) for (const value of Object.values(row)) if (value instanceof Uint8Array) longest = Math.max(longest, value.length);
@@ -63,7 +65,16 @@ describe.skipIf(!live)('the bytes of a file read', () => {
       query: async (text: string, values?: unknown[]) => note(await pool.query(text, values)),
       connect: async () => {
         const client = await pool.connect();
-        return { query: async (text: string, values?: unknown[]) => note(await client.query(text, values)), release: (destroy?: boolean) => client.release(destroy) };
+        return { query: async (text: string, values?: unknown[]) => {
+            const result = note(await client.query(text, values));
+            const then = 'piece' in ((result.rows?.[0] ?? {}) as object) ? afterFirstPiece : undefined;
+            if (then !== undefined) {
+              afterFirstPiece = undefined;
+              await then();
+            }
+            return result;
+          },
+          release: (destroy?: boolean) => client.release(destroy) };
       },
     } as Db;
     const target = new URL(url as string);
@@ -83,6 +94,7 @@ describe.skipIf(!live)('the bytes of a file read', () => {
 
   beforeEach(() => {
     longest = 0;
+    afterFirstPiece = undefined;
   });
 
   it('gives an officer the original, in pieces', async () => {
@@ -92,6 +104,33 @@ describe.skipIf(!live)('the bytes of a file read', () => {
     expect(read).toMatchObject({ kind: 'pdf', original: true });
     expect(read.kind === 'pdf' && Buffer.compare(read.pdf, bytes)).toBe(0);
     expect(longest).toBe(PIECE_BYTES);
+  });
+
+  it('never reads an original over the cap it is asked with', async () => {
+    const bytes = made(PIECE_BYTES + 3, 7);
+    const id = await original(bytes);
+    expect(await readPdf(db, id, 'officers', bytes.length)).toMatchObject({ kind: 'pdf', original: true });
+    longest = 0;
+    expect(await readPdf(db, id, 'officers', bytes.length - 1)).toEqual({ kind: 'not_found' });
+    expect(longest).toBeLessThanOrEqual(32);
+  });
+
+  it('gives one version whole when the copy is replaced between two pieces, and the new one to the next read', async () => {
+    const id = await original(made(100, 8));
+    const inputs = await inputsFor(pool, id, 'public');
+    if (inputs?.kind !== 'copy') throw new Error('expected a copy');
+    // As long as each other, so only the bytes can tell them apart.
+    const [before, after] = [made(PIECE_BYTES * 3, 9), made(PIECE_BYTES * 3, 10)];
+    await owner.query(`INSERT INTO pdf_copy (file_id, input_hash, engine, status, bytes) VALUES ($1, $2, $3, 'ready', $4)`, [id, inputs.hash, ENGINE_VERSION, before]);
+    let replaced = 0;
+    afterFirstPiece = async () => {
+      replaced = (await owner.query(`UPDATE pdf_copy SET bytes = $2 WHERE file_id = $1`, [id, after])).rowCount ?? 0;
+    };
+    const during = await readPdf(db, id, 'public');
+    expect(replaced).toBe(1);
+    expect(during.kind === 'pdf' && sha(during.pdf).equals(sha(before))).toBe(true);
+    const next = await readPdf(db, id, 'public');
+    expect(next.kind === 'pdf' && sha(next.pdf).equals(sha(after))).toBe(true);
   });
 
   it('gives the public its copy, in pieces, and never reads one over the cap it is asked with', async () => {

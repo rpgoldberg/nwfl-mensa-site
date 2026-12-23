@@ -195,6 +195,16 @@ describe('calls that carry a file', () => {
     await Promise.all(refused.map((stream) => new Promise<void>((resolve) => (stream.closed ? resolve() : stream.once('close', () => resolve())))));
   });
 
+  it('closes a refused call whose request does not come whole, long before the receive deadline', async () => {
+    const { baseUrl } = await start({ maxFileCalls: 0, receiveDeadlineMs: 60_000 });
+    const session = http2.connect(baseUrl);
+    closers.push(() => session.destroy());
+    const stream = session.request({ ':method': 'POST', ':path': READ_FILE, 'content-type': 'application/grpc', te: 'trailers' });
+    stream.resume();
+    await until(() => stream.closed);
+    expect(stream.rstCode).toBe(http2.constants.NGHTTP2_NO_ERROR);
+  });
+
   it('gives the place back after a read, a refused token and a request that cannot be read', async () => {
     const { baseUrl, readFile } = await start({ maxFileCalls: 1, maxAnonymousFileCalls: 1 }, CHUNK * 3);
     for (let i = 0; i < 3; i += 1) {
