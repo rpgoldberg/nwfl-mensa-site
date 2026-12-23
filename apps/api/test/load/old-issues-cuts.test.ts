@@ -3,6 +3,7 @@
 // On a migrated database, each refusal with nothing written. Every person and number here is made up.
 import { PDFDocument, PDFName, type PDFPage, PDFString } from '@cantoo/pdf-lib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { maskedSizes } from '../../src/load/files.js';
 import { NOTHING_CUT, NOTHING_TO_MARK } from '../../src/load/load.js';
 import { as } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
@@ -229,10 +230,6 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
       const bare = await issue(good.period);
       await db.refused({ ...good, publicPdf: bare.publicPdf }, says('it has no new picture'));
       await db.refused({ ...good, publicPdf: await pictured(good.publicPdf, 2, 41) }, says('area 0 is not one colour on the page as it is drawn'));
-      const scan = await PDFDocument.load(bare.publicPdf);
-      const png = await scan.embedPng(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
-      scan.getPage(2).drawImage(png, { x: 60, y: 300, width: 200, height: 40 });
-      await db.refused({ ...good, publicPdf: await scan.save({ useObjectStreams: false }) }, says('the new picture is 1 by 1 pixels, not 64 by 64'));
       // As wide, and not as high.
       await db.refused({ ...good, publicPdf: await pictured(bare.publicPdf, 2, 37, [], undefined, 72) }, says('the new picture is 64 by 72 pixels, not 64 by 64'));
     });
@@ -240,11 +237,11 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
 
   describe('a picture painted over, looked at again', () => {
     const AREA = [4, 8, 60, 20];
-    type Drawing = { stencil?: boolean; mask?: boolean; inForm?: boolean; twice?: 'here' | 'on page 1'; turned?: boolean; over?: string };
+    type Drawing = { stencil?: boolean; mask?: boolean; key?: boolean; state?: boolean; inForm?: boolean; twice?: 'here' | 'on page 1'; turned?: boolean; over?: string };
     /** Both files with the picture of page 3 drawn so; the public one is painted over in AREA. */
     const both = async (members: Drawing, shown: Drawing = members, claimed = AREA, done = [AREA]) => {
       const good = await issue();
-      const draw = async (pdf: Uint8Array, { stencil = false, mask = false, inForm = false, twice, turned = false, over = '' }: Drawing, paint: number[][]) => {
+      const draw = async (pdf: Uint8Array, { stencil = false, mask = false, key = false, state = false, inForm = false, twice, turned = false, over = '' }: Drawing, paint: number[][]) => {
         const doc = await PDFDocument.load(pdf);
         const { context } = doc;
         const gray = (seed: number, areas: number[][]) => {
@@ -257,7 +254,7 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
         const picture = (areas: number[][]) => context.register(
           stencil
             ? context.flateStream(bits, { Type: 'XObject', Subtype: 'Image', Width: 64, Height: 64, ImageMask: true, BitsPerComponent: 1 })
-            : context.flateStream(gray(37, areas), { ...image, ...(mask ? { SMask: context.register(context.flateStream(gray(41, []), image)) } : {}) }),
+            : context.flateStream(gray(37, areas), { ...image, ...(mask ? { SMask: context.register(context.flateStream(gray(41, []), image)) } : {}), ...(key ? { Mask: [0, 0] } : {}) }),
         );
         for (const index of twice === 'on page 1' ? [2, 0] : [2]) {
           const page = doc.getPage(index);
@@ -266,9 +263,14 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
           // In a form of its own, as some programs put every picture.
           const form = () => context.register(context.stream('/In Do', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 1, 1], Resources: { XObject: { In: drawn } } }));
           page.node.setXObject(PDFName.of('Pic'), inForm ? form() : drawn);
+          // A soft mask set for all that is drawn after it, not one of the picture's own.
+          if (state) {
+            const group = context.register(context.stream('0.5 g 60 300 200 40 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 612, 792], Group: { S: 'Transparency', CS: 'DeviceGray' } }));
+            page.node.setExtGState(PDFName.of('Gs'), context.obj({ Type: 'ExtGState', SMask: { Type: 'Mask', S: 'Luminosity', G: group } }));
+          }
           // Turned a quarter: up the page instead of along it.
           const place = turned ? '0 200 -40 0 200 200 cm' : '200 0 0 40 60 300 cm';
-          page.node.addContentStream(context.register(context.stream(`q ${place} /Pic Do Q${twice === 'here' ? ' q 200 0 0 40 60 200 cm /Pic Do Q' : ''} ${over}`)));
+          page.node.addContentStream(context.register(context.stream(`q ${state ? '/Gs gs ' : ''}${place} /Pic Do Q${twice === 'here' ? ' q 200 0 0 40 60 200 cm /Pic Do Q' : ''} ${over}`)));
         }
         return doc.save({ useObjectStreams: false });
       };
@@ -293,7 +295,8 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
       await db.refused({ ...good, membersPdf, publicPdf, cuts: [...good.cuts, { page: 3, picture: 0, painted: [AREA] }] }, /^cuts\[1\]: page 3 of the public PDF has no picture painted so: area 0 is as it was before$/);
     });
     it('is refused with a mask of any kind, in either file: what was there could still show', async () => {
-      for (const drawing of [{ mask: true }, { mask: true, inForm: true }, { stencil: true }]) await db.refused(await both(drawing), /^cuts\[1\]: picture 0 of page 3 has a mask, or its size is that of one that has: take it out whole$/);
+      for (const drawing of [{ mask: true }, { mask: true, inForm: true }, { key: true }, { state: true }, { stencil: true }]) await db.refused(await both(drawing), /^cuts\[1\]: picture 0 of page 3 has a mask, or its size is that of one that has: take it out whole$/);
+      for (const drawing of [{ key: true }, { state: true }]) await db.refused(await both({}, drawing), /has no picture painted so: the new picture has a mask, or its size is that of one that has$/);
       await db.refused(await both({}, { mask: true }), /^cuts\[1\]: page 3 of the public PDF has no picture painted so: the new picture has a mask, or its size is that of one that has$/);
     });
     it('is refused while the picture as it was stands on any public page, and loaded once every place of it is painted', async () => {
@@ -308,6 +311,25 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
       await db.refused(await both({}, { over: LINES }), seen);
       await db.refused(await both({ turned: true }, { turned: true, over: 'q 2 w 168 240 m 172 250 l 168 260 l S Q' }), seen);
     });
+  });
+
+  it('loads an issue whose picture was taken out of one page and stays on another: a logo on a page that is cut', async () => {
+    const good = await issue();
+    const membersPdf = await pictured(await pictured(good.membersPdf, 2), 0);
+    const publicPdf = await pictured(good.publicPdf, 0);
+    expect(await db.apply({ ...good, membersPdf, publicPdf, cuts: [...good.cuts, { page: 3, picture: 0 }] })).toMatchObject({ status: 'loaded', cuts: { pictures: 1 } });
+  });
+
+  it('knows a JPEG 2000 picture that carries its mask in itself', async () => {
+    const doc = await PDFDocument.create({ updateMetadata: false });
+    const add = (width: number, more: object) => {
+      const page = doc.addPage([200, 200]);
+      page.node.setXObject(PDFName.of('Jpx'), doc.context.register(doc.context.stream(new Uint8Array(8), { Type: 'XObject', Subtype: 'Image', Width: width, Height: 9, Filter: 'JPXDecode', ...more })));
+    };
+    add(5, {});
+    add(6, { SMaskInData: 0 });
+    add(7, { SMaskInData: 1 });
+    expect((await maskedSizes(await doc.save({ useObjectStreams: false }))).map((sizes) => [...sizes])).toEqual([[], [], ['7x9']]);
   });
 
   it('refuses a scan claimed as cut out with another in its place, noWords or not', async () => {

@@ -159,14 +159,20 @@ const textOf = ({ chars }: PageWords, word: readonly number[]): string => word.m
 /** A character's box and a point around it, for what of its ink reaches over. */
 const grown = ({ left, right, bottom, top }: Box): Box => ({ left: left - 1, right: right + 1, bottom: bottom - 1, top: top + 1 });
 
-/** For each page, the sizes of its pictures, in its forms at any depth too, that have a soft mask, a mask or a colour key. A stencil is known by Page.isStencil. */
-async function maskedSizes(bytes: Uint8Array): Promise<Array<Set<string>>> {
+/** On a page that sets a soft mask for whatever is drawn after it: every picture there counts as masked. */
+const ANY_SIZE = 'any';
+
+/** For each page, the sizes of its pictures, in its forms at any depth too, that have a soft mask (in a JPEG 2000 file too), a mask or a colour key, or ANY_SIZE. A stencil is known by Page.isStencil. */
+export async function maskedSizes(bytes: Uint8Array): Promise<Array<Set<string>>> {
   const doc = await PDFDocument.load(bytes, { updateMetadata: false });
   return doc.getPages().map((page) => {
     const sizes = new Set<string>();
     const seen = new Set<PDFObject>();
     const look = (resources: PDFObject | undefined): void => {
-      const names = resources instanceof PDFDict ? resources.lookup(PDFName.of('XObject')) : undefined;
+      if (!(resources instanceof PDFDict)) return;
+      const states = resources.lookup(PDFName.of('ExtGState'));
+      if (states instanceof PDFDict && states.keys().some((name) => { const state = states.lookup(name); return state instanceof PDFDict && state.has(PDFName.of('SMask')) && state.lookup(PDFName.of('SMask')) !== PDFName.of('None'); })) sizes.add(ANY_SIZE);
+      const names = resources.lookup(PDFName.of('XObject'));
       if (!(names instanceof PDFDict)) return;
       for (const [name] of names.entries()) {
         const drawn = names.lookup(name);
@@ -174,7 +180,7 @@ async function maskedSizes(bytes: Uint8Array): Promise<Array<Set<string>>> {
         seen.add(drawn);
         const { dict } = drawn;
         if (dict.lookup(PDFName.of('Subtype')) === PDFName.of('Form')) look(dict.lookup(PDFName.of('Resources')));
-        else if (['SMask', 'Mask'].some((key) => dict.has(PDFName.of(key)))) sizes.add(`${String(dict.lookup(PDFName.of('Width')))}x${String(dict.lookup(PDFName.of('Height')))}`);
+        else if (['SMask', 'Mask'].some((key) => dict.has(PDFName.of(key))) || String(dict.lookup(PDFName.of('SMaskInData')) ?? 0) !== '0') sizes.add(`${String(dict.lookup(PDFName.of('Width')))}x${String(dict.lookup(PDFName.of('Height')))}`);
       }
     };
     look(page.node.Resources());
@@ -230,7 +236,7 @@ class Pages {
         pixels: (n) => this.doc.page(index, (again) => again.picturePixels(n)),
         masked: (n) => this.doc.page(index, (again) => {
           const size = again.picturePixels(n);
-          return size === null || again.isStencil(n) || this.masks === undefined || this.masks[index]?.has(`${size.width}x${size.height}`) !== false;
+          return size === null || again.isStencil(n) || this.masks === undefined || [`${size.width}x${size.height}`, ANY_SIZE].some((key) => this.masks?.[index]?.has(key) !== false);
         }),
         uneven: (n, size, areas) => this.doc.page(index, (again) => again.unevenArea(n, size, areas, chars.flatMap((c) => (c.box === null ? [] : [grown(c.box)])), SAME_PIXEL)),
       };
@@ -361,7 +367,9 @@ function comparePictures(page: number, full: PageWords, shown: PageWords, { pict
     if (full.masked(n)) throw new LoadError(`cuts[${cut}]: picture ${n} of page ${page} has a mask, or its size is that of one that has: take it out whole`);
     const still = placeOf(digests(full)[n] as string);
     if (still !== undefined) throw new LoadError(`cuts[${cut}]: picture ${n} of page ${page}, claimed as painted over, still stands unpainted in the public PDF: picture ${still.picture} of page ${still.page}`);
-    const said = fresh.map((picture) => paintedOver(full.pixels(n), shown.pixels(picture.n), areas) || paintSeen(picture.n, shown, areas));
+    const said = fresh.map((picture) =>
+      shown.masked(picture.n) ? 'the new picture has a mask, or its size is that of one that has' : paintedOver(full.pixels(n), shown.pixels(picture.n), areas) || paintSeen(picture.n, shown, areas),
+    );
     const at = said.indexOf('');
     if (at < 0) throw new LoadError(`cuts[${cut}]: page ${page} of the public PDF has no picture painted so: ${said[0] ?? 'it has no new picture'}`);
     fresh.splice(at, 1);
@@ -375,7 +383,6 @@ type PlaceOf = Pages['placeOf'];
 
 /** Whether the paint is what the page shows: '' when it is, else what is wrong. */
 function paintSeen(n: number, shown: PageWords, areas: readonly Area[]): string {
-  if (shown.masked(n)) return 'the new picture has a mask, or its size is that of one that has';
   const { width, height } = shown.pixels(n) as NonNullable<Pixels>;
   const uneven = shown.uneven(n, { width, height }, areas);
   if (uneven === null) return 'the page cannot be drawn to look at it';

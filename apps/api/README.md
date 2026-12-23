@@ -450,7 +450,8 @@ pictures by their content in the same way. `cuts` holds:
   An area that was one colour before proves nothing and is refused. The area must
   be one colour on the page as it is drawn too, apart from words there. The
   picture as it was may stand on no page of the public PDF. A picture with a mask
-  of any kind cannot be claimed so: take it out whole.
+  of any kind, its own or one the page sets, cannot be claimed so: take it out
+  whole.
 - `{"page": 9, "noWords": true}`: that page has no word in one of the PDFs, or in
   both, and a person has looked at it. Every such page needs this. Where both
   pages are one picture and the members page has no word, it may be another one: a
