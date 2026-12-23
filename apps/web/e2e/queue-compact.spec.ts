@@ -157,6 +157,8 @@ test.describe('QUEUE-C: a compact approvers\' queue', () => {
           if (name === warned) for (const el of card.querySelectorAll('.notice, .confirm-warning')) el.remove();
         }
         for (const dt of document.querySelectorAll('.signup-card dl.facts--grid > div > dt')) if (dt.textContent === 'First name check' || dt.textContent === 'Local group' || dt.textContent === 'Try') dt.parentElement?.remove();
+        // NAME-HISTORY: whose the earlier claim is, with its email, and that its name was changed.
+        for (const el of document.querySelectorAll('.earlier-claim__who, .earlier-claim__changed')) el.remove();
         return document.documentElement.scrollHeight;
       }, { added: LATER_CARDS, warned: LATER_WARNING });
       test.info().annotations.push({ type: 'height', description: `${width}: ${height}` });

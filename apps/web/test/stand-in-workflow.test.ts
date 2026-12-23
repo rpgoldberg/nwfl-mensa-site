@@ -795,6 +795,25 @@ describe('the stand-in workflow: the writers\' list (E3 fix 1)', () => {
   });
 });
 
+describe('the stand-in workflow: the officers\' two lists (ARCH-SCALE)', () => {
+  it('keeps the loaded issues in a list of their own, by their own date, a page at a time, and to the offices held', async () => {
+    const issues = Array.from({ length: 55 }, (_unused, n) =>
+      model.seed({ slug: `pensa-mensa-${2010 + Math.floor(n / 12)}-${String(1 + (n % 12)).padStart(2, '0')}`, kind: 'document', officeId: PRESIDENT.id, state: 'published', title: `Issue ${n}` }),
+    );
+    const other = model.seed({ slug: 'seed-lists-social', kind: 'announcement', officeId: SOCIAL.id, state: 'published', title: 'Another office' });
+    const writing = await create('officer', 'Being written');
+    const first = await api.officerList(as('officer'), 'issues', 1);
+    expect([first.total, first.pages, first.items.length]).toEqual([55, 2, 50]);
+    expect(first.items[0]?.id).toBe(issues.at(-1)!.id);
+    const second = await api.officerList(as('officer'), 'issues', 2);
+    expect(second.items.map((i) => i.id)).toEqual(issues.slice(0, 5).reverse().map((i) => i.id));
+    const news = (await api.officerList(as('officer'), 'news', 1)).items.map((i) => i.id);
+    expect(news[0]).toBe(writing.id);
+    for (const { id } of [...issues, other]) expect(news).not.toContain(id);
+    expect((await api.officerList(as('admin'), 'news', 1)).items.map((i) => i.id)).toContain(other.id);
+  });
+});
+
 describe('the stand-in workflow: A1\'s version_statuses on the list', () => {
   it('lists by the working version\'s status when given, and then reads no item state', async () => {
     const raw = model.handlers(() => PEOPLE['officer'] as never);

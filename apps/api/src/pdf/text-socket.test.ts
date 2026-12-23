@@ -89,11 +89,13 @@ describe('the gate sidecar, asked for text', () => {
   });
 
   it('passes on the child\'s refusal, and answers "unfinished" with a log line when the child crashes, answers a verdict or runs past its deadline', async () => {
-    const { socket, logged } = await sidecar('text', { timeoutMs: 400 });
+    // Only the child that never answers has a short deadline: nothing else ends it, however long it took to start.
+    // The others end by what they do.
+    const { socket, logged } = await sidecar('text');
     expect(await socketText({ path: socket })({ copy: COPY, sha256: SHA, quotes: ['refuse'] })).toEqual({ sha256: SHA, code: 'withheld' });
     expect(logged).toEqual([]);
-    for (const [child, cause] of [['crash', 'crash'], ['pass', 'crash'], ['hang', 'deadline']] as const) {
-      const made = await sidecar(child, { timeoutMs: 400 });
+    for (const [child, cause, options] of [['crash', 'crash', {}], ['pass', 'crash', {}], ['hang', 'deadline', { timeoutMs: 400 }]] as const) {
+      const made = await sidecar(child, options);
       expect(await socketText({ path: made.socket })({ copy: COPY, sha256: SHA, quotes: [] }), child).toEqual({ sha256: SHA, code: 'unfinished' });
       expect(made.logged).toEqual([`a text reading was unfinished (${cause})`]);
     }

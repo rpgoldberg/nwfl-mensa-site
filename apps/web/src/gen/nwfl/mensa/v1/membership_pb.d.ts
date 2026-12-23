@@ -266,6 +266,34 @@ export declare type EarlierClaim = Message<"nwfl.mensa.v1.EarlierClaim"> & {
    * @generated from field: string membership_number = 6;
    */
   membershipNumber: string;
+
+  /**
+   * NAME-HISTORY: the names above were changed after the membership check
+   * confirmed others. The confirmed names are for the Admin and the Membership
+   * Officer alone; empty for every other approver.
+   *
+   * @generated from field: bool name_changed_after_check = 7;
+   */
+  nameChangedAfterCheck: boolean;
+
+  /**
+   * @generated from field: string confirmed_first_name = 8;
+   */
+  confirmedFirstName: string;
+
+  /**
+   * @generated from field: string confirmed_last_name = 9;
+   */
+  confirmedLastName: string;
+
+  /**
+   * The email of the earlier sign-up's sign-in, as SignupRequest email: a
+   * person chooses their display name, so it never tells two people apart by
+   * itself. Empty when closed, as the display name is.
+   *
+   * @generated from field: string email = 10;
+   */
+  email: string;
 };
 
 /**
@@ -273,6 +301,46 @@ export declare type EarlierClaim = Message<"nwfl.mensa.v1.EarlierClaim"> & {
  * Use `create(EarlierClaimSchema)` to create a new message.
  */
 export declare const EarlierClaimSchema: GenMessage<EarlierClaim>;
+
+/**
+ * NAME-HISTORY: a name a member's profile held before it was changed. For the
+ * Admin and the Membership Officer alone; erased with the person's record.
+ *
+ * @generated from message nwfl.mensa.v1.EarlierName
+ */
+export declare type EarlierName = Message<"nwfl.mensa.v1.EarlierName"> & {
+  /**
+   * Empty for a sign-up sent before the first name was asked for.
+   *
+   * @generated from field: string first_name = 1;
+   */
+  firstName: string;
+
+  /**
+   * @generated from field: string last_name = 2;
+   */
+  lastName: string;
+
+  /**
+   * The membership check had confirmed this very name.
+   *
+   * @generated from field: bool confirmed_by_check = 3;
+   */
+  confirmedByCheck: boolean;
+
+  /**
+   * When it was changed to the next one.
+   *
+   * @generated from field: google.protobuf.Timestamp changed_at = 4;
+   */
+  changedAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.EarlierName.
+ * Use `create(EarlierNameSchema)` to create a new message.
+ */
+export declare const EarlierNameSchema: GenMessage<EarlierName>;
 
 /**
  * A rejected sign-up that can still be reopened, as the Admin or the Membership Officer sees it,
@@ -526,6 +594,13 @@ export declare type SignupRecord = Message<"nwfl.mensa.v1.SignupRecord"> & {
    * @generated from field: nwfl.mensa.v1.MemberStatus account_status = 9;
    */
   accountStatus: MemberStatus;
+
+  /**
+   * NAME-HISTORY: an approved member's earlier names, newest first.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.EarlierName earlier_names = 10;
+   */
+  earlierNames: EarlierName[];
 };
 
 /**
@@ -901,6 +976,13 @@ export declare type GetMemberResponse = Message<"nwfl.mensa.v1.GetMemberResponse
    * @generated from field: nwfl.mensa.v1.MemberProfile profile = 2;
    */
   profile?: MemberProfile | undefined;
+
+  /**
+   * NAME-HISTORY: with the profile only, the names it held before, newest first.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.EarlierName earlier_names = 3;
+   */
+  earlierNames: EarlierName[];
 };
 
 /**
@@ -1771,6 +1853,9 @@ export declare const MembershipService: GenService<{
    * names a check is still checking are INVALID_ARGUMENT too, which a site from
    * before the lock already says as "not saved". NAME-FREE: names the check
    * confirmed may change, and the change touches nothing the check said.
+   * NAME-HISTORY: the names before the change are kept (EarlierName). The same
+   * names again change nothing. At most five changes a day for each person, a
+   * fresh check with other names (SubmitSignup) among them: RESOURCE_EXHAUSTED.
    *
    * @generated from rpc nwfl.mensa.v1.MembershipService.UpdateMyProfile
    */

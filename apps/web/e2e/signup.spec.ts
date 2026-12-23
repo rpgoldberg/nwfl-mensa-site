@@ -237,7 +237,11 @@ test.describe('the approvers\' queue (D4)', () => {
     await page.goto(QUEUE);
     const cardOf = (name: string) => page.locator('.signup-card').filter({ has: page.getByRole('heading', { level: 2, name, exact: true }) });
     const earlier = EARLIER_CLAIM['Drew Secondclaim'];
-    const section = cardOf('Drew Secondclaim').getByRole('region', { name: `The earlier claim (${earlier.name})` });
+    const section = cardOf('Drew Secondclaim').getByRole('region', { name: 'The earlier claim' });
+    // Never the display name alone: a person chooses it.
+    await expect(section).toContainText(`${earlier.name}${earlier.email}`);
+    // NAME-HISTORY: this approver also holds the Membership Officer's seat, so the confirmed name is given.
+    await expect(section).toContainText(`The name was changed after the membership check. The check confirmed the name ${earlier.confirmed}.`);
     for (const [label, value] of [['First name', earlier.first], ['Last name', earlier.last], ['Membership number', earlier.number]] as const) {
       await expect(section.locator('div').filter({ has: page.getByText(label, { exact: true }) }).locator('dd')).toHaveText(value);
     }

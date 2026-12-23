@@ -6,7 +6,7 @@ import http2 from 'node:http2';
 import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ContentKind, ContentService, LinkTargetKind, LinkTargetStatus } from '../../gen/nwfl/mensa/v1/content_pb.js';
+import { ContentKind, ContentService, LinkTargetKind, LinkTargetStatus, PublishedItemOrder } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { EventOccurrenceSchema, EventService, EventVisibility } from '../../gen/nwfl/mensa/v1/event_pb.js';
 import { SearchService } from '../../gen/nwfl/mensa/v1/search_pb.js';
 import { ApiNotFound, ApiTokenRefused, ApiUnavailable, type ApiReads, type Reader, apiSetup, grpcReads, unavailableReads } from './client';
@@ -139,6 +139,7 @@ describe('grpcReads, over the gRPC wire protocol', () => {
         listPublishedItems: (req) => {
           expect(req.kind).toBe(ContentKind.ANNOUNCEMENT);
           expect(req.pageSize).toBe(3);
+          expect(req.order).toBe(PublishedItemOrder.UNSPECIFIED);
           return { items: [{ slug: 'dues' }] };
         },
       });
@@ -409,6 +410,18 @@ describe('grpcReads as a signed-in reader', () => {
     asked.length = 0;
     expect(await reads.listPublishedItems(ContentKind.MINUTES, 1)).toHaveLength(1);
     expect(asked).toEqual(['']);
+  });
+
+  // ARCH-SCALE: older issues are loaded after the current one, so the latest published are not the newest issues.
+  it('asks for the documents, which hold the newsletter\'s issues, by issue date', async () => {
+    const orders: PublishedItemOrder[] = [];
+    const api = await grpcServer((router) => {
+      router.service(ContentService, { listPublishedItems: (req) => (orders.push(req.order), { items: [] }) });
+    });
+    const reads = grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, () => {});
+    await reads.listPublishedItems(ContentKind.DOCUMENT, 50);
+    await reads.listPublishedItems(ContentKind.ARTICLE, 10);
+    expect(orders).toEqual([PublishedItemOrder.ISSUE_DATE, PublishedItemOrder.UNSPECIFIED]);
   });
 
   it('sends the bearer on ListPublishedItems and ReadFile when given one, and on nothing else', async () => {
