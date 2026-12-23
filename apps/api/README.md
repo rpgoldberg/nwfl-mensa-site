@@ -1239,6 +1239,18 @@ answers a query with ten hits a page: pages of issues and published items.
   item only while a render of its version now is the row's own sha. This
   check reads no re-record stamp, so a reset `rerecord_seq` makes no row a
   hit.
+- **Two hundred issues** (`sql.ts`, `copy-shas.ts`). What makes a page a hit
+  is asked once a file, not once a page, and the live checks are asked for
+  all the files of a page of hits together. A stored copy's bytes are hashed
+  once: the hash is kept in the process under the row's id, its `xmin` and
+  the time the database server started. Any write to the row changes the
+  `xmin`, and a restore or a failover changes the start, so
+  a copy that changed is hashed again.
+  `startCopyWarmer` hashes the copies served now after a start, and new ones
+  each minute, ahead of the first search.
+- **Order.** Best match first; equal matches newest first, a loaded
+  newsletter issue by the month in its slug (`content/issue-order.ts`), as an
+  older issue is loaded long after it was printed.
 - **Stale rows cost nothing to refuse** (`sql.ts`). A row is no row of the
   statement while its item has an active mark, in a category the audience is
   not shown, written after the row (after the version's last re-record for

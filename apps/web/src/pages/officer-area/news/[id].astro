@@ -22,6 +22,7 @@
 // Not signed in (a GET): sign in first. Not an officer, the Admin or the Webmaster, an id that is not
 // one, no such item, or an item of an office the person does not hold (the Admin holds every office):
 // the plain not-found page, and nothing is saved. Astro's origin check refuses a cross-site post first.
+import { personTag } from '../../../../server/person.mjs';
 import ItemHeader from '../../../components/ItemHeader.astro';
 import PasswordNote from '../../../components/PasswordNote.astro';
 import StatusChip from '../../../components/StatusChip.astro';
@@ -267,7 +268,7 @@ const pageTitle = view === 'gone' ? 'Page not found' : (item?.working?.title ?? 
           <button class="button button--secondary" type="button" data-restore-no>Forget that text</button>
         </div>
       </section>
-      <form method="post" action={HERE} enctype="multipart/form-data" class="rule-form editor-form" novalidate data-editor data-draft-key={draftKey(id)} data-saved={saved ? 'yes' : undefined} data-autosave={autosave ? `${HERE}/autosave` : undefined}>
+      <form method="post" action={HERE} enctype="multipart/form-data" class="rule-form editor-form" novalidate data-editor data-draft-key={session && draftKey(id, personTag(session.sub))} data-draft-item={session ? undefined : id} data-saved={saved ? 'yes' : undefined} data-autosave={autosave ? `${HERE}/autosave` : undefined}>
         <input type="hidden" name="base" value={base} />
         <div class="btns"><button class="button button--wide" type="submit">Save draft</button></div>
         <div class="field">

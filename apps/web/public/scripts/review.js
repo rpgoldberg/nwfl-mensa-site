@@ -3,7 +3,8 @@
 // cannot be made. With it:
 //   - each note typed (a link's note, the note for the writer, the break-glass reason: the fields marked
 //     data-keep) is kept in this tab's sessionStorage, never localStorage, under the form's data-review-key
-//     (the item and the version it was typed on), and put back into an empty field when the page opens
+//     (the person, the item and the version it was typed on; tab-copies.js drops anybody else's, and all
+//     of it at Sign out), and put back into an empty field when the page opens
 //     again: after a sign-in that ran out, a reload, or a list of links that changed;
 //   - each Yes or No chosen (the radio buttons marked data-keep-choice, by row) is kept the same way, and
 //     put back as the page opens again: a choice not yet saved wins over the answer shown (N3);

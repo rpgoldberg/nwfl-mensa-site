@@ -9,7 +9,7 @@ import http from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { stampAccount } from './account.mjs';
 import { logEntry } from './log.mjs';
-import { accessPath } from './log-path.mjs';
+import { accessPath, sentPath } from './log-path.mjs';
 import { cacheControl, cdnCacheControl, isHostOnlyCookie, isLeavingPage, isMachinePath, referrerPolicy, securityHeaders } from './policy.mjs';
 import { readPath } from './path.mjs';
 import { isCanonicalHost } from './public-hosts.mjs';
@@ -239,7 +239,8 @@ function errorName(err) {
 /**
  * SIGNIN-SLOW: one line per request, once its response closes, so a slow page (the sign-in callback
  * among them) can be measured at the origin: the method, the path without its query, masked to the
- * site's own words and ids with its original length (LOGPATH-MASK, accessPath; cut to 512 characters),
+ * site's own words and ids with its original length (LOGPATH-MASK, accessPath; cut to 512 characters), and
+ * as it was sent where the URL resolved it to another (sentPath),
  * the status and the milliseconds taken. A request the client gave up on before the
  * answer was sent logs 499 (nginx's "client closed request"), never the status it did not get; an answer
  * cut short by a fault on the site's side (fail ran after the headers went out, or Astro's writer destroyed
@@ -258,6 +259,8 @@ function errorName(err) {
  */
 function logAccess(req, res, raw, started, call) {
   const method = req.method;
+  // As it came in: a later step may give the handler another (the gone page).
+  const target = String(req.url);
   res.once('close', AsyncResource.bind(() => {
     if (call.logged) return;
     // An answer that ended has its status. One cut short by a fault is ours, never the reader's: 500, or
@@ -265,7 +268,7 @@ function logAccess(req, res, raw, started, call) {
     // Astro's writer does when a streamed page fails partway (it catches the error, so fail never runs);
     // a reader leaving (a close or a reset) sets no error on the answer. Only a reader who left first is 499.
     const status = closedStatus(res, call);
-    console.log(logEntry({ level: 'info', msg: 'request', method, ...accessPath(raw, status, call.oldKey), status, ms: Math.round(performance.now() - started) }));
+    console.log(logEntry({ level: 'info', msg: 'request', method, ...accessPath(raw, status, call.oldKey), ...sentPath(target, raw, status), status, ms: Math.round(performance.now() - started) }));
   }));
 }
 

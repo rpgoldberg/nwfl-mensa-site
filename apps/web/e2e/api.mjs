@@ -615,6 +615,11 @@ WORKFLOW.seed({ id: 'c0e20000-0000-4000-8000-000000000004', slug: 'seeded-cleare
 // EDITOR E3 fix 1: the President's published item with a change waiting, and one taken down, for "Our news".
 WORKFLOW.seed({ id: 'c0e20000-0000-4000-8000-000000000005', slug: 'seeded-changing', kind: 'president_report', officeId: OFFICE.president, state: 'published', title: 'Seeded: published, change waiting', markup: 'Our fall so far.', change: 'ready' });
 WORKFLOW.seed({ id: 'c0e20000-0000-4000-8000-000000000006', slug: 'seeded-taken-down', kind: 'announcement', officeId: OFFICE.president, state: 'withdrawn', title: 'Seeded: taken down', markup: 'Gone.' });
+// ARCH-SCALE: the newsletter's loaded issues, a list of their own on "Our news", more than a page of them.
+for (let n = 0; n < 60; n++) {
+  const [year, month] = [2014 + Math.floor(n / 12), String(1 + (n % 12)).padStart(2, '0')];
+  WORKFLOW.seed({ id: `c0e50000-0000-4000-8000-${String(n).padStart(12, '0')}`, slug: `pensa-mensa-${year}-${month}`, kind: 'document', officeId: OFFICE.president, state: 'published', title: `Seeded issue ${year}-${month}`, markup: '' });
+}
 
 // EDITOR E4: the approver's and publisher's screens (e2e/stand-in.ts REVIEW). Shared and only ever refused
 // (so never changed): a piece with links the President wrote; one the Admin wrote; one approved for an
