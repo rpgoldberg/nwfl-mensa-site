@@ -12,7 +12,6 @@
 // A recorded hash is a word about the bytes, not the bytes: when a file is read
 // and its hash is another (readHash), that one counts from then on, for a copy
 // and also for an original or a final, whose own rows hold theirs (rightHash).
-// Without that, a site that holds a file to its hash would refuse it for ever.
 // ============================================================================
 import { inTurn } from '../db/bytes.js';
 import type { Db } from '../db/pool.js';
