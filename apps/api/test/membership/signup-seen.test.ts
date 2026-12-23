@@ -13,7 +13,7 @@ import { HandApproval, MembershipService, SignupRequestSchema, Verification } fr
 import { MembershipVerifierService, VerificationOutcome as O } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { withSeen } from '../../src/membership/seen-card.js';
 import { type Api, PEOPLE, as, startApi } from '../helpers/api.js';
-import { live } from '../helpers/pg.js';
+import { live, url, withClient } from '../helpers/pg.js';
 import { seedAccount } from '../helpers/standing.js';
 
 const CHAPTER = 'Northwest Florida Mensa';
@@ -92,6 +92,28 @@ describe.skipIf(!live)('A decision on a sign-up holds for the sign-up as it was 
     expect(await seenOf(a)).toBe(seen);
     expect(await seenOf(a, ADMIN)).toBe(seen);
     expect(await seenOf(b)).not.toBe(seen);
+  });
+
+  // Which name the check confirmed is for the Admin and the Membership Officer alone: an approver's digest does not hold it either.
+  it('holds nothing an approver is not shown: another confirmed name on file changes the Admin\'s value, never theirs', async () => {
+    const [first, p] = [await signUp(), await signUp()];
+    await report(first, O.VERIFIED_LOCAL, { firstNameMatched: true, localGroup: CHAPTER });
+    await m().approveSignup({ requestId: first.id, seen: await seenOf(first) }, APPROVER);
+    await m().updateMyProfile({ firstName: 'Anna', lastName: first.last }, first.me);
+    await report(p, O.DUPLICATE_CLAIM, { conflictingRequestId: first.id });
+    PEOPLE['ss-plain-token'] = { client: 'site', subject: 'sub-ss-plain', groups: ['nwfl-members', 'nwfl-membership-approvers'], scopes: [] };
+    await seedAccount(on.pool, { sub: 'sub-ss-plain', check: { localGroup: CHAPTER } });
+    const PLAIN = as('ss-plain-token');
+    expect((await card(p, PLAIN))?.earlierClaim).toMatchObject({ nameChangedAfterCheck: true, confirmedFirstName: '' });
+    expect((await card(p, ADMIN))?.earlierClaim).toMatchObject({ nameChangedAfterCheck: true, confirmedFirstName: 'Ann' });
+    const before = [await seenOf(p, PLAIN), await seenOf(p, ADMIN)];
+    // The history is the database's own: only its superuser rewrites it.
+    const target = new URL(url as string);
+    target.pathname = `/${on.db}`;
+    await withClient(target.toString(), (root) => root.query(`UPDATE member_name_history SET first_name = 'Someoneelse' WHERE sub = $1`, [first.sub]));
+    const after = [await seenOf(p, PLAIN), await seenOf(p, ADMIN)];
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).not.toBe(before[1]);
   });
 
   it('covers every field a card has, a later one too', () => {
