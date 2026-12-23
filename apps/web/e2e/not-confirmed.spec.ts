@@ -117,7 +117,8 @@ test('a column with the same title every month: an old address never opens last 
   await expect(page).toHaveURL(/\/officer-area\/news\/[0-9a-f-]{36}$/);
   const january = page.url();
   await page.getByRole('textbox', { name: 'The text', exact: true }).fill('January words');
-  await page.getByRole('button', { name: 'Save draft' }).click();
+  // The button stands above the text and below it.
+  await page.getByRole('button', { name: 'Save draft' }).first().click();
   await expect(page).toHaveURL(/\?saved=1$/);
 
   await page.goto(old);
