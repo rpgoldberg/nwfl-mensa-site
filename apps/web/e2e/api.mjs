@@ -1054,7 +1054,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
   router.service(PictureService, {
     getPlacedPicture: () => ({}),
     readPicture: async function* (req, ctx) {
-      if ((await audienceOf(ctx)) === 'public' || !DRAWN.test(req.pictureId)) throw new ConnectError('picture not found', Code.NotFound);
+      if (!['members', 'officers'].includes(await audienceOf(ctx)) || !DRAWN.test(req.pictureId)) throw new ConnectError('picture not found', Code.NotFound);
       const who = String(ctx.requestHeader.get('authorization'));
       const now = READING.get(who) ?? 0;
       if (now >= 4) throw new ConnectError('too many at once', Code.ResourceExhausted);
