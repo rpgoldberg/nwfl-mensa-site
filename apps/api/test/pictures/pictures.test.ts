@@ -25,7 +25,7 @@ import {
   PictureShownTo,
   PictureSize,
 } from '../../src/gen/nwfl/mensa/v1/pictures_pb.js';
-import { MAX_UPLOAD_BYTES, incoming } from '../../src/pictures/upload.js';
+import { HEAD_MS, MAX_UPLOAD_BYTES, incoming } from '../../src/pictures/upload.js';
 import { NO_STORE, type PictureStore, StoreError, pictureStore } from '../../src/pictures/store.js';
 import { type Api, MEMBER, OFFICER, as, dump, insertId, startApi } from '../helpers/api.js';
 import { animatedPng, heic, jpeg, png } from '../helpers/made-up-pictures.js';
@@ -297,6 +297,24 @@ describe.skipIf(!live)('PictureService: pictures', () => {
       await expect(add(item)).resolves.toBeDefined();
       for (const session of held) session.destroy();
     });
+
+    it('holds one place for an officer who sends nothing yet, not two, and not for long', async () => {
+      const item = await newSet();
+      const session = http2.connect(api.baseUrl);
+      session.on('error', () => {});
+      const stream = session.request({ ':method': 'POST', ':path': '/nwfl.mensa.v1.PictureService/AddPicture', 'content-type': 'application/grpc', te: 'trailers', ...PUB.headers });
+      stream.on('error', () => {});
+      stream.resume();
+      const over = new Promise<number>((resolve) => stream.once('close', () => resolve(performance.now())));
+      const from = performance.now();
+      // First in: a second call of theirs would otherwise be the one that has the place.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect((await refusal(add(item))).rawMessage).toBe('You are sending a picture already. Wait until it is done.');
+      await expect(add(item, fresh(), ADMIN)).resolves.toBeDefined();
+      expect((await over) - from).toBeLessThan(HEAD_MS + 5_000);
+      await expect(add(item)).resolves.toBeDefined();
+      session.destroy();
+    }, 30_000);
 
     it('says in the log that the sender broke off, and does not blame the store', async () => {
       const item = await newSet();

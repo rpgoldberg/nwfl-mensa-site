@@ -259,7 +259,8 @@ describe('the places of picture calls', () => {
     });
 
     it('gives one person one place, and it back', async () => {
-      const s = await serve({ uploads: 2 });
+      // Only one caller is looked at at a time: whoever has a place is not looked at any more.
+      const s = await serve({ uploads: 2, looks: 1 });
       const first = s.pictures.addPicture(slowly(4, 60), person('sub-one'));
       await vi.waitFor(() => expect(s.seen.uploads).toBe(1));
       await expect(s.pictures.addPicture(slowly(1, 1), person('sub-one'))).rejects.toMatchObject({ code: Code.ResourceExhausted, rawMessage: 'You are sending a picture already. Wait until it is done.' });

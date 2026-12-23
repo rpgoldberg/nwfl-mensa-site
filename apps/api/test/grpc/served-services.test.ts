@@ -47,6 +47,12 @@ describe('the services the server starts with', () => {
         (router.handlers.at(-1) as unknown as { service: DescService }).service = PictureService;
       },
     ],
+    [
+      'one of ours at an address of the store',
+      (router) => {
+        (router.handlers.at(-1) as unknown as { requestPath: string }).requestPath = '/media.pictures.v1.PictureStoreService/PutPicture';
+      },
+    ],
     ['one method alone', (router) => void router.rpc(PictureStoreService.method.putPicture, () => Promise.reject(new Error('not asked')))],
   ])('refuses one service more: %s', (_how, more) => {
     expect(() => createGrpcServer({ routes: beside(more) })).toThrow(/^the server does not start: .* is not on SERVED_SERVICES \(grpc\/routes\.ts\)$/);
