@@ -5,7 +5,7 @@ import { connectNodeAdapter } from '@connectrpc/connect-node';
 import { createHash } from 'node:crypto';
 import http2 from 'node:http2';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type AddPictureRequest, PictureNamesRule, PicturePeopleRule, PictureService } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
 import { ApiNotFound, ApiUnavailable } from './client';
 import { DraftChanged, EditorRefused, NotAllowed, STALE_BASE, SignInAgain } from './editor';
@@ -21,11 +21,16 @@ async function pictures(service: Partial<ServiceImpl<typeof PictureService>>, ti
   const log: string[] = [];
   const adapter = connectNodeAdapter({ routes: (router) => void router.service(PictureService, service), grpc: true, grpcWeb: false, connect: false });
   const sessions = new Set<http2.ServerHttp2Session>();
-  const server = http2.createServer((req, res) => (headers.push({ ...req.headers }), void adapter(req, res)));
+  const over: Record<string, http2.Http2Session | undefined> = {};
+  const server = http2.createServer((req, res) => {
+    headers.push({ ...req.headers });
+    over[req.url.split('/').at(-1)!] = req.stream.session;
+    void adapter(req, res);
+  });
   server.on('session', (s) => sessions.add(s));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   closers.push(() => new Promise((resolve) => (server.close(() => resolve()), sessions.forEach((s) => s.destroy()))));
-  return { api: grpcOfficerPictures({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, timeoutMs }, (line) => log.push(line), addMs), headers, log };
+  return { api: grpcOfficerPictures({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, timeoutMs }, (line) => log.push(line), addMs), headers, log, over };
 }
 
 const OFFICER = { bearer: 'officer.tok-en' };
@@ -151,6 +156,28 @@ describe('a picture for an officer\'s page', () => {
     // eslint-disable-next-line require-yield
     await expect(giving({ previewPicture: async function* () { throw new ConnectError('x', Code.Internal); } })).rejects.toBeInstanceOf(ApiUnavailable);
     expect(await (await pictures({})).api.copy(OFFICER, 'nonsense', '512', options)).toEqual({ kind: 'not_found' });
+  });
+});
+
+describe('the connection of the pictures themselves', () => {
+  it('is another than the pages\' calls have: a set is read on whatever becomes of an upload', async () => {
+    let answer: (() => void) | undefined;
+    const { api, over } = await pictures({
+      getPictureSet: async () => (await new Promise<void>((resolve) => (answer = resolve)), { working: { versionId: 'v' } }),
+      addPicture: () => new Promise(() => {}),
+      // eslint-disable-next-line require-yield
+      previewPicture: async function* () { throw new ConnectError('x', Code.NotFound); },
+    });
+    const set = api.set(OFFICER, SET);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    const upload = api.add(OFFICER, SET, FILE).catch((e: unknown) => e);
+    await vi.waitFor(() => expect(over['AddPicture']).toBeDefined());
+    await api.copy(OFFICER, PICTURE, '512', { known: undefined, signal: undefined, room: () => true });
+    expect(over['PreviewPicture']).toBe(over['AddPicture']);
+    over['AddPicture']!.destroy();
+    expect(await upload).toBeInstanceOf(NotConfirmed);
+    answer!();
+    expect((await set).working?.versionId).toBe('v');
   });
 });
 

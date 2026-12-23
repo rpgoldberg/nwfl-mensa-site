@@ -22,12 +22,13 @@ export interface RoomLimits {
   bytes: number;
   visitorBytes: number;
   personBytes: number;
-  /** Readers waiting: in all, and for one person. */
+  /** Readers waiting: in all, visitors with no token, and for one person. */
   waiting: number;
+  visitorWaiting: number;
   personWaiting: number;
 }
 
-export const PICTURE_LIMITS: RoomLimits = { reads: 11, visitorReads: 8, personReads: 4, bytes: 12 * MIB, visitorBytes: 9 * MIB, personBytes: 6 * MIB, waiting: 200, personWaiting: 30 };
+export const PICTURE_LIMITS: RoomLimits = { reads: 11, visitorReads: 8, personReads: 4, bytes: 12 * MIB, visitorBytes: 9 * MIB, personBytes: 6 * MIB, waiting: 200, visitorWaiting: 150, personWaiting: 30 };
 
 /** A signed-in person, whose token goes with the read; undefined is a visitor. */
 export type Who = string | undefined;
@@ -91,7 +92,9 @@ export class PictureRoom {
     const { limits } = this;
     if (signal?.aborted === true || bytes > (who === undefined ? limits.visitorBytes : limits.personBytes)) return Promise.resolve(undefined);
     if (this.#hasPlace(who) && (bytes === 0 || this.#hasRoom(who, bytes))) return Promise.resolve(this.#take(who, bytes));
-    if (this.#line.length >= limits.waiting || (who !== undefined && this.#line.filter((w) => w.who === who).length >= limits.personWaiting)) return Promise.resolve(undefined);
+    // Places in the line are kept for members: a crowd of visitors never fills it.
+    const alike = this.#line.filter((w) => w.who === who).length;
+    if (this.#line.length >= limits.waiting || alike >= (who === undefined ? limits.visitorWaiting : limits.personWaiting)) return Promise.resolve(undefined);
     return new Promise((resolve) => {
       const over = () => {
         this.#line.splice(this.#line.indexOf(waiter), 1);

@@ -22,9 +22,9 @@ export const ROUTE_WORDS = new Set([
 
 /**
  * The id each [param] route of src/pages takes, pinned to src/pages by log-path.test.ts so a new one is
- * decided on: uuid, occurrence (a UUID or <uuid>_<date>) or link (a leaving link's opaque id). A UUID and
- * an occurrence are kept anywhere (never masked); a link id only on its own route, on an answer that
- * found it (2xx, 3xx).
+ * decided on: uuid, occurrence (a UUID or <uuid>_<date>), link (a leaving link's opaque id) or year
+ * (four digits, from 19 or 20). A UUID and an occurrence are kept anywhere (never masked); a link id and
+ * a year only on their own route, on an answer that found it (2xx, 3xx).
  */
 export const PARAM_ROUTES = Object.freeze({
   '/documents/[id].pdf': 'uuid',
@@ -63,6 +63,8 @@ export const PARAM_ROUTES = Object.freeze({
   '/officer-area/pictures/[id]/preview': 'uuid',
   '/officer-area/news/[id]/autosave': 'uuid',
   '/officer-area/news/[id]/preview': 'uuid',
+  // The newsletter's issues of one year.
+  '/news/[year]': 'year',
   '/out/[id]': 'link',
   // Its size is one of four words of the site's own (PICTURE_SIZE), kept there and nowhere else.
   '/pictures/[id]/[size]': 'uuid',
@@ -78,6 +80,8 @@ const ID = new RegExp(`^${UUID}(?:_(?:19|20)\\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[
 const UUIDS = new RegExp(`(${UUID})`, 'i');
 /** A leaving link's id (src/lib/out.ts LINK_ID). */
 const LINK_ID = /^[a-z2-7]{26}$/;
+/** A year on its own route: /news/2015. */
+const YEAR_PATH = /^\/news\/(?:19|20)[0-9]{2}$/;
 const LINK_ROUTES = Object.entries(PARAM_ROUTES)
   .filter(([, shape]) => shape === 'link')
   .map(([route]) => route.split('/'));
@@ -166,6 +170,7 @@ export function accessPath(pathname, status, oldKey) {
         if (ROUTE_WORDS.has(segment)) return segment;
         if (served && segments.length === 3 && i === 2 && FILE_FOLDERS.has(String(segments[1])) && FILE_NAME.test(segment) && !/\d{5}/.test(segment)) return segment;
         if (segments.length === 4 && i === 3 && segments[1] === 'pictures' && PICTURE_SIZE.test(segment)) return segment;
+        if (found && i === 2 && YEAR_PATH.test(original)) return segment;
         if (found && LINK_ID.test(segment) && linkPosition(segments, i)) return segment;
         return idsOnly(segment);
       })

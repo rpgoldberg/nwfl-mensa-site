@@ -63,8 +63,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ANSWERED = new Set([Code.Unauthenticated, Code.PermissionDenied, Code.NotFound, Code.InvalidArgument, Code.FailedPrecondition, Code.AlreadyExists, Code.ResourceExhausted]);
 
 export function grpcOfficerPictures(config: ApiConfig, log: (line: string) => void, addTimeoutMs = ADD_TIMEOUT_MS): OfficerPicturesApi {
-  const transport = createGrpcTransport({ baseUrl: config.baseUrl, defaultTimeoutMs: config.timeoutMs, readMaxBytes: READ_MAX_BYTES, interceptors: [traceInterceptor] });
-  const pictures = createClient(PictureService, transport);
+  const connection = () => createGrpcTransport({ baseUrl: config.baseUrl, defaultTimeoutMs: config.timeoutMs, readMaxBytes: READ_MAX_BYTES, interceptors: [traceInterceptor] });
+  const pictures = createClient(PictureService, connection());
+  // The pictures themselves, in and out, use a connection of their own, as in client.ts.
+  const files = createClient(PictureService, connection());
   const { takeDownPicture } = pictures as unknown as { takeDownPicture?: TakeDownCall };
 
   const failed = (rpc: string, error: unknown): Error => {
@@ -122,10 +124,10 @@ export function grpcOfficerPictures(config: ApiConfig, log: (line: string) => vo
       const updatedAt = baseTimestamp(base);
       return call('SavePictureSet', as, async (o) => (await pictures.savePictureSet({ itemId: setId, ...(updatedAt ? { base: { updatedAt } } : {}), pictures: entries }, o)).working, setId);
     },
-    add: (as, setId, file) => call('AddPicture', as, async (o) => ({ pictureId: (await pictures.addPicture(parts(setId, file), { ...o, timeoutMs: addTimeoutMs })).pictureId }), setId),
+    add: (as, setId, file) => call('AddPicture', as, async (o) => ({ pictureId: (await files.addPicture(parts(setId, file), { ...o, timeoutMs: addTimeoutMs })).pictureId }), setId),
     copy: async (as, pictureId, size, { signal, room }) => {
       try {
-        const got = await call('PreviewPicture', as, (o) => copyIn(pictures.previewPicture({ pictureId, size: PICTURE_SIZE[size] }, { ...o, ...(signal ? { signal } : {}), timeoutMs: PICTURE_TIMEOUT_MS }), { known: undefined, room }), pictureId);
+        const got = await call('PreviewPicture', as, (o) => copyIn(files.previewPicture({ pictureId, size: PICTURE_SIZE[size] }, { ...o, ...(signal ? { signal } : {}), timeoutMs: PICTURE_TIMEOUT_MS }), { known: undefined, room }), pictureId);
         // Seen before it is approved: never for a cache, whatever the picture itself is.
         return 'info' in got ? { ...got, info: { ...got.info, membersOnly: true } } : got;
       } catch (error) {

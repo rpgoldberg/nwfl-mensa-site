@@ -8,8 +8,8 @@
 // and an event with no status. A call that carries a token, or a cookie, is
 // refused, so a page that sent one would fail; the one exception (A14) is a
 // signed-in reader's token on ReadFile and on /news's two ListPublishedItems
-// reads (documents, page 50; articles, page 10), which /news and its PDFs
-// forward. That token is verified against the test identity provider
+// reads (documents, page 24, or 49 on /news/<year>; articles, page 10), which /news
+// and its PDFs forward. That token is verified against the test identity provider
 // (e2e/idp.mjs, IDP_ISSUER and IDP_JWKS_URL) and answered as the API answers
 // it: the officers' view for the officers group, the members' view for an
 // account with member standing (MEMBER_SUBJECTS, as member_account would say),
@@ -337,6 +337,50 @@ const DOCUMENTS = NEWSLETTER.map((d) =>
     },
   }),
 ).sort((a, b) => Number(b.live?.approvedAt?.seconds) - Number(a.live?.approvedAt?.seconds));
+
+/**
+ * Older issues, as in e2e/stand-in.ts (OLDER): given only to a read that names years (/news/<year>), so
+ * the pages the other specs count keep their four. 2010: one-month issues, extras, a month with extras alone, and an
+ * issue and an extra for members only; no January or July. As the real API, it tells the public nothing of those two.
+ */
+const OLDER = [
+  ...[['February', '14/2'], ['April', ''], ['May', '14/5'], ['June', '14/6'], ['August', '14/8'], ['October', '14/10'], ['December', '14/12']].map(([month = '', number = ''], n) => ({ title: `Pensa Mensa, ${month} 2010`, number, n, forMembers: false })),
+  { title: 'Pensa Mensa, March 2010', number: '14/3', n: 20, forMembers: true },
+  { title: 'Pensa Mensa, March 2010: Flyer', number: '', n: 21, forMembers: true },
+  { title: 'Pensa Mensa, December 2010: Party notice', number: '', n: 22, forMembers: false },
+  { title: 'Pensa Mensa, September 2010: Calendar', number: '', n: 23, forMembers: false },
+].map(({ title, number, n, forMembers }) => {
+  const at = (/** @type {string} */ kind) => `${kind}-0000-4000-8000-${String(201000 + n).padStart(12, '0')}`;
+  const [volume, issue] = number.split('/');
+  return create(ContentItemSchema, {
+    id: at('d0c00000'),
+    slug: `older-${n}`,
+    kind: ContentKind.DOCUMENT,
+    officeId: OFFICE.president,
+    state: ItemState.PUBLISHED,
+    live: {
+      title,
+      summary: number === '' ? '' : `Volume ${volume}, Number ${issue}`,
+      visibility: forMembers ? ItemVisibility.MEMBERS : ItemVisibility.PUBLIC,
+      approvedAt: timestampFromDate(new Date(Date.now() - 86_400_000)),
+      files: [storedFile(at('f1000000'), FileAudience.MEMBERS), ...(forMembers ? [] : [storedFile(at('f0000000'), FileAudience.PUBLIC)])],
+    },
+  });
+});
+/** The older issues as the API gives them to one audience. @param {string} audience */
+const olderFor = (audience) =>
+  audience === 'members' || audience === 'officers'
+    ? OLDER
+    : OLDER.filter((d) => d.live?.visibility === ItemVisibility.PUBLIC).map((d) => {
+        const copy = clone(ContentItemSchema, d);
+        if (copy.live) copy.live.files = copy.live.files.filter((f) => f.audience === FileAudience.PUBLIC);
+        return copy;
+      });
+/** Whether a document's title names a year in the range asked for (0: open). @param {{ issueYearFrom: number, issueYearTo: number }} req */
+const inYears = (req) => (/** @type {(typeof OLDER)[number]} */ d) => {
+  const year = Number(/^Pensa Mensa, .*?([0-9]{4})/.exec(d.live?.title ?? '')?.[1]);
+  return year >= req.issueYearFrom && year <= (req.issueYearTo || 9999);
+};
 
 /** A one-page PDF with no text: what ReadFile streams for a public file. */
 const PDF = Buffer.from(
@@ -957,14 +1001,16 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       return { offices: ROSTER };
     },
     listPublishedItems: async (req, ctx) => {
-      // Only /news's two reads (live.ts: DOCUMENT, page 50; ARTICLE, page 10) and, since PUBLISH-TRUTH, the reads of
+      // Only the issues' reads (live.ts: DOCUMENT, page 24, or 49 for some years) and /news's articles (page 10) and, since PUBLISH-TRUTH, the reads of
       // /minutes, /finances and Home (minutes, the treasurer's summaries, announcements, the President's report) may
       // carry a reader's token; any other read sending one is refused, as every other RPC refuses it.
-      const news = (req.kind === ContentKind.DOCUMENT && req.pageSize === 50) || (req.kind === ContentKind.ARTICLE && req.pageSize === 10);
+      const news = (req.kind === ContentKind.DOCUMENT && (req.pageSize === 24 || req.pageSize === 49)) || (req.kind === ContentKind.ARTICLE && req.pageSize === 10);
       const asReader = [ContentKind.MINUTES, ContentKind.TREASURER_SUMMARY, ContentKind.ANNOUNCEMENT, ContentKind.PRESIDENT_REPORT].includes(req.kind);
       if (!news && !asReader) anonymousOnly(ctx);
       const audience = await audienceOf(ctx, { articles: req.kind === ContentKind.ARTICLE });
-      const documents = audience === 'public' ? PUBLIC_DOCUMENTS : SUBJECT_OF.get(ctx) === SUBJECT.mixed ? MIXED_DOCUMENTS : DOCUMENTS;
+      const newest = audience === 'public' ? PUBLIC_DOCUMENTS : SUBJECT_OF.get(ctx) === SUBJECT.mixed ? MIXED_DOCUMENTS : DOCUMENTS;
+      const named = req.issueYearFrom !== 0 || req.issueYearTo !== 0;
+      const documents = named ? [...newest, ...olderFor(audience)].filter(inYears(req)) : newest;
       const items =
         req.kind === ContentKind.DOCUMENT ? (issues ? documents : [])
         : req.kind === ContentKind.ARTICLE ? (issues ? articles(audience) : [])

@@ -17,7 +17,6 @@ const issues: Issue[] = [
   { period: '2026-08', label: 'August and September 2026', volume: 30, number: 4, source: 'pipeline' },
   { period: '2026-06', label: 'June and July 2026', volume: 30, number: 3, source: 'pipeline' },
   { period: '2025-12', label: 'December 2025 and January 2026', volume: 29, number: 6, source: 'pipeline' },
-  { period: '2025-06', label: 'June and July 2025', missing: true, source: 'pipeline' },
 ];
 
 const meetings: Meeting[] = [
