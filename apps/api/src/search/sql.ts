@@ -106,14 +106,15 @@ const current = (audience: SearchAudience, kind: 'stored_file' | 'content_versio
  * Whether an active mark on one of `items` (an SQL source `o (id)`) that this audience is not shown (its policy cell is not
  * 'show', as resolveAction reads it) was written after `since`. Such a mark is not in the row: the row is not the item as
  * read now, and is no row of the statement, so no live check runs for it and the time a search takes does not say that it
- * matched.
+ * matched. Never null. The times are compared outside the read of the marks: PostgreSQL does not call a coalesce leakproof, so
+ * as a condition on that read, row security (0037) would move it behind the others, and the plan would be another one.
  */
 const markSince = (audience: SearchAudience, items: string, since: string): string =>
-  `EXISTS (SELECT 1 FROM ${items} JOIN redaction_mark m ON m.content_item_id = o.id
+  `coalesce((SELECT max(m.created_at) FROM ${items} JOIN redaction_mark m ON m.content_item_id = o.id
             WHERE m.tenant_id = '${TENANT}' AND m.status = 'active'
-              AND m.created_at > coalesce(${since}, '-infinity'::timestamptz)
               AND NOT EXISTS (SELECT 1 FROM redaction_policy r
-                               WHERE r.tenant_id = '${TENANT}' AND r.audience = '${audience}' AND r.category = m.category AND r.action = 'show'))`;
+                               WHERE r.tenant_id = '${TENANT}' AND r.audience = '${audience}' AND r.category = m.category AND r.action = 'show'))
+            > coalesce(${since}, '-infinity'::timestamptz), false)`;
 
 /** An issue's own date as a time, for the order alone. */
 const issueDate = `${ISSUE_DATE}::timestamp AT TIME ZONE 'UTC'`;
