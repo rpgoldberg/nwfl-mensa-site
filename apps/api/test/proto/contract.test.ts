@@ -175,13 +175,14 @@ describe(`${PKG}: the approval rule (SOLO-APPROVE)`, () => {
 });
 
 describe(`${PKG}: event pictures`, () => {
-  it("has the rule's read and the Admin's one write", () => {
+  it("has these calls, and says of each whether it changes anything", () => {
     expect(service('PictureService')?.methods.map((m) => [m.name, m.idempotency === Idempotency.NO_SIDE_EFFECTS])).toEqual([
       ['GetPictureRule', true],
       ['SetPictureRule', false],
       ['AddPicture', false],
       ['GetPictureSet', true],
       ['SavePictureSet', false],
+      ['TakeDownPicture', false],
       ['PreviewPicture', true],
       ['GetPlacedPicture', true],
       ['ReadPicture', true],

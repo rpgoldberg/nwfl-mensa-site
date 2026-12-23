@@ -12,7 +12,6 @@ import { SearchService } from '../../src/gen/nwfl/mensa/v1/search_pb.js';
 import { PROBLEM_WORDS } from '../../src/pictures/set.js';
 import { type Api, MEMBER, OFFICER, as, dump, insertId, startApi } from '../helpers/api.js';
 import { enterPicture, openSets, storedPicture } from '../helpers/picture-sets.js';
-import { grantRemovals } from '../helpers/picture-grants.js';
 import { live, url, withClient } from '../helpers/pg.js';
 
 const PUB = as('pub-token');
@@ -63,7 +62,6 @@ describe.skipIf(!live)('a picture set in the workflow', () => {
 
   beforeAll(async () => {
     api = await startApi('nwfl_set_flow');
-    await grantRemovals(api.db);
     content = api.client(ContentService);
     office = await insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('publications', 'Publications Officer', 'appointed') RETURNING id`);
     await insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('treasurer', 'Treasurer', 'elected') RETURNING id`);
@@ -194,7 +192,7 @@ describe.skipIf(!live)('a picture set in the workflow', () => {
       await publish(item);
       expect(await shown(item)).toEqual([a, b, c]);
 
-      await api.pool.query(`SELECT picture_take_down($1, false, NULL, 'sub-officer', ARRAY['nwfl-officers'], NULL)`, [b]);
+      await api.pool.query(`SELECT picture_take_down($1, 'asked', 'sub-admin', ARRAY['nwfl-admin'], NULL)`, [b]);
       expect(await shown(item)).toEqual([a, c]);
       await content.withdraw({ itemId: item }, PUB);
       expect(await shown(item)).toEqual([]);

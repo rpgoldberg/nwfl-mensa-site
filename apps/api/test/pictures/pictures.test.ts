@@ -19,6 +19,7 @@ import {
   PicturePeople,
   PicturePeopleRule,
   PicturePlace,
+  PictureRemovalReason,
   PictureRights,
   PictureService,
   type PictureSetVersion,
@@ -32,7 +33,6 @@ import { animatedPng, heic, jpeg, png } from '../helpers/made-up-pictures.js';
 import { openSets } from '../helpers/picture-sets.js';
 import { FakePictureStore } from '../helpers/picture-store.js';
 import { type Forwarder, COMMIT, forwarder } from '../helpers/forwarder.js';
-import { grantRemovals } from '../helpers/picture-grants.js';
 import { live, url, withClient } from '../helpers/pg.js';
 
 const PUB = as('pub-token');
@@ -193,7 +193,8 @@ describe.skipIf(!live)('PictureService: pictures', () => {
     throw new Error('the call was answered');
   };
   const count = async (sql: string, ...values: unknown[]): Promise<number> => (await api.pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${sql}`, values)).rows[0]!.n;
-  const takeDown = (id: string, blank = false) => api.pool.query(`SELECT picture_take_down($1, $2, $3, 'sub-pub', $4, NULL)`, [id, blank, office, ['nwfl-officers', 'nwfl-office-publications']]);
+  const placed = async (place: PicturePlace, who = NOBODY, seriesId = '') => (await pictures.getPlacedPicture({ place, seriesId }, who)).picture;
+  const takeDown = (id: string) => api.pool.query(`SELECT picture_take_down($1, 'other', 'sub-pub', $2, NULL)`, [id, ['nwfl-officers', 'nwfl-office-publications']]);
   const asRoot = async (sql: string, values: unknown[] = []): Promise<void> => {
     const target = new URL(url as string);
     target.pathname = `/${api.db}`;
@@ -204,7 +205,6 @@ describe.skipIf(!live)('PictureService: pictures', () => {
 
   beforeAll(async () => {
     api = await startApi('nwfl_pictures', { pictures: store, through: (through = await forwarder()) });
-    await grantRemovals(api.db);
     content = api.client(ContentService);
     pictures = api.client(PictureService);
     office = await insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('publications', 'Publications Officer', 'appointed') RETURNING id`);
@@ -753,8 +753,6 @@ describe.skipIf(!live)('PictureService: pictures', () => {
   });
 
   describe('PLACE', () => {
-    const placed = async (place: PicturePlace, who = NOBODY, seriesId = '') => (await pictures.getPlacedPicture({ place, seriesId }, who)).picture;
-
     it('has none for a place nobody filled', async () => {
       expect(await placed(PicturePlace.ABOUT_SECOND)).toBeUndefined();
     });
@@ -837,6 +835,162 @@ describe.skipIf(!live)('PictureService: pictures', () => {
       await pictures.setPictureRule({ people: PicturePeopleRule.MEMBERS_UNTIL_AGREED, names: PictureNamesRule.NONE }, ADMIN);
       await expect(read(id)).resolves.toBeDefined();
       await pictures.setPictureRule({ people: PicturePeopleRule.AGREED_ONLY, names: PictureNamesRule.NONE }, ADMIN);
+    });
+  });
+
+  describe('DOWN', () => {
+    const REASON = PictureRemovalReason;
+    const down = (pictureId: string, who: { headers?: Record<string, string> } = PUB, reason = REASON.ASKED) => pictures.takeDownPicture({ pictureId, reason }, who);
+
+    it('is out of every read at once, for every reader, and its file goes', async () => {
+      const PLACE = [{ place: PicturePlace.JOIN }];
+      const { item, id } = await shown({}, PLACE);
+      const { sha256 } = (await read(id)).info;
+      const readers = [NOBODY, MEMBER, OFFICER, PUB, TREASURER, ADMIN];
+      for (const who of readers) expect((await read(id, who)).bytes.length).toBeGreaterThan(0);
+      expect((await placed(PicturePlace.JOIN))!.pictureId).toBe(id);
+      expect(await down(id)).toMatchObject({});
+      for (const who of readers) {
+        expect((await refusal(read(id, who))).code).toBe(Code.NotFound);
+        expect((await refusal(read(id, who, { knownSha256: sha256 }))).code).toBe(Code.NotFound);
+        expect((await placed(PicturePlace.JOIN, who))?.pictureId).not.toBe(id);
+      }
+      for (const who of [OFFICER, PUB, ADMIN]) expect((await refusal(preview(id, who))).code).toBe(Code.NotFound);
+      await vi.waitFor(async () => expect(await count(`picture WHERE id = $1 AND store_erased_at IS NOT NULL`, id)).toBe(1));
+      expect([...fake.objects.keys()].filter((name) => name.includes(id))).toEqual([]);
+      const { live } = await pictures.getPictureSet({ itemId: item }, OFFICER);
+      expect(live!.pictures[0]).toMatchObject({ removed: true, takenDownByOfficeId: office, takenDownReason: REASON.ASKED, facts: { caption: '', altText: '', credit: '' } });
+      expect(Number(live!.pictures[0]!.takenDownAt!.seconds)).toBeGreaterThan(Date.now() / 1000 - 60);
+      expect(dump(live)).not.toContain('sub-pub');
+    });
+
+    it("does not come back with the set's next version, nor when the set is taken down and restored", async () => {
+      const { item, id } = await shown();
+      const { pictureId: other } = await add(item);
+      await save(item, [entry(id), entry(other)]);
+      await publish(item);
+      await down(id);
+      await content.withdraw({ itemId: item }, PUB);
+      await content.restore({ itemId: item }, PUB);
+      await publish(item);
+      expect((await read(other)).bytes.length).toBeGreaterThan(0);
+      expect((await refusal(read(id))).code).toBe(Code.NotFound);
+    });
+
+    it('is any officer\'s who holds an office, for what is published and about a person; everything of the set is its office\'s, the Admin\'s and the Webmaster\'s', async () => {
+      for (const [who, reason, code] of [
+        [NOBODY, REASON.ASKED, Code.Unauthenticated],
+        [MEMBER, REASON.ASKED, Code.NotFound],
+        [OFFICER, REASON.ASKED, Code.PermissionDenied],
+        [TREASURER, REASON.OTHER, Code.PermissionDenied],
+        [TREASURER, REASON.PRIVATE_DETAIL, undefined],
+        [WEBMASTER, REASON.RIGHTS, undefined],
+        [as('lone-webmaster-token'), REASON.RIGHTS, undefined],
+        [as('lone-admin-token'), REASON.WRONG_PICTURE, undefined],
+      ] as const) {
+        const { id } = await shown();
+        if (code === undefined) await down(id, who, reason);
+        else expect((await refusal(down(id, who, reason))).code).toBe(code);
+        if (code === undefined) await expect(read(id)).rejects.toMatchObject({ code: Code.NotFound });
+        else expect((await read(id)).bytes.length).toBeGreaterThan(0);
+      }
+      const { pictureId: draft } = await add(await newSet());
+      expect((await refusal(down(draft, TREASURER))).code).toBe(Code.PermissionDenied);
+      await down(draft, ADMIN);
+      expect((await refusal(down(draft, MEMBER))).rawMessage).toBe((await refusal(down(randomUUID(), MEMBER))).rawMessage);
+    });
+
+    it('needs a reason from the list and a picture; again it answers the same and changes nothing', async () => {
+      const { id } = await shown();
+      for (const reason of [REASON.UNSPECIFIED, 9 as PictureRemovalReason]) expect((await refusal(down(id, PUB, reason))).code).toBe(Code.InvalidArgument);
+      for (const none of ['', 'x', randomUUID()]) expect((await refusal(down(none, ADMIN))).code).toBe(Code.NotFound);
+      expect(await down(id)).toEqual(await down(id, ADMIN, REASON.OTHER));
+      expect(await count(`audit_event WHERE subject_id = $1 AND action = 'picture_taken_down'`, id)).toBe(1);
+    });
+
+    it('stands though the store cannot be reached: the file waits for the clearing, and one line says so', async () => {
+      const { id } = await shown();
+      const from = api.logs.length;
+      instead = { delete: () => Promise.reject(new StoreError('UNAVAILABLE', false)) };
+      await down(id);
+      expect((await refusal(read(id))).code).toBe(Code.NotFound);
+      await vi.waitFor(() => expect(api.logs.slice(from).filter((line) => line['msg'] === 'a removed picture is still in the store')).toEqual([expect.objectContaining({ picture_id: id, reason: 'UNAVAILABLE' })]));
+      expect(await count(`picture WHERE id = $1 AND store_erased_at IS NULL`, id)).toBe(1);
+    });
+
+    it('does not keep the officer waiting for the store', async () => {
+      const { id } = await shown();
+      let open = (): void => {};
+      instead = { delete: () => new Promise((resolve) => (open = () => resolve(6))) };
+      await down(id);
+      open();
+      await vi.waitFor(async () => expect(await count(`picture WHERE id = $1 AND store_erased_at IS NOT NULL`, id)).toBe(1));
+    });
+
+    it('stops a picture that is still being sent: nothing of it is left', async () => {
+      const item = await newSet();
+      const before = fake.objects.size;
+      instead = { put: async (...args) => { const stored = await real.put(...args); await down(args[0].id, ADMIN); return stored; } };
+      expect((await refusal(add(item))).code).toBe(Code.FailedPrecondition);
+      await vi.waitFor(() => expect(fake.objects.size).toBe(before));
+      expect((await working(item)).pictures).toEqual([]);
+    });
+  });
+
+  describe('REPLACE', () => {
+    const HOME = [{ place: PicturePlace.HOME }];
+    const order = async (item: string) => (await working(item)).pictures.map((one) => [one.pictureId, one.places.map((p) => p.place)]);
+
+    it('puts the new picture where the old one was, with every question open, and the old one shows until it is published', async () => {
+      const item = await newSet();
+      const [a, b, c] = [(await add(item)).pictureId, (await add(item)).pictureId, (await add(item)).pictureId];
+      await save(item, [entry(a), entry(b, {}, HOME), entry(c)]);
+      await publish(item);
+      const { pictureId: next } = await add(item, fresh(), PUB, { replaces: b });
+      expect(await order(item)).toEqual([[a, []], [next, [PicturePlace.HOME]], [c, []]]);
+      expect((await working(item)).pictures[1]!.problems).toContain('Write a caption.');
+      expect((await placed(PicturePlace.HOME))!.pictureId).toBe(b);
+      await save(item, [entry(a), entry(next, {}, HOME), entry(c)]);
+      await publish(item);
+      expect((await placed(PicturePlace.HOME))!.pictureId).toBe(next);
+      expect((await refusal(read(b))).code).toBe(Code.NotFound);
+    });
+
+    it('works after the old one was taken down, whether or not the draft still has it', async () => {
+      for (const opened of [false, true]) {
+        const item = await newSet();
+        const [a, b, c] = [(await add(item)).pictureId, (await add(item)).pictureId, (await add(item)).pictureId];
+        await save(item, [entry(a), entry(b, {}, HOME), entry(c)]);
+        await publish(item);
+        if (opened) await save(item, [entry(a), entry(b, {}, HOME), entry(c)]);
+        await pictures.takeDownPicture({ pictureId: b, reason: PictureRemovalReason.ASKED }, PUB);
+        const { pictureId: next } = await add(item, fresh(), PUB, { replaces: b });
+        expect(await order(item), String(opened)).toEqual([[a, []], [next, [PicturePlace.HOME]], [c, []]]);
+      }
+    });
+
+    it('leaves a place to the picture that has it by now, and fits in a full set', async () => {
+      const item = await newSet();
+      const ids: string[] = [];
+      for (let at = 0; at < 20; at += 1) ids.push((await add(item)).pictureId);
+      await save(item, ids.map((id, at) => entry(id, {}, at === 3 ? HOME : [])));
+      await publish(item);
+      await save(item, ids.map((id, at) => entry(id, {}, at === 7 ? HOME : [])));
+      const { pictureId: next } = await add(item, fresh(), PUB, { replaces: ids[3] });
+      expect(await order(item)).toEqual(ids.map((id, at) => (at === 3 ? [next, []] : [id, at === 7 ? [PicturePlace.HOME] : []])));
+    }, 60_000);
+
+    it('refuses a picture of another set, one the set no longer has, and none', async () => {
+      const item = await newSet();
+      const { pictureId: gone } = await add(item);
+      await save(item, []);
+      const other = (await add(await newSet())).pictureId;
+      asked.puts = 0;
+      for (const replaces of [gone, other, randomUUID(), 'x']) {
+        const error = await refusal(add(item, fresh(), PUB, { replaces }));
+        expect([error.code, error.rawMessage], replaces).toEqual([Code.InvalidArgument, 'The picture to replace is not in this set.']);
+      }
+      expect(asked.puts).toBe(0);
     });
   });
 
