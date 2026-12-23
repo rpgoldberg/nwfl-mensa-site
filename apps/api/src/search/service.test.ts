@@ -23,7 +23,7 @@ const verifier: TokenVerifier = {
     if (token === 'member') return Promise.resolve({ client: 'site', subject: 'sub-member', groups: ['nwfl-members'], scopes: [] });
     if (token === 'officer') return Promise.resolve({ client: 'site', subject: 'sub-officer', groups: ['nwfl-members', 'nwfl-officers'], scopes: [] });
     if (token === 'lapsed') return Promise.resolve({ client: 'site', subject: 'sub-lapsed', groups: ['nwfl-members'], scopes: [] });
-    // OFFICER-VERIFY (merged): a member another local group confirmed, who reads as the public but for events.
+    // A member another local group confirmed: a guest member.
     if (token === 'guest') return Promise.resolve({ client: 'site', subject: 'sub-guest', groups: ['nwfl-members'], scopes: [] });
     return Promise.reject(new Error('unknown token'));
   },
@@ -38,10 +38,10 @@ function harness(answer: (text: string, values: unknown[] | undefined) => Answer
   const statements: Array<{ text: string; values: unknown[] | undefined }> = [];
   const logs: Array<{ level: string; fields: Record<string, unknown>; message: string }> = [];
   let released = 0;
-  const query = (text: string, values?: unknown[]): Promise<{ rows: unknown[]; rowCount: number }> => {
+  const query = (text: string, values?: unknown[]): Promise<{ rows: unknown[]; rowCount: number; command: string }> => {
     statements.push({ text, values });
     const said = answer(text, values);
-    return said instanceof Error ? Promise.reject(said) : Promise.resolve({ rows: said.rows, rowCount: said.rows.length });
+    return said instanceof Error ? Promise.reject(said) : Promise.resolve({ rows: said.rows, rowCount: said.rows.length, command: text });
   };
   const db = { query, connect: () => Promise.resolve({ query, release: () => void released++ }) } as unknown as Db;
   const logger = {
@@ -98,19 +98,20 @@ describe('search: the handler', () => {
     expect(searchSql('public')).not.toBe(searchSql('members'));
   });
 
-  it('reads the public\'s index for a guest member once OFFICER_VERIFY is on, as caller.ts decides (merged rule), and the members\' for a chapter member', async () => {
+  it('reads the members\' index for a guest member too once OFFICER_VERIFY is on, as caller.ts decides, and the public\'s with no standing', async () => {
     const read = async (token: string): Promise<string | undefined> => {
       const statements: string[] = [];
-      const query = (text: string): Promise<{ rows: unknown[]; rowCount: number }> => (statements.push(text), Promise.resolve({ rows: [], rowCount: 0 }));
+      const query = (text: string): Promise<{ rows: unknown[]; rowCount: number; command: string }> => (statements.push(text), Promise.resolve({ rows: [], rowCount: 0, command: text }));
       const db = { query, connect: () => Promise.resolve({ query, release: () => undefined }) } as unknown as Db;
       const logger = { info: () => undefined, warn: () => undefined } as unknown as StructuredLogger;
-      const standing = { standingOf: (subject: string) => Promise.resolve(subject === 'sub-guest' ? ('guest' as const) : ('chapter' as const)) };
+      const standing = { standingOf: (subject: string) => Promise.resolve(subject === 'sub-guest' ? ('guest' as const) : subject === 'sub-lapsed' ? ('none' as const) : ('chapter' as const)) };
       const transport = createRouterTransport(searchRoutes({ db, logger }), { router: { interceptors: [authInterceptor({ verifier, standing, officerVerify: true })] } });
       await createClient(SearchService, transport).search({ query: 'picnic', page: 0 }, { headers: { authorization: `Bearer ${token}` } });
       return statements.find((text) => text.includes('websearch_to_tsquery'));
     };
-    expect(await read('guest')).toBe(searchSql('public'));
+    expect(await read('guest')).toBe(searchSql('members'));
     expect(await read('member')).toBe(searchSql('members'));
+    expect(await read('lapsed')).toBe(searchSql('public'));
   });
 
   it('refuses a token it cannot verify rather than searching as the public', async () => {

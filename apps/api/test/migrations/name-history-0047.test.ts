@@ -58,11 +58,12 @@ describe.skipIf(!live)('schema after NAME-HISTORY (0047)', () => {
   };
   const one = async <T>(text: string, values: unknown[] = [], client = app): Promise<T> => (await client.query(text, values)).rows[0] as T;
 
+  let numbers = 1_234_000;
   /** An approved member, as the API writes one, with the check's answer (null: approved by hand, never checked). */
   const member = async (sub: string, check: { matched: boolean | null; outcome?: string } | null = { matched: true }, client = app): Promise<string> => {
     const { id } = await one<{ id: string }>(
-      `INSERT INTO signup_request (sub, display_name, email, first_name, last_name, membership_number) VALUES ($1, 'Pat Sample', 'pat@example.org', 'Ann', 'Checked', '1234567') RETURNING id`,
-      [sub],
+      `INSERT INTO signup_request (sub, display_name, email, first_name, last_name, membership_number) VALUES ($1, 'Pat Sample', 'pat@example.org', 'Ann', 'Checked', $2) RETURNING id`,
+      [sub, String((numbers += 1))],
       client,
     );
     await client.query(`INSERT INTO member_account (sub, status, route) VALUES ($1, 'pending', 'signup')`, [sub]);

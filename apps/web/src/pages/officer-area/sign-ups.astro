@@ -26,9 +26,22 @@
 // for an officer, naming the earlier claim, or confirm the membership another way), labelled "Before
 // approving" in text, not by colour, and the Approve button is described by it as well as by the name.
 // VET fix 1: approving any of them also needs a box ticked next to the warning, labelled for its outcome
-// (confirmText: confirmed with the member, resolved the earlier claim, or confirmed another way). The box
+// (confirmText: confirmed with the member, that the number is theirs, or confirmed another way). The box
 // is the Approve form's own (its form attribute), required, and sent as confirmed_warning; the API refuses
 // the approval without it, and the page then says the box was not ticked (decisionRefusal).
+//
+// While the officer check is on in the API: a sign-up the check has not answered has no Approve button in
+// its first day (CHECK_AWAITED), and after that needs the box, as the warnings do. An answer that comes after such an
+// approval has a card of its own below the queue, with what the check said; "I have seen this" takes it off the list
+// for every approver and changes nothing else.
+//
+// A decision is on the sign-up as its card showed it: each form carries the card's own value (PendingSignup seen), the
+// API refuses the decision when the sign-up has changed since, and the page then says so, names it, and shows the
+// card as it is now with no box ticked. The step before a rejection looks first.
+//
+// One number, one member: every other open claim on the number is shown on the card, with where it stands and what the
+// check said of it. Another member has the number: no Approve button, and what the Admin does first. Others wait: a box
+// of its own says that they are rejected with this approval, and the API does it in the same step (sharedNumber).
 //
 // REOPEN: the Admin and the Membership Officer (the nwfl-office-membership seat; not every approver)
 // also see the rejected sign-ups that can still be reopened, newest first, each with a Reopen button
@@ -52,14 +65,16 @@
 // not-found page, as for the approval setting, and it is never linked for them. It works with no
 // script: each step is a form post, answered with a page or a 303 back here. Astro's origin check
 // refuses a cross-site post first; the body is capped and must be a form (src/lib/form.ts).
+import EarlierClaim from '../../components/EarlierClaim.astro';
 import PasswordNote from '../../components/PasswordNote.astro';
 import Unavailable from '../../components/Unavailable.astro';
 import Base from '../../layouts/Base.astro';
-import { DecisionRefused, MembershipSignInAgain, type PendingSignup, type RejectedSignup, membershipApi, sessionReader } from '../../lib/api/membership';
+import { DecisionRefused, MembershipSignInAgain, type LateCheck, type PendingSignup, type RejectedSignup, membershipApi, sessionReader } from '../../lib/api/membership';
 import { markUnavailable, signInFirst } from '../../lib/api/page';
 import { runtimeDeps } from '../../lib/auth/flow';
 import { readForm } from '../../lib/form';
 import {
+  CHECK_AWAITED,
   DECISION_REFUSED,
   type DecisionForm,
   INVITE_UNCONFIRMED,
@@ -77,14 +92,17 @@ import {
   freshCheckOf,
   isMembershipApprover,
   isSignupReopener,
-  nameChangedText,
+  LATE_CHECK_NAME_CHANGED,
+  LATE_CHECK_NOTE,
+  lateCheckAsk,
+  lateCheckFacts,
   parseDecisionForm,
   pendingFacts,
   refusedText,
   rejectedFacts,
   rejectedShownNote,
+  sharedNumber,
   signUpsTitle,
-  typedFacts,
 } from '../../lib/signup';
 import { page } from '../../lib/site';
 
@@ -108,7 +126,7 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
 
 let confirming: DecisionForm | undefined;
 /** A decision the API refused, with its form: VET fix 1 tells a missing confirmation from a closed sign-up once the queue is read. */
-let refusedBy: { reason: 'own' | 'closed'; form: DecisionForm } | undefined;
+let refusedBy: { reason: 'own' | 'closed' | 'changed'; form: DecisionForm } | undefined;
 let problem: 'sign-in' | 'unavailable' | 'form' | undefined;
 
 if (Astro.request.method === 'POST') {
@@ -118,7 +136,7 @@ if (Astro.request.method === 'POST') {
   if (!parsed.ok) {
     problem = 'form';
     Astro.response.status = 400;
-  } else if (parsed.value.decision !== 'approve' && !parsed.value.confirmed) {
+  } else if ((parsed.value.decision === 'reject' || parsed.value.decision === 'reopen') && !parsed.value.confirmed) {
     confirming = parsed.value;
   } else if (api === undefined) {
     problem = 'unavailable';
@@ -126,9 +144,13 @@ if (Astro.request.method === 'POST') {
     problem = 'sign-in';
   } else {
     try {
-      const { decision, requestId } = parsed.value;
-      if (decision === 'approve') await api.approveSignup(reader, requestId, { confirmedWarning: parsed.value.confirmed });
-      else if (decision === 'reject') await api.rejectSignup(reader, requestId);
+      const { decision, requestId, shown } = parsed.value;
+      const seen = shown === undefined ? {} : { seen: shown };
+      if (decision === 'approve') await api.approveSignup(reader, requestId, { confirmedWarning: parsed.value.confirmed, ...(parsed.value.others ? { rejectOthers: true } : {}), ...seen });
+      else if (decision === 'seen') {
+        await api.markLateCheckSeen(reader, requestId);
+        return Astro.redirect(HERE, 303);
+      } else if (decision === 'reject') await api.rejectSignup(reader, requestId, seen);
       else await api.reopenSignup(reader, requestId);
       return Astro.redirect(donePath(HERE, decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : 'reopened', requestId), 303);
     } catch (error) {
@@ -143,12 +165,13 @@ if (Astro.request.method === 'POST') {
 }
 
 let requests: PendingSignup[] | undefined;
+let lateChecks: LateCheck[] = [];
 let rejected: RejectedSignup[] | undefined;
 let rejectedUnavailable = false;
 if (api !== undefined && reader !== undefined) {
   if (approver) {
     try {
-      requests = await api.listSignupRequests(reader);
+      ({ requests, lateChecks } = await api.signupQueue(reader));
     } catch (error) {
       problem ??= error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
     }
@@ -167,8 +190,19 @@ if (api !== undefined && reader !== undefined) {
   problem ??= api === undefined ? 'unavailable' : 'sign-in';
 }
 if (problem === 'unavailable') markUnavailable(Astro.response);
-const refused: { reason: keyof typeof DECISION_REFUSED; reopen: boolean } | undefined =
-  refusedBy && { reason: decisionRefusal(refusedBy.reason, refusedBy.form, requests), reopen: refusedBy.form.decision === 'reopen' };
+// The step before a rejection is on the card as it was shown too: changed since, that is said first.
+if (confirming?.decision === 'reject' && confirming.shown !== undefined) {
+  const card = requests?.find((r) => r.requestId === confirming?.requestId);
+  if (card !== undefined && card.seen !== confirming.shown) {
+    refusedBy = { reason: 'changed', form: confirming };
+    confirming = undefined;
+    Astro.response.status = 409;
+  }
+}
+const refused: { reason: keyof typeof DECISION_REFUSED; reopen: boolean; seen: boolean } | undefined =
+  refusedBy && { reason: decisionRefusal(refusedBy.reason, refusedBy.form, requests), reopen: refusedBy.form.decision === 'reopen', seen: refusedBy.form.decision === 'seen' };
+/** Where the changed sign-up stands in the list below, if it still does. */
+const changedAt = refused?.reason === 'changed' && refusedBy ? (requests?.findIndex((r) => r.requestId === refusedBy?.form.requestId) ?? -1) : -1;
 
 // WEB-SMALL-1: the banner only when the named sign-up's real state is the one named.
 const named = Astro.request.method === 'GET' ? doneFromQuery(Astro.url.searchParams) : undefined;
@@ -184,7 +218,7 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
     <p class="lead">Sign-ups that were rejected and can be reopened.</p>
   )}
   {done && <p class="notice" role="status">{doneText(done)}</p>}
-  {refused && <p class="notice" role="alert">{refusedText(refused, approver)}</p>}
+  {refused && <p class="notice" role="alert">{refusedText(refused, approver)}{changedAt >= 0 && <> <a href={`#signup-${changedAt}`}>{requests?.[changedAt]?.displayName}</a></>}</p>}
   {problem === 'form' && <p class="notice" role="alert">Nothing was changed: send the form again from the list below.</p>}
   {problem === 'sign-in' && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>, then try again.</p>}
   {problem === 'sign-in' && <PasswordNote />}
@@ -207,15 +241,16 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
     </section>
   ) : confirmed ? (
     <section class="card" aria-labelledby="confirm-title">
-      <h2 id="confirm-title">{freshCheckOf(confirmed) ? 'Reject this new check?' : 'Reject this sign-up?'}</h2>
+      <h2 id="confirm-title">{freshCheckOf(confirmed)?.usedUp ? 'Let this person ask again?' : freshCheckOf(confirmed) ? 'Reject this new check?' : 'Reject this sign-up?'}</h2>
       <p>{confirmed.displayName} ({confirmed.email}).</p>
       <p><b>{freshCheckOf(confirmed)?.reject ?? 'A rejected sign-up is removed from the queue. Only the Admin or the Membership Officer can reopen it, so the person can sign up again.'}</b></p>
       <form method="post" action={HERE}>
         <input type="hidden" name="decision" value="reject" />
         <input type="hidden" name="request" value={confirmed.requestId} />
+        {confirming?.shown && <input type="hidden" name="shown" value={confirming.shown} />}
         <input type="hidden" name="confirmed" value="yes" />
         <div class="btns">
-          <button class="button" type="submit">Yes, reject it</button>
+          <button class="button" type="submit">{freshCheckOf(confirmed)?.usedUp ? 'Yes, let them ask again' : 'Yes, reject it'}</button>
           <a class="button button--secondary" href={HERE}>Cancel</a>
         </div>
       </form>
@@ -226,7 +261,7 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
     ) : (
       <>
         <p>{requests.length === 1 ? 'One sign-up is waiting.' : `${requests.length} sign-ups are waiting.`}</p>
-        {requests.map((r, i) => { const warning = checkWarning(r); const confirm = confirmText(r.verification); const note = approvalNote(r); const fresh = freshCheckOf(r); return (
+        {requests.map((r, i) => { const warning = checkWarning(r); const confirm = confirmText(r.verification, r.handApproval); const note = approvalNote(r); const fresh = freshCheckOf(r); const shared = fresh ? undefined : sharedNumber(r); const othersBox = shared && 'box' in shared ? shared.box : undefined; return (
           <section class="card signup-card" aria-labelledby={`signup-${i}`}>
             <div class="signup-who">
               <h2 id={`signup-${i}`}>{r.displayName}</h2>
@@ -236,26 +271,28 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
               {[...pendingFacts(r), ...checkFacts(r)].map(([label, value]) => <div><dt>{label}</dt><dd>{value}</dd></div>)}
               <div class="facts__wide"><dt>Membership check</dt><dd>{checkText(r.verification, r.verifiedOn)}</dd></div>
             </dl>
-            {fresh && <p class="notice" role="note"><strong>A new check:</strong> {fresh.note}</p>}
+            {fresh && <p class="notice" role="note"><strong>{fresh.usedUp ? 'No checks left:' : 'A new check:'}</strong> {fresh.note}</p>}
             {note === INVITE_UNCONFIRMED ? (
               <p class="notice" role="note" id={`signup-unconfirmed-${i}`}><strong>Cannot be approved yet:</strong> {note}</p>
             ) : (
-              note !== undefined && <p>{note}</p>
+              note !== undefined && <p class={note === CHECK_AWAITED ? 'notice' : undefined}>{note}</p>
             )}
             {warning && <p class="notice" role="note" id={`signup-warning-${i}`}><strong>Before approving:</strong> {warning}</p>}
-            {r.earlierClaim && !r.earlierClaim.closed && typedFacts(r.earlierClaim).length > 0 && (
-              <section class="earlier-claim" aria-labelledby={`signup-earlier-${i}`}>
-                <h3 id={`signup-earlier-${i}`}>The earlier claim</h3>
-                {/* A person chooses their display name: the email tells the two apart. */}
-                {r.earlierClaim.displayName && <p class="earlier-claim__who"><b>{r.earlierClaim.displayName}</b><br />{r.earlierClaim.email}</p>}
-                <dl class="facts facts--grid">
-                  {typedFacts(r.earlierClaim).map(([label, value]) => <div><dt>{label}</dt><dd>{value}</dd></div>)}
-                </dl>
-                {nameChangedText(r.earlierClaim) && <p class="earlier-claim__changed">{nameChangedText(r.earlierClaim)}</p>}
-              </section>
-            )}
+            {shared && ('taken' in shared ? (
+              <p class="notice" role="note" id={`signup-taken-${i}`}><strong>Cannot be approved yet:</strong> {shared.taken}</p>
+            ) : (
+              <p class="notice" role="note" id={`signup-others-${i}`}><strong>One number, one member:</strong> {shared.waiting}</p>
+            ))}
+            <EarlierClaim claim={r.earlierClaim} of={r} />
+            {r.otherClaims?.map((claim) => <EarlierClaim claim={claim} of={r} other />)}
             <div class="signup-decide">
-              {confirm && approvableByHand(r) && (
+              {othersBox && approvableByHand(r) && (
+                <div class="choice confirm-warning">
+                  <input type="checkbox" id={`signup-reject-others-${i}`} form={`signup-approve-${i}`} name="others" value="yes" required aria-describedby={`signup-others-${i}`} />
+                  <label for={`signup-reject-others-${i}`}>{othersBox}</label>
+                </div>
+              )}
+              {confirm && !(othersBox && r.verification === 'duplicate_claim') && approvableByHand(r) && (
                 <div class="choice confirm-warning">
                   <input type="checkbox" id={`signup-confirm-${i}`} form={`signup-approve-${i}`} name="confirmed" value="yes" required aria-describedby={`signup-warning-${i}`} />
                   <label for={`signup-confirm-${i}`}>{confirm}</label>
@@ -266,13 +303,15 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
                   <form method="post" action={HERE} id={`signup-approve-${i}`}>
                     <input type="hidden" name="decision" value="approve" />
                     <input type="hidden" name="request" value={r.requestId} />
+                    {r.seen && <input type="hidden" name="shown" value={r.seen} />}
                     <button class="button" type="submit" aria-describedby={warning ? `signup-${i} signup-warning-${i}` : `signup-${i}`}>Approve</button>
                   </form>
                 )}
                 <form method="post" action={HERE}>
                   <input type="hidden" name="decision" value="reject" />
                   <input type="hidden" name="request" value={r.requestId} />
-                  <button class="button button--secondary" type="submit" aria-describedby={`signup-${i}`}>Reject</button>
+                  {r.seen && <input type="hidden" name="shown" value={r.seen} />}
+                  <button class="button button--secondary" type="submit" aria-describedby={`signup-${i}`}>{fresh?.usedUp ? 'Let them ask again' : 'Reject'}</button>
                 </form>
               </div>
             </div>
@@ -280,6 +319,35 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
         ); })}
       </>
     )
+  )}
+
+  {!confirmed && !reopening && lateChecks.length > 0 && (
+    <section aria-labelledby="late-title">
+      <h2 id="late-title">Answers that came after an approval</h2>
+      <p>{LATE_CHECK_NOTE}</p>
+      {lateChecks.map((r, i) => (
+        <section class="card late-card" aria-labelledby={`late-${i}`}>
+          <div class="signup-who">
+            <h3 id={`late-${i}`}>{r.displayName}</h3>
+            <p>{r.email}</p>
+          </div>
+          <dl class="facts facts--grid">
+            {lateCheckFacts(r).map(([label, value]) => <div><dt>{label}</dt><dd>{value}</dd></div>)}
+            <div class="facts__wide"><dt>Membership check</dt><dd>{checkText(r.verification, r.reportedOn)}</dd></div>
+          </dl>
+          {r.nameChanged && <p class="notice" role="note">{LATE_CHECK_NAME_CHANGED}</p>}
+          <EarlierClaim claim={r.earlierClaim} of={r} />
+          {lateCheckAsk(r) && <p class="notice" role="note">{lateCheckAsk(r)}</p>}
+          <form method="post" action={HERE}>
+            <input type="hidden" name="decision" value="seen" />
+            <input type="hidden" name="request" value={r.requestId} />
+            <div class="btns">
+              <button class="button button--secondary" type="submit" aria-describedby={`late-${i}`}>I have seen this</button>
+            </div>
+          </form>
+        </section>
+      ))}
+    </section>
   )}
 
   {!confirmed && !reopening && rejectedUnavailable && (

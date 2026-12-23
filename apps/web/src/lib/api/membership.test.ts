@@ -232,6 +232,59 @@ describe('grpcMembership: the approvers\' queue', () => {
   });
 
   // Ruling 3: an approved member's fresh check that found an email mismatch waits in the queue, marked as such.
+  it('reads the other claims on a number, with what the check said, and whether a member has it; says that the others are rejected', async () => {
+    const sent: boolean[] = [];
+    const claim = { displayName: 'Ann First', email: 'first@example.org', membershipNumber: '7', verification: Verification.NOT_FOUND, verifiedOn: { year: 2026, month: 12, day: 22 } };
+    const request = { requestId: ID, verification: Verification.DUPLICATE_CLAIM, route: AccountRoute.SIGNUP };
+    const server = await grpcServer((router) =>
+      router.service(MembershipService, {
+        listSignupRequests: () => ({ requests: [{ ...request, numberTaken: true, earlierClaim: { ...claim, approved: true }, otherClaims: [claim] }, { ...request, earlierClaim: { displayName: 'Old Api' } }] }),
+        approveSignup: (req) => {
+          sent.push(req.rejectOtherClaims);
+          return {};
+        },
+      }),
+    );
+    const api = grpcMembership(config(server.url), () => {});
+    const read = { displayName: 'Ann First', email: 'first@example.org', membershipNumber: '7', verification: 'not_found', verifiedOn: '2026-12-22' };
+    const [first, second] = await api.listSignupRequests(PERSON);
+    expect(first).toMatchObject({ numberTaken: true, earlierClaim: { ...read, approved: true }, otherClaims: [read] });
+    // An API from before it says none of this.
+    expect(second?.earlierClaim).toEqual({ displayName: 'Old Api' });
+    expect([second?.numberTaken, second?.otherClaims]).toEqual([undefined, undefined]);
+    await api.approveSignup(PERSON, ID);
+    await api.approveSignup(PERSON, ID, { rejectOthers: true });
+    expect(sent).toEqual([false, true]);
+  });
+
+  it('reads what a card showed, sends it back with a decision, and reads a changed sign-up as changed', async () => {
+    const seen = 'c'.repeat(64);
+    const got: string[] = [];
+    let changed = false;
+    const take = (req: { seen: string }) => {
+      if (changed) throw new ConnectError('this sign-up has changed since it was shown: look at it again', Code.Aborted);
+      got.push(req.seen);
+      return {};
+    };
+    const request = { requestId: ID, verification: Verification.UNCHECKED, route: AccountRoute.SIGNUP };
+    const server = await grpcServer((router) =>
+      router.service(MembershipService, { listSignupRequests: () => ({ requests: [{ ...request, seen }, request] }), approveSignup: take, rejectSignup: take, grantAffiliate: (req) => ({ ...take(req), account: { status: MemberStatus.AFFILIATE, route: AccountRoute.SIGNUP } }) }),
+    );
+    const api = grpcMembership(config(server.url), () => {});
+    // None from an API before it.
+    expect((await api.listSignupRequests(PERSON)).map((r) => r.seen)).toEqual([seen, undefined]);
+    await api.approveSignup(PERSON, ID, { seen });
+    await api.rejectSignup(PERSON, ID, { seen });
+    await api.rejectSignup(PERSON, ID);
+    await api.grantAffiliate(PERSON, 'sub-made-up', { seen });
+    await api.grantAffiliate(PERSON, 'sub-made-up');
+    expect(got).toEqual([seen, seen, '', seen, '']);
+    changed = true;
+    for (const decide of [api.approveSignup(PERSON, ID, { seen }), api.rejectSignup(PERSON, ID, { seen }), api.grantAffiliate(PERSON, 'sub-made-up', { seen })]) {
+      await expect(decide).rejects.toMatchObject({ name: 'DecisionRefused', reason: 'changed' });
+    }
+  });
+
   it('reads a fresh check held for an approver as one, and a first sign-up as not', async () => {
     const server = await grpcServer((router) =>
       router.service(MembershipService, {
@@ -461,8 +514,9 @@ describe('grpcMembership: OFFICER-VERIFY', () => {
   it('reads what opens waiting officer tools, and leaves out a value it does not know', async () => {
     const account = { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP };
     let officerCheck: number = OfficerCheck.CONFIRM_DETAILS;
+    let checksLeft = 0;
     const server = await grpcServer((router) =>
-      router.service(MembershipService, { getMyAccount: () => ({ account, officerTools: OfficerTools.AWAITING_CHECK, officerCheck: officerCheck as OfficerCheck }) }),
+      router.service(MembershipService, { getMyAccount: () => ({ account, officerTools: OfficerTools.AWAITING_CHECK, officerCheck: officerCheck as OfficerCheck, checksLeft }) }),
     );
     const api = grpcMembership(config(server.url), () => {});
     for (const [wire, name] of [
@@ -471,10 +525,15 @@ describe('grpcMembership: OFFICER-VERIFY', () => {
       [OfficerCheck.NOT_CONFIRMED, 'not_confirmed'],
       [OfficerCheck.NEEDS_GRANT, 'needs_grant'],
       [OfficerCheck.AWAITING_APPROVER, 'awaiting_approver'],
+      [OfficerCheck.NO_CHECKS_LEFT, 'no_checks_left'],
     ] as const) {
       officerCheck = wire;
       expect(await api.getMyStanding(PERSON)).toEqual({ account: { status: 'member', route: 'signup' }, officerTools: 'awaiting_check', officerCheck: name });
     }
+    // How many more may be asked for, when the API says.
+    [officerCheck, checksLeft] = [OfficerCheck.NOT_CONFIRMED, 2];
+    expect(await api.getMyStanding(PERSON)).toMatchObject({ officerCheck: 'not_confirmed', checksLeft: 2 });
+    checksLeft = 0;
     // None said, or one a newer API added: the page still loads, with the plain notice.
     for (const wire of [OfficerCheck.UNSPECIFIED, 9]) {
       officerCheck = wire;
@@ -1026,6 +1085,39 @@ describe('grpcMembership: MEMBERS-PAGE', () => {
     expect((await api.listSignupRecords(PERSON))[0]?.earlierNames).toEqual(names);
     const read = { displayName: 'Kai Example', email: 'kai@example.org' };
     expect((await api.listSignupRequests(PERSON)).map((r) => r.earlierClaim)).toEqual([{ ...read, nameChanged: { confirmedName: 'Kai Before' } }, { ...read, nameChanged: {} }]);
+  });
+
+  it('Reads that a sign-up still waits for its check, and the answers that came after an approval; marks one seen', async () => {
+    const approvedAt = new Date('2026-12-20T18:00:00Z');
+    const seen: string[] = [];
+    const pending = { requestId: ID, displayName: 'Lee Example', email: 'lee@example.org', route: AccountRoute.SIGNUP, verification: Verification.UNCHECKED };
+    const who = { requestId: ID, displayName: 'Kai Example', email: 'kai@example.org' };
+    const server = await grpcServer((router) =>
+      router.service(MembershipService, {
+        listSignupRequests: () => ({
+          requests: [{ ...pending, awaitingCheck: true }, pending],
+          lateChecks: [
+            { ...who, lastName: 'Example', approvedAt: timestampFromDate(approvedAt), verification: Verification.VERIFIED_LOCAL, reportedOn: { year: 2026, month: 12, day: 21 }, firstNameMatched: false, localGroup: 'Madeup Mensa', localGroupStanding: LocalGroupStanding.GUEST },
+            { ...who, verification: Verification.DUPLICATE_CLAIM, nameChanged: true, earlierClaim: { displayName: 'Ann First', email: 'first@example.org' } },
+          ],
+        }),
+        markLateCheckSeen: (req) => {
+          seen.push(req.requestId);
+          if (seen.length > 1) throw new ConnectError('none waiting', Code.NotFound);
+          return {};
+        },
+      }),
+    );
+    const api = grpcMembership(config(server.url), () => {});
+    const { requests, lateChecks } = await api.signupQueue(PERSON);
+    expect(requests.map((r) => r.awaitingCheck)).toEqual([true, undefined]);
+    expect(lateChecks).toEqual([
+      { ...who, lastName: 'Example', approvedAt, verification: 'verified_local', reportedOn: '2026-12-21', firstNameMatched: false, localGroup: 'Madeup Mensa', localGroupStanding: 'guest' },
+      { ...who, verification: 'duplicate_claim', nameChanged: true, earlierClaim: { displayName: 'Ann First', email: 'first@example.org' } },
+    ]);
+    await api.markLateCheckSeen(PERSON, ID);
+    await expect(api.markLateCheckSeen(PERSON, ID)).rejects.toBeInstanceOf(DecisionRefused);
+    expect(seen).toEqual([ID, ID]);
   });
 
   it("NAME-HISTORY: reads the day's limit on a change, and on a fresh check with another name, as too many", async () => {

@@ -51,6 +51,7 @@ import {
   CorrectionReason,
   type EarlierClaim as EarlierClaimMessage,
   type EarlierName as EarlierNameMessage,
+  type LateCheck as LateCheckMessage,
   type Member as MemberMessage,
   type MemberAccount as MemberAccountMessage,
   MemberFilter,
@@ -83,7 +84,7 @@ export type HandApprovalState = 'open' | 'as_guest' | 'needs_check';
 /** OFFICER-VERIFY: the person's officer tools. */
 export type OfficerToolsState = 'open' | 'awaiting_check' | 'none';
 /** OFFICER-VERIFY (fix round 3): what opens the officer tools of an approved account while they wait. */
-export type OfficerCheckState = 'confirm_details' | 'running' | 'not_confirmed' | 'needs_grant' | 'awaiting_approver';
+export type OfficerCheckState = 'confirm_details' | 'running' | 'not_confirmed' | 'needs_grant' | 'awaiting_approver' | 'no_checks_left';
 /** SIGNUP-RETRY: what the check of a waiting sign-up came to; never which detail, nor why. */
 export type SignupTryInfo = { state: 'not_confirmed'; requestId: string; triesLeft: number } | { state: 'no_tries_left' } | { state: 'could_not_complete' };
 /** NAME-LOCK: why a member's names are kept as they are. */
@@ -109,6 +110,12 @@ export interface EarlierClaim extends Typed {
   closed?: true;
   /** NAME-HISTORY: the names were changed after the check confirmed others: which, when the API says (to the Admin and the Membership Officer alone). */
   nameChanged?: { confirmedName?: string };
+  /** What the membership check answered on that sign-up, and its day; absent when closed, or from an older API. */
+  verification?: Check;
+  /** YYYY-MM-DD. */
+  verifiedOn?: string;
+  /** That sign-up is approved: its person holds the number. */
+  approved?: true;
 }
 
 /** NAME-HISTORY: a name a member had before; confirmed: the membership check had confirmed that very name. */
@@ -148,6 +155,8 @@ export interface MyStanding {
   officerTools: OfficerToolsState;
   /** Fix round 3: for an approved account whose tools wait, what opens them, when the API says. */
   officerCheck?: OfficerCheckState;
+  /** While the details are theirs to send again, how many more checks they may ask for; absent from an older API. */
+  checksLeft?: number;
   /** SIGNUP-RETRY: for a sign-up that waits, what its check came to, when there is something to say. */
   signupTry?: SignupTryInfo;
 }
@@ -175,6 +184,37 @@ export interface PendingSignup extends Typed {
   triesAllowed?: number;
   /** Ruling 3: not a first sign-up but an approved member's fresh check, held for an approver (an email mismatch). */
   freshCheck?: true;
+  /** The check has not answered and the sign-up's first day is not over: it cannot be approved yet. */
+  awaitingCheck?: true;
+  /** The API's short value for all this card shows: a decision sends it back. Absent from an older API. */
+  seen?: string;
+  /** Every other open sign-up on this membership number, but for the earlier claim. */
+  otherClaims?: EarlierClaim[];
+  /** One of them is approved: one number, one member, so this one cannot be approved until that is settled. */
+  numberTaken?: true;
+}
+
+/** An answer of the membership check that came after an approver approved the sign-up without it. It changed nothing. */
+export interface LateCheck extends Typed {
+  requestId: string;
+  displayName: string;
+  email: string;
+  approvedAt?: Date;
+  verification: Check;
+  /** YYYY-MM-DD. */
+  reportedOn?: string;
+  firstNameMatched?: boolean;
+  localGroup?: string;
+  localGroupStanding?: LocalGroup;
+  earlierClaim?: EarlierClaim;
+  /** The names were changed after the approval: the answer is about the ones before. */
+  nameChanged?: true;
+}
+
+/** What an approver has to look at: the sign-ups that wait, and the answers that came too late. */
+export interface SignupQueue {
+  requests: PendingSignup[];
+  lateChecks: LateCheck[];
 }
 
 /** REOPEN: a rejected sign-up that can be reopened, as the Admin or the Membership Officer sees it. */
@@ -264,9 +304,9 @@ export class ProfileRefused extends Error {
   }
 }
 
-/** own: the approver's own sign-up; closed: decided already, gone, or not one the API can find. */
+/** own: the approver's own sign-up; closed: decided already, gone, or not one the API can find; changed: not as it was `seen` any more. */
 export class DecisionRefused extends Error {
-  constructor(readonly reason: 'own' | 'closed') {
+  constructor(readonly reason: 'own' | 'closed' | 'changed') {
     super(`the decision was refused (${reason})`);
     this.name = 'DecisionRefused';
   }
@@ -295,9 +335,13 @@ export interface MembershipApi {
   /** PROFILE-ID: an approved member's two names; never the number. */
   updateMyProfile(as: Reader, names: { firstName: string; lastName: string }): Promise<void>;
   listSignupRequests(as: Reader): Promise<PendingSignup[]>;
+  /** The same call, with the answers that came after an approval. */
+  signupQueue(as: Reader): Promise<SignupQueue>;
+  /** Takes one of those off the approvers' list; it changes nothing else. */
+  markLateCheckSeen(as: Reader, requestId: string): Promise<void>;
   /** VET fix 1: confirmedWarning, the approver confirmed an email mismatch, an error or a person not found, or resolved a duplicate claim. */
-  approveSignup(as: Reader, requestId: string, options?: { confirmedWarning?: boolean }): Promise<void>;
-  rejectSignup(as: Reader, requestId: string): Promise<void>;
+  approveSignup(as: Reader, requestId: string, options?: { confirmedWarning?: boolean; seen?: string; rejectOthers?: boolean }): Promise<void>;
+  rejectSignup(as: Reader, requestId: string, options?: { seen?: string }): Promise<void>;
   /** REOPEN: the Admin and the Membership Officer only. */
   listRejectedSignups(as: Reader): Promise<RejectedSignup[]>;
   reopenSignup(as: Reader, requestId: string): Promise<void>;
@@ -312,7 +356,8 @@ export interface MembershipApi {
   getMember(as: Reader, id: string): Promise<MemberDetail | undefined>;
   removeMember(as: Reader, subject: string): Promise<void>;
   confirmMember(as: Reader, subject: string): Promise<MyAccount>;
-  grantAffiliate(as: Reader, subject: string): Promise<MyAccount>;
+  /** `seen`: of the person's waiting sign-up, as it was shown (PendingSignup). */
+  grantAffiliate(as: Reader, subject: string, options?: { seen?: string }): Promise<MyAccount>;
   revokeAffiliate(as: Reader, id: string): Promise<MyAccount>;
 }
 
@@ -356,6 +401,7 @@ const OFFICER_CHECK: Partial<Record<OfficerCheck, OfficerCheckState>> = {
   [OfficerCheck.NOT_CONFIRMED]: 'not_confirmed',
   [OfficerCheck.NEEDS_GRANT]: 'needs_grant',
   [OfficerCheck.AWAITING_APPROVER]: 'awaiting_approver',
+  [OfficerCheck.NO_CHECKS_LEFT]: 'no_checks_left',
 };
 /** NAME-LOCK. Read leniently too: the API refuses a change whatever the page shows. */
 // NAME-FREE: a confirmed name is no longer kept, and the API no longer sends CONFIRMED. One of an earlier release still
@@ -384,7 +430,7 @@ function nameOf<K extends string, V>(table: Record<K, V>, value: V): K {
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
-const day = (date: ProtoDate | undefined) => (date === undefined ? {} : { verifiedOn: `${date.year}-${pad(date.month)}-${pad(date.day)}` });
+const day = (date: ProtoDate | undefined): { verifiedOn?: string } => (date === undefined ? {} : { verifiedOn: `${date.year}-${pad(date.month)}-${pad(date.day)}` });
 
 const codeName = (code: Code) => Code[code].replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
 
@@ -416,6 +462,7 @@ const DECISION_REFUSALS: Partial<Record<Code, DecisionRefused['reason']>> = {
   [Code.FailedPrecondition]: 'closed',
   [Code.NotFound]: 'closed',
   [Code.InvalidArgument]: 'closed',
+  [Code.Aborted]: 'changed',
 };
 
 /** SIGNUP-RETRY: none from an older API, or for a state the site does not know: the page then says the sign-up waits. */
@@ -454,8 +501,49 @@ function nameChangedOf(claim: EarlierClaimMessage): Pick<EarlierClaim, 'nameChan
   return { nameChanged: confirmedName === '' ? {} : { confirmedName } };
 }
 
+/** The check's first-name answer and local group, each left out when it did not say. */
+function answersOf(message: Pick<SignupRequest, 'firstNameMatched' | 'localGroup' | 'localGroupStanding'>) {
+  const standing = localGroupOf(message.localGroupStanding);
+  return {
+    ...(message.firstNameMatched !== undefined ? { firstNameMatched: message.firstNameMatched } : {}),
+    ...(message.localGroup !== '' ? { localGroup: message.localGroup } : {}),
+    ...(standing !== undefined ? { localGroupStanding: standing } : {}),
+  };
+}
+
+function claimOf(claim: EarlierClaimMessage): EarlierClaim {
+  return {
+    displayName: claim.displayName,
+    ...(claim.email !== '' ? { email: claim.email } : {}),
+    ...(claim.signedUpAt ? { signedUpAt: timestampDate(claim.signedUpAt) } : {}),
+    ...(claim.closed ? { closed: true as const } : {}),
+    ...typedOf(claim),
+    ...nameChangedOf(claim),
+    // Unspecified: closed, or an API from before it.
+    ...(claim.verification !== Verification.UNSPECIFIED ? { verification: nameOf(CHECK, claim.verification) } : {}),
+    ...day(claim.verifiedOn),
+    ...(claim.approved ? { approved: true as const } : {}),
+  };
+}
+const earlierClaimOf = (claim: EarlierClaimMessage | undefined): { earlierClaim?: EarlierClaim } => (claim === undefined ? {} : { earlierClaim: claimOf(claim) });
+
+function lateOf(late: LateCheckMessage): LateCheck {
+  const { verifiedOn: reportedOn } = day(late.reportedOn);
+  return {
+    requestId: late.requestId,
+    displayName: late.displayName,
+    email: late.email,
+    ...typedOf(late),
+    ...(late.approvedAt ? { approvedAt: timestampDate(late.approvedAt) } : {}),
+    verification: nameOf(CHECK, late.verification),
+    ...(reportedOn !== undefined ? { reportedOn } : {}),
+    ...answersOf(late),
+    ...earlierClaimOf(late.earlierClaim),
+    ...(late.nameChanged ? { nameChanged: true as const } : {}),
+  };
+}
+
 function pendingOf(request: SignupRequest): PendingSignup {
-  const standing = localGroupOf(request.localGroupStanding);
   return {
     requestId: request.requestId,
     displayName: request.displayName,
@@ -465,24 +553,15 @@ function pendingOf(request: SignupRequest): PendingSignup {
     ...typedOf(request),
     ...day(request.verifiedOn),
     ...(request.createdAt ? { createdAt: timestampDate(request.createdAt) } : {}),
-    ...(request.firstNameMatched !== undefined ? { firstNameMatched: request.firstNameMatched } : {}),
-    ...(request.localGroup !== '' ? { localGroup: request.localGroup } : {}),
-    ...(standing !== undefined ? { localGroupStanding: standing } : {}),
+    ...answersOf(request),
     ...(request.handApproval !== HandApproval.UNSPECIFIED ? { handApproval: nameOf(HAND_APPROVAL, request.handApproval) } : {}),
     ...(request.tryNumber > 0 ? { tryNumber: request.tryNumber, triesAllowed: request.triesAllowed } : {}),
     ...(request.freshCheck ? { freshCheck: true as const } : {}),
-    ...(request.earlierClaim
-      ? {
-          earlierClaim: {
-            displayName: request.earlierClaim.displayName,
-            ...(request.earlierClaim.email !== '' ? { email: request.earlierClaim.email } : {}),
-            ...(request.earlierClaim.signedUpAt ? { signedUpAt: timestampDate(request.earlierClaim.signedUpAt) } : {}),
-            ...(request.earlierClaim.closed ? { closed: true as const } : {}),
-            ...typedOf(request.earlierClaim),
-            ...nameChangedOf(request.earlierClaim),
-          },
-        }
-      : {}),
+    ...(request.awaitingCheck ? { awaitingCheck: true as const } : {}),
+    ...(request.seen !== '' ? { seen: request.seen } : {}),
+    ...(request.otherClaims.length > 0 ? { otherClaims: request.otherClaims.map(claimOf) } : {}),
+    ...(request.numberTaken ? { numberTaken: true as const } : {}),
+    ...earlierClaimOf(request.earlierClaim),
   };
 }
 
@@ -597,7 +676,7 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
 
   const getMyStanding = (as: Reader): Promise<MyStanding> =>
     call('GetMyAccount', as, async (headers) => {
-      const { account, profile, officerTools, officerCheck, signupTry } = await membership.getMyAccount({}, { headers });
+      const { account, profile, officerTools, officerCheck, signupTry, checksLeft } = await membership.getMyAccount({}, { headers });
       const tools = nameOf(TOOLS, officerTools);
       if (account === undefined) return { officerTools: tools };
       const check = OFFICER_CHECK[officerCheck];
@@ -624,8 +703,15 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
         },
         officerTools: tools,
         ...(check !== undefined ? { officerCheck: check } : {}),
+        ...(checksLeft > 0 ? { checksLeft } : {}),
         ...(tried !== undefined ? { signupTry: tried } : {}),
       };
+    });
+
+  const signupQueue = (as: Reader): Promise<SignupQueue> =>
+    call('ListSignupRequests', as, async (headers) => {
+      const { requests, lateChecks } = await membership.listSignupRequests({}, { headers });
+      return { requests: requests.map(pendingOf), lateChecks: lateChecks.map(lateOf) };
     });
 
   return {
@@ -660,22 +746,32 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
         },
         signupRefused,
       ),
-    listSignupRequests: (as) => call('ListSignupRequests', as, async (headers) => (await membership.listSignupRequests({}, { headers })).requests.map(pendingOf)),
+    signupQueue,
+    markLateCheckSeen: (as, requestId) =>
+      call(
+        'MarkLateCheckSeen',
+        as,
+        async (headers) => {
+          await membership.markLateCheckSeen({ requestId }, { headers });
+        },
+        decisionRefused,
+      ),
+    listSignupRequests: async (as) => (await signupQueue(as)).requests,
     approveSignup: (as, requestId, options) =>
       call(
         'ApproveSignup',
         as,
         async (headers) => {
-          await membership.approveSignup({ requestId, confirmedWarning: options?.confirmedWarning === true }, { headers });
+          await membership.approveSignup({ requestId, confirmedWarning: options?.confirmedWarning === true, seen: options?.seen ?? '', rejectOtherClaims: options?.rejectOthers === true }, { headers });
         },
         decisionRefused,
       ),
-    rejectSignup: (as, requestId) =>
+    rejectSignup: (as, requestId, options) =>
       call(
         'RejectSignup',
         as,
         async (headers) => {
-          await membership.rejectSignup({ requestId }, { headers });
+          await membership.rejectSignup({ requestId, seen: options?.seen ?? '' }, { headers });
         },
         decisionRefused,
       ),
@@ -763,7 +859,7 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
         decisionRefused,
       ),
     confirmMember: (as, subject) => call('ConfirmMember', as, async (headers) => accountOf((await membership.confirmMember({ subject }, { headers })).account), decisionRefused),
-    grantAffiliate: (as, subject) => call('GrantAffiliate', as, async (headers) => accountOf((await membership.grantAffiliate({ subject }, { headers })).account), decisionRefused),
+    grantAffiliate: (as, subject, options) => call('GrantAffiliate', as, async (headers) => accountOf((await membership.grantAffiliate({ subject, seen: options?.seen ?? '' }, { headers })).account), decisionRefused),
     revokeAffiliate: (as, id) => {
       if (!MEMBER_ID.test(id)) return Promise.reject(new DecisionRefused('closed'));
       return call('RevokeAffiliate', as, async (headers) => accountOf((await membership.revokeAffiliate({ id }, { headers })).account), decisionRefused);
@@ -781,6 +877,8 @@ export function unavailableMembership(): MembershipApi {
     submitSignup: fail('SubmitSignup'),
     updateMyProfile: fail('UpdateMyProfile'),
     listSignupRequests: fail('ListSignupRequests'),
+    signupQueue: fail('ListSignupRequests'),
+    markLateCheckSeen: fail('MarkLateCheckSeen'),
     approveSignup: fail('ApproveSignup'),
     rejectSignup: fail('RejectSignup'),
     listRejectedSignups: fail('ListRejectedSignups'),

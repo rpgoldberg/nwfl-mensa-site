@@ -3,8 +3,13 @@
 // driver's message routinely quotes the refused row ("Key (slug)=(...)"), so
 // it never reaches the caller or the log. Anything not listed passes through
 // unchanged, and the access log masks it as INTERNAL.
+//
+// A lost or refused connection (checkout.ts) is UNAVAILABLE: ask again. One lost
+// after COMMIT was sent is UNKNOWN, which no client library sends again by
+// itself: the caller looks first whether the change was made.
 // ============================================================================
 import { Code, ConnectError } from '@connectrpc/connect';
+import { CommitUnanswered, lostCode } from './checkout.js';
 
 const BY_SQLSTATE: Record<string, [Code, string]> = {
   '23505': [Code.AlreadyExists, 'already exists'],
@@ -25,8 +30,26 @@ const BY_SQLSTATE: Record<string, [Code, string]> = {
   '40P01': [Code.Aborted, 'conflict, try again'],
 };
 
+export const UNAVAILABLE = 'the database did not answer, please try again';
+export const COMMIT_UNKNOWN = 'the database did not say whether the change was saved: check before you try again';
+
+/** What the caller hears of a lost or refused connection, its code for the log beside it; undefined for any other failure. */
+export function connectionError(error: unknown): { status: ConnectError; code: string } | undefined {
+  const code = lostCode(error);
+  if (code === undefined) return undefined;
+  const status = error instanceof CommitUnanswered ? new ConnectError(COMMIT_UNKNOWN, Code.Unknown) : new ConnectError(UNAVAILABLE, Code.Unavailable);
+  return { status, code };
+}
+
+/** What a command says when its COMMIT got no answer; undefined for any other failure. Never "nothing applied": it may have been. */
+export function notKnown(command: string, error: unknown): string | undefined {
+  return error instanceof CommitUnanswered ? `${command}: ${error.message} (${error.code}); look before you run it again` : undefined;
+}
+
 export function dbError(error: unknown): unknown {
   if (error instanceof ConnectError) return error;
+  // Left as it is: the access log says it, with its code (grpc/interceptors.ts).
+  if (lostCode(error) !== undefined) return error;
   const sqlstate = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
   const mapped = typeof sqlstate === 'string' ? BY_SQLSTATE[sqlstate] : undefined;
   return mapped === undefined ? error : new ConnectError(mapped[1], mapped[0]);

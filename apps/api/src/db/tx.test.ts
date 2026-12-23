@@ -27,7 +27,7 @@ describe('inTransaction', () => {
         order.push(text);
         running--;
         if (text === 'bad') throw new Error('bad failed');
-        return { rows: [], rowCount: 0 };
+        return { rows: [], rowCount: 0, command: text };
       },
       release: () => {},
     };

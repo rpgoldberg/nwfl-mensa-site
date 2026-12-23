@@ -6,7 +6,7 @@
 // (digitsOf), and the reason as one of the three choices (fix 1, F5): no free text, so the record of a
 // correction never holds a number or a name. The API and the database check again.
 import type { CorrectionCode, EarlierName, SignupRecord, Standing } from './api/membership';
-import { MAX_NUMBER_DIGITS, digitsOf, formatMoment, typedFacts } from './signup';
+import { MAX_NUMBER_DIGITS, NO_NUMBER, digitsOf, formatMoment, typedFacts } from './signup';
 
 export const RECORDS_PATH = '/officer-area/member-records';
 /** The officer area's link to the page, for the Admin alone. */
@@ -75,6 +75,8 @@ export function recordFacts(record: SignupRecord): Array<[string, string]> {
   const [decided, after] = DECISION_TEXT[record.decision];
   return [
     ...typedFacts(record),
+    // An approved person with none: from before the number was asked of everyone, so nothing holds them to one account.
+    ...(record.decision === 'approved' && record.membershipNumber === undefined && STANDS.includes(record.status) ? [['Membership number', NO_NUMBER] as [string, string]] : []),
     ['Decision', `${decided}${record.decidedAt ? ` on ${formatMoment(record.decidedAt)}` : ''}${after}`],
     ['Account', record.status === undefined ? 'None' : ACCOUNT_TEXT[record.status]],
   ];
@@ -119,9 +121,12 @@ export function recordsShownNote(count: number): string | undefined {
 
 export type Done = 'erased' | 'erased-access' | 'already' | 'corrected';
 
+/** The site erases its own record only. The account at the sign-in service is the Admin's to remove, there. */
+const SIGN_IN_ACCOUNT = 'One step is left, and it is yours: remove their sign-in account too, in the sign-in service. It still holds their name and email address.';
+
 const DONE_TEXT: Record<Done, string> = {
-  erased: 'Erased. Only the date and the decision are kept.',
-  'erased-access': 'Erased. Only the date and the decision are kept, and the person’s member access has ended.',
+  erased: `Erased here. Only the date and the decision are kept. ${SIGN_IN_ACCOUNT}`,
+  'erased-access': `Erased here. Only the date and the decision are kept, and the person’s member access has ended. ${SIGN_IN_ACCOUNT}`,
   already: 'Nothing was changed: this record was already erased.',
   corrected: 'Corrected. The member’s account page now shows the new number.',
 };

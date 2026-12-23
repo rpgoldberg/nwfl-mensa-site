@@ -10,7 +10,7 @@ import { APP, APP_PW, live, url, urlFor } from '../helpers/pg.js';
 import { tlsPg } from '../helpers/tls-pg.js';
 import { linesPdf } from '../pdf/fixtures.js';
 import { type IssueDb, issueDb } from './issue-db.js';
-import { ADDRESS, EMAIL, KEPT, MARKS, MEMBERS_ONLY, NAME, PHONE, type V3Options, bundleJson, linksBundleJson, membersPdf, publicInputHash, publicPdf, sha256, stdinOf, v3Json } from './bundle.js';
+import { ADDRESS, EMAIL, KEPT, MARKS, MEMBERS_ONLY, NAME, PHONE, type V3Options, bundleJson, claimOf, cutsHash, linesCut, linksBundleJson, membersPdf, publicInputHash, publicPdf, repeated, sha256, stdinOf, v3Json } from './bundle.js';
 
 const hex = (bytes: Uint8Array): string => sha256(bytes).toString('hex');
 
@@ -40,7 +40,7 @@ describe.skipIf(!live)('an older issue', () => {
         visibility: 'public',
         approval_reason:
           `Issue loader, approved as ARCHIVE for everyone: Pensa Mensa, January 1990 (no volume or number), posted as editor: marks sha256 ${marksSha256(MARKS)}, ` +
-          `public inputHash ${publicInputHash(await publicPdf(period), MARKS)}, members sha256 ${hex(await membersPdf(period))}`,
+          `public inputHash ${publicInputHash(await publicPdf(period), MARKS)}, members sha256 ${hex(await membersPdf(period))}, cuts sha256 ${cutsHash(await linesCut(await membersPdf(period)))} (ranges of words 1, pictures 0, pictures painted over 0, pages with no word 0), captions 0`,
       });
       const { item } = await db.content.getPublishedItem({ slug: `pensa-mensa-${period}` }, MEMBER);
       expect(item?.live).toMatchObject({ title: 'Pensa Mensa, January 1990', summary: '' });
@@ -59,17 +59,17 @@ describe.skipIf(!live)('an older issue', () => {
       const options: V3Options = { period: month(), volume: 3 };
       const first = await db.apply(options);
       const before = await db.snapshot();
-      expect(await db.apply(options)).toEqual({ ...first, status: 'unchanged' });
+      expect(await db.apply(options)).toEqual(repeated(first));
       expect(await db.snapshot()).toEqual(before);
       for (const other of [{ months: 2 }, { volume: 4 }, { number: 1 }, { office: 'publications' }]) await db.refused({ ...options, ...other }, /already loaded under another approval/);
     });
 
-    it('loads and repeats an issue of the earlier formats beside it, and refuses it in this one: another approval', async () => {
+    it('finds an issue of the earlier formats unchanged, and refuses it in this one: another approval', async () => {
       const period = month();
       for (const format of ['nwfl-issue/1', 'nwfl-issue/2'] as const) {
         const at = format === 'nwfl-issue/1' ? period : month();
         const json = await bundleJson({ format, period: at });
-        expect((await db.load(json)).status).toBe('loaded');
+        await db.loadOld(json);
         expect((await db.load(json)).status).toBe('unchanged');
         await db.refused({ period: at, months: 2, volume: 30, number: 5 }, /already loaded under another approval/);
       }
@@ -188,9 +188,9 @@ describe.skipIf(!live)('an older issue', () => {
 
     it('is unchanged when run again; the full issue is refused unless it names what it replaces', async () => {
       const before = await db.snapshot();
-      expect(await db.apply(options)).toEqual({ ...loaded, status: 'unchanged' });
+      expect(await db.apply(options)).toEqual(repeated(loaded));
       expect(await db.snapshot()).toEqual(before);
-      await db.refused({ ...options, audience: 'everyone' }, /already loaded, and its files, marks or state differ/);
+      await db.refused({ ...options, audience: 'everyone', cuts: [(await claimOf(options.membersPdf as Uint8Array, 'Zanzibar puzzle night'))!], publicPdf: await linesPdf(['Pensa Mensa', `Host: ${NAME}`, `Call ${PHONE}`, `At ${ADDRESS}`, `Write ${EMAIL}`]) }, /already loaded, and its files, marks or state differ/);
       const full = await db.apply({ period: '1989-07' });
       expect(full.status).toBe('loaded');
       await db.refused({ period: '1989-07', audience: 'members' }, /already loaded, and its files, marks or state differ/);
@@ -201,7 +201,7 @@ describe.skipIf(!live)('an older issue', () => {
       const links = linksBundleJson({ slug: 'pensa-mensa-1989-05', publicSha256: members, membersSha256: members, publicInputHash: 'a'.repeat(64) });
       await expect(applyLinksBundle(db.api.pool, parseLinksBundle(links))).rejects.toThrow(/files are not the bundle's/);
       for (const revises of [members, 'a'.repeat(64)]) {
-        await db.refused({ json: await bundleJson({ period: '1989-05', membersPdf: options.membersPdf as Uint8Array, revises, goneMarks: {} }) }, /not the sha256 of .*live public original/);
+        await db.refused({ json: await bundleJson({ period: '1989-05', membersPdf: options.membersPdf as Uint8Array, revises, goneMarks: {} }) }, /this format is no longer loaded/);
       }
     });
 

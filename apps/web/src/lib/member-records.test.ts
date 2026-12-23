@@ -120,8 +120,14 @@ describe('a record, in words', () => {
       ['Account', 'None'],
     ]);
     expect(recordFacts({ requestId: ID, displayName: 'Kai Example', email: 'kai@example.org', decision: 'approved', status: 'lapsed' })).toEqual([
+      ['Membership number', 'No number on file'],
       ['Decision', 'Approved'],
       ['Account', 'Lapsed'],
+    ]);
+    // Approved, and the account removed or erased since: there is nothing to hold.
+    expect(recordFacts({ requestId: ID, displayName: 'Kai Example', email: 'kai@example.org', decision: 'approved', status: 'removed' })).toEqual([
+      ['Decision', 'Approved'],
+      ['Account', 'Removed'],
     ]);
   });
 
@@ -173,8 +179,8 @@ describe('what happened, in words', () => {
   });
 
   it('says each outcome plainly', () => {
-    expect(doneText('erased')).toBe('Erased. Only the date and the decision are kept.');
-    expect(doneText('erased-access')).toBe('Erased. Only the date and the decision are kept, and the person’s member access has ended.');
+    expect(doneText('erased')).toBe('Erased here. Only the date and the decision are kept. One step is left, and it is yours: remove their sign-in account too, in the sign-in service. It still holds their name and email address.');
+    expect(doneText('erased-access')).toBe('Erased here. Only the date and the decision are kept, and the person’s member access has ended. One step is left, and it is yours: remove their sign-in account too, in the sign-in service. It still holds their name and email address.');
     expect(doneText('already')).toBe('Nothing was changed: this record was already erased.');
     expect(doneText('corrected')).toBe('Corrected. The member’s account page now shows the new number.');
   });

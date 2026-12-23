@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { EXTRAS, issueContract } from '../../src/load/issue.js';
 import { LoadError, NOTHING_CUT, NOTHING_TO_MARK, parseBundle } from '../../src/load/load.js';
-import { LINKS, type V3Options, bundleJson, membersPdf, v3Json } from './bundle.js';
+import { type CutJson, LINKS, type V3Options, bundleJson, cutsHash, v3Json } from './bundle.js';
 
 type Json = Record<string, unknown>;
 
@@ -147,23 +147,13 @@ describe('an issue for members only', () => {
     const members = await v3Json({ audience: 'members' });
     expect(refusal(withIn(full, '', { audience: undefined }))).toBe('audience must be everyone or members');
     expect(refusal(withIn(full, '', { audience: 'public' }))).toBe('audience must be everyone or members');
-    expect(refusal(withIn(full, '', { audience: 'members' }))).toBe('approval: unknown field publicInputHash');
+    expect(refusal(withIn(full, '', { audience: 'members' }))).toBe('the bundle: unknown field cuts');
+    expect(refusal(withIn(full, '', { audience: 'members', cuts: undefined }))).toBe('approval: unknown field publicInputHash');
     expect(refusal(withIn(members, 'pdfs', { public: (full['pdfs'] as Json)['public'] }))).toBe('pdfs: unknown field public');
     expect(refusal(withIn(members, '', { audience: 'everyone' }))).toMatch(/^approval\.publicInputHash must be/);
     expect(refusal(withIn(full, 'pdfs', { public: undefined }))).toBe('pdfs.public must be a PDF in base64');
     // Links are approved for two files, and come with the full issue.
     expect(refusal(withIn(members, '', { links: { public: [], members: [] } }))).toBe('the bundle: unknown field links');
-  });
-
-  it('takes one PDF as both files only when the approval says that nothing was cut', async () => {
-    const same = await membersPdf('same');
-    const both = { publicPdf: same, membersPdf: same };
-    expect(NOTHING_CUT).toBe('the public PDF is the whole issue: nothing was cut from it');
-    expect(refusal(await v3Json(both))).toBe(`the bundle's public PDF is the members PDF: approval.nothingCut must say "${NOTHING_CUT}"`);
-    expect(refusal(await v3Json({ ...both, nothingCut: true }))).toMatch(/^the bundle's public PDF is the members PDF/);
-    expect(parseBundle(await v3Json({ ...both, nothingCut: NOTHING_CUT })).audience).toBe('everyone');
-    expect(refusal(await v3Json({ nothingCut: NOTHING_CUT }))).toBe('approval.nothingCut says nothing was cut from the public PDF, and it is not the members PDF');
-    expect(refusal(await v3Json({ audience: 'members', nothingCut: NOTHING_CUT }))).toBe('approval: unknown field nothingCut');
   });
 });
 
@@ -190,9 +180,84 @@ describe('a bundle that replaces an issue (approval.replaces)', () => {
     else expect(said).toMatch(message);
   });
 
-  it('refuses the counts without it, and it without the count of marks gone', async () => {
+  it('refuses the count of marks gone without it, and it without that count', async () => {
     expect(refusal(withIn(await v3Json({ replaces: NAMED }), 'approval', { replaces: undefined }))).toBe('approval: unknown field goneMarks');
     expect(refusal(withIn(await v3Json({ replaces: NAMED }), 'approval', { goneMarks: undefined }))).toBe('approval.goneMarks must be a JSON object');
-    expect(refusal(await v3Json({ notInPublic: {} }))).toBe('approval: unknown field notInPublic');
+    expect(refusal(await v3Json({ audience: 'members', notInPublic: {} }))).toBe('approval: unknown field notInPublic');
+    expect(parseBundle(await v3Json({ notInPublic: { member_phone: 1 } })).approval).toMatchObject({ notInPublic: { member_phone: 1 } });
+  });
+});
+
+describe('the cuts of a public PDF', () => {
+  const CUTS: CutJson[] = [
+    { page: 9, noWords: true },
+    { page: 5, picture: 0 },
+    { page: 3, start: 57, words: 120 },
+    { page: 3, start: 0, words: 4 },
+  ];
+  /** The value the README gives, for whoever writes a bundle. */
+  const HASH = '49d718f8b5f19c3d76e19cc8644c8dd465bafd47ec772216d3f51cb2b37b8c05';
+
+  it('are read by page and place, with the hash the README shows, in any order', async () => {
+    const { cuts, approval } = parseBundle(await v3Json({ cuts: CUTS, cutsSha256: HASH, captions: 2 }));
+    expect(cuts).toEqual(CUTS);
+    expect(approval).toMatchObject({ cutsSha256: HASH, captions: 2 });
+    expect(cutsHash([...CUTS].reverse())).toBe(HASH);
+    expect(parseBundle(await v3Json({ cuts: [...CUTS].reverse(), cutsSha256: HASH })).approval).toMatchObject({ cutsSha256: HASH, captions: 0 });
+  });
+
+  it.each([
+    ['a list that is none', { 0: CUTS[1] }, 'cuts must be a list'],
+    ['an entry in words', ['page 3'], 'cuts[0] must be a JSON object'],
+    ['page 0', [CUTS[2], { page: 0, start: 0, words: 1 }], 'cuts[1].page must be a whole number from 1 to 10000'],
+    ['no start', [{ page: 3, words: 4 }], 'cuts[0].start must be a whole number from 0 to 1000000'],
+    ['no word', [{ page: 3, start: 4, words: 0 }], 'cuts[0].words must be a whole number from 1 to 1000000'],
+    ['the words themselves', [{ page: 3, start: 0, words: 4, quote: 'Zelda Plum' }], 'cuts[0]: unknown field quote'],
+    ['a picture with no number', [{ page: 3, picture: true }], 'cuts[0].picture must be a whole number from 0 to 1000000'],
+    ['painted areas that are no list', [{ page: 3, picture: 0, painted: true }], 'cuts[0].painted must be a list of 1 to 1000 areas'],
+    ['no painted area', [{ page: 3, picture: 0, painted: [] }], 'cuts[0].painted must be a list of 1 to 1000 areas'],
+    ['an area of three numbers', [{ page: 3, picture: 0, painted: [[0, 0, 5]] }], 'cuts[0].painted[0] must be four numbers: x0, y0, x1, y1'],
+    ['an area in parts of a pixel', [{ page: 3, picture: 0, painted: [[0, 0, 5.5, 5]] }], 'cuts[0].painted[0] must be a whole number from 0 to 1000000'],
+    ['an empty area', [{ page: 3, picture: 0, painted: [[0, 0, 5, 5], [5, 0, 5, 5]] }], 'cuts[0].painted[1] is empty'],
+    ['a picture both cut and painted over', [{ page: 3, picture: 0 }, { page: 3, picture: 0, painted: [[0, 0, 5, 5]] }], 'cuts[1]: it overlaps another cut of page 3'],
+    ['a page with no word that is not true', [{ page: 3, noWords: 1 }], 'cuts[0].noWords must be true'],
+    ['a page with no word and a range', [{ page: 3, noWords: true, start: 0 }], 'cuts[0]: unknown field start'],
+    ['ranges that overlap', [{ page: 3, start: 3, words: 2 }, { page: 3, start: 0, words: 4 }], 'cuts[0]: it overlaps another cut of page 3'],
+    ['one range twice', [CUTS[3], CUTS[3]], 'cuts[1]: it overlaps another cut of page 3'],
+    ['one picture twice', [CUTS[1], CUTS[1]], 'cuts[1]: it overlaps another cut of page 5'],
+    ['noWords twice', [CUTS[0], CUTS[0]], 'cuts[1]: it overlaps another cut of page 9'],
+    ['1001 cuts', Array.from({ length: 1001 }, (_v, n) => ({ page: 1, start: n, words: 1 })), 'a bundle holds at most 1000 cuts'],
+  ])('refuses %s', async (_label, cuts, message) => {
+    expect(refusal(withIn(await v3Json({ cuts: CUTS }), '', { cuts }))).toBe(message);
+  });
+
+  it('takes ranges side by side, and the same places on two pages', async () => {
+    const cuts = [{ page: 3, start: 4, words: 2 }, { page: 3, start: 0, words: 4 }, { page: 4, start: 0, words: 4 }];
+    expect(parseBundle(await v3Json({ cuts })).cuts).toEqual(cuts);
+  });
+
+  it('binds the painted areas in the hash too', async () => {
+    const cuts = [{ page: 5, picture: 1, painted: [[40, 140, 540, 260]] }];
+    const { approval } = parseBundle(await v3Json({ cuts }));
+    expect(approval.cutsSha256).toBe(cutsHash(cuts));
+    expect(cutsHash([{ page: 5, picture: 1, painted: [[40, 140, 540, 261]] }])).not.toBe(approval.cutsSha256);
+  });
+
+  it('refuses cuts other than the approved ones, naming their hash', async () => {
+    expect(refusal(await v3Json({ cuts: CUTS, cutsSha256: 'a'.repeat(64) }))).toBe(`the cuts are not the approved ones: their sha256 is ${HASH}`);
+    expect(refusal(withIn(await v3Json({ cuts: CUTS }), 'approval', { cutsSha256: undefined }))).toBe('approval.cutsSha256 must be 64 lower-case hex digits');
+    expect(refusal(withIn(await v3Json({ cuts: CUTS }), 'approval', { captions: -1 }))).toBe('approval.captions must be a whole number from 0 to 10000');
+  });
+
+  it('are named, or the approval says that nothing was cut: one of the two, and in these words', async () => {
+    const none = `the bundle says of nothing that it was cut: name the cuts, or approval.nothingCut must say "${NOTHING_CUT}"`;
+    expect(NOTHING_CUT).toBe('the public PDF is the whole issue: nothing was cut from it');
+    expect(refusal(await v3Json({ cuts: null }))).toBe(none);
+    expect(refusal(await v3Json({ cuts: [{ page: 1, noWords: true }] }))).toBe(none);
+    expect(refusal(await v3Json({ nothingCut: true }))).toBe(`approval.nothingCut must say "${NOTHING_CUT}"`);
+    for (const cut of CUTS.slice(1)) expect(refusal(await v3Json({ cuts: [cut], nothingCut: NOTHING_CUT }))).toBe('approval.nothingCut says nothing was cut from the public PDF, and the bundle has cuts');
+    expect(parseBundle(await v3Json({ cuts: CUTS.slice(0, 1), nothingCut: NOTHING_CUT })).approval.nothingCut).toBe(true);
+    expect(refusal(await v3Json({ audience: 'members', nothingCut: NOTHING_CUT }))).toBe('approval: unknown field nothingCut');
+    expect(refusal(await v3Json({ audience: 'members', cuts: CUTS }))).toBe('the bundle: unknown field cuts');
   });
 });

@@ -263,6 +263,8 @@ describe(`${PKG}: the membership verifier`, () => {
       'name_changed_after_check', 'confirmed_first_name', 'confirmed_last_name',
       // Beside the display name, which a person chooses.
       'email',
+      // What the check answered on that sign-up, and whether it is approved.
+      'verification', 'verified_on', 'approved',
     ]);
   });
 
@@ -270,7 +272,8 @@ describe(`${PKG}: the membership verifier`, () => {
     const message = (name: string) => allMessages().find((m) => m.typeName === `${PKG}.${name}`);
     // OFFICER-VERIFY: then the check's first-name answer and local group, what an approver may do by hand, and
     // (ruling 3) whether it is an approved member's fresh check held for an approver. SIGNUP-RETRY: which try it is.
-    expect(fieldNames(message('SignupRequest')).slice(-10)).toEqual(['first_name', 'last_name', 'membership_number', 'first_name_matched', 'local_group', 'local_group_standing', 'hand_approval', 'fresh_check', 'try_number', 'tries_allowed']);
+    // Whether the check may still answer. The card's own digest, which a decision sends back.
+    expect(fieldNames(message('SignupRequest')).slice(-14)).toEqual(['first_name', 'last_name', 'membership_number', 'first_name_matched', 'local_group', 'local_group_standing', 'hand_approval', 'fresh_check', 'try_number', 'tries_allowed', 'awaiting_check', 'seen', 'other_claims', 'number_taken']);
     expect(fieldNames(message('RejectedSignup')).slice(-3)).toEqual(['first_name', 'last_name', 'membership_number']);
     expect(fieldNames(message('SubmitSignupRequest'))).toEqual(['last_name', 'membership_number', 'first_name', 'retry_of']);
     // SIGNUP-RETRY: the owner learns that a try was not confirmed and how many are left, never which detail or why.
@@ -298,9 +301,12 @@ describe(`${PKG}: the membership verifier`, () => {
     expect(fieldNames(allMessages().find((m) => m.typeName === `${PKG}.Member`))).not.toContain('membership_number');
   });
 
-  it('VET fix 1: an approval of a warning outcome carries the approver\'s confirmation, nothing else new', () => {
+  it('VET fix 1: an approval of a warning outcome carries the approver\'s confirmation; it, a rejection and a grant carry what the card showed; nothing else new', () => {
     const approve = service('MembershipService')?.methods.find((m) => m.name === 'ApproveSignup');
-    expect(fieldNames(approve?.input)).toEqual(['request_id', 'confirmed_warning']);
+    expect(fieldNames(approve?.input)).toEqual(['request_id', 'confirmed_warning', 'seen', 'reject_other_claims']);
+    for (const [name, id] of [['RejectSignup', 'request_id'], ['GrantAffiliate', 'subject']]) {
+      expect(fieldNames(service('MembershipService')?.methods.find((m) => m.name === name)?.input)).toEqual([id, 'seen']);
+    }
     expect(approve?.input.fields.find((f) => f.name === 'confirmed_warning')?.fieldKind).toBe('scalar');
   });
 

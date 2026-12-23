@@ -186,6 +186,17 @@ This repository's whole history is meant to be publishable.
 
 ## Contract
 
+A kind of piece the API does not know is on no list, page, search, issue or
+officers' screen of it: the reads take only the kinds on one list
+(`src/content/readable.ts` `LISTED_KINDS`), so rolling the API back past the
+release that brought a kind shows nothing of it
+(`test/content/unknown-kinds.test.ts`).
+
+`proto/media/pictures/v1/picture_store.proto` is the picture store's contract,
+vendored as agreed with its service: never edited here, and pinned by its hash
+in `test/pictures/store-contract.test.ts`. The tests use a store in memory in
+its place (`test/helpers/picture-store.ts`).
+
 `proto/nwfl/mensa/v1` holds the API: `EventService`, `ContentService`,
 `MembershipService`, `NewsletterService`, `MembershipVerifierService` and
 `SearchService`. The
@@ -260,8 +271,8 @@ grant. `CHAPTER_GROUP_NAME` (e.g. `Northwest Florida Mensa`, one of
 when off) tells a chapter member from a guest by the local group the
 membership check reported, compared each time a standing is read
 (`src/auth/standing.ts`): only the reported group is stored. Guests follow one
-policy (`guestPolicy`): the public's pages, events as members see them, no
-officer power but by that grant. Every rule of the unit (the invite route for officers, the first
+policy (`guestPolicy`): they read what members read, and hold no officer
+power but by that grant. Every rule of the unit (the invite route for officers, the first
 name, the hand-approval rule, guest approval, approval by the report) applies
 only with the switch on; off, the API behaves as before. One startup line
 names the mode.
@@ -332,6 +343,26 @@ by the handler for a precise answer, and by the database (`0007`).
   changes no group or account there. The list holds the latest 50 rejections,
   with no paging (`MAX_REJECTED_LISTED`); when it is full the site says
   "Showing the latest 50", so an older one is never hidden without a word.
+- **A sign-up the check has not answered** (`src/membership/late-check.ts`,
+  migration `0048`), while `OFFICER_VERIFY` is on: for its first 24 hours no
+  one approves or grants it by hand (`awaiting_check`; FAILED_PRECONDITION);
+  after that an approver may, with `confirmed_warning`. A report that arrives
+  after such an approval is kept in `signup_late_check` and listed for the
+  approvers (`late_checks`) until one of them has seen it
+  (`MarkLateCheckSeen`). It changes neither the sign-up nor the account, and
+  goes with the person's record. When the name was changed after the approval,
+  the list says so (`name_changed`): the answer is about the name before.
+  A report names the sign-up, not the question it answers. So while that first
+  answer may still come, a fresh check is taken for the names of the sign-up
+  only (`openQuestion`), and a report answers a fresh check only once the
+  checker was given it (`givenSinceAsked`).
+- **A decision is on what its card showed** (`src/membership/seen-card.ts`):
+  each open sign-up is listed with `seen`, a digest of the whole card and of
+  what its decision rests on. ApproveSignup, RejectSignup and GrantAffiliate
+  send it back; it is compared under the sign-up's lock, and one that has
+  changed since is refused (ABORTED), with nothing written. Without `seen` (an
+  earlier site) all is as before, but an unanswered sign-up is then never
+  approved or granted while `OFFICER_VERIFY` is on.
 - **Erasing a sign-up record, and correcting a number** (PROFILE-ERASE,
   `src/membership/service.ts`, migration `0036`): the Admin alone, never on
   their own sign-up. `ListSignupRecords` lists the decided sign-ups not yet
@@ -391,18 +422,39 @@ approves and publishes in its one transaction, the only way `0029` lets an
 approver publish their own break-glass approval. No token may carry a
 `system:` subject.
 
-The bundle is JSON: `format` (`nwfl-issue/1`), `issue` (`period` YYYY-MM,
-`volume`, `number`), `office` (a slug), `approval` (`reference` such as
-`PUBCOPY`, `marksSha256`, `publicInputHash`, `membersSha256`), `pdfs`
-(`public`, `members`, base64, 10 MiB each at most) and `marks` (`quote`,
-`category`). It is refused, with nothing applied, when:
+The bundle is JSON, in the format `nwfl-issue/3`:
 
-- it has no marks, or a mark's category is not a personal-data category;
-- the marks' hash is not `approval.marksSha256` (`marksSha256` in
-  `src/load/load.ts`), or the members PDF's sha256 is not
-  `approval.membersSha256`;
-- a mark's quote is in the text layer of neither PDF (named by its place in
-  the list, never its text);
+- `issue`: `period` (the first month, YYYY-MM), `months` (1 or 2), and only
+  where the issue prints them `volume` and `number`, as printed. `extra`
+  (`{"kind": "flyer", "n": 2}`) is a second document of the same period:
+  `calendar`, `errata`, `flyer`, `party-notice`, `proposed-bylaws` or
+  `special-edition`, with `n` from the second of its kind on. `Pensa Mensa,
+  March 2015` is at `pensa-mensa-2015-03` and `Pensa Mensa, March 2015: Flyer 2`
+  at `pensa-mensa-2015-03-flyer-2`: every address starts with the period.
+- `audience`: `everyone`, or `members`. For members only, leave out
+  `pdfs.public`, `approval.publicInputHash`, `cuts` and `links`. The public is
+  told nothing of such an issue; its address answers as one that never existed.
+- `office` (a slug), `pdfs` (`public`, `members`, base64, 10 MiB each at most)
+  and `marks` (`quote`, `category`).
+- `cuts`: what was cut from the public PDF (next section).
+- `links`, with `approval.linksSha256`: both or neither.
+- `approval`: `reference` such as `PUBCOPY`, `marksSha256`, `publicInputHash`,
+  `membersSha256`, and with cuts `cutsSha256` and `captions`. With no marks,
+  `nothingToMark` must be `every page was read and nothing needs a mark`.
+  `notInPublic` gives how many marks the public policy withholds the public PDF
+  does not hold, by category (`{"member_phone": 1}`); left out, there are none.
+
+It is refused, with nothing applied, when:
+
+- it has no marks and does not say so, or a mark's category is not a
+  personal-data category;
+- a hash is not the approved one, or a count is not the one the loader finds;
+- a mark's quote is not in the text layer of the members PDF (named by its place
+  in the list, never its text);
+- a PDF does not open, the two have different numbers of pages, or a page breaks
+  the rule of the next section;
+- an item at another address already holds one of the PDFs, live or taken down,
+  or the loader stored one there with the same words;
 - the public copy's input hash, computed in the database, is not
   `approval.publicInputHash`. The refusal prints the computed hash.
 
@@ -412,49 +464,73 @@ same one under another approval, is refused for an issue already loaded, and
 so is any run once the issue was edited or withdrawn after loading. The
 command prints ids and counts only.
 
-To replace a loaded issue's files, the bundle names the live public original
-it replaces: `approval.revises`, its sha256. The members PDF stays the live
-one, and every active mark on the live issue must be in the bundle. In one
-transaction the old item is withdrawn, under the slug
-`pensa-mensa-2026-10-replaced-<its id>`, and the issue is loaded as a new
-item at its usual slug. The old item cannot be restored, edited or published
-again. Refused, with the live issue untouched: a `revises` that is not the
-live public original; an issue that was edited or withdrawn; a mark missing
-from the bundle or from the members PDF; a mark the public policy withholds
-that the old public PDF held and the new one's text does not; a bundle with
-no links for a file that has some (fewer links are not refused: count them),
-or with one that was turned off; and a public PDF that is the members PDF. Marks in a category the public is shown may be gone
-from the public PDF, if `approval.goneMarks` gives how many, by category
-(`{"member_name": 4}`, or `{}`). An added mark in a category the policy
-withholds must be in the new public PDF, or be counted the same way in
-`approval.notInPublic`. Other counts are refused, naming both. The new files are "not ready" until the worker has made
-their copies.
+The earlier formats, `nwfl-issue/1` and `/2`, are no longer loaded: such a
+bundle is `unchanged` when it is exactly what is live, and refused otherwise.
+Images up to the build of commit `bc3d347c` still load them; every image with
+this section does not.
 
-### Older issues (`nwfl-issue/3`)
+### What was cut from the public PDF
 
-The earlier formats load as before. This one is for the older issues, and says
-more:
+On every page, the public words must be the members words without exactly the
+claimed cuts: nothing else missing, nothing new. The loader reads both PDFs and
+compares each page's words by how often they occur, in any order, and its
+pictures by their content in the same way. `cuts` holds:
 
-- `issue`: `period`, `months` (1 or 2), and only where the issue prints them
-  `volume` and `number`, as printed. `extra` (`{"kind": "flyer", "n": 2}`) is a
-  second document of the same period: `calendar`, `errata`, `flyer`,
-  `party-notice`, `proposed-bylaws` or `special-edition`, with `n` from the
-  second of its kind on. `Pensa Mensa, March 2015` is at `pensa-mensa-2015-03`
-  and `Pensa Mensa, March 2015: Flyer 2` at `pensa-mensa-2015-03-flyer-2`:
-  every address starts with the period.
-- `audience`: `everyone`, or `members`. For members only, leave out
-  `pdfs.public`, `approval.publicInputHash` and `links`. The public is told
-  nothing of such an issue; its address answers as one that never existed.
-- With no marks, `approval.nothingToMark` must be `every page was read and
-  nothing needs a mark`. With one PDF as both files, `approval.nothingCut` must
-  be `the public PDF is the whole issue: nothing was cut from it`.
-- `links` and `approval.linksSha256` as in `nwfl-issue/2`, both or neither.
+- `{"page": 3, "start": 57, "words": 120}`: that many words of the members page,
+  from that word on. Pages count from 1, words from 0. A word is a run of letters
+  and digits. `readPages` in `src/load/files.ts` gives each page's words and
+  pictures in the order they count in, with their places on the page. Ranges do
+  not overlap.
+- `{"page": 5, "picture": 0}`: that picture of the members page, from 0. With
+  `"painted": [[40, 140, 540, 260]]` it was not taken out but painted over in
+  these areas, in its own pixels (left, top, right, bottom, the last two not in
+  it). One new picture then stands for it: as large, one colour in every area,
+  and the same everywhere else. An area may vary by 2 steps a channel, the rest by
+  8, because decoders of one JPEG differ by a few. So a painted picture is stored
+  without loss: packed as a JPEG again, it is refused.
+  An area that was one colour before proves nothing and is refused. The area must
+  be one colour on the page as it is drawn too, apart from words there. The
+  picture as it was may stand on no page of the public PDF. A picture with a mask
+  of any kind, its own or one the page sets, cannot be claimed so: take it out
+  whole.
+- `{"page": 9, "noWords": true}`: that page has no word in one of the PDFs, or in
+  both, and a person has looked at it. Every such page needs this. Where both
+  pages are one picture and the members page has no word, it may be another one: a
+  scan that had to be painted over.
+
+The claims come from the cutting tool's own list, never from comparing the two
+files: a claim made from the difference proves nothing.
+
+`approval.cutsSha256` is the SHA-256 of `{"cuts":[...],"v":1}` with sorted keys
+and no spaces, the cuts sorted by page, then ranges by `start`, then pictures
+by number, then `noWords`. `approval.captions` is how many of the cutting tool's own lines
+("For members only." and the others in `src/load/files.ts`) the public PDF has.
+With nothing cut, in one PDF for both or in two, `approval.nothingCut` must be
+`the public PDF is the whole issue: nothing was cut from it`.
+
+A marked passage that is not claimed must still be readable as that passage in
+the public PDF, not only as the same words.
+
+The loader cannot see whether a painted area covers all it should, what a scan
+painted over shows, words drawn as lines and shapes, or a passage nobody claimed
+and nobody cut. So people look at the pages before a bundle is made.
+
+### Replacing an issue
 
 `approval.replaces` names the issue the bundle replaces: `state` (`live` or
 `withdrawn`), and the sha256 of its originals, `members` and, where it has one,
-`public`. With it come `goneMarks` and `notInPublic`, as above. It loads the full
-issue in place of one for members only, another members PDF, or a correction.
-The title, number and office stay, and every active mark stays.
+`public`. It loads the full issue in place of one for members only, other PDFs,
+or a correction. The title, number and office stay, and every active mark stays.
+In one transaction the old item is withdrawn, under the slug
+`pensa-mensa-2026-10-replaced-<its id>`, and the issue is loaded as a new item
+at its usual slug. The old item cannot be restored, edited or published again.
+
+A mark the public policy withholds that the old public PDF held must be in the
+new one. Marks the public may see can be gone from it, if `approval.goneMarks`
+gives how many, by category (`{"member_name": 4}`, or `{}`). A bundle with no
+links for a file that has some is refused (fewer links are not: count them), and
+so is one with a link that was turned off. The new files are "not ready" until
+the worker has made their copies.
 
 To correct an issue:
 
@@ -468,7 +544,7 @@ To correct an issue:
 A bundle is loaded once. After what it loaded was taken down or replaced, it is
 refused, so running an old bundle again puts nothing back.
 
-Limits, both on purpose:
+Limits, all on purpose:
 
 - A correction that cuts out a section holding a marked passage the public
   policy withholds (a phone number, an email, an address) is refused. Two
@@ -477,6 +553,10 @@ Limits, both on purpose:
 - Once an officer edited an issue, or pressed Restore on one taken down, the
   loader never replaces it. A withdrawn issue stays down until a person deals
   with it by hand.
+- An issue that had approved links cannot be loaded for members only after it
+  was taken down: links are approved for two files. Correct it as a full issue.
+- PDFs loaded under a wrong month stay tied to that address. Make the files
+  again to load them under the right one; the same words saved anew are refused too.
 
 The marks are file marks (`0020_file_marks.sql`): each is anchored in the
 PDFs whose text layer holds its quote, so the issue is listed for everyone
@@ -488,7 +568,7 @@ redacts any category.
 
 ### Approved links (LINKS)
 
-An `nwfl-issue/2` bundle is `nwfl-issue/1` plus `links` (`public` and
+A bundle may carry `links` (`public` and
 `members`, each a list of the checker's approved links: `id`, `page`, `rect`,
 `url`, `kind`, `confirm`) and `approval.linksSha256`. The links' hash covers
 the links and both PDFs' sha256, so links approved for one issue never attach
@@ -504,7 +584,7 @@ anywhere, base64 and base64url, NFKC-folded, with any separator; `targetHolds`
 lists them). One still decoding after eight passes, or decoding to more than
 256 forms, is refused too. The links are attached as the loader in the same
 transaction, before the public input hash is checked. A repeated run compares
-the links too. `nwfl-issue/1` bundles load and repeat as before.
+the links too.
 
 For an issue already loaded, the links command attaches its links and
 nothing else:
@@ -1361,6 +1441,21 @@ The rules the database itself enforces:
   and times each event, and its payload never holds a membership number or a
   last name under any spelling; `content_version_editor` is append-only and a
   version is never deleted;
+- a picture set (0049, event pictures) goes to ready, approval and publishing
+  only while every question about each picture is answered, in texts a reader
+  can see, and only at READ COMMITTED; from ready on its
+  pictures, texts and places are frozen; it is never for the newsletter, an
+  edition (a pin, its layout, every issue) or email; a picture that is taken down is refused to everyone at
+  once and for good, and its id is never used again; a version made from the
+  live one keeps its pictures but a removed one. Two open questions of the
+  group (may a picture show people who were not asked; may a public text name
+  anyone) are one row, `picture_rule`, which only the Admin changes
+  (`picture_rule_set`, audited); it starts at the stricter answers. Sets start
+  CLOSED: none becomes ready, approved or published and no picture is given out
+  until the app role may call `picture_take_down` (a later migration, with the
+  API's own call) and the schema's owner runs `SELECT picture_sets_open(true,
+  'system:<the release>', NULL)`, a step taken once the API that shows sets is
+  live; the app role cannot run it;
 - a member's home has no street address, city or link; a `.docx` is
   officers-only; an edition's hosted PDF is a public file of that edition;
 - a sign-up keeps the first name, last name and membership number it typed
@@ -1415,7 +1510,7 @@ Ops notes:
   tables, and `COPY ... FROM` is refused for a role under RLS. CNPG's
   backups and the restore drill are physical and not affected.
 - After a roll, this lists exactly the tables of `0037` and those a later
-  migration forces it on (the last is `0047`, `member_name_history`):
+  migration forces it on (the last is `0048`, `signup_late_check`):
   `SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relrowsecurity AND relforcerowsecurity ORDER BY 1`.
 - The rollback is `rollback/lgn4_rls_off.sql`, outside `migrations/` so the
   Job never applies it by itself; its header gives the steps (copy it in as

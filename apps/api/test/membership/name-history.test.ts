@@ -13,7 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { VerifiedToken } from '../../src/auth/caller.js';
 import { MembershipService } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MembershipVerifierService, VerificationOutcome } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
-import { type Api, PEOPLE, as, dump, startApi } from '../helpers/api.js';
+import { type Api, PEOPLE, as, dump, startApi, givenToChecker } from '../helpers/api.js';
 import { live, url, withClient } from '../helpers/pg.js';
 import { seedAccount } from '../helpers/standing.js';
 
@@ -117,6 +117,20 @@ describe.skipIf(!live)('NAME-HISTORY: the names a member had before', () => {
       expect(await kept(m.sub)).toHaveLength(5);
     });
 
+    // The two sides of the group's midnight: at any hour, one of them is in another day by UTC.
+    it("a minute before the group's midnight is yesterday, a minute after it is today, whatever the day is by UTC", async () => {
+      const target = new URL(url as string);
+      target.pathname = `/${api.db}`;
+      for (const [side, outcome] of [['- interval \'1 minute\'', 'ok'], ['+ interval \'1 minute\'', Code.ResourceExhausted]] as const) {
+        const m = await newMember('Ann', 'Midnight');
+        for (let i = 1; i <= 5; i += 1) await m.rename(`Name${i}`, 'Midnight');
+        await withClient(target.toString(), (root) =>
+          root.query(`UPDATE member_name_history SET changed_at = date_trunc('day', now() AT TIME ZONE 'America/Chicago') AT TIME ZONE 'America/Chicago' ${side} WHERE sub = $1`, [m.sub]),
+        );
+        expect(await code(m.rename('Name6', 'Midnight')), side).toBe(outcome);
+      }
+    });
+
     it("yesterday's changes do not count: the day is the group's own", async () => {
       const m = await newMember('Ann', 'Yesterday');
       for (let i = 1; i <= 5; i += 1) await m.rename(`Name${i}`, 'Yesterday');
@@ -217,6 +231,8 @@ describe.skipIf(!live)('NAME-HISTORY: the names a member had before', () => {
         await refused.rename('Fay', 'Refused');
         // A fresh check about the confirmed name, answered as the verifier's report does (service.ts, verifier.ts).
         await api.pool.query(`UPDATE signup_request SET recheck_requested_at = now() WHERE id = $1`, [refused.requestId]);
+        await api.pool.query(`INSERT INTO audit_event (actor_kind, actor_sub, actor_groups, action, subject_kind, subject_id) VALUES ('user', $1, '{}', 'recheck_requested', 'signup_request', $2)`, [refused.sub, refused.requestId]);
+        await givenToChecker(api, refused.requestId);
         await verifier.reportVerification({ requestId: refused.requestId, outcome: VerificationOutcome.NOT_FOUND }, VERIFIER);
         const { read } = await claim(refused);
         expect((await read(ADMIN)).slice(2)).toEqual([false, '', '']);
@@ -257,6 +273,18 @@ describe.skipIf(!live)('NAME-HISTORY: the names a member had before', () => {
       await membership.removeMember({ subject: m.sub }, PLAIN_APPROVER);
       expect([await anywhere('Erasebefore'), await anywhere('Eraseafter')]).toEqual([[], []]);
     });
+  });
+
+  it('AFTER: a removed person has no earlier names; the same sign-in cannot sign up again, and the audit still tells, without a name, that the account existed', async () => {
+    const m = await newMember('Gail', 'Goneafter');
+    await m.rename('Gale', 'Goneafter');
+    await membership.removeMember({ subject: m.sub }, PLAIN_APPROVER);
+    expect(await kept(m.sub)).toEqual([]);
+    expect(await code(membership.submitSignup({ firstName: 'Gale', lastName: 'Goneafter', membershipNumber: m.number }, m.me))).toBe(Code.AlreadyExists);
+    expect(await kept(m.sub)).toEqual([]);
+    const { rows } = await api.pool.query<{ action: string }>(`SELECT action, to_jsonb(a)::text AS whole FROM audit_event a WHERE subject_id IN ($1, $2) ORDER BY id`, [m.sub, m.requestId]);
+    expect(rows.map((r) => r.action)).toEqual(expect.arrayContaining(['signup', 'profile_update', 'remove']));
+    expect(JSON.stringify(rows)).not.toMatch(/Gail|Gale|Goneafter/);
   });
 
   it('the privacy page says so', () => {

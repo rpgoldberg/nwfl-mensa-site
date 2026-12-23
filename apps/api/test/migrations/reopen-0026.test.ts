@@ -13,6 +13,7 @@ import type pg from 'pg';
 import pgLib from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { APP, APP_PW, dropDatabase, failure, freshDatabase, live, migrate, MIGRATOR, MIGRATOR_PW, sqlstate, urlFor } from '../helpers/pg.js';
+import { numberFor } from '../helpers/standing.js';
 
 const UNIQUE_VIOLATION = '23505';
 const INSUFFICIENT_PRIVILEGE = '42501';
@@ -25,7 +26,7 @@ describe.skipIf(!live)('schema after REOPEN (0026)', () => {
 
   const one = async <T>(text: string, values: unknown[] = []): Promise<T> => (await app.query(text, values)).rows[0] as T;
   const signup = (sub: string): Promise<{ id: string }> =>
-    one(`INSERT INTO signup_request (sub, display_name, email, last_name, membership_number) VALUES ($1, 'Pat Example', 'pat@example.org', 'Example', '1234567') RETURNING id`, [sub]);
+    one(`INSERT INTO signup_request (sub, display_name, email, last_name, membership_number) VALUES ($1, 'Pat Example', 'pat@example.org', 'Example', $2) RETURNING id`, [sub, numberFor(sub)]);
   const decide = (id: string, decision: 'approved' | 'rejected'): Promise<string> =>
     failure(app, `UPDATE signup_request SET decision = $2, decided_at = now(), decided_by_sub = 'officer-1' WHERE id = $1`, [id, decision]);
   const reopen = (id: string, by = 'officer-mo'): Promise<string> => failure(app, `UPDATE signup_request SET reopened_at = now(), reopened_by_sub = $2 WHERE id = $1`, [id, by]);
@@ -62,7 +63,7 @@ describe.skipIf(!live)('schema after REOPEN (0026)', () => {
       decision: 'rejected',
       decided_by_sub: 'officer-1',
       decided_at: before.decided_at,
-      membership_number: '1234567',
+      membership_number: numberFor('r-ok'),
       last_name: 'Example',
       reopened_by_sub: 'officer-mo',
       reopened: true,

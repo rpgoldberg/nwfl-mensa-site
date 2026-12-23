@@ -24,7 +24,7 @@ const PHONE = { width: 390, height: 844 };
 const CEILING = { desktop: Math.floor(8364 * 0.6), phone: Math.floor(9576 * 0.7) };
 const PENDING_LABELS = ['First name', 'Last name', 'Membership number', 'How they came', 'Signed up', 'Membership check'];
 /** The stand-in's cards added after QUEUE-C measured its page heights (OFFICER-VERIFY, SITE-ERROR-CONFIRM). */
-const LATER_CARDS = ['Indy Unconfirmed', 'Lou Unlisted', 'Remy Incomplete'];
+const LATER_CARDS = ['Indy Unconfirmed', 'Lou Unlisted', 'Remy Incomplete', 'Wren Waiting', 'Zuri Unanswered', 'Tess Firsttwin', 'Ty Secondtwin', 'Uma Usedup'];
 /** SITE-ERROR-CONFIRM: the card measured then with no warning and no box, which has both now. */
 const LATER_WARNING = 'Kendall Sample';
 /** SIGNUP-RETRY: the card that is a person's second try, and says so. */
@@ -114,8 +114,8 @@ test.describe('QUEUE-C: a compact approvers\' queue', () => {
     // The earlier claim's typed details use the same grid.
     const earlier = EARLIER_CLAIM['Drew Secondclaim'];
     const claim = signupCard(page, 'Drew Secondclaim').locator('.earlier-claim dl.facts--grid');
-    await expect(claim.locator(':scope > div > dt')).toHaveText(['First name', 'Last name', 'Membership number']);
-    await expect(claim.locator(':scope > div > dd')).toHaveText([earlier.first, earlier.last, earlier.number]);
+    await expect(claim.locator(':scope > div > dt')).toHaveText(['First name', 'Last name', 'Membership number', 'Where it stands', 'Membership check']);
+    await expect(claim.locator(':scope > div > dd')).toHaveText([earlier.first, earlier.last, earlier.number, 'Approved member', 'Confirmed by the membership verification service, on October 29, 2026']);
     // The rejected sign-ups too, every field they show kept: by the one no test reopens (the other
     // projects' runs reopen their own, for everyone, e2e/reopen.spec.ts), and the same labels on each.
     const r = REJECTED.kept;
@@ -156,7 +156,12 @@ test.describe('QUEUE-C: a compact approvers\' queue', () => {
           if (added.includes(name)) card.remove();
           if (name === warned) for (const el of card.querySelectorAll('.notice, .confirm-warning')) el.remove();
         }
-        for (const dt of document.querySelectorAll('.signup-card dl.facts--grid > div > dt')) if (dt.textContent === 'First name check' || dt.textContent === 'Local group' || dt.textContent === 'Try') dt.parentElement?.remove();
+        for (const dt of document.querySelectorAll('.signup-card dl.facts--grid > div > dt')) if (dt.textContent === 'First name check' || dt.textContent === 'Local group' || dt.textContent === 'Try' || dt.textContent === 'Where it stands') dt.parentElement?.remove();
+        for (const dt of document.querySelectorAll('.earlier-claim dt')) if (dt.textContent === 'Membership check') dt.parentElement?.remove();
+        // The answers that came after an approval, a list of their own.
+        document.querySelector('section[aria-labelledby="late-title"]')?.remove();
+        // The note about a number another member has, longer than the warning and the box it took the place of.
+        for (const el of document.querySelectorAll('[id^="signup-taken-"]')) el.remove();
         // NAME-HISTORY: whose the earlier claim is, with its email, and that its name was changed.
         for (const el of document.querySelectorAll('.earlier-claim__who, .earlier-claim__changed')) el.remove();
         return document.documentElement.scrollHeight;

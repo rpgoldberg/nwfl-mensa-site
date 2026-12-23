@@ -4,9 +4,10 @@ import { ConnectError } from '@connectrpc/connect';
 import pg from 'pg';
 import { expect } from 'vitest';
 import type { Db } from '../../src/db/pool.js';
+import { inTransaction } from '../../src/db/tx.js';
 import { ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { SearchService } from '../../src/gen/nwfl/mensa/v1/search_pb.js';
-import { LoadError, type LoadResult, applyBundle, parseBundle } from '../../src/load/load.js';
+import { LoadError, type LoadResult, applyBundle, issueContract, loadIssue, parseBundle } from '../../src/load/load.js';
 import { textReply } from '../../src/pdf/gate-text.js';
 import { redactPdf } from '../../src/pdf/redact.js';
 import { drain } from '../../src/pdf/regenerate.js';
@@ -21,6 +22,12 @@ type Who = { headers?: Record<string, string> };
 /** Every table a load, a withdrawal or a mark writes. */
 const TABLES = ['content_item', 'content_version', 'content_version_editor', 'stored_file', 'pdf_original', 'redaction_mark', 'redaction_mark_anchor', 'audit_event', 'publication_ledger', 'pdf_regen', 'pdf_link', 'pdf_link_status'];
 
+/** An issue as the loader left it while it still wrote the first two formats. */
+export const loadOld = (db: Db, json: Record<string, unknown>): Promise<LoadResult> => {
+  const bundle = parseBundle(json);
+  return inTransaction(db, (client) => loadIssue(client, bundle, issueContract(bundle.issue), {}));
+};
+
 export async function issueDb(prefix: string) {
   const api: Api = await startApi(prefix);
   const owner = new pg.Client({ connectionString: urlFor('postgres', new URL(url as string).password, api.db) });
@@ -29,7 +36,7 @@ export async function issueDb(prefix: string) {
   await insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('publications', 'Publications Officer', 'appointed') RETURNING id`);
   const content = api.client(ContentService);
 
-  const load = (json: Record<string, unknown>, db: Db = api.pool): Promise<LoadResult> => applyBundle(db, parseBundle(json));
+  const load = async (json: Record<string, unknown>, db: Db = api.pool): Promise<LoadResult> => applyBundle(db, parseBundle(json));
   const apply = async (options: V3Options, db: Db = api.pool): Promise<LoadResult> => load(await v3Json(options), db);
 
   const bytesOf = async (fileId: string, who: Who = {}): Promise<Buffer | string> => {
@@ -69,6 +76,7 @@ export async function issueDb(prefix: string) {
     owner,
     content,
     load,
+    loadOld: (json: Record<string, unknown>) => loadOld(api.pool, json),
     apply,
     bytesOf,
     answers,
