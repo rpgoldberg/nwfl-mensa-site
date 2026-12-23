@@ -1,22 +1,22 @@
-// W-SIGNUP: the words and checks of the first-sign-in page (/account) and the approvers' queue
+// The words and checks of the first-sign-in page (/account) and the approvers' queue
 // (/officer-area/sign-ups), checked here on the server: both pages work with no script.
 //
-// D1: every sign-up gives a last name and a Mensa membership number, invited or not, and (PROFILE-ID)
+// Every sign-up gives a last name and a Mensa membership number, invited or not, and
 // a first name, prefilled from the sign-in's given name; the API checks them again and refuses
 // anything else. The number is digits only, as the API and the schema take it, and it is never given
-// back in a form after a problem, nor in a log line (D6). PROFILE-ID: an approved member's /account
+// back in a form after a problem, nor in a log line. An approved member's /account
 // shows their profile, the two names editable and the number shown only; one line by the sign-up's
-// number field says it cannot be changed once sent, except through the site administrator. D3: an enrolee with no account gets
+// number field says it cannot be changed once sent, except through the site administrator. An enrolee with no account gets
 // the form; a pending account the waiting line; a rejected sign-up says it was not approved; anyone
-// else their standing. Officers and the Admin need no account (fix 1): no form and no stop after
-// signing in. OFFICER-VERIFY (switched on in the API): anyone whose officer tools wait for the
-// membership check (Ross 11-23: "the officer needs to also pass the verifier") gets the form and the
+// else their standing. Officers and the Admin need no account: no form and no stop after
+// signing in. With the officer check switched on in the API, anyone whose officer tools wait for the
+// membership check (an officer has to pass it too) gets the form and the
 // stop after signing in, and a notice (OFFICER_CHECK_NOTICE). The API's officer_tools decides, never the
 // groups: while the API is switched off it says the tools are open, and all is as before. A guest member
-// (another local group, or none) is told their standing in their own words (GUEST_TEXT). Fix round 3 (no
-// dead ends): an approved account whose officer tools wait is told what opens them (officerCheckNotice)
-// and, when the check has not confirmed their details, sends its names again for a fresh check. D4: the queue is for the membership approvers and the Admin only, in plain words,
-// never by colour alone. REOPEN: the Admin and the Membership Officer also see the rejections that
+// (another local group, or none) is told their standing in their own words (GUEST_TEXT). An
+// approved account whose officer tools wait is told what opens them (officerCheckNotice)
+// and, when the check has not confirmed their details, sends its names again for a fresh check. The queue is for the membership approvers and the Admin only, in plain words,
+// never by colour alone. The Admin and the Membership Officer also see the rejections that
 // can be reopened, and reopen one after a confirmation step; the person's /account then offers the
 // form again (the API removes the account the rejection closed).
 import type { Session } from '../../server/session.mjs';
@@ -282,13 +282,13 @@ export function mayAskFreshCheck(officerTools: OfficerToolsState, officerCheck: 
   return officerTools === 'awaiting_check' && (officerCheck === 'confirm_details' || officerCheck === 'not_confirmed');
 }
 
-/** Ruling 3: on the queue, a fresh check an approved member asked for that found an email mismatch. */
+/** On the queue, a fresh check an approved member asked for that found an email mismatch. */
 export const FRESH_CHECK_QUEUED =
   'Already a member: this is a new membership check they asked for, so that their officer tools can open. Approving confirms the check; rejecting leaves things as they were. Neither changes their account.';
-/** Ruling 3: what rejecting such a fresh check does, said where the approver confirms the rejection. */
+/** What rejecting such a fresh check does, said where the approver confirms the rejection. */
 export const FRESH_CHECK_REJECT = 'Their account stays as it is, and the officer tools stay closed. They can ask for a new check again from their account page.';
 
-/** Ruling 3: the queue's words for a fresh check held for an approver; none for a first sign-up. */
+/** The queue's words for a fresh check held for an approver; none for a first sign-up. */
 export function freshCheckOf(signup: Pick<PendingSignup, 'freshCheck'>): { note: string; reject: string } | undefined {
   return signup.freshCheck ? { note: FRESH_CHECK_QUEUED, reject: FRESH_CHECK_REJECT } : undefined;
 }
@@ -302,8 +302,8 @@ export const FRESH_CHECK_REFUSED: Record<'invalid' | 'on_file' | 'profile', stri
   profile: 'A new check could not be asked for. Please contact the Membership Officer.',
 };
 
-/** OFFICER-VERIFY: a guest member's standing (Ross's GUEST ruling, 11-23). */
-export const GUEST_TEXT = 'Your account has guest member access: the public pages, and the events as members see them.';
+/** A guest member's standing: they read what members read. */
+export const GUEST_TEXT = 'Your account has guest member access: you can read everything our own members read, and see the members’ events.';
 
 /**
  * D3: the form only for one of the group's enrolees with no account yet who is neither an officer nor
@@ -329,7 +329,7 @@ export const STANDING_TEXT: Record<Exclude<AccountView, 'form'>, string> = {
   'not-club': 'This sign-in is not one of the group’s accounts, so there is nothing to sign up for here.',
 };
 
-/** The standing line for a view: a guest member's in their own words (OFFICER-VERIFY), a waiting sign-up's by its check (SIGNUP-RETRY). */
+/** The standing line for a view: a guest member's in their own words, a waiting sign-up's by its check. */
 export function standingText(view: Exclude<AccountView, 'form'>, account: MyAccount | undefined, signupTry?: SignupTryInfo): string {
   if (view === 'waiting' && signupTry !== undefined) return TRY_TEXT[signupTry.state];
   if (view === 'member' && (account?.localGroup === 'guest' || account?.localGroup === 'guest_unlisted')) return GUEST_TEXT;
@@ -522,8 +522,8 @@ function handApprovalOf(signup: Pick<PendingSignup, 'handApproval' | 'verificati
 
 /**
  * Whether the queue offers Approve: as the API decides and enforces it (local-group.ts handApproval), switched
- * on: an invited sign-up only once the check confirmed it (the orchestrator's ruling B on Ross's "the officer
- * needs to also pass the verifier"), another group's member as a guest. Switched off, as before: everyone
+ * on: an invited sign-up only once the check confirmed it (an officer has to
+ * pass it too), another group's member as a guest. Switched off, as before: everyone
  * but an other-group match.
  */
 export function approvableByHand(signup: Pick<PendingSignup, 'handApproval' | 'verification'>): boolean {
@@ -536,15 +536,15 @@ export function approvalNote(signup: Pick<PendingSignup, 'handApproval' | 'verif
   return { open: undefined, as_guest: GUEST_APPROVAL, needs_check: INVITE_UNCONFIRMED, not_as_member: OTHER_GROUP_TEXT }[handApprovalOf(signup)];
 }
 
-/** As before (R33): an other-group match is not approved as a member. */
+/** With the officer check switched off, an other-group match is not approved as a member. */
 export const OTHER_GROUP_TEXT =
   'This person is a member of another local group, so the sign-up cannot be approved as a member here. Reject it, or ask the Admin or the Webmaster about affiliate access.';
 
 export const INVITE_UNCONFIRMED =
   'An invited sign-up can be approved only once the membership check has confirmed the membership number and names. This one has not been, so it cannot be approved here: reject it, and it can then be reopened for a new check.';
 
-/** OFFICER-VERIFY: an other-group sign-up is approved as a guest member (Ross 11-23). */
-export const GUEST_APPROVAL = 'This person is a member of another local group, or of none. Approving gives them guest member access: the public pages, and the events as members see them.';
+/** An other-group sign-up is approved as a guest member, who reads what members read: said before the approver decides. */
+export const GUEST_APPROVAL = 'This person is a member of another local group, or of none. If you approve, they can read everything our own members read. That includes older newsletters with members’ printed names, phone numbers and home addresses.';
 
 const LOCAL_GROUP_TEXT = { chapter: 'this chapter', guest: 'guest member', guest_unlisted: 'guest member; not a known local group name: check it' } as const;
 

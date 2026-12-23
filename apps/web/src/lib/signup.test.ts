@@ -274,13 +274,13 @@ describe('accountView (D3)', () => {
     }
   });
 
-  it('OFFICER-VERIFY: says a guest member\'s standing in their own words, and names the local group', () => {
+  it('says a guest member\'s standing in their own words, and names the local group', () => {
     expect(standingText('member', { status: 'member', route: 'signup', localGroup: 'guest' })).toBe(GUEST_TEXT);
     expect(standingText('member', { status: 'member', route: 'signup', localGroup: 'guest_unlisted' })).toBe(GUEST_TEXT);
     expect(standingText('member', { status: 'member', route: 'signup', localGroup: 'chapter' })).toBe(STANDING_TEXT.member);
     expect(standingText('member', { status: 'member', route: 'signup' })).toBe(STANDING_TEXT.member);
     expect(standingText('waiting', { status: 'pending', route: 'invite' })).toBe(WAITING);
-    expect(GUEST_TEXT).toBe('Your account has guest member access: the public pages, and the events as members see them.');
+    expect(GUEST_TEXT).toBe('Your account has guest member access: you can read everything our own members read, and see the members’ events.');
   });
 });
 
@@ -706,9 +706,9 @@ describe('pendingFacts and rejectedFacts (QUEUE-C: the label and value pairs of 
   });
 });
 
-// OFFICER-VERIFY on the approvers' queue: what the check said of the first name and the local group, and
-// which invited sign-ups an approver may not approve by hand (the orchestrator's ruling on Ross's "the
-// officer needs to also pass the verifier"). WEB-SMALL-1: the banner after a decision only when true.
+// The approvers' queue with the officer check on: what the check said of the first name and the local group, and
+// which invited sign-ups an approver may not approve by hand (an officer has to pass the
+// check too). The banner after a decision only when true.
 describe('the queue after OFFICER-VERIFY', () => {
   const pending = (extra: Partial<PendingSignup>): PendingSignup => ({ requestId: ID, displayName: 'Jesse Example', email: 'jesse@example.org', route: 'invite', verification: 'verified_local', handApproval: 'open', ...extra });
 
@@ -752,14 +752,14 @@ describe('the queue after OFFICER-VERIFY', () => {
     expect(INVITE_UNCONFIRMED).toBe(
       'An invited sign-up can be approved only once the membership check has confirmed the membership number and names. This one has not been, so it cannot be approved here: reject it, and it can then be reopened for a new check.',
     );
-    expect(GUEST_APPROVAL).toBe('This person is a member of another local group, or of none. Approving gives them guest member access: the public pages, and the events as members see them.');
+    expect(GUEST_APPROVAL).toBe('This person is a member of another local group, or of none. If you approve, they can read everything our own members read. That includes older newsletters with members’ printed names, phone numbers and home addresses.');
     // develop's words, unchanged.
     expect(OTHER_GROUP_TEXT).toBe(
       'This person is a member of another local group, so the sign-up cannot be approved as a member here. Reject it, or ask the Admin or the Webmaster about affiliate access.',
     );
   });
 
-  // Ruling 3: a fresh check held for an approver says what it is, and what approving and rejecting it do.
+  // A fresh check held for an approver says what it is, and what approving and rejecting it do.
   it('says a fresh check is one, and that deciding it never changes the account', () => {
     expect(freshCheckOf(pending({ verification: 'email_mismatch', freshCheck: true }))).toEqual({ note: FRESH_CHECK_QUEUED, reject: FRESH_CHECK_REJECT });
     expect(freshCheckOf(pending({ verification: 'email_mismatch' }))).toBeUndefined();

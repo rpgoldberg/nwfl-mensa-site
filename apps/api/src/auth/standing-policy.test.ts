@@ -1,8 +1,6 @@
-// OFFICER-VERIFY: what each kind of standing allows. Guests (members of another local group, or of none)
-// follow ONE policy, guestPolicy(). Ross decided it 11-23 (desk GUEST): "public pages and events only,
-// ability to create/submit an article, and officer tools if admin grants": guests read as the public
-// except events, which they read as members do (one flag, being confirmed with Ross); they hold no
-// officer power (an Admin's affiliate grant gives it); they may submit an article (MEMBER-SUBMIT, unused yet).
+// What each kind of standing allows. Guests (members of another local group, or of none) follow ONE policy,
+// guestPolicy(): they read what members read, events included; they hold no officer power without the Admin's
+// grant; they may submit an article (not used yet).
 import { describe, expect, it } from 'vitest';
 import {
   type MembershipCheck,
@@ -22,18 +20,18 @@ const CHAPTER = 'Northwest Florida Mensa';
 const check = (verification: string | null, firstNameMatched: boolean | null = null, localGroup: string | null = null): MembershipCheck => ({ verification, firstNameMatched, localGroup });
 
 describe('the standing policy', () => {
-  it('is Ross\'s GUEST ruling for guests', () => {
-    expect(guestPolicy()).toEqual({ readsAsMember: false, eventsAsMember: true, officerPower: false, canSubmitArticle: true });
+  it('lets a guest read what members read and submit an article, with no officer power', () => {
+    expect(guestPolicy()).toEqual({ readsAsMember: true, eventsAsMember: true, officerPower: false, canSubmitArticle: true });
   });
 
   it.each<[StandingKind, boolean, boolean, boolean, boolean]>([
     ['chapter', true, true, true, true],
-    // Fix round 3 (S1): the same standing with the first name not confirmed reads the same and holds no power.
+    // The same standing with the first name not confirmed reads the same and holds no power.
     ['chapter_partial', true, true, false, true],
     ['affiliate', true, true, true, false],
     ['affiliate_partial', true, true, false, false],
     ['unconfirmed', true, true, false, false],
-    ['guest', false, true, false, true],
+    ['guest', true, true, false, true],
     ['none', false, false, false, false],
   ])('%s: reads as a member %s, reads events as a member %s, holds officer power %s, may submit an article %s', (kind, reads, events, power, submit) => {
     expect(readsAsMember(kind)).toBe(reads);
@@ -45,6 +43,7 @@ describe('the standing policy', () => {
   it('applies the guest policy it is given, and only to guests', () => {
     const closed = { readsAsMember: false, eventsAsMember: false, officerPower: false, canSubmitArticle: false };
     const open = { readsAsMember: true, eventsAsMember: true, officerPower: true, canSubmitArticle: true };
+    expect(readsAsMember('guest', closed)).toBe(false);
     expect(readsEventsAsMember('guest', closed)).toBe(false);
     expect(canSubmitArticle('guest', closed)).toBe(false);
     expect(readsAsMember('guest', open)).toBe(true);
@@ -62,7 +61,7 @@ describe('the standing policy', () => {
   });
 });
 
-// Fix round 3: the one rule the caller gate, the queue, the account page and the grant all read.
+// The one rule the caller gate, the queue, the account page and the grant all read.
 describe('what a membership check makes a person', () => {
   it.each<[string | null, boolean]>([
     ['verified_local', true],
@@ -96,7 +95,7 @@ describe('what a membership check makes a person', () => {
     ['a local match in the chapter\'s group', check('verified_local', null, CHAPTER), 'chapter'],
     ['an email mismatch in the chapter\'s group', check('email_mismatch', null, CHAPTER), 'chapter'],
     ['the chapter\'s group with spaces around it', check('verified_local', null, `  ${CHAPTER}\t`), 'chapter'],
-    // S3: exact, after trimming.
+    // Exact, after trimming.
     ['the chapter\'s name in lower case', check('verified_local', null, CHAPTER.toLowerCase()), 'guest'],
     ['the chapter\'s name in upper case', check('verified_local', null, CHAPTER.toUpperCase()), 'guest'],
     ['the chapter\'s name with a space doubled inside', check('verified_local', null, 'Northwest  Florida Mensa'), 'guest'],
@@ -106,7 +105,7 @@ describe('what a membership check makes a person', () => {
     ['an other-group match that named the chapter', check('verified_other_group', null, CHAPTER), 'guest'],
     ['a local match that named none', check('verified_local'), 'unreported'],
     ['a local match that named only spaces', check('verified_local', null, '   '), 'unreported'],
-    // B1: a check that did not confirm the person says nothing, whatever group rode with it.
+    // A check that did not confirm the person says nothing, whatever group rode with it.
     ['not found, with the chapter\'s group', check('not_found', null, CHAPTER), 'unreported'],
     ['an error, with the chapter\'s group', check('error', true, CHAPTER), 'unreported'],
     ['a duplicate claim, with the chapter\'s group', check('duplicate_claim', true, CHAPTER), 'unreported'],
@@ -127,11 +126,11 @@ describe('what a membership check makes a person', () => {
     ['another group', member, check('verified_local', true, 'Boston Mensa'), 'guest'],
     ['an other-group match', member, check('verified_other_group', true), 'guest'],
     ['a local match that named no group', member, check('verified_local', true), 'unconfirmed'],
-    ['not found with the chapter\'s group and a first-name answer (B1)', member, check('not_found', true, CHAPTER), 'unconfirmed'],
-    ['a duplicate claim with the chapter\'s group (B1)', member, check('duplicate_claim', true, CHAPTER), 'unconfirmed'],
+    ['not found with the chapter\'s group and a first-name answer', member, check('not_found', true, CHAPTER), 'unconfirmed'],
+    ['a duplicate claim with the chapter\'s group', member, check('duplicate_claim', true, CHAPTER), 'unconfirmed'],
     ['no sign-up', member, check(null), 'unconfirmed'],
     ['an affiliate with a full check', affiliate, check('verified_other_group', true, 'Boston Mensa'), 'affiliate'],
-    // Fix round 5 (S6, G2b/G2c): an affiliate whose check names the chapter's own group stands as the chapter's own.
+    // An affiliate whose check names the chapter's own group stands as the chapter's own.
     ['an affiliate with a full check in the chapter\'s group', affiliate, check('verified_local', true, CHAPTER), 'chapter'],
     ['an affiliate in the chapter\'s group, first name not matched', affiliate, check('verified_local', false, CHAPTER), 'chapter_partial'],
     ['an affiliate whose email mismatch an approver confirmed in the chapter\'s group', affiliate, check('email_mismatch', true, ` ${CHAPTER} `), 'chapter'],
