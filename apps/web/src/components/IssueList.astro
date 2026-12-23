@@ -2,8 +2,8 @@
 // The lines of /news and /news/<year> (src/data/issues.ts entriesOf), under a heading for each year when
 // there is more than one, or when `years` asks for it: an issue, a month that has only extras, or a period with no
 // known copy (members alone are given those), each with its extras in a list of their own under it. Each line has the
-// id a search result opens it by.
-import { type Entry, NO_COPY, yearsOf } from '../data/issues';
+// id a search result opens it by, and so has each extra.
+import { type Entry, NO_COPY, extraId, yearsOf } from '../data/issues';
 import type { Issue } from '../data/site-data';
 import IssueLinks from './IssueLinks.astro';
 
@@ -31,7 +31,7 @@ const Heading = `h${level}` as 'h2' | 'h3';
           {entry.missing && <span class="muted">{before}<a href="/officers">the Editor</a>{after}</span>}
           {entry.extras.length > 0 && (
             <ul class="extras" aria-label={`Also from ${entry.issue ? 'the months of this issue' : entry.label}`}>
-              {entry.extras.map((extra) => <li><IssueLinks issue={extra} publicOnly={publicOnly(extra)} /></li>)}
+              {entry.extras.map((extra) => <li id={extraId(extra)}><IssueLinks issue={extra} publicOnly={publicOnly(extra)} /></li>)}
             </ul>
           )}
         </li>

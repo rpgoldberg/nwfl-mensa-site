@@ -54,7 +54,7 @@ import { linkHandlers } from './link-target.js';
 import { loadLens } from '../redaction/lens.js';
 import { type Lens, subjectKey } from '../redaction/render.js';
 import { bylineFor, itemHidden, slugFor } from './redact.js';
-import { ISSUE_DATE } from './issue-order.js';
+import { ISSUE_DATE, isExtra } from './issue-order.js';
 import { readable } from './readable.js';
 
 export interface ContentDeps {
@@ -377,7 +377,11 @@ export function contentRoutes(deps: ContentDeps): (router: ConnectRouter) => voi
         const last = page.at(-1);
         const files = await filesFor(db, page, audience);
         return {
-          items: page.map((row) => itemMessage(row, audience, files, lenses.get(row.id) as Lens)),
+          items: page.map((row) => {
+            const item = itemMessage(row, audience, files, lenses.get(row.id) as Lens);
+            if (row.issued !== NO_ISSUE) Object.assign(item, { issueMonth: row.issued.slice(0, 7), issueExtra: isExtra(row.slug) });
+            return item;
+          }),
           nextPageToken: kept.length > size && last !== undefined ? (byIssue ? encodeToken('items-by-issue', keyOf(last)) : encodeToken('items', [last.published_key, last.id])) : '',
         };
       },

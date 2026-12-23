@@ -324,6 +324,8 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
             pageToken = got.nextPageToken;
             if (pageToken === '') break;
           }
+          // The list of some years is whole or it is none: a page never shows a part of it as all there is.
+          if (pageToken !== '' && (years.from !== undefined || years.to !== undefined)) throw new Error('more than the pages asked for');
           return items;
         },
         false,

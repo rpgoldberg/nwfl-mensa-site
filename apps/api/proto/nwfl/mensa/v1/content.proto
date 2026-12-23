@@ -238,6 +238,13 @@ message ContentItem {
   // When the item last changed: its latest audited step (a read is no
   // change). Officer reads only.
   google.protobuf.Timestamp last_changed_at = 9;
+  // Of a loaded newsletter issue, or an extra of one: the first month it covers,
+  // "2015-03", as the issue loader recorded it, whatever the title says since.
+  // Set only by ListPublishedItems in PUBLISHED_ITEM_ORDER_ISSUE_DATE; empty on
+  // any other item.
+  string issue_month = 10;
+  // The item is an extra of that month, such as a flyer, not the issue itself.
+  bool issue_extra = 11;
 }
 
 // The pinned (frozen edition) or live version of an item in an edition.

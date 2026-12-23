@@ -298,18 +298,21 @@ const isMinutes = (item: ContentItem) => item.kind === ContentKind.MINUTES && it
 export const ARTICLES_PAGE = 10;
 
 /**
- * An issue of Pensa Mensa, or an extra of one, as the issue loader publishes it: a DOCUMENT whose title names
- * its months, public with its public PDF, or for members only with the members PDF alone, which only
+ * An issue of Pensa Mensa, or an extra of one, as the issue loader publishes it: a DOCUMENT the API gives a
+ * month (or whose title names one), public with its public PDF, or for members only with the members PDF alone, which only
  * a member's view lists (`members`). The title and summary are shown as the API gave them; the slug is never
  * read, since the API may put the item's id there. Anything else is not an issue.
  */
 function issueView(item: ContentItem, members = false): Issue | undefined {
   const live = item.live;
   if (item.kind !== ContentKind.DOCUMENT || live === undefined) return undefined;
+  // The API says the month and whether it is an extra, whatever an officer made of the title. One that does not yet: the loader's title says it.
   const title = readTitle(live.title);
-  if (title === undefined) return undefined;
-  const words = { period: title.period, label: live.title, summary: live.summary };
-  const rest = { source: 'pipeline' as const, ...(title.extra === undefined ? {} : { extra: title.extra }) };
+  const period = item.issueMonth || title?.period;
+  if (period === undefined) return undefined;
+  const extra = item.issueMonth === '' ? title?.extra : item.issueExtra ? (title?.extra ?? 'Extra') : undefined;
+  const words = { period, label: live.title, summary: live.summary };
+  const rest = { source: 'pipeline' as const, ...(extra === undefined ? {} : { extra }) };
   // The issue loader's members copy: audience members, role primary (apps/api/src/load/load.ts).
   const copy = members ? membersPdfs(live.files)[0] : undefined;
   const membersPdf = copy === undefined ? {} : { membersPdf: copy.href };

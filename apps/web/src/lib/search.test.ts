@@ -151,7 +151,7 @@ describe('hitView', () => {
     };
     expect(at('Pensa Mensa, March 2015')).toEqual(['Pensa Mensa, March 2015', '/news/2015#issue-2015-03', 'Newsletter']);
     expect(at('Pensa Mensa, December 2015-January 2016')).toEqual(['Pensa Mensa, December 2015-January 2016', '/news/2015#issue-2015-12', 'Newsletter']);
-    expect(at('Pensa Mensa, March 2015: Flyer 2')).toEqual(['Pensa Mensa, March 2015: Flyer 2', '/news/2015#issue-2015-03', 'Newsletter']);
+    expect(at('Pensa Mensa, March 2015: Flyer 2')).toEqual(['Pensa Mensa, March 2015: Flyer 2', '/news/2015#issue-2015-03-flyer-2', 'Newsletter']);
     // Older than the first year, or dated after this one: the page that holds it.
     expect(at('Pensa Mensa, April 1999')?.[1]).toBe('/news/2006#issue-1999-04');
     expect(at('Pensa Mensa, April 2999')?.[1]).toBe(`/news/${new Date().getFullYear()}#issue-2999-04`);

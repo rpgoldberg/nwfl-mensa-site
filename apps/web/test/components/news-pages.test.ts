@@ -27,11 +27,15 @@ const MEMBER = { bearer: 'member.token', enrolee: true } satisfies Reader;
 
 interface Made extends Loaded {
   forMembers?: boolean;
+  /** The title an officer gave it in the app after it was loaded. */
+  retitled?: string;
   /** When it was loaded: larger is later. */
   loaded: number;
 }
 let made: Made[] = [];
 let down = false;
+/** An API that does not say yet which month an issue is of. */
+let older = false;
 const asked: { pageSize: number; years: [number, number]; authorization: string | null }[] = [];
 
 const id = (kind: string, n: number) => `${kind}-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -39,7 +43,7 @@ const file = (n: number, audience: FileAudience) => ({ id: id(audience === FileA
 const itemOf = (issue: Made, n: number, member: boolean) => {
   const { slug, title, summary } = issueContract(issue);
   const files = [...(issue.forMembers ? [] : [file(n, FileAudience.PUBLIC)]), ...(member ? [file(n, FileAudience.MEMBERS)] : [])];
-  return { id: id('d0c00000', n), slug, kind: ContentKind.DOCUMENT, state: ItemState.PUBLISHED, live: { title, summary, visibility: issue.forMembers ? ItemVisibility.MEMBERS : ItemVisibility.PUBLIC, files } };
+  return { id: id('d0c00000', n), slug, kind: ContentKind.DOCUMENT, state: ItemState.PUBLISHED, ...(older ? {} : { issueMonth: issue.period, issueExtra: issue.extra !== undefined }), live: { title: issue.retitled ?? title, summary, visibility: issue.forMembers ? ItemVisibility.MEMBERS : ItemVisibility.PUBLIC, files } };
 };
 /** As the API lists documents by issue date: newest first month first, then the latest loaded. */
 const listed = (member: boolean, from: number, to: number) =>
@@ -60,7 +64,7 @@ beforeAll(async () => {
         if (down) throw new ConnectError('SECRET detail', Code.Unavailable);
         const authorization = ctx.requestHeader.get('authorization');
         asked.push({ pageSize: req.pageSize, years: [req.issueYearFrom, req.issueYearTo], authorization });
-        const all = listed(authorization !== null, req.issueYearFrom, req.issueYearTo);
+        const all = listed(authorization?.includes('member') === true, req.issueYearFrom, req.issueYearTo);
         const at = Number(req.pageToken || 0);
         return { items: all.slice(at, at + req.pageSize), nextPageToken: all.length > at + req.pageSize ? String(at + req.pageSize) : '' };
       },
@@ -101,6 +105,7 @@ const flyer = (period: string, more: Partial<Made> = {}): Made => ({ period, mon
 beforeEach(() => {
   Object.assign(site, { reader: undefined, noApi: false, signIn: '/sign-in?return=%2Fnews%2F2015' });
   down = false;
+  older = false;
   asked.length = 0;
   made = [...ARCHIVE];
 });
@@ -215,7 +220,49 @@ describe('/news/<year>', () => {
   });
 });
 
+describe('an issue whose title was changed after it was loaded', () => {
+  const TITLES = ['Pensa Mensa, March 2015 ', 'Pensa Mensa, March 2015 (corrected)', 'Pensa Mensa, Marsh 2015', 'Pensa Mensa, March 2016', 'Pensa Mensa', 'The spring issue'];
+  it.each(TITLES)('is on the page of its own year, in its place, under the title it has: "%s"', async (retitled) => {
+    made = made.map((i) => (i.period === '2015-03' ? { ...i, retitled } : i));
+    const list = lines((await year(2015)).main);
+    expect(list).toHaveLength(12);
+    expect(list[9]).toBe(retitled);
+    // On no other page: 2016 has a March issue of its own.
+    const file = id('f0000000', made.findIndex((i) => i.period === '2015-03'));
+    expect((await year(2015)).main).toContain(file);
+    expect((await year(2016)).main).not.toContain(file);
+  });
+
+  it('is still the current one on News and Home, and an extra is still an extra', async () => {
+    made = made.map((i) => (i.period === '2026-10' ? { ...i, retitled: 'Pensa Mensa, autumn 2026' } : i));
+    made.push(flyer('2026-10', { retitled: 'Pensa Mensa, a flyer' }), flyer('2015-03', { retitled: 'Pensa Mensa, March 2015: Flier' }));
+    for (const { main } of [await news(), await get(Home, '/')]) expect(main).toContain('<h2 id="issue-title">Pensa Mensa, autumn 2026</h2>');
+    const { main } = await year(2015);
+    expect(lines(main)).toHaveLength(12);
+    expect(main).toMatch(/<ul class="extras"[\s\S]*?Pensa Mensa, March 2015: Flier/);
+  });
+
+  it('with an API that does not say the month yet, the loader\'s titles are read as before', async () => {
+    older = true;
+    expect(lines((await year(2015)).main)).toHaveLength(12);
+    expect((await news()).main).toContain('<h2 id="issue-title">Pensa Mensa, October-November 2026</h2>');
+  });
+});
+
 describe('missing issues', () => {
+  it.each([[2010, '2009-12'], [2017, '2016-12']] as const)('January %i is not named missing where the issue of the December before is of January too', async (y, period) => {
+    site.reader = MEMBER;
+    const gaps = async () => [...(await year(y)).main.matchAll(/<li class="issue-line missing"[\s\S]*?<\/li>/g)].map((m) => words(m[0]).slice(0, 12));
+    expect(await gaps()).toContain(`January ${y}`);
+    made = made.map((i) => (i.period === period ? { ...i, months: 2 } : i));
+    expect(await gaps()).not.toContain(`January ${y}`);
+    // That issue is on the page of its own year alone.
+    const double = `Pensa Mensa, December ${y - 1}-January ${y}`;
+    expect(lines((await year(y)).main)).not.toContain(double);
+    expect(lines((await year(y - 1)).main)).toContain(double);
+  });
+
+
   it('are named to a member, each in its place, and leave by themselves once an issue is there', async () => {
     site.reader = MEMBER;
     const rows = async (y: number) => {
@@ -238,6 +285,8 @@ describe('missing issues', () => {
       expect(main).not.toContain('No copy known');
     }
     expect((await news()).main).toContain('class="not-all"');
+    site.reader = MEMBER;
+    expect((await news()).main).not.toContain('class="not-all"');
   });
 });
 
@@ -335,7 +384,25 @@ describe('an issue for members only', () => {
   });
 });
 
+describe('a reader who waits for an answer', () => {
+  it('is told what the public is, and named no gap', async () => {
+    site.reader = { bearer: 'waiting.token', enrolee: true };
+    const { main } = await year(2010);
+    expect(main).not.toContain('No copy known');
+    expect(main).toContain('class="not-all"');
+  });
+});
+
 describe('Home', () => {
+  it('names a member the newest issue the member may read, also one for members only', async () => {
+    made.push({ period: '2026-12', months: 1, forMembers: true, loaded: 5 });
+    site.reader = MEMBER;
+    expect((await get(Home, '/')).main).toContain('Pensa Mensa, December 2026');
+    site.reader = undefined;
+    expect((await get(Home, '/')).main).toContain('Pensa Mensa, October-November 2026');
+  });
+
+
   it('names the current issue by its date, with two hundred older ones loaded after it, a newer extra and one dated later', async () => {
     made.push(flyer('2026-12'), { period: '2031-02', months: 1, loaded: 1000 });
     const { status, main } = await get(Home, '/');

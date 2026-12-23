@@ -57,6 +57,13 @@ describe.skipIf(!live)('the issues of some years', () => {
     expect((await answer(2017)).items).toEqual([]);
   });
 
+  it('says of each issue which month it is of, and whether it is an extra, whatever its title says; of nothing else, and in no other order', async () => {
+    const list = async (order: PublishedItemOrder) => (await api.client(ContentService).listPublishedItems({ kind: ContentKind.DOCUMENT, order, pageSize: 50 })).items;
+    const said = Object.fromEntries((await list(PublishedItemOrder.ISSUE_DATE)).map((item) => [item.slug, [item.issueMonth, item.issueExtra]]));
+    expect(said).toMatchObject({ 'pensa-mensa-2015-12': ['2015-12', false], 'pensa-mensa-2015-12-flyer': ['2015-12', true], 'pensa-mensa-1999-04': ['1999-04', false], 'bylaws-2015-06': ['', false] });
+    for (const item of await list(PublishedItemOrder.UNSPECIFIED)) expect([item.issueMonth, item.issueExtra], item.slug).toEqual(['', false]);
+  });
+
   it.each([
     [{ issueYearFrom: -1 }],
     [{ issueYearTo: 10_000 }],

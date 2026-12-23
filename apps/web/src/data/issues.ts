@@ -112,13 +112,22 @@ export const MISSING: readonly MissingPeriod[] = [
   { period: '2023-03', until: '2023-05', label: 'Volume 27, Number 3 (spring 2023)' },
 ];
 
+/** "Flyer 2" as "-flyer-2", in the id of the extra's own line. */
+const extraSuffix = (extra: string) => `-${extra.toLowerCase().replaceAll(' ', '-')}`;
+
+/** The id of an extra's own line, for a search result to open it by; none for one whose title is no longer the loader's. */
+export function extraId(extra: Issue): string | undefined {
+  const read = titleOf(extra);
+  return read?.extra === undefined ? undefined : `issue-${read.period}${extraSuffix(read.extra)}`;
+}
+
 /** Where the list has an issue, or an extra, by its title: its line on the page of its year; undefined for any other title. */
 export function issuePlace(title: string, today: string): string | undefined {
   const read = readTitle(title);
   if (read === undefined) return undefined;
   const years = issueYears(today);
   const year = Math.min(Math.max(Number(read.period.slice(0, 4)), FIRST_YEAR), years[0]!);
-  return `/news/${year}#issue-${read.period}`;
+  return `/news/${year}#issue-${read.period}${read.extra === undefined ? '' : extraSuffix(read.extra)}`;
 }
 
 /** One line of the list: an issue, a month that has only extras, or a period with no known copy; each with its extras. */
@@ -132,23 +141,32 @@ export interface Entry {
   missing?: true;
 }
 
-/** The last month an issue covers. */
-const lastMonth = (issue: Issue) => monthNumber(issue.period) + (readTitle(issue.label)?.months ?? 1) - 1;
+/** What an issue's title says, if that is of the month the issue is of; undefined for a title an officer changed. */
+function titleOf(issue: Issue): TitleRead | undefined {
+  const read = readTitle(issue.label);
+  return read?.period === issue.period ? read : undefined;
+}
+
+/** The last month an issue covers: its title alone says whether there are two. */
+const lastMonth = (issue: Issue) => monthNumber(issue.period) + (titleOf(issue)?.months ?? 1) - 1;
+
+/** Whether one of these issues is of a period in MISSING, which is then not missing. */
+export const fills = (issues: readonly Issue[], gap: MissingPeriod): boolean =>
+  issues.some((i) => !i.extra && monthNumber(i.period) <= monthNumber(gap.until) && lastMonth(i) >= monthNumber(gap.period));
 
 /** An issue's lines, newest first, each extra under the issue of its month, or under the month where there is no issue. */
 export function entriesOf(issues: readonly Issue[], { missing = [] }: { missing?: readonly MissingPeriod[] } = {}): Entry[] {
   const own = issues.filter((i) => !i.extra);
   const entries: Entry[] = own.map((issue) => ({ id: '', period: issue.period, label: issue.label, issue, extras: [] }));
   for (const gap of missing) {
-    const there = own.some((i) => monthNumber(i.period) <= monthNumber(gap.until) && lastMonth(i) >= monthNumber(gap.period));
-    if (!there) entries.push({ id: '', period: gap.period, label: gap.label, extras: [], missing: true });
+    if (!fills(own, gap)) entries.push({ id: '', period: gap.period, label: gap.label, extras: [], missing: true });
   }
   const extras = issues.filter((i) => i.extra).sort((a, b) => a.period.localeCompare(b.period) || a.label.localeCompare(b.label));
   for (const extra of extras) {
     const month = monthNumber(extra.period);
     let entry = entries.find((e) => e.period === extra.period) ?? entries.find((e) => e.issue && monthNumber(e.period) <= month && lastMonth(e.issue) >= month);
     if (entry === undefined) {
-      entry = { id: '', period: extra.period, label: readTitle(extra.label)?.when ?? monthName(extra.period), extras: [] };
+      entry = { id: '', period: extra.period, label: titleOf(extra)?.when ?? monthName(extra.period), extras: [] };
       entries.push(entry);
     }
     entry.extras.push(extra);

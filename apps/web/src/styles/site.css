@@ -908,8 +908,8 @@ main > .cols { max-width: none; }
 }
 .issues > li.missing { border-style: dashed; background: transparent; }
 /* A line a search result opened is shown, not just scrolled to. */
-.issues > li { scroll-margin-top: var(--space-4); }
-.issues > li:target { outline: 3px solid var(--focus); outline-offset: var(--space-2); }
+.issues > li, .extras > li { scroll-margin-top: var(--space-4); }
+.issues > li:target, .extras > li:target { outline: 3px solid var(--focus); outline-offset: var(--space-2); }
 .issue-month { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; }
 /* The volume and number under the links in every row, however long the month's name is. */
 .issues > li > .muted, .extras > li > .muted, .issues .members-rule { flex-basis: 100%; }
