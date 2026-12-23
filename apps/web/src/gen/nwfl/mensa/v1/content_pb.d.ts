@@ -757,6 +757,11 @@ export declare type ListPublishedItemsRequest = Message<"nwfl.mensa.v1.ListPubli
    * @generated from field: string page_token = 4;
    */
   pageToken: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.PublishedItemOrder order = 5;
+   */
+  order: PublishedItemOrder;
 };
 
 /**
@@ -917,6 +922,38 @@ export declare type ListWorkingItemsRequest = Message<"nwfl.mensa.v1.ListWorking
    * @generated from field: repeated nwfl.mensa.v1.VersionStatus version_statuses = 4;
    */
   versionStatuses: VersionStatus[];
+
+  /**
+   * One of the officers' two lists. With it, and neither states nor
+   * version_statuses, items of every state are listed: being written,
+   * published and taken down. An issue the loader replaced by a newer copy is
+   * in neither.
+   *
+   * @generated from field: nwfl.mensa.v1.WorkingItemList list = 5;
+   */
+  list: WorkingItemList;
+
+  /**
+   * Only the items of active offices the caller may write for: the ones they
+   * hold, or every one for the Admin.
+   *
+   * @generated from field: bool mine = 6;
+   */
+  mine: boolean;
+
+  /**
+   * 0 lists everything in one answer; at most 100.
+   *
+   * @generated from field: int32 page_size = 7;
+   */
+  pageSize: number;
+
+  /**
+   * 1-based; 0 is the first. Read only with a page_size.
+   *
+   * @generated from field: int32 page = 8;
+   */
+  page: number;
 };
 
 /**
@@ -933,6 +970,21 @@ export declare type ListWorkingItemsResponse = Message<"nwfl.mensa.v1.ListWorkin
    * @generated from field: repeated nwfl.mensa.v1.ContentItem items = 1;
    */
   items: ContentItem[];
+
+  /**
+   * How many items the request names, on every page together; set only with a list.
+   *
+   * @generated from field: int32 total = 2;
+   */
+  total: number;
+
+  /**
+   * The list answered. Unspecified from an API that does not know the lists:
+   * it read states and version_statuses alone.
+   *
+   * @generated from field: nwfl.mensa.v1.WorkingItemList list = 3;
+   */
+  list: WorkingItemList;
 };
 
 /**
@@ -4751,6 +4803,64 @@ export enum FileRole {
  * Describes the enum nwfl.mensa.v1.FileRole.
  */
 export declare const FileRoleSchema: GenEnum<FileRole>;
+
+/**
+ * @generated from enum nwfl.mensa.v1.PublishedItemOrder
+ */
+export enum PublishedItemOrder {
+  /**
+   * The latest published first.
+   *
+   * @generated from enum value: PUBLISHED_ITEM_ORDER_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The newsletter's loaded issues first, newest issue first by the month each
+   * is of (an older issue is loaded long after it was printed); then the rest,
+   * the latest published first. A page token is good for its own order only.
+   *
+   * @generated from enum value: PUBLISHED_ITEM_ORDER_ISSUE_DATE = 1;
+   */
+  ISSUE_DATE = 1,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.PublishedItemOrder.
+ */
+export declare const PublishedItemOrderSchema: GenEnum<PublishedItemOrder>;
+
+/**
+ * @generated from enum nwfl.mensa.v1.WorkingItemList
+ */
+export enum WorkingItemList {
+  /**
+   * Whatever states and version_statuses name.
+   *
+   * @generated from enum value: WORKING_ITEM_LIST_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Everything but the newsletter's loaded issues, and an issue only while a
+   * change to it is being written. Newest change first.
+   *
+   * @generated from enum value: WORKING_ITEM_LIST_NEWS = 1;
+   */
+  NEWS = 1,
+
+  /**
+   * The newsletter's loaded issues, newest issue first by the month it is of.
+   *
+   * @generated from enum value: WORKING_ITEM_LIST_ISSUES = 2;
+   */
+  ISSUES = 2,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.WorkingItemList.
+ */
+export declare const WorkingItemListSchema: GenEnum<WorkingItemList>;
 
 /**
  * The link checker's latest verdict on a link (L-ITEM); unspecified until it

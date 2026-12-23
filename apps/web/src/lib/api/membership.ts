@@ -34,6 +34,9 @@
 // the API does not give is none. The profile (names and number) comes only when the API sends it: to the Admin
 // and the Membership Officer. Remove, confirm and grant name the account by subject, revoke by id; a refusal
 // is DecisionRefused.
+//
+// NAME-HISTORY: a member's earlier names come with the profile and with the Admin's records; an earlier claim says
+// when its name was changed after the check. A name changed too often in a day is ProfileRefused too_many.
 import { PUBLIC_ONLY } from 'astro:env/server';
 import { timestampDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
@@ -47,6 +50,7 @@ import {
   AccountRoute,
   CorrectionReason,
   type EarlierClaim as EarlierClaimMessage,
+  type EarlierName as EarlierNameMessage,
   type Member as MemberMessage,
   type MemberAccount as MemberAccountMessage,
   MemberFilter,
@@ -98,9 +102,22 @@ export interface Typed {
 export interface EarlierClaim extends Typed {
   /** Empty when closed. */
   displayName: string;
+  /** A person chooses their display name, so the page never shows it without this. Left out when closed. */
+  email?: string;
   signedUpAt?: Date;
   /** Fix 1 (N2): rejected or reopened since; the API then sends no name. */
   closed?: true;
+  /** NAME-HISTORY: the names were changed after the check confirmed others: which, when the API says (to the Admin and the Membership Officer alone). */
+  nameChanged?: { confirmedName?: string };
+}
+
+/** NAME-HISTORY: a name a member had before; confirmed: the membership check had confirmed that very name. */
+export interface EarlierName {
+  firstName?: string;
+  lastName?: string;
+  confirmed: boolean;
+  /** When it was changed to the next one. */
+  changedAt?: Date;
 }
 
 /** PROFILE-ID: an approved member's own names and number. */
@@ -181,6 +198,8 @@ export interface SignupRecord extends Typed {
   decision: Decided;
   decidedAt?: Date;
   status?: Standing;
+  /** NAME-HISTORY: an approved member's earlier names, newest first; left out when there are none. */
+  earlierNames?: EarlierName[];
 }
 
 /** MEMBERS-PAGE: which members to list. */
@@ -209,6 +228,8 @@ export interface MemberSummary {
 export interface MemberDetail {
   member: MemberSummary;
   profile?: { firstName: string; lastName: string; membershipNumber: string; localGroup?: string };
+  /** NAME-HISTORY: with the profile; newest first; left out when there are none. */
+  earlierNames?: EarlierName[];
 }
 
 /** MEMBERS-PAGE. invalid: a name to find the API would not take; guests_off: the guest filter while the officer check is off. */
@@ -235,9 +256,9 @@ export class SignupRefused extends Error {
   }
 }
 
-/** PROFILE-ID. invalid: a name the API would not take; not_member: no approved sign-up to change. */
+/** PROFILE-ID. invalid: a name the API would not take; not_member: no approved sign-up to change; too_many: NAME-HISTORY, the day's changes are used. */
 export class ProfileRefused extends Error {
-  constructor(readonly reason: 'invalid' | 'not_member') {
+  constructor(readonly reason: 'invalid' | 'not_member' | 'too_many') {
     super(`the profile change was refused (${reason})`);
     this.name = 'ProfileRefused';
   }
@@ -375,6 +396,7 @@ const SIGNUP_REFUSALS: Partial<Record<Code, SignupRefused['reason']>> = {
 const PROFILE_REFUSALS: Partial<Record<Code, ProfileRefused['reason']>> = {
   [Code.InvalidArgument]: 'invalid',
   [Code.FailedPrecondition]: 'not_member',
+  [Code.ResourceExhausted]: 'too_many',
 };
 const CORRECTION_REFUSALS: Partial<Record<Code, CorrectionRefused['reason']>> = {
   [Code.InvalidArgument]: 'invalid',
@@ -412,6 +434,26 @@ function typedOf(message: Pick<EarlierClaimMessage, 'firstName' | 'lastName' | '
   };
 }
 
+/** NAME-HISTORY: the earlier names, left out when there are none (or from an older API). */
+function earlierNamesOf(names: readonly EarlierNameMessage[]): { earlierNames?: EarlierName[] } {
+  if (names.length === 0) return {};
+  return {
+    earlierNames: names.map((name) => ({
+      ...(name.firstName !== '' ? { firstName: name.firstName } : {}),
+      ...(name.lastName !== '' ? { lastName: name.lastName } : {}),
+      confirmed: name.confirmedByCheck,
+      ...(name.changedAt ? { changedAt: timestampDate(name.changedAt) } : {}),
+    })),
+  };
+}
+
+/** NAME-HISTORY: that an earlier claim's name was changed after the check, and the name it confirmed when sent. */
+function nameChangedOf(claim: EarlierClaimMessage): Pick<EarlierClaim, 'nameChanged'> {
+  if (!claim.nameChangedAfterCheck) return {};
+  const confirmedName = `${claim.confirmedFirstName} ${claim.confirmedLastName}`.trim();
+  return { nameChanged: confirmedName === '' ? {} : { confirmedName } };
+}
+
 function pendingOf(request: SignupRequest): PendingSignup {
   const standing = localGroupOf(request.localGroupStanding);
   return {
@@ -433,9 +475,11 @@ function pendingOf(request: SignupRequest): PendingSignup {
       ? {
           earlierClaim: {
             displayName: request.earlierClaim.displayName,
+            ...(request.earlierClaim.email !== '' ? { email: request.earlierClaim.email } : {}),
             ...(request.earlierClaim.signedUpAt ? { signedUpAt: timestampDate(request.earlierClaim.signedUpAt) } : {}),
             ...(request.earlierClaim.closed ? { closed: true as const } : {}),
             ...typedOf(request.earlierClaim),
+            ...nameChangedOf(request.earlierClaim),
           },
         }
       : {}),
@@ -464,6 +508,7 @@ function recordOf(record: SignupRecordMessage): SignupRecord {
     ...(record.decidedAt ? { decidedAt: timestampDate(record.decidedAt) } : {}),
     // Unset: the person has no account.
     ...(record.accountStatus !== MemberStatus.UNSPECIFIED ? { status: nameOf(STANDING, record.accountStatus) } : {}),
+    ...earlierNamesOf(record.earlierNames),
   };
 }
 
@@ -527,6 +572,8 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
   };
 
   const signupRefused = (code: Code) => {
+    // NAME-HISTORY: a fresh check with another name changes the name, so the day's limit holds there too.
+    if (code === Code.ResourceExhausted) return new ProfileRefused('too_many');
     const reason = SIGNUP_REFUSALS[code];
     return reason === undefined ? undefined : new SignupRefused(reason);
   };
@@ -682,7 +729,7 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
           'GetMember',
           as,
           async (headers) => {
-            const { member, profile } = await membership.getMember({ id }, { headers });
+            const { member, profile, earlierNames } = await membership.getMember({ id }, { headers });
             if (member === undefined) throw new ConnectError('no member in the answer', Code.DataLoss);
             return {
               member: memberOf(member),
@@ -696,6 +743,7 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
                     },
                   }
                 : {}),
+              ...earlierNamesOf(earlierNames),
             };
           },
           noMember,

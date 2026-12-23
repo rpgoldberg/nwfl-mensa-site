@@ -524,6 +524,13 @@
         "number": 4,
         "type": "string",
         "label": "optional"
+      },
+      {
+        "name": "order",
+        "number": 5,
+        "type": "enum",
+        "label": "optional",
+        "message": "nwfl.mensa.v1.PublishedItemOrder"
       }
     ]
   },
@@ -559,6 +566,31 @@
         "type": "enum",
         "label": "repeated",
         "message": "nwfl.mensa.v1.VersionStatus"
+      },
+      {
+        "name": "list",
+        "number": 5,
+        "type": "enum",
+        "label": "optional",
+        "message": "nwfl.mensa.v1.WorkingItemList"
+      },
+      {
+        "name": "mine",
+        "number": 6,
+        "type": "bool",
+        "label": "optional"
+      },
+      {
+        "name": "page_size",
+        "number": 7,
+        "type": "int32",
+        "label": "optional"
+      },
+      {
+        "name": "page",
+        "number": 8,
+        "type": "int32",
+        "label": "optional"
       }
     ]
   },

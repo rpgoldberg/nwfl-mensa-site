@@ -294,7 +294,13 @@ describe(`${PKG}: the membership verifier`, () => {
     expect(earlier?.number).toBe(8);
     // Fix 1 (N2): closed, with no display name, when the earlier sign-up was rejected or reopened.
     // PROFILE-ID: and the names and number it typed, so the approver can compare.
-    expect(fieldNames(earlier === undefined ? undefined : fieldMessage(earlier))).toEqual(['display_name', 'signed_up_at', 'closed', 'first_name', 'last_name', 'membership_number']);
+    expect(fieldNames(earlier === undefined ? undefined : fieldMessage(earlier))).toEqual([
+      'display_name', 'signed_up_at', 'closed', 'first_name', 'last_name', 'membership_number',
+      // NAME-HISTORY: whether the name was changed after the check, and (two roles alone) the name it confirmed.
+      'name_changed_after_check', 'confirmed_first_name', 'confirmed_last_name',
+      // Beside the display name, which a person chooses.
+      'email',
+    ]);
   });
 
   it('PROFILE-ID: shows the approvers what each sign-up typed, pending or rejected', () => {
@@ -306,6 +312,12 @@ describe(`${PKG}: the membership verifier`, () => {
     expect(fieldNames(message('SubmitSignupRequest'))).toEqual(['last_name', 'membership_number', 'first_name', 'retry_of']);
     // SIGNUP-RETRY: the owner learns that a try was not confirmed and how many are left, never which detail or why.
     expect(fieldNames(message('SignupTry'))).toEqual(['state', 'request_id', 'tries_left']);
+  });
+
+  it("NAME-HISTORY: gives earlier names in the member's record alone, never in the owner's account, a list of members or a sign-up", () => {
+    const carriers = allMessages().filter((m) => m.fields.some((f) => fieldMessage(f)?.typeName === `${PKG}.EarlierName`));
+    expect(carriers.map((m) => m.typeName).sort()).toEqual([`${PKG}.GetMemberResponse`, `${PKG}.SignupRecord`]);
+    expect(fieldNames(allMessages().find((m) => m.typeName === `${PKG}.EarlierName`))).toEqual(['first_name', 'last_name', 'confirmed_by_check', 'changed_at']);
   });
 
   it('PROFILE-ID: gives the owner a profile to read, and a change that takes the two names and nothing else', () => {

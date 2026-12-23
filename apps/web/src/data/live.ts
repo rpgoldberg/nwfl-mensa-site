@@ -279,7 +279,7 @@ function issuePeriod(title: string): string | undefined {
   return month < 0 || MONTHS[month + 1] !== second ? undefined : `${year}-${pad(month + 1)}`;
 }
 
-/** The API's largest page: some eight years of issues. */
+/** The API's largest page. The documents come by issue date (lib/api/client.ts), so it holds the newest issues, the current one first, however many older ones are loaded. */
 const ISSUES_PAGE = 50;
 /** Minutes are read a page of 50 at a time (the API's largest page), at most MAX_PAGES pages: every piece for years to come. */
 const MINUTES_PAGE = 50;

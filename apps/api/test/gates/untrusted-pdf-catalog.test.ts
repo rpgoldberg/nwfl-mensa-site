@@ -150,6 +150,10 @@ const FROZEN: Record<Name, unknown[]> = {
     // signup_request again (the profile's erasure) and signup_claim_release.
     { function: 'signup_request_correct_number(uuid,text,text,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     { function: 'signup_request_erase(uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
+    // NAME-HISTORY (0047): the two triggers on signup_request. One keeps the names before a change in member_name_history, or
+    // empties it with the record; the other says whether the check confirmed the names on file. Neither reads or writes a PDF.
+    { function: 'signup_request_name_history()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
+    { function: 'signup_request_names_confirmed()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
     // PUBLISH-TRUTH (0043): a copy of an original already stored for the same piece; reviewed against UNTRUSTED-PDF-GATE.
     { function: 'version_files_carry(uuid,uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
   ],

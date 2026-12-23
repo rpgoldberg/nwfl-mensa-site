@@ -615,6 +615,11 @@ WORKFLOW.seed({ id: 'c0e20000-0000-4000-8000-000000000004', slug: 'seeded-cleare
 // EDITOR E3 fix 1: the President's published item with a change waiting, and one taken down, for "Our news".
 WORKFLOW.seed({ id: 'c0e20000-0000-4000-8000-000000000005', slug: 'seeded-changing', kind: 'president_report', officeId: OFFICE.president, state: 'published', title: 'Seeded: published, change waiting', markup: 'Our fall so far.', change: 'ready' });
 WORKFLOW.seed({ id: 'c0e20000-0000-4000-8000-000000000006', slug: 'seeded-taken-down', kind: 'announcement', officeId: OFFICE.president, state: 'withdrawn', title: 'Seeded: taken down', markup: 'Gone.' });
+// ARCH-SCALE: the newsletter's loaded issues, a list of their own on "Our news", more than a page of them.
+for (let n = 0; n < 60; n++) {
+  const [year, month] = [2014 + Math.floor(n / 12), String(1 + (n % 12)).padStart(2, '0')];
+  WORKFLOW.seed({ id: `c0e50000-0000-4000-8000-${String(n).padStart(12, '0')}`, slug: `pensa-mensa-${year}-${month}`, kind: 'document', officeId: OFFICE.president, state: 'published', title: `Seeded issue ${year}-${month}`, markup: '' });
+}
 
 // EDITOR E4: the approver's and publisher's screens (e2e/stand-in.ts REVIEW). Shared and only ever refused
 // (so never changed): a piece with links the President wrote; one the Admin wrote; one approved for an
@@ -728,7 +733,7 @@ const SIGNUP_QUEUE = [
   { requestId: 'b1000000-0000-4000-8000-000000000004', firstName: 'Blair', lastName: 'Example', membershipNumber: '000011004', sub: APPROVER_SUBJECT, displayName: 'Blair Example', email: 'blair@example.org', route: AccountRoute.SIGNUP, verification: Verification.UNCHECKED, createdAt: new Date('2026-11-03T15:00:00Z') },
   // VET: an email the membership verification service did not confirm, and a number an earlier sign-up (Jordan Firstclaim, approved, no longer queued) claimed first.
   { requestId: 'b1000000-0000-4000-8000-000000000005', firstName: 'Dana', lastName: 'Mismatch', membershipNumber: '000011005', sub: '00000000-0000-4000-8000-0000000001e5', displayName: 'Dana Mismatch', email: 'dana@example.org', route: AccountRoute.SIGNUP, verification: Verification.EMAIL_MISMATCH, verifiedOn: { year: 2026, month: 11, day: 4 }, createdAt: new Date('2026-11-04T15:00:00Z') },
-  { requestId: 'b1000000-0000-4000-8000-000000000006', firstName: 'Drew', lastName: 'Secondclaim', membershipNumber: '000011006', sub: '00000000-0000-4000-8000-0000000001e6', displayName: 'Drew Secondclaim', email: 'drew@example.org', route: AccountRoute.SIGNUP, verification: Verification.DUPLICATE_CLAIM, verifiedOn: { year: 2026, month: 11, day: 4 }, createdAt: new Date('2026-11-04T16:00:00Z'), earlierClaim: { displayName: 'Jordan Firstclaim', signedUpAt: new Date('2026-10-28T15:00:00Z'), firstName: 'Jordan', lastName: 'Firstclaim', membershipNumber: '000011006' } },
+  { requestId: 'b1000000-0000-4000-8000-000000000006', firstName: 'Drew', lastName: 'Secondclaim', membershipNumber: '000011006', sub: '00000000-0000-4000-8000-0000000001e6', displayName: 'Drew Secondclaim', email: 'drew@example.org', route: AccountRoute.SIGNUP, verification: Verification.DUPLICATE_CLAIM, verifiedOn: { year: 2026, month: 11, day: 4 }, createdAt: new Date('2026-11-04T16:00:00Z'), earlierClaim: { displayName: 'Jordan Firstclaim', email: 'jordan.first@example.org', signedUpAt: new Date('2026-10-28T15:00:00Z'), firstName: 'Jordie', lastName: 'Firstclaim', membershipNumber: '000011006', confirmed: { firstName: 'Jordan', lastName: 'Firstclaim' } } },
   // VET fix 1 (N2): a number an earlier sign-up claimed, since rejected: the API sends no name, only that it is closed.
   { requestId: 'b1000000-0000-4000-8000-000000000007', firstName: 'Eli', lastName: 'Thirdclaim', membershipNumber: '000011007', sub: '00000000-0000-4000-8000-0000000001e7', displayName: 'Eli Thirdclaim', email: 'eli@example.org', route: AccountRoute.SIGNUP, verification: Verification.DUPLICATE_CLAIM, verifiedOn: { year: 2026, month: 11, day: 5 }, createdAt: new Date('2026-11-05T15:00:00Z'), earlierClaim: { displayName: '', closed: true, signedUpAt: new Date('2026-10-20T15:00:00Z') } },
   // OFFICER-VERIFY (as the API switched on): an invited officer the check did not find (no Approve: reject it), and a local match in a group name the site does not know (approved as a guest).
@@ -764,7 +769,9 @@ const ADMIN_SUBJECT = '00000000-0000-4000-8000-0000000000ad';
  * rejected then reopened, and the Admin's own, which the API never lists for them.
  */
 const RECORDS = [
-  { requestId: 'd1000000-0000-4000-8000-000000000001', sub: '00000000-0000-4000-8000-0000000001f1', displayName: 'Robin Member', email: 'robin@example.org', firstName: 'Robin', lastName: 'Member', membershipNumber: '000044001', decision: SignupDecision.APPROVED, decidedAt: new Date('2026-11-06T18:00:00Z'), accountStatus: MemberStatus.MEMBER },
+  { requestId: 'd1000000-0000-4000-8000-000000000001', sub: '00000000-0000-4000-8000-0000000001f1', displayName: 'Robin Member', email: 'robin@example.org', firstName: 'Robin', lastName: 'Member', membershipNumber: '000044001', decision: SignupDecision.APPROVED, decidedAt: new Date('2026-11-06T18:00:00Z'), accountStatus: MemberStatus.MEMBER,
+    // NAME-HISTORY: newest first.
+    earlierNames: [{ firstName: 'Bobbie', lastName: 'Member', confirmedByCheck: false, changedAt: new Date('2026-12-20T18:00:00Z') }, { firstName: 'Roberta', lastName: 'Before', confirmedByCheck: true, changedAt: new Date('2026-12-19T18:00:00Z') }] },
   { requestId: 'd1000000-0000-4000-8000-000000000002', sub: '00000000-0000-4000-8000-0000000001f2', displayName: 'Sage Leaver', email: 'sage@example.org', firstName: '', lastName: '', membershipNumber: '', decision: SignupDecision.APPROVED, decidedAt: new Date('2026-11-05T18:00:00Z'), accountStatus: MemberStatus.REMOVED },
   { requestId: 'd1000000-0000-4000-8000-000000000003', sub: '00000000-0000-4000-8000-0000000001f3', displayName: 'Toby Declined', email: 'toby@example.org', firstName: 'Toby', lastName: 'Declined', membershipNumber: '000044003', decision: SignupDecision.REJECTED, decidedAt: new Date('2026-11-04T18:00:00Z'), accountStatus: MemberStatus.REMOVED },
   { requestId: 'd1000000-0000-4000-8000-000000000004', sub: '00000000-0000-4000-8000-0000000001f4', displayName: 'Uma Again', email: 'uma@example.org', firstName: 'Uma', lastName: 'Again', membershipNumber: '000044004', decision: SignupDecision.REOPENED, decidedAt: new Date('2026-11-03T18:00:00Z'), accountStatus: MemberStatus.UNSPECIFIED },
@@ -1069,8 +1076,10 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       return { requestId: randomUUID() };
     },
     listSignupRequests: async (_req, ctx) => {
-      const { session } = await approverOf(ctx);
+      const { session, groups } = await approverOf(ctx);
       const decided = DECIDED.get(session) ?? new Map();
+      // NAME-HISTORY: which name the check confirmed is for these two alone, as in the API.
+      const historyReader = groups.includes('nwfl-admin') || groups.includes('nwfl-office-membership');
       return {
         // The subject stays here: the API never sends it.
         requests: SIGNUP_QUEUE.filter((r) => !decided.has(r.requestId)).map((r) => ({
@@ -1097,6 +1106,10 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
                   firstName: r.earlierClaim.firstName ?? '',
                   lastName: r.earlierClaim.lastName ?? '',
                   membershipNumber: r.earlierClaim.membershipNumber ?? '',
+                  email: r.earlierClaim.email ?? '',
+                  nameChangedAfterCheck: r.earlierClaim.confirmed !== undefined,
+                  confirmedFirstName: historyReader ? (r.earlierClaim.confirmed?.firstName ?? '') : '',
+                  confirmedLastName: historyReader ? (r.earlierClaim.confirmed?.lastName ?? '') : '',
                 },
               }
             : {}),
@@ -1163,6 +1176,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
           decision: r.decision,
           decidedAt: timestampFromDate(r.decidedAt),
           accountStatus: r.accountStatus,
+          earlierNames: (r.earlierNames ?? []).map((name) => ({ ...name, changedAt: timestampFromDate(name.changedAt) })),
         })),
       };
     },

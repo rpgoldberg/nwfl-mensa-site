@@ -32,7 +32,8 @@ import type { StructuredLogger } from '../platform/logger.js';
 import type { Readiness } from '../readiness.js';
 import { redactionRoutes } from '../redaction/service.js';
 import type { SearchLimits } from '../search/limits.js';
-import { searchRoutes } from '../search/service.js';
+import type { CopyShas } from '../search/copy-shas.js';
+import { liveCurrency, searchRoutes } from '../search/service.js';
 import { healthRoutes } from './health.js';
 
 /** Every service apiRoutes registers. The canary sweeps the reads of each. */
@@ -58,6 +59,8 @@ export interface ApiDeps {
   now?: () => Date;
   /** The search limits to run with; production's (search/limits.ts) when not given. Tests lift the rate. */
   search?: Partial<SearchLimits>;
+  /** What is remembered of the stored copies' hashes (search/copy-shas.ts); the search's own when not given. */
+  copyShas?: CopyShas;
   /** OFFICER_VERIFY (auth/config.ts): on, with the chapter's own local group; null or absent is off. */
   officerVerify?: OfficerVerify | null;
   /** The picture store; without one, pages show without pictures and none can be added. */
@@ -77,7 +80,7 @@ export function apiRoutes(deps: ApiDeps): (router: ConnectRouter) => void {
     redactionRoutes({ db: deps.db }),
     approvalRoutes({ db: deps.db }),
     pictureRoutes({ db: deps.db, logger: deps.logger.child({ component: 'pictures' }), store: deps.pictures ?? NO_STORE }),
-    searchRoutes({ db: deps.db, logger: deps.logger.child({ component: 'search' }), ...(deps.search === undefined ? {} : { limits: deps.search }) }),
+    searchRoutes({ db: deps.db, logger: deps.logger.child({ component: 'search' }), ...(deps.search === undefined ? {} : { limits: deps.search }), ...(deps.copyShas === undefined ? {} : { current: liveCurrency(deps.copyShas) }) }),
   ];
   return (router) => routes.forEach((register) => register(router));
 }

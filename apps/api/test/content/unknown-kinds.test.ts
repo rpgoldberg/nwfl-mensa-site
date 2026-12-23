@@ -25,7 +25,7 @@ import { awaitingVerdicts } from '../../src/content/link-check.js';
 import { LISTED_KINDS } from '../../src/content/readable.js';
 import { inTransaction } from '../../src/db/tx.js';
 import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
-import { ContentService, ItemState, ItemVisibility } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
+import { ContentService, ItemState, ItemVisibility, WorkingItemList } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { NewsletterService } from '../../src/gen/nwfl/mensa/v1/newsletter_pb.js';
 import { SearchService } from '../../src/gen/nwfl/mensa/v1/search_pb.js';
 import { recordAll, recordItems } from '../../src/ledger/ledger.js';
@@ -274,6 +274,12 @@ describe.skipIf(!live).each(['picture_set', 'poem'])('a published %s, which is n
       expect(queue).toContain(CONTROL);
       expect(queue).not.toContain(WORD);
     }
+    // The list with its pages and its total: it neither counts it nor leaves a gap where it would be.
+    const all = await content.listWorkingItems({ list: WorkingItemList.NEWS }, OFFICER);
+    expect(dump(all)).toContain(CONTROL);
+    expect(dump(all)).not.toContain(WORD);
+    expect(all.total).toBe(all.items.length);
+    for (let page = 1; page <= all.total; page += 1) expect((await content.listWorkingItems({ list: WorkingItemList.NEWS, pageSize: 1, page }, OFFICER)).items, `page ${page}`).toHaveLength(1);
     const contentHash = (await api.pool.query<{ h: Buffer }>(`SELECT content_hash AS h FROM content_version WHERE id = $1`, [waiting])).rows[0]!.h;
     const steps: Record<string, () => Promise<unknown>> = {
       get: () => content.getWorkingItem({ itemId: item }, OFFICER),

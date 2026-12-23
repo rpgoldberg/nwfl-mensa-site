@@ -210,12 +210,65 @@ describe('the gRPC port after A1-FIX', () => {
 // budget: the agent's four or the verifier's four. A stream with no valid
 // token is refused at once and holds nothing, so neither held streams from the
 // internet nor one client's slow calls can take the other's slots, or the site's.
+/** Longer than any test runs, so a stream is closed here by the server's decision and never by its receive deadline. */
+const NO_DEADLINE_MS = 600_000;
+
+/**
+ * The server's side of its streams, in the order they came, so a test waits for what the server has done and
+ * for no length of time. Made right after the server, so its listeners run just after the server's own.
+ */
+function watchStreams(server: http2.Http2Server) {
+  const streams: http2.ServerHttp2Stream[] = [];
+  const closed = new Set<http2.ServerHttp2Stream>();
+  const waiting = new Set<() => void>();
+  const until = (ready: () => boolean): Promise<void> =>
+    new Promise((resolve) => {
+      const look = (): void => {
+        if (!ready()) return;
+        waiting.delete(look);
+        resolve();
+      };
+      waiting.add(look);
+      look();
+    });
+  const changed = (): void => [...waiting].forEach((look) => look());
+  server.on('stream', (stream: http2.ServerHttp2Stream) => {
+    streams.push(stream);
+    stream.once('close', () => {
+      closed.add(stream);
+      changed();
+    });
+    changed();
+  });
+  return {
+    count: (): number => streams.length,
+    /** The `count` streams from the `from`th on, once they have all come. */
+    arrived: async (from: number, count: number): Promise<http2.ServerHttp2Stream[]> => {
+      await until(() => streams.length >= from + count);
+      return streams.slice(from, from + count);
+    },
+    /** Once these are closed on the server, their slots given back. */
+    gone: (these: readonly http2.ServerHttp2Stream[]): Promise<void> => until(() => these.every((stream) => closed.has(stream))),
+  };
+}
+
+/** One turn of the event loop: a token check that answers at once has been acted on by then. */
+const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+/** What the server has said on a stream so far: a refusal's grpc-status; 'held' while it waits for the body; 'closed'. */
+const decision = (stream: http2.ServerHttp2Stream): string => {
+  const said = stream.sentHeaders?.['grpc-status'];
+  return said !== undefined ? String(said) : stream.closed || stream.destroyed ? 'closed' : 'held';
+};
+const times = (count: number, what: string): string[] => Array<string>(count).fill(what);
+
 describe('edge admission', () => {
   let server: http2.Http2Server;
   let baseUrl: string;
+  let watched: ReturnType<typeof watchStreams>;
 
   beforeAll(async () => {
-    server = createEdgeServer({ receiveDeadlineMs: 2_000, maxActiveStreams: 3, maxEdgeStreamsPerClient: 2 });
+    server = createEdgeServer({ receiveDeadlineMs: NO_DEADLINE_MS, maxActiveStreams: 3, maxEdgeStreamsPerClient: 2 });
+    watched = watchStreams(server);
     baseUrl = await listen(server);
   });
 
@@ -225,10 +278,20 @@ describe('edge admission', () => {
 
   const statusOf = (res: Awaited<ReturnType<typeof h2Request>>): string | undefined =>
     (res.trailers['grpc-status'] ?? res.headers['grpc-status']) as string | undefined;
-  const call = async (headers: http2.OutgoingHttpHeaders): Promise<string | undefined> => statusOf(await h2Request(baseUrl, headers, grpcFrame(new Uint8Array())));
+  /** One call's grpc-status, once the server is done with it too: its slot is free for the next. */
+  const call = async (headers: http2.OutgoingHttpHeaders): Promise<string | undefined> => {
+    const from = watched.count();
+    const status = statusOf(await h2Request(baseUrl, headers, grpcFrame(new Uint8Array())));
+    await watched.gone(await watched.arrived(from, 1));
+    return status;
+  };
 
-  /** Opens `count` streams that announce a body and never send it, the way the starvation probes do. */
+  /**
+   * Opens `count` streams that announce a body and never send it, the way the starvation probes do, and waits until
+   * the server has decided on each: `decided` is what it said to them.
+   */
   const hold = async (count: number, headers: http2.OutgoingHttpHeaders) => {
+    const from = watched.count();
     const sessions = [http2.connect(baseUrl), http2.connect(baseUrl)];
     sessions.forEach((session) => session.on('error', () => {}));
     const streams: http2.ClientHttp2Stream[] = [];
@@ -238,13 +301,17 @@ describe('edge admission', () => {
       stream.write(new Uint8Array([0, 0, 0, 0, 10]));
       streams.push(stream);
     }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    const served = await watched.arrived(from, count);
+    await turn();
     return {
-      open: (): number => streams.filter((stream) => !stream.closed).length,
+      decided: served.map(decision),
+      now: (): string[] => served.map(decision),
+      /** Once the server has closed them all, by itself. */
+      closed: (): Promise<void> => watched.gone(served),
       release: async (): Promise<void> => {
         streams.forEach((stream) => stream.close());
         sessions.forEach((session) => session.destroy());
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await watched.gone(served);
       },
     };
   };
@@ -253,7 +320,8 @@ describe('edge admission', () => {
     const anonymous = await hold(20, edgeHeaders(NEWSLETTER));
     const forged = await hold(20, edgeHeaders(VERIFIER, 'forged-token'));
     try {
-      expect(anonymous.open() + forged.open()).toBe(0);
+      expect([...anonymous.decided, ...forged.decided]).toEqual(times(40, '16'));
+      await Promise.all([anonymous.closed(), forged.closed()]);
       for (let i = 0; i < 5; i += 1) {
         expect(await call(edgeHeaders(NEWSLETTER, 'agent-token'))).toBe('0');
         expect(await call(edgeHeaders(VERIFIER, 'verifier-token'))).toBe('0');
@@ -268,10 +336,11 @@ describe('edge admission', () => {
   it('gives the agent and the verifier a budget each: one client full leaves the other and the site served', async () => {
     const agent = await hold(2, edgeHeaders(NEWSLETTER, 'agent-token'));
     try {
-      expect(agent.open()).toBe(2);
+      expect(agent.decided).toEqual(times(2, 'held'));
       expect(await call(edgeHeaders(NEWSLETTER, 'agent-token'))).toBe('8');
       expect(await call(edgeHeaders(VERIFIER, 'verifier-token'))).toBe('0');
       expect(await call(grpcHeaders())).toBe('0');
+      expect(agent.now()).toEqual(times(2, 'held'));
     } finally {
       await agent.release();
     }
@@ -281,11 +350,12 @@ describe('edge admission', () => {
   it('gives the link checker a budget of its own (L-ITEM): it full leaves the agent, the verifier and the site served', async () => {
     const linkcheck = await hold(2, edgeHeaders(LINKCHECK, 'linkcheck-token'));
     try {
-      expect(linkcheck.open()).toBe(2);
+      expect(linkcheck.decided).toEqual(times(2, 'held'));
       expect(await call(edgeHeaders(LINKCHECK, 'linkcheck-token'))).toBe('8');
       expect(await call(edgeHeaders(NEWSLETTER, 'agent-token'))).toBe('0');
       expect(await call(edgeHeaders(VERIFIER, 'verifier-token'))).toBe('0');
       expect(await call(grpcHeaders())).toBe('0');
+      expect(linkcheck.now()).toEqual(times(2, 'held'));
     } finally {
       await linkcheck.release();
     }
@@ -294,7 +364,8 @@ describe('edge admission', () => {
 
   it('refuses at once a link checker stream for any other service, and any other token on its service', async () => {
     const elsewhere = await hold(4, edgeHeaders(VERIFIER, 'linkcheck-token'));
-    expect(elsewhere.open()).toBe(0);
+    expect(elsewhere.decided).toEqual(times(4, '7'));
+    await elsewhere.closed();
     await elsewhere.release();
     for (const path of [NEWSLETTER, VERIFIER, HEALTH]) expect(await call(edgeHeaders(path, 'linkcheck-token'))).toBe('7');
     for (const token of ['agent-token', 'verifier-token', 'site-token']) expect(await call(edgeHeaders(LINKCHECK, token))).toBe('7');
@@ -303,7 +374,8 @@ describe('edge admission', () => {
 
   it('refuses at once an edge stream whose token belongs to another service or a site user, so it holds no slot either', async () => {
     const elsewhere = await hold(4, edgeHeaders(HEALTH, 'agent-token'));
-    expect(elsewhere.open()).toBe(0);
+    expect(elsewhere.decided).toEqual(times(4, '7'));
+    await elsewhere.closed();
     await elsewhere.release();
     expect(await call(edgeHeaders(VERIFIER, 'agent-token'))).toBe('7');
     expect(await call(edgeHeaders(NEWSLETTER, 'verifier-token'))).toBe('7');
@@ -319,6 +391,7 @@ describe('edge admission', () => {
   it('does not let site calls use the edge budgets either', async () => {
     const site = await hold(3, grpcHeaders());
     try {
+      expect(site.decided).toEqual(times(3, 'held'));
       expect(await call(grpcHeaders())).toBe('8');
       expect(await call(edgeHeaders(NEWSLETTER, 'agent-token'))).toBe('0');
     } finally {
@@ -327,7 +400,7 @@ describe('edge admission', () => {
   });
 
   it('counts nothing for a stream that closed while its token was being checked, so slots never leak', async () => {
-    // A verifier that answers only when told: the streams close first.
+    // A verifier that answers only when told, once the server has seen the streams close.
     const waiting: Array<() => void> = [];
     const slow: TokenVerifier = {
       verify: (token) =>
@@ -335,30 +408,32 @@ describe('edge admission', () => {
           waiting.push(() => (token === 'agent-token' ? resolve({ client: 'agent', subject: 'svc-nwfl-newsletter', groups: [], scopes: ['newsletter.read'] }) : reject(new Error('no'))));
         }),
     };
-    const gated = createEdgeServer({ verifier: slow, maxEdgeStreamsPerClient: 2 });
+    const gated = createEdgeServer({ verifier: slow, maxEdgeStreamsPerClient: 2, receiveDeadlineMs: NO_DEADLINE_MS });
+    const seen = watchStreams(gated);
     const url = await listen(gated);
     try {
       const session = http2.connect(url);
       session.on('error', () => {});
-      for (const token of ['agent-token', 'agent-token', 'agent-token', 'forged']) {
+      const open = (token: string): http2.ClientHttp2Stream => {
         const stream = session.request(edgeHeaders(NEWSLETTER, token));
-        stream.on('error', () => {});
-        stream.close();
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      waiting.splice(0).forEach((answer) => answer());
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      // Both of the agent's slots are still free.
-      const held = [0, 1].map(() => {
-        const stream = session.request(edgeHeaders(NEWSLETTER, 'agent-token'));
         stream.on('error', () => {});
         stream.write(new Uint8Array([0, 0, 0, 0, 10]));
         return stream;
-      });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      };
+      const early = ['agent-token', 'agent-token', 'agent-token', 'forged'].map(open);
+      const left = await seen.arrived(0, 4);
+      expect(waiting).toHaveLength(4);
+      early.forEach((stream) => stream.close());
+      await seen.gone(left);
       waiting.splice(0).forEach((answer) => answer());
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(held.filter((stream) => !stream.closed)).toHaveLength(2);
+      await turn();
+      // Both of the agent's slots are still free, and there are only the two.
+      const held = [0, 1, 2].map(() => open('agent-token'));
+      const later = await seen.arrived(4, 3);
+      expect(waiting).toHaveLength(3);
+      waiting.splice(0).forEach((answer) => answer());
+      await turn();
+      expect(later.map(decision)).toEqual(['held', 'held', '8']);
       held.forEach((stream) => stream.close());
       session.destroy();
     } finally {
