@@ -2,7 +2,7 @@
 // place GitHub reads workflows from. It runs when apps/api, the workflow
 // itself, or a linkcheck file the API copies changes, inside apps/api. The secret scan, MT-06 and the made-up
 // people guard run once for the whole repository (secrets.yml).
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +20,18 @@ function job(name: string): string {
   const rest = ci.slice(start + 1);
   const next = rest.search(/^ {2}[\w-]+:$/m);
   return next === -1 ? rest : rest.slice(0, next);
+}
+
+interface Step {
+  if?: unknown;
+  run?: string;
+  env?: Record<string, string>;
+  'continue-on-error'?: unknown;
+}
+
+/** One job as GitHub reads it. */
+function parsed(name: string): { name?: string; if?: unknown; needs?: unknown; strategy?: { 'fail-fast'?: unknown; matrix: { shard: number[] } }; steps: Step[] } {
+  return (parse(ci) as { jobs: Record<string, ReturnType<typeof parsed>> }).jobs[name]!;
 }
 
 describe('api workflow', () => {
@@ -44,8 +56,8 @@ describe('api workflow', () => {
   it('runs every step inside apps/api, with Node from its .nvmrc and npm cached by its lockfile', () => {
     expect(ci).toMatch(/^defaults:\n {2}run:\n {4}working-directory: apps\/api$/m);
     const setups = ci.match(/uses: actions\/setup-node@\S+.*\n(?: {8}.*\n)+/g) ?? [];
-    // test, proto, image and publish (NEWS-RENDER R0: each runs the render tests on the Typst its own build made).
-    expect(setups.length).toBe(4);
+    // lint, shard, test, proto, image and publish (NEWS-RENDER R0: the last two run the render tests on the Typst their own build made).
+    expect(setups.length).toBe(6);
     for (const setup of setups) {
       expect(setup).toMatch(/node-version-file: apps\/api\/\.nvmrc$/m);
       expect(setup).toMatch(/cache-dependency-path: apps\/api\/package-lock\.json$/m);
@@ -100,27 +112,74 @@ describe('api workflow', () => {
   });
 
   it('keeps its jobs, with the repository-wide checks moved out', () => {
-    expect([...ci.matchAll(/^ {2}([\w-]+):$/gm)].map((m) => m[1]).filter((name) => !['push', 'pull_request', 'run'].includes(name!))).toEqual(['test', 'proto', 'image', 'migrate-image', 'publish']);
+    expect([...ci.matchAll(/^ {2}([\w-]+):$/gm)].map((m) => m[1]).filter((name) => !['push', 'pull_request', 'run'].includes(name!))).toEqual(['lint', 'shard', 'test', 'proto', 'image', 'migrate-image', 'publish']);
     expect(ci).not.toMatch(/gitleaks|no-fc-credentials/);
   });
 
   it('reads the repository, and only the publishing job may write packages', () => {
     expect(ci).toMatch(/^permissions:\n {2}contents: read$/m);
-    expect(ci.split('\n').filter((line) => /write/.test(line) && !/^\s*#/.test(line))).toEqual(['      packages: write']);
+    expect(ci.split('\n').filter((line) => /\bwrite\b/.test(line) && !/^\s*#/.test(line))).toEqual(['      packages: write']);
   });
 
-  it('lints, typechecks, tests with coverage on a throwaway Postgres, and builds', () => {
-    const test = job('test');
-    for (const step of ['npm ci --ignore-scripts', 'npm run lint', 'npm run typecheck', 'sh scripts/test-db.sh start >> "$GITHUB_ENV"', 'npm run test:coverage', 'npm run build']) {
-      expect(test).toContain(`run: ${step}`);
+  it('lints, typechecks and builds in one job, and tests with coverage in shards, each on its own throwaway Postgres', () => {
+    for (const step of ['npm ci --ignore-scripts', 'npm run lint', 'npm run typecheck', 'npm run build']) expect(job('lint')).toContain(`run: ${step}\n`);
+    const shard = job('shard');
+    for (const step of ['npm ci --ignore-scripts', 'sh scripts/test-db.sh start >> "$GITHUB_ENV"']) expect(shard).toContain(`run: ${step}\n`);
+    expect(shard).toContain('npm run test:coverage --');
+    expect(shard).toContain('--shard="$SHARD/$SHARDS"');
+    expect(shard).toContain('--reporter=blob');
+  });
+
+  it('numbers the shards 1 to n with no gap, takes n from the matrix itself, and lets each one finish', () => {
+    const { strategy, steps } = parsed('shard');
+    const shards = strategy!.matrix.shard;
+    expect(shards.length).toBeGreaterThan(1);
+    expect(shards).toEqual(shards.map((_, i) => i + 1));
+    expect(strategy!['fail-fast']).toBe(false);
+    expect(steps.find((step) => step.env?.['SHARD'] !== undefined)?.env).toEqual({ SHARD: '${{ matrix.shard }}', SHARDS: '${{ strategy.job-total }}' });
+  });
+
+  it('ends in one job of the old name that always reports, and fails first unless lint and every shard succeeded', () => {
+    const test = parsed('test');
+    expect(test.name).toBe('Lint, typecheck, test');
+    expect(test.needs).toEqual(['lint', 'shard']);
+    // Without always() a failed or cancelled shard would leave this job skipped, and a skipped check counts as passed.
+    expect(test.if).toBe('always()');
+    const first = test.steps[0]!;
+    expect(first.env).toEqual({ LINT: '${{ needs.lint.result }}', SHARDS: '${{ needs.shard.result }}' });
+    const run = (LINT: string, SHARDS: string): number | null => spawnSync('bash', ['-e', '-c', first.run!], { env: { PATH: process.env['PATH'], LINT, SHARDS } }).status;
+    expect(run('success', 'success')).toBe(0);
+    for (const bad of ['failure', 'cancelled', 'skipped', '']) {
+      expect(run('success', bad), `shards ${bad}`).toBe(1);
+      expect(run(bad, 'success'), `lint ${bad}`).toBe(1);
+    }
+    for (const step of test.steps) {
+      expect(step.if).toBeUndefined();
+      expect(step['continue-on-error']).toBeUndefined();
     }
   });
 
-  it('pulls the Dockerfile\'s pinned base image before it tests, for the contained sidecar tests, and no longer lifts the runner\'s namespace limits (UNTRUSTED-PDF-GATE M1, fix round 2)', () => {
+  it('holds the merged coverage to vitest.config.ts, relaxed only inside a shard, and checks that no test file was lost', () => {
+    const off = /--coverage\.thresholds/;
+    expect(job('shard')).toMatch(off);
     const test = job('test');
+    expect(test).not.toMatch(off);
+    const merge = test.indexOf('npm run test:coverage -- --merge-reports=');
+    const list = test.indexOf('vitest list --filesOnly --json=');
+    const check = test.indexOf('node scripts/shard-results.ts ');
+    expect(merge).toBeGreaterThan(-1);
+    expect(list).toBeGreaterThan(merge);
+    expect(check).toBeGreaterThan(list);
+    // The shards hand their reports over by artifact: none is a failure, and a re-run shard replaces its own.
+    expect(job('shard')).toMatch(/if-no-files-found: error$/m);
+    expect(job('shard')).toMatch(/overwrite: true$/m);
+  });
+
+  it('pulls the Dockerfile\'s pinned base image before it tests, for the contained sidecar tests, and no longer lifts the runner\'s namespace limits (UNTRUSTED-PDF-GATE M1, fix round 2)', () => {
+    const test = job('shard');
     const pull = test.indexOf(`run: docker pull --quiet "$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)"`);
     expect(pull).toBeGreaterThan(-1);
-    expect(pull).toBeLessThan(test.indexOf('run: npm run test:coverage'));
+    expect(pull).toBeLessThan(test.indexOf('npm run test:coverage --'));
     expect(test).not.toContain('apparmor_restrict_unprivileged_userns');
     expect(test).not.toContain('unshare');
   });
