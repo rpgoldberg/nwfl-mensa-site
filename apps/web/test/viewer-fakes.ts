@@ -422,7 +422,7 @@ export const pick = (list: FakeEl | undefined, value: string) => list!.children.
 export const MENU_ACTS = ['find', 'zoom-out', 'zoom-in', 'fit-width', 'fit-page', 'tone'] as const;
 
 /** The page's markup, as src/pages/read/[id].astro writes it. */
-export function viewerPage({ pdf = '/documents/3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7.pdf', worker = '/_astro/pdf.worker.min.abc.mjs', drop = '' } = {}) {
+export function viewerPage({ pdf = '/documents/3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7.pdf', worker = '/_astro/pdf.worker.min.abc.js', drop = '' } = {}) {
   const body = new FakeEl('body');
   const root = new FakeEl('section');
   root.setAttribute('data-viewer', '');

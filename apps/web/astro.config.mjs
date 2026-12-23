@@ -1,6 +1,7 @@
 // @ts-check
 import node from '@astrojs/node';
 import { defineConfig, envField } from 'astro/config';
+import { assetFileNames } from './server/asset-names.mjs';
 import { buildInfoIntegration } from './server/build-info.mjs';
 import { LOCAL_HOSTS, PUBLIC_HOSTS, SITE } from './server/public-hosts.mjs';
 
@@ -24,7 +25,12 @@ export default defineConfig({
   },
   // LG-N3: fc-shared (a dev dependency, the API's vendored tarball) goes into the server bundle, so
   // the image's production dependencies do not carry it.
-  vite: { ssr: { noExternal: ['@figurecollecting/fc-shared'] } },
+  vite: {
+    ssr: { noExternal: ['@figurecollecting/fc-shared'] },
+    // The names of the built assets (server/asset-names.mjs): the server's build emits them, and the browser's its own.
+    build: { rolldownOptions: { output: { assetFileNames } } },
+    environments: { client: { build: { rolldownOptions: { output: { assetFileNames } } } } },
+  },
   prefetch: false,
   // The session lives in our own encrypted cookie (W4); Astro's filesystem
   // session store would also need a writable disk, and the root is read-only.

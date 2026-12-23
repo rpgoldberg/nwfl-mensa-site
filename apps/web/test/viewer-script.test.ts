@@ -192,7 +192,7 @@ describe('the links in a copy', () => {
 
 describe('sameOriginPath', () => {
   it('is a path on this site only', () => {
-    expect(sameOriginPath('/_astro/pdf.worker.min.abc.mjs', 'https://site.example')).toBe(true);
+    expect(sameOriginPath('/_astro/pdf.worker.min.abc.js', 'https://site.example')).toBe(true);
     for (const url of ['https://cdn.example/pdf.worker.mjs', '//cdn.example/w.mjs', 'blob:https://site.example/x', 'data:text/javascript,1', '']) expect(sameOriginPath(url, 'https://site.example'), url).toBe(false);
   });
 });
@@ -273,7 +273,7 @@ describe('wireViewer', () => {
 
   it('opens the PDF without eval, wasm or XFA, and shows the controls, the page count and one box per page', async () => {
     const { opened, pdfjs, parts, pages, root } = await open();
-    expect(pdfjs.GlobalWorkerOptions.workerSrc).toBe('/_astro/pdf.worker.min.abc.mjs');
+    expect(pdfjs.GlobalWorkerOptions.workerSrc).toBe('/_astro/pdf.worker.min.abc.js');
     expect(opened).toEqual([{ url: '/documents/3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7.pdf', isEvalSupported: false, useWasm: false, enableXfa: false, maxImageSize: MAX_IMAGE_PIXELS, verbosity: 0 }]);
     expect(parts['nojs']!.hidden).toBe(true);
     expect(parts['js']!.hidden).toBe(false);
@@ -1478,7 +1478,7 @@ describe('boot', () => {
       return Promise.resolve(fake.pdfjs);
     };
     const view = viewerPage();
-    view.root.dataset['pdfjs'] = '/_astro/pdf.min.abc.mjs';
+    view.root.dataset['pdfjs'] = '/_astro/pdf.min.abc.js';
     expect(await boot(view.doc, win, load)).toBeDefined();
     for (const pdfjs of ['https://cdn.example/pdf.mjs', '//cdn.example/pdf.mjs', undefined]) {
       const other = viewerPage();
@@ -1488,6 +1488,6 @@ describe('boot', () => {
     const none = viewerPage();
     none.root.removeAttribute('data-viewer');
     expect(await boot(none.doc, win, load)).toBeUndefined();
-    expect(loaded).toEqual(['/_astro/pdf.min.abc.mjs']);
+    expect(loaded).toEqual(['/_astro/pdf.min.abc.js']);
   });
 });
