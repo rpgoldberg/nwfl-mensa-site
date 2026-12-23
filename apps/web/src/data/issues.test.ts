@@ -104,7 +104,7 @@ describe('entriesOf', () => {
 describe('the periods no copy is known of', () => {
   const missing = (year: number, issues: readonly Issue[] = []) => entriesOf(issues, { missing: MISSING.filter((m) => m.period.startsWith(String(year))) }).filter((e) => e.missing).map((e) => e.label);
 
-  it('are the survey\'s twenty-four', () => {
+  it('are the twenty-four periods with no known copy', () => {
     expect(MISSING).toHaveLength(24);
     expect(missing(2007)).toEqual(['December 2007', 'November 2007', 'October 2007', 'September 2007', 'August 2007']);
     expect(missing(2008)).toHaveLength(10);

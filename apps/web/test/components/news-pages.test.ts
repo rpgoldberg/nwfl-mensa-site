@@ -268,6 +268,14 @@ describe('an issue whose title was changed after it was loaded', () => {
   });
 });
 
+describe('a changed title that names two other months', () => {
+  it('says nothing of how many months the issue covers: the gap after it stays', async () => {
+    site.reader = MEMBER;
+    made = [{ period: '2009-12', months: 1, loaded: 1, retitled: 'Pensa Mensa, March-April 2015' }];
+    expect(lines((await year(2010)).main)).toEqual(['July 2010', 'January 2010']);
+  });
+});
+
 describe('the address a search result has for an issue or an extra', () => {
   it('is a line that is there, and is its own: also for extras of the second month of a double issue', async () => {
     made = [{ period: '2021-06', months: 2, loaded: 1 }, flyer('2021-06'), flyer('2021-07'), flyer('2021-07', { extra: { kind: 'flyer', n: 2 } }), { period: '2022-12', months: 2, loaded: 2 }, flyer('2023-01'), flyer('2019-05', { extra: { kind: 'special-edition' } })];

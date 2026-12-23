@@ -13,8 +13,7 @@
 //   - A period with no known copy (MISSING) is named only to readers of the members
 //     copies (members, and guests the API answers as members): they are given every
 //     issue there is, so for them the list is true. The public is told NOT_ALL and
-//     that members may find more on every year alike, whatever is loaded for members only. Named one by one to the
-//     public, the periods left out would be the ones the site holds.
+//     that members may find more, on every year alike.
 // ============================================================================
 import type { Issue } from './site-data';
 
