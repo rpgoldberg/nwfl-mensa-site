@@ -13,7 +13,7 @@ vi.mock('../../src/lib/api/membership', async (actual) => ({
 }));
 import { ApiUnavailable } from '../../src/lib/api/client';
 import { SignupRefused } from '../../src/lib/api/membership';
-import { RETRY_REFUSED, RETRY_UNKNOWN, SIGNUP_REFUSED } from '../../src/lib/signup';
+import { RETRY_REFUSED, RETRY_UNKNOWN, SIGNUP_NOT_SENT, SIGNUP_REFUSED } from '../../src/lib/signup';
 import Account from '../../src/pages/account.astro';
 
 const ID = '6a1f0c8e-1b2c-4d3e-8f40-5a6b7c8d9e0f';
@@ -50,6 +50,40 @@ async function send(form: Record<string, string>, standing: object | Error) {
   return { status: res.status, main, alerts };
 }
 const refusing = (reason: 'on_file' | 'invalid' | 'profile') => () => Promise.reject(new SignupRefused(reason));
+
+// One text for every kind of "not confirmed", so it names all that may differ and says of none that it did.
+describe('details the check did not confirm', () => {
+  it('names everything to check, the email address on the sign-in among it, and never which one it was', async () => {
+    fake.standing = () => Promise.resolve(left(ID, 2));
+    const res = await container.renderToResponse(Account, { request: new Request('https://example.org/account'), locals: { session } as never });
+    const text = (await res.text()).replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
+    expect(text).toContain('We could not confirm the details you sent. You have 2 tries left. Check your names and your number against your Mensa membership card or renewal email, then send them again below.');
+    expect(text).toContain('The email address you sign in with must also be the one Mensa has for you.');
+    expect(text).toContain("If they are all correct, do not send them again. Please contact the club's Membership Officer .");
+  });
+});
+
+// A person whose account was removed, or whose record was erased, signs in again.
+describe('a person whose access an officer or the Admin ended', () => {
+  const removed = { account: { status: 'removed', route: 'signup', verifiedOn: '2026-12-01' }, officerTools: 'none' };
+
+  it('reads what is true: no access, no signing up again here, and whom to ask', async () => {
+    fake.standing = () => Promise.resolve(removed);
+    const res = await container.renderToResponse(Account, { request: new Request('https://example.org/account'), locals: { session } as never });
+    const text = (await res.text()).replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
+    expect(text).toContain('Your account no longer has member access, and it cannot be used to sign up again.');
+    expect(text).toContain('If you want to join again, or think this is a mistake, please contact an officer');
+    expect(text).not.toContain('will look at');
+  });
+
+  it('is never told that an officer will look at an old form, only that it was not sent; one who waits still is', async () => {
+    fake.submit = refusing('on_file');
+    const page = await send(first, removed);
+    expect([page.status, page.alerts]).toEqual([409, [SIGNUP_NOT_SENT]]);
+    expect((await send(first, MEMBER)).alerts).toEqual([SIGNUP_NOT_SENT]);
+    expect((await send(first, waiting())).alerts).toEqual([SIGNUP_REFUSED.on_file]);
+  });
+});
 
 describe('a form the page did not accept', () => {
   it.each<[string, object]>([

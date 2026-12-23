@@ -1,0 +1,304 @@
+{
+  "about": "One list for both sides: apps/api/src/membership/names.ts and apps/web/server/names.mjs hold every case. taken and refused: a name as typed (refused with the problem). cleaned: a name from the sign-in token, and what is kept of it.",
+  "taken": [
+    {
+      "name": "Si\u00e2n",
+      "what": "an accent"
+    },
+    {
+      "name": "Sia\u0302n",
+      "what": "the same accent as a mark of its own"
+    },
+    {
+      "name": "Anne-Marie",
+      "what": "a hyphen"
+    },
+    {
+      "name": "O'Example",
+      "what": "a straight apostrophe"
+    },
+    {
+      "name": "O\u2019Example",
+      "what": "a curly apostrophe"
+    },
+    {
+      "name": "\u02bbOkina",
+      "what": "the \u02bbokina letter"
+    },
+    {
+      "name": "Mary Ann",
+      "what": "a space"
+    },
+    {
+      "name": "Mary\u00a0Ann",
+      "what": "a no-break space, as pasted"
+    },
+    {
+      "name": "J",
+      "what": "one letter"
+    },
+    {
+      "name": "\u00d8",
+      "what": "one letter, not English"
+    },
+    {
+      "name": "de la Example",
+      "what": "small words"
+    },
+    {
+      "name": "J. R.",
+      "what": "initials"
+    },
+    {
+      "name": "Nguy\u1ec5n",
+      "what": "two marks on one letter"
+    },
+    {
+      "name": "Nguye\u0302\u0303n",
+      "what": "the same, as marks of their own"
+    },
+    {
+      "name": "\u5c71\u7530",
+      "what": "Japanese"
+    },
+    {
+      "name": "\u845b\udb40\udd00\u57ce",
+      "what": "a Japanese character with its written form chosen"
+    },
+    {
+      "name": "\u674e",
+      "what": "one Chinese character"
+    },
+    {
+      "name": "\uae40\ubbfc\uc900",
+      "what": "Korean"
+    },
+    {
+      "name": "\u041e\u043b\u044c\u0433\u0430",
+      "what": "Cyrillic"
+    },
+    {
+      "name": "\u0395\u03bb\u03ad\u03bd\u03b7",
+      "what": "Greek"
+    },
+    {
+      "name": "\u05de\u05e8\u05d9\u05dd",
+      "what": "Hebrew"
+    },
+    {
+      "name": "\u05de\u05b4\u05e8\u05b0\u05d9\u05b8\u05dd",
+      "what": "Hebrew with its vowel points"
+    },
+    {
+      "name": "\u0641\u0627\u0637\u0645\u0629",
+      "what": "Arabic"
+    },
+    {
+      "name": "\u0639\u0644\u06cc\u200c\u0631\u0636\u0627",
+      "what": "Persian, whose spelling needs a joiner"
+    },
+    {
+      "name": "\u0905\u0928\u093f\u0932",
+      "what": "Devanagari"
+    },
+    {
+      "name": "\u0936\u094d\u200d\u092f\u093e\u092e",
+      "what": "Devanagari with a joiner"
+    },
+    {
+      "name": "\u0d05\u0d28\u0d3f\u0d32\u0d4d\u200d",
+      "what": "Malayalam, ending in a joiner as older keyboards write it"
+    },
+    {
+      "name": "\u0dc1\u0dca\u200d\u0dbb\u0dd3",
+      "what": "Sinhala with a joiner"
+    },
+    {
+      "name": "\u0e2a\u0e21\u0e0a\u0e32\u0e22",
+      "what": "Thai"
+    },
+    {
+      "name": "\u12a0\u1260\u1260",
+      "what": "Ethiopic"
+    },
+    {
+      "name": "\ud83a\udd00\ud83a\udd23",
+      "what": "Adlam, outside the first 65,536 characters"
+    }
+  ],
+  "refused": [
+    {
+      "name": "A\u200bnn",
+      "what": "a zero-width space",
+      "problem": "hidden"
+    },
+    {
+      "name": "\u200b\u2060",
+      "what": "only zero-width characters",
+      "problem": "hidden"
+    },
+    {
+      "name": "\u2063",
+      "what": "only an invisible separator",
+      "problem": "hidden"
+    },
+    {
+      "name": "Ann\u200d",
+      "what": "a joiner after an English name",
+      "problem": "hidden"
+    },
+    {
+      "name": "A\u200cnn",
+      "what": "a joiner between English letters",
+      "problem": "hidden"
+    },
+    {
+      "name": "\u0639\u0644\u06cc\u200c",
+      "what": "a joiner at the end of an Arabic-script name",
+      "problem": "hidden"
+    },
+    {
+      "name": "\u0639\u200c\u200c\u0644\u06cc",
+      "what": "two joiners together",
+      "problem": "hidden"
+    },
+    {
+      "name": "Ann\u202eeibbeD",
+      "what": "an override that turns the text round",
+      "problem": "hidden"
+    },
+    {
+      "name": "\u2066Ann\u2069",
+      "what": "direction isolates",
+      "problem": "hidden"
+    },
+    {
+      "name": "Ann\u200f",
+      "what": "a right-to-left mark",
+      "problem": "hidden"
+    },
+    {
+      "name": "Ann\u061c",
+      "what": "an Arabic letter mark",
+      "problem": "hidden"
+    },
+    {
+      "name": "An\u00adn",
+      "what": "a soft hyphen",
+      "problem": "hidden"
+    },
+    {
+      "name": "\u3164",
+      "what": "a Hangul filler, which draws nothing",
+      "problem": "hidden"
+    },
+    {
+      "name": "Ann\u115f",
+      "what": "a Hangul filler in a name",
+      "problem": "hidden"
+    },
+    {
+      "name": "\u2800",
+      "what": "a blank braille cell",
+      "problem": "hidden"
+    },
+    {
+      "name": "Ann\u2028Example",
+      "what": "a line separator",
+      "problem": "hidden"
+    },
+    {
+      "name": "An\ufe0fn",
+      "what": "a variation selector after an English letter",
+      "problem": "hidden"
+    },
+    {
+      "name": "Ann\udb40\udc41",
+      "what": "a tag character",
+      "problem": "hidden"
+    },
+    {
+      "name": "An\u034fn",
+      "what": "a grapheme joiner",
+      "problem": "hidden"
+    },
+    {
+      "name": "Ann\u0007",
+      "what": "a control character",
+      "problem": "hidden"
+    },
+    {
+      "name": "Ann\tExample",
+      "what": "a tab",
+      "problem": "hidden"
+    },
+    {
+      "name": "Ann\ue000",
+      "what": "a private character",
+      "problem": "hidden"
+    },
+    {
+      "name": "A\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301",
+      "what": "nine marks on one letter",
+      "problem": "hidden"
+    },
+    {
+      "name": "\u0301",
+      "what": "a mark with no letter",
+      "problem": "blank"
+    },
+    {
+      "name": "",
+      "what": "nothing",
+      "problem": "blank"
+    },
+    {
+      "name": "   ",
+      "what": "only spaces",
+      "problem": "blank"
+    },
+    {
+      "name": "\u00a0\u3000",
+      "what": "only wide and no-break spaces",
+      "problem": "blank"
+    }
+  ],
+  "cleaned": [
+    {
+      "given": "Ann\u202e Example",
+      "kept": "Ann Example"
+    },
+    {
+      "given": "\u200bAnn\u200b",
+      "kept": "Ann"
+    },
+    {
+      "given": "\u200b\u2063",
+      "kept": ""
+    },
+    {
+      "given": "\u3164",
+      "kept": ""
+    },
+    {
+      "given": "Ann\u2028Example",
+      "kept": "Ann Example"
+    },
+    {
+      "given": "\u0639\u0644\u06cc\u200c\u0631\u0636\u0627",
+      "kept": "\u0639\u0644\u06cc\u200c\u0631\u0636\u0627"
+    },
+    {
+      "given": "A\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301nn",
+      "kept": "A\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301nn"
+    },
+    {
+      "given": " O\u2019Example ",
+      "kept": "O\u2019Example"
+    },
+    {
+      "given": "\u0301",
+      "kept": ""
+    }
+  ]
+}

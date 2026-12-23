@@ -8,8 +8,8 @@
 //               <SITE_GROUP_PREFIX>officers, carried as nwfl-officers: groups.ts);
 //               members by member_account (AC6 b: the database, not the
 //               token, which a 30-day session can leave stale). A guest
-//               member (standing-policy.ts) reads as the public, but events
-//               as a member (eventsAudience, read by EventService alone).
+//               member reads as a member, by the one guest policy
+//               (standing-policy.ts).
 //     agent     the newsletter agent (audience members: it builds the issue
 //               members receive).
 //     verifier  the membership verifier (audience public).
@@ -93,6 +93,7 @@ export interface Caller {
   scopes: readonly string[];
   audience: Audience;
   /** OFFICER-VERIFY: the audience for events, when it differs from `audience` (a guest member: standing-policy.ts). */
+  // Never set today: a guest member reads everything, events included, as a member.
   eventsAudience?: Audience;
   /** A site user's name and email, as their token carries them; never a machine caller's. */
   name?: string;

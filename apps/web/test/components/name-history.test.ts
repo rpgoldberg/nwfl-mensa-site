@@ -65,7 +65,7 @@ describe("the Admin's member records", () => {
 describe("the approvers' queue, two claims on one number", () => {
   const claim = (earlierClaim: EarlierClaim) => {
     const signup: PendingSignup = { requestId: ID, displayName: 'Ann Secondclaim', email: 'second@example.org', route: 'signup', verification: 'duplicate_claim', verifiedOn: '2026-12-21', earlierClaim };
-    api.current = { listSignupRequests: () => Promise.resolve([signup]), listRejectedSignups: () => Promise.resolve([]) };
+    api.current = { signupQueue: () => Promise.resolve({ requests: [signup], lateChecks: [] }), listRejectedSignups: () => Promise.resolve([]) };
     return open(SignUps, '/officer-area/sign-ups', ADMIN);
   };
   const FIRST = { displayName: 'Ann Signin', email: 'first@example.org', firstName: 'Zed', lastName: 'Zero', membershipNumber: '000033001' };
@@ -89,6 +89,20 @@ describe("the approvers' queue, two claims on one number", () => {
     expect(text).toContain('Another account already claimed this number (Ann Signin, first@example.org).');
     expect(text).toContain('The earlier claim Ann Signin first@example.org First name Zed');
     expect(text.replaceAll('Ann Signin, first@example.org', '').replaceAll('Ann Signin first@example.org', '')).not.toContain('Ann Signin');
+  });
+});
+describe('/account, how many new checks are left', () => {
+  const waiting = (officerCheck: string, checksLeft?: number) => {
+    api.current = { getMyStanding: () => Promise.resolve({ account: { status: 'member', route: 'signup', profile: { firstName: 'Zed', lastName: 'Zero', membershipNumber: '1' } }, officerTools: 'awaiting_check', officerCheck, ...(checksLeft ? { checksLeft } : {}) }) };
+    return open(Account, '/account', session('nwfl-users', 'nwfl-officers'));
+  };
+  it('says so by the form, and shows no form once none is left', async () => {
+    expect((await waiting('not_confirmed', 1)).text).toContain('You can ask for 1 more check. After that, an officer has to help.');
+    const none = await waiting('no_checks_left');
+    expect(none.text).toContain('You have used your three new checks');
+    expect(none.main).not.toContain('value="recheck"');
+    // An API from before the limit says no number.
+    expect((await waiting('not_confirmed')).main).not.toContain('data-checks-left');
   });
 });
 

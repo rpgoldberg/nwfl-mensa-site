@@ -1,5 +1,5 @@
 // ============================================================================
-// OFFICER-VERIFY: what each kind of member standing (standing.ts) allows, and
+// What each kind of member standing (standing.ts) allows, and
 // the ONE rule that makes a kind from an account and its sign-up's membership
 // check (standingKind below: the caller gate, the queue, the account page and
 // the grant all read it, so they cannot drift).
@@ -7,40 +7,39 @@
 //   chapter            a member the check confirmed in full (number, last name
 //                      and first name) in this chapter's own local group
 //   chapter_partial    the same, but the first name was not confirmed
-//   affiliate          Admin-granted standing (Webmaster too while switched off,
-//                      R33), with a check that confirmed number, last name and
+//   affiliate          Admin-granted standing (Webmaster too while switched off),
+//                      with a check that confirmed number, last name and
 //                      first name, in a group that is not the chapter's own (a
 //                      check naming the chapter's group stands as chapter)
 //   affiliate_partial  granted standing with no such check
 //   unconfirmed        a member whose check did not confirm them, or reported
 //                      no local group (approved on an approver's word, or
-//                      before OFFICER-VERIFY)
+//                      before the officer check existed)
 //   guest              a member the check confirmed in another local group, or
-//                      in none (Ross 11-23)
+//                      in none
 //   none               no standing: pending, lapsed, removed, past 13 months,
 //                      no row
 //
 // A check CONFIRMS a person only by its outcome: a local or other-group match,
 // or an email mismatch (the number and the last name matched). Not found, an
 // error, a duplicate claim and unchecked confirm nothing, whatever else the
-// report carried, and an approver's hand approval never makes one (fix round
-// 3, B1). The chapter's name is compared exactly, after trimming.
+// report carried, and an approver's hand approval never makes one.
+// The chapter's name is compared exactly, after trimming.
 //
-// Reading at member level: every kind but none (a guest by the guest policy),
-// and the same for events alone (a guest by its own flag). An officer power
-// (when OFFICER_VERIFY is on, caller.ts): chapter and affiliate only, so a
-// power always rests on a check that confirmed the number, the last name AND
-// the first name (Ross 11-23: "confirm their membership number, last name,
-// first name"), in the chapter's own group or with an Admin's grant. Submitting
-// an article (MEMBER-SUBMIT, not built yet): chapter members, and guests by the
-// policy.
+// Reading at member level, events included: every kind but none (a guest by the
+// guest policy). An officer power (when OFFICER_VERIFY is on, caller.ts):
+// chapter and affiliate only, so a power always rests on a check that confirmed
+// the number, the last name AND the first name, in the chapter's own group or
+// with an Admin's grant. Submitting an article (not built yet): chapter members,
+// and guests by the policy.
 //
-// Guests follow ONE policy, guestPolicy(). Ross decided it 11-23 (desk GUEST):
-// "public pages and events only, ability to create/submit an article, and
-// officer tools if admin grants". So a guest reads as the public except
-// events, which they read as members do (eventsAsMember, one flag while that
-// part is confirmed with him); no officer power but through an Admin-granted
-// affiliate standing; and may submit an article.
+// Guests follow ONE policy, guestPolicy(): an approved guest reads what our own
+// members read, the members copies included; holds no officer power but through
+// an Admin-granted affiliate standing; and may submit an article.
+//
+// The caller's audience therefore does not tell a guest from the chapter's own:
+// whatever is meant for the chapter's own people alone must ask the standing,
+// never the audience.
 // ============================================================================
 
 export type StandingKind = 'chapter' | 'chapter_partial' | 'affiliate' | 'affiliate_partial' | 'unconfirmed' | 'guest' | 'none';
@@ -85,7 +84,7 @@ export function standingKind(account: { live: boolean; affiliate: boolean }, che
   if (!account.live) return 'none';
   if (chapterGroup === null) return account.affiliate ? 'affiliate' : 'unconfirmed';
   const group = groupStanding(check, chapterGroup);
-  // Fix round 5 (S6): the chapter's own are never granted, so a check naming the chapter's group outranks a grant.
+  // The chapter's own are never granted, so a check naming the chapter's group outranks a grant.
   if (group === 'chapter') return fullyChecked(check) ? 'chapter' : 'chapter_partial';
   if (account.affiliate) return fullyChecked(check) ? 'affiliate' : 'affiliate_partial';
   return group === 'guest' ? 'guest' : 'unconfirmed';
@@ -97,13 +96,13 @@ export interface GuestPolicy {
   /** Events, members-only ones included. */
   eventsAsMember: boolean;
   officerPower: boolean;
-  /** MEMBER-SUBMIT: not used yet. */
+  /** Not used yet. */
   canSubmitArticle: boolean;
 }
 
-/** What a guest member may do: Ross's ruling, desk GUEST, 11-23. */
+/** A guest member reads what members read; no officer power without the Admin's grant; may submit an article. */
 export function guestPolicy(): GuestPolicy {
-  return { readsAsMember: false, eventsAsMember: true, officerPower: false, canSubmitArticle: true };
+  return { readsAsMember: true, eventsAsMember: true, officerPower: false, canSubmitArticle: true };
 }
 
 /** Whether this standing reads at member level. */
@@ -118,7 +117,7 @@ export function readsEventsAsMember(kind: StandingKind, guests: GuestPolicy = gu
   return readsAsMember(kind, guests);
 }
 
-/** MEMBER-SUBMIT (not built yet): whether this standing may submit an article. */
+/** Not used yet: whether this standing may submit an article. */
 export function canSubmitArticle(kind: StandingKind, guests: GuestPolicy = guestPolicy()): boolean {
   if (kind === 'guest') return guests.canSubmitArticle;
   return kind === 'chapter' || kind === 'chapter_partial';

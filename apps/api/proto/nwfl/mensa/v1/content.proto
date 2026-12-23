@@ -590,7 +590,7 @@ enum WorkingItemList {
 
 message ListWorkingItemsResponse {
   repeated ContentItem items = 1;
-  // How many items the request names, on every page together; set only with a list.
+  // How many of the items the request names this caller is given, on every page together; set only with a list.
   int32 total = 2;
   // The list answered. Unspecified from an API that does not know the lists:
   // it read states and version_statuses alone.

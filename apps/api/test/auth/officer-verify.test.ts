@@ -45,8 +45,8 @@ const PEOPLE: Record<string, VerifiedToken> = {
   unverified: person('sub-ov-unverified', ALL_POWERS),
   // Every power, a verified member.
   verified: person('sub-ov-verified', ALL_POWERS),
-  // Every power, an affiliate (Admin-granted standing) the check confirmed in full: keeps the powers (the
-  // orchestrator's ruling, 11-23). Fix round 3: one the check did not confirm reads as a member, with none.
+  // Every power, an affiliate (Admin-granted standing) the check confirmed in full: keeps the powers.
+  // One the check did not confirm reads as a member, with none.
   affiliate: person('sub-ov-affiliate', ALL_POWERS),
   affiliateUnchecked: person('sub-ov-affiliate-unchecked', ALL_POWERS),
   // Fix round 3 (S1): a chapter member whose first name the check did not confirm.
@@ -250,12 +250,13 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     expect(await read('verified')).toContain('Board only');
   });
 
-  // Ross's GUEST ruling (11-23): public pages, events as a member, no power but an Admin's affiliate grant.
-  it('gives a guest the public\'s pages and news, members-level events, and no power', async () => {
+  // A guest member reads what members read; no officer power without the Admin's grant.
+  it('gives a guest members-level reading, events included, and no power', async () => {
     expect(await outcome(() => approval().getApprovalRules({}, as('guest')))).toBe('PermissionDenied');
     expect(await outcome(() => membership().listSignupRequests({}, as('guest')))).toBe('PermissionDenied');
     const read = (who: Who) => outcome(() => content().listPublishedItems({}, as(who)));
-    expect(await read('guest')).toBe(await read('powerless'));
+    expect(await read('guest')).toBe(await read('plainMember'));
+    expect(await read('guest')).not.toBe(await read('powerless'));
     await events().saveOccurrence(
       { occurrence: { ...occurrence(), title: 'Members dinner', visibility: EventVisibility.MEMBERS, startsAt: timestampFromDate(new Date('2026-11-21T23:00:00Z')) } },
       as('verified'),
@@ -281,10 +282,11 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     expect(read).not.toContain('Board only');
   });
 
-  it.each(ROWS)('%s: a partly checked holder gets what a member with no power group gets', async (_name, call) => {
+  it.each(ROWS)('%s: a partly checked holder, or a guest, gets what a member with no power group gets', async (_name, call) => {
     const member = await outcome(() => call('plainMember'));
     expect(await outcome(() => call('affiliateUnchecked'))).toBe(member);
     expect(await outcome(() => call('unnamed'))).toBe(member);
+    expect(await outcome(() => call('guest'))).toBe(member);
     expect(await outcome(() => call('verified'))).not.toBe(member);
   });
 

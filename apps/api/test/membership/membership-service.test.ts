@@ -11,6 +11,7 @@ import { AccountRoute, MemberStatus, MembershipService, Verification } from '../
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import { type Api, MEMBER, NOW, as, dump, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
+import { accountId } from '../helpers/standing.js';
 
 const JOINER = as('joiner-token');
 const JOINER2 = as('joiner2-token');
@@ -268,10 +269,10 @@ describe.skipIf(!live)('MembershipService', () => {
 
     it('does not approve an other-group match as a member: it is rejected or granted as an affiliate', async () => {
       await membership.submitSignup({ lastName: LAST, membershipNumber: NUMBER }, as('affiliate-token'));
-      const row = await signupRow('sub-affiliate');
+      const row = await signupRow(accountId('sub-affiliate'));
       await report(row?.id as string, 'verified_other_group');
       await expect(membership.approveSignup({ requestId: row?.id as string }, APPROVER)).rejects.toMatchObject({ code: Code.FailedPrecondition });
-      expect(await signupRow('sub-affiliate')).toMatchObject({ decision: 'pending' });
+      expect(await signupRow(accountId('sub-affiliate'))).toMatchObject({ decision: 'pending' });
     });
 
     it('does not approve a sign-up whose account was removed meanwhile, and changes nothing', async () => {
@@ -313,32 +314,38 @@ describe.skipIf(!live)('MembershipService', () => {
 
   describe('GrantAffiliate', () => {
     it('grants an other-group match affiliate standing from the verifier’s date, closing its sign-up', async () => {
-      await expect(membership.grantAffiliate({ subject: 'sub-affiliate' }, APPROVER)).rejects.toMatchObject({ code: Code.PermissionDenied });
-      const { account: granted } = await membership.grantAffiliate({ subject: 'sub-affiliate' }, WEBMASTER);
+      await expect(membership.grantAffiliate({ subject: accountId('sub-affiliate') }, APPROVER)).rejects.toMatchObject({ code: Code.PermissionDenied });
+      const { account: granted } = await membership.grantAffiliate({ subject: accountId('sub-affiliate') }, WEBMASTER);
       expect(granted).toMatchObject({ status: MemberStatus.AFFILIATE, verifiedOn: { year: 2026, month: 10, day: 20 } });
-      expect(await account('sub-affiliate')).toMatchObject({ status: 'affiliate', affiliate_granted_by_sub: 'sub-webmaster', verified_on: '2026-10-20' });
-      expect(await signupRow('sub-affiliate')).toMatchObject({ decision: 'approved', decided_by_sub: 'sub-webmaster' });
-      expect((await audits('sub-affiliate')).map((a) => [a.action, a.payload])).toEqual([['grant_affiliate_verified', {}]]);
+      expect(await account(accountId('sub-affiliate'))).toMatchObject({ status: 'affiliate', affiliate_granted_by_sub: 'sub-webmaster', verified_on: '2026-10-20' });
+      expect(await signupRow(accountId('sub-affiliate'))).toMatchObject({ decision: 'approved', decided_by_sub: 'sub-webmaster' });
+      expect((await audits(accountId('sub-affiliate'))).map((a) => [a.action, a.payload])).toEqual([['grant_affiliate_verified', {}]]);
     });
 
     it('grants on the grantor’s attestation when the verifier’s result was not an other-group match', async () => {
-      await api.pool.query(`INSERT INTO signup_request (sub, display_name, email) VALUES ('sub-rvc-notfound', 'Sage Example', 'sage@example.org')`);
-      await report((await signupRow('sub-rvc-notfound'))?.id as string, 'not_found');
-      const { account: granted } = await membership.grantAffiliate({ subject: 'sub-rvc-notfound' }, ADMIN);
+      await api.pool.query(`INSERT INTO signup_request (sub, display_name, email) VALUES ('${accountId('sub-rvc-notfound')}', 'Sage Example', 'sage@example.org')`);
+      await report((await signupRow(accountId('sub-rvc-notfound')))?.id as string, 'not_found');
+      const { account: granted } = await membership.grantAffiliate({ subject: accountId('sub-rvc-notfound') }, ADMIN);
       expect(granted?.verifiedOn).toEqual(expect.objectContaining({ year: 2026, month: 10, day: 22 }));
-      expect((await audits('sub-rvc-notfound')).map((a) => a.action)).toEqual(['grant_affiliate_attested']);
+      expect((await audits(accountId('sub-rvc-notfound'))).map((a) => a.action)).toEqual(['grant_affiliate_attested']);
     });
 
     it('grants an invited affiliate with no verifier result on the grantor’s attestation, as of today', async () => {
-      const { account: granted } = await membership.grantAffiliate({ subject: 'sub-invited-rvc' }, ADMIN);
+      const { account: granted } = await membership.grantAffiliate({ subject: accountId('sub-invited-rvc') }, ADMIN);
       expect(granted).toMatchObject({ status: MemberStatus.AFFILIATE, route: AccountRoute.ADMIN_GRANT, verifiedOn: { year: 2026, month: 10, day: 22 } });
-      expect((await audits('sub-invited-rvc')).map((a) => [a.action, a.actor_sub, a.payload])).toEqual([['grant_affiliate_attested', 'sub-admin', {}]]);
+      expect((await audits(accountId('sub-invited-rvc'))).map((a) => [a.action, a.actor_sub, a.payload])).toEqual([['grant_affiliate_attested', 'sub-admin', {}]]);
     });
 
     it('refuses a member, an affiliate, a removed account and a malformed subject', async () => {
-      await expect(membership.grantAffiliate({ subject: 'sub-member' }, ADMIN)).rejects.toMatchObject({ code: Code.FailedPrecondition });
-      await expect(membership.grantAffiliate({ subject: 'sub-affiliate' }, ADMIN)).rejects.toMatchObject({ code: Code.FailedPrecondition });
-      await expect(membership.grantAffiliate({ subject: 'sub-admin' }, ADMIN)).rejects.toMatchObject({ code: Code.PermissionDenied, rawMessage: 'no one grants themselves' });
+      const [plain, gone] = [accountId('sub-plain-member'), accountId('sub-gone-member')];
+      await api.pool.query(
+        `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on, removed_at)
+         VALUES ($1, 'member', 'signup', 'sub-admin', now(), '2026-10-01', NULL), ($2, 'removed', 'signup', 'sub-admin', now(), '2026-10-01', now())`,
+        [plain, gone],
+      );
+      for (const subject of [plain, gone]) await expect(membership.grantAffiliate({ subject }, ADMIN)).rejects.toMatchObject({ code: Code.FailedPrecondition });
+      await expect(membership.grantAffiliate({ subject: accountId('sub-affiliate') }, ADMIN)).rejects.toMatchObject({ code: Code.FailedPrecondition });
+      // No one grants themselves: members-page.test.ts.
       await expect(membership.grantAffiliate({ subject: '' }, ADMIN)).rejects.toMatchObject({ code: Code.InvalidArgument });
       await expect(membership.grantAffiliate({ subject: 's'.repeat(256) }, ADMIN)).rejects.toMatchObject({ code: Code.InvalidArgument });
     });
@@ -356,7 +363,7 @@ describe.skipIf(!live)('MembershipService', () => {
       const { members } = await membership.listMembers({}, APPROVER);
       const bySubject = new Map(members.map((m) => [m.subject, m]));
       expect(bySubject.get('sub-joiner')).toMatchObject({ displayName: 'Jamie Example', email: 'jamie@example.org', status: MemberStatus.MEMBER, recheckDue: false });
-      expect(bySubject.get('sub-affiliate')).toMatchObject({ status: MemberStatus.AFFILIATE });
+      expect(bySubject.get(accountId('sub-affiliate'))).toMatchObject({ status: MemberStatus.AFFILIATE });
       expect(bySubject.get('sub-old')).toMatchObject({ displayName: '', route: AccountRoute.INVITE, recheckDue: true });
       expect(bySubject.get('sub-grace')).toMatchObject({ recheckDue: false });
       expect(bySubject.get('sub-undated')).toMatchObject({ recheckDue: true });
@@ -375,7 +382,6 @@ describe.skipIf(!live)('MembershipService', () => {
       await expect(membership.removeMember({ subject: 'sub-joiner' }, APPROVER)).rejects.toMatchObject({ code: Code.FailedPrecondition });
       await expect(membership.removeMember({ subject: 'sub-nobody' }, APPROVER)).rejects.toMatchObject({ code: Code.NotFound });
       await expect(membership.removeMember({ subject: 'sub-old' }, MEMBER)).rejects.toMatchObject({ code: Code.PermissionDenied });
-      await expect(membership.grantAffiliate({ subject: 'sub-joiner' }, ADMIN)).rejects.toMatchObject({ code: Code.FailedPrecondition });
     });
   });
 
@@ -399,7 +405,7 @@ describe.skipIf(!live)('MembershipService', () => {
       await expect(membership.confirmMember({ subject: 'sub-approver' }, APPROVER)).rejects.toMatchObject({ code: Code.PermissionDenied, rawMessage: 'no one confirms themselves' });
       await expect(membership.confirmMember({ subject: 'sub-grace' }, WEBMASTER)).rejects.toMatchObject({ code: Code.PermissionDenied });
       await expect(membership.confirmMember({ subject: 'sub-grace' }, MEMBER)).rejects.toMatchObject({ code: Code.PermissionDenied });
-      for (const subject of ['sub-affiliate', 'sub-joiner', 'sub-joiner2']) {
+      for (const subject of [accountId('sub-affiliate'), 'sub-joiner', 'sub-joiner2']) {
         await expect(membership.confirmMember({ subject }, APPROVER)).rejects.toMatchObject({ code: Code.FailedPrecondition });
       }
       await expect(membership.confirmMember({ subject: 'sub-nobody' }, APPROVER)).rejects.toMatchObject({ code: Code.NotFound });

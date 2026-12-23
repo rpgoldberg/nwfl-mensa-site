@@ -150,6 +150,8 @@ const FROZEN: Record<Name, unknown[]> = {
     // signup_request again (the profile's erasure) and signup_claim_release.
     { function: 'signup_request_correct_number(uuid,text,text,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     { function: 'signup_request_erase(uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
+    // 0048: the trigger on signup_request that deletes its one row of signup_late_check with the record; it reads no PDF.
+    { function: 'signup_request_late_check_erased()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
     // NAME-HISTORY (0047): the two triggers on signup_request. One keeps the names before a change in member_name_history, or
     // empties it with the record; the other says whether the check confirmed the names on file. Neither reads or writes a PDF.
     { function: 'signup_request_name_history()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },

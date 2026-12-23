@@ -278,8 +278,8 @@ grant. `CHAPTER_GROUP_NAME` (e.g. `Northwest Florida Mensa`, one of
 when off) tells a chapter member from a guest by the local group the
 membership check reported, compared each time a standing is read
 (`src/auth/standing.ts`): only the reported group is stored. Guests follow one
-policy (`guestPolicy`): the public's pages, events as members see them, no
-officer power but by that grant. Every rule of the unit (the invite route for officers, the first
+policy (`guestPolicy`): they read what members read, and hold no officer
+power but by that grant. Every rule of the unit (the invite route for officers, the first
 name, the hand-approval rule, guest approval, approval by the report) applies
 only with the switch on; off, the API behaves as before. One startup line
 names the mode.
@@ -350,6 +350,26 @@ by the handler for a precise answer, and by the database (`0007`).
   changes no group or account there. The list holds the latest 50 rejections,
   with no paging (`MAX_REJECTED_LISTED`); when it is full the site says
   "Showing the latest 50", so an older one is never hidden without a word.
+- **A sign-up the check has not answered** (`src/membership/late-check.ts`,
+  migration `0048`), while `OFFICER_VERIFY` is on: for its first 24 hours no
+  one approves or grants it by hand (`awaiting_check`; FAILED_PRECONDITION);
+  after that an approver may, with `confirmed_warning`. A report that arrives
+  after such an approval is kept in `signup_late_check` and listed for the
+  approvers (`late_checks`) until one of them has seen it
+  (`MarkLateCheckSeen`). It changes neither the sign-up nor the account, and
+  goes with the person's record. When the name was changed after the approval,
+  the list says so (`name_changed`): the answer is about the name before.
+  A report names the sign-up, not the question it answers. So while that first
+  answer may still come, a fresh check is taken for the names of the sign-up
+  only (`openQuestion`), and a report answers a fresh check only once the
+  checker was given it (`givenSinceAsked`).
+- **A decision is on what its card showed** (`src/membership/seen-card.ts`):
+  each open sign-up is listed with `seen`, a digest of the whole card and of
+  what its decision rests on. ApproveSignup, RejectSignup and GrantAffiliate
+  send it back; it is compared under the sign-up's lock, and one that has
+  changed since is refused (ABORTED), with nothing written. Without `seen` (an
+  earlier site) all is as before, but an unanswered sign-up is then never
+  approved or granted while `OFFICER_VERIFY` is on.
 - **Erasing a sign-up record, and correcting a number** (PROFILE-ERASE,
   `src/membership/service.ts`, migration `0036`): the Admin alone, never on
   their own sign-up. `ListSignupRecords` lists the decided sign-ups not yet
@@ -1400,7 +1420,7 @@ Ops notes:
   tables, and `COPY ... FROM` is refused for a role under RLS. CNPG's
   backups and the restore drill are physical and not affected.
 - After a roll, this lists exactly the tables of `0037` and those a later
-  migration forces it on (the last is `0047`, `member_name_history`):
+  migration forces it on (the last is `0048`, `signup_late_check`):
   `SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relrowsecurity AND relforcerowsecurity ORDER BY 1`.
 - The rollback is `rollback/lgn4_rls_off.sql`, outside `migrations/` so the
   Job never applies it by itself; its header gives the steps (copy it in as
