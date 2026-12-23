@@ -244,7 +244,11 @@ describe.skipIf(!live)('schema after NEWS-RENDER R2 (0038)', () => {
     });
 
     it('adds no trigger or rule on the new tables, and no domain', async () => {
-      expect((await owner.query(`SELECT 1 FROM pg_trigger WHERE NOT tgisinternal AND tgrelid::regclass::text IN ('edition_layout', 'standing_piece')`)).rowCount).toBe(0);
+      // But for the one the picture sets' migration puts on each later: no set goes into an issue (picture-sets.test.ts).
+      expect((await owner.query(`SELECT tgrelid::regclass || ' ' || tgname AS t FROM pg_trigger WHERE NOT tgisinternal AND tgrelid::regclass::text IN ('edition_layout', 'standing_piece') ORDER BY 1`)).rows).toEqual([
+        { t: 'edition_layout edition_layout_no_picture_set' },
+        { t: 'standing_piece standing_piece_no_picture_set' },
+      ]);
       expect((await owner.query(`SELECT 1 FROM pg_rewrite WHERE ev_class::regclass::text IN ('edition_layout', 'standing_piece')`)).rowCount).toBe(0);
       expect((await owner.query(`SELECT 1 FROM pg_type WHERE typtype = 'd' AND typnamespace = 'public'::regnamespace`)).rowCount).toBe(0);
     });
