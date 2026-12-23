@@ -154,8 +154,8 @@ export function sourceProblems(files: ReadonlyArray<{ file: string; source: stri
   return found;
 }
 
-/** The files that call the picture store. None yet. */
-const PICTURE_STORE_CLIENTS: ReadonlySet<string> = new Set([]);
+/** The one file that calls the picture store. Frozen. */
+const PICTURE_STORE_CLIENTS: ReadonlySet<string> = new Set(['src/pictures/store.ts']);
 
 /** Where a picture's bytes may be: the picture code, and the generated code of the picture store. */
 const PICTURES = /^src\/(?:pictures\/|gen\/media\/pictures\/)/;
@@ -480,6 +480,9 @@ describe('UNTRUSTED-PDF-GATE: each check catches what it guards', () => {
     const file = 'src/grpc/store-server.ts';
     const source = "import { PictureStoreService } from '../gen/media/pictures/v1/picture_store_pb.js';\nexport const routes = (router) => router.service(PictureStoreService, keepChunks);";
     expect(pictureProblems([{ file, source }])).toEqual([violation(`${file} imports the picture store's code, and only PICTURE_STORE_CLIENTS may`, `${file}:1`)]);
+    // Its client may import it, and serve nothing.
+    const client = 'src/pictures/store.ts';
+    expect(pictureProblems([{ file: client, source }])).toEqual([violation(`${client} calls the picture store and registers a service: it is a client only`, `${client}:2`)]);
   });
 
   it('(c) flags a server that answers for a service that is not ours', () => {
