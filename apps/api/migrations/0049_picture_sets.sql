@@ -451,7 +451,8 @@ DECLARE
 BEGIN
   SELECT i.kind INTO v_kind FROM content_item i WHERE i.id = NEW.item_id;
   IF v_kind IS NULL THEN
-    RAISE EXCEPTION 'the piece is not there yet' USING ERRCODE = '55000';
+    -- The code of a missing key, as before this file: it is that, or a piece made in this same statement.
+    RAISE EXCEPTION 'the piece is not there yet' USING ERRCODE = '23503';
   END IF;
   IF v_kind <> 'picture_set' THEN
     RETURN NEW;
@@ -482,7 +483,8 @@ DECLARE
 BEGIN
   SELECT i.kind INTO v_kind FROM content_item i WHERE i.id = NEW.item_id;
   IF v_kind IS NULL THEN
-    RAISE EXCEPTION 'the piece is not there yet' USING ERRCODE = '55000';
+    -- The code of a missing key, as before this file: it is that, or a piece made in this same statement.
+    RAISE EXCEPTION 'the piece is not there yet' USING ERRCODE = '23503';
   END IF;
   IF v_kind = 'picture_set' THEN
     RAISE EXCEPTION 'a picture set does not go into an issue' USING ERRCODE = '55000';

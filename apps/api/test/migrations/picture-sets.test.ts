@@ -943,7 +943,7 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
         `INSERT INTO content_version (item_id, n, title, created_by_sub, acting_office_id) VALUES ($1, 1, 'At once', 'sub-pub', $2)`,
         `, v AS (INSERT INTO content_version (id, item_id, n, title, created_by_sub, acting_office_id) VALUES (gen_random_uuid(), $1, 1, 'At once', 'sub-pub', $2) RETURNING id) INSERT INTO edition_item (edition_id, item_id, version_id) SELECT '${edition}', $1, v.id FROM v`,
       ];
-      for (const db of [pool, owner]) for (const rest of ways) expect(await run(db, made('picture_set', rest).replace(')) ,', ')),'), [randomUUID(), office]), rest).toMatchObject({ code: STATE });
+      for (const db of [pool, owner]) for (const rest of ways) expect(await run(db, made('picture_set', rest).replace(')) ,', ')),'), [randomUUID(), office]), rest).toMatchObject({ code: FOREIGN_KEY, message: 'the piece is not there yet' });
       expect((await pool.query(`SELECT 1 FROM content_item WHERE slug LIKE 'at-once-%'`)).rowCount).toBe(0);
       // A pin of its own, its version being there already.
       const there = await emptySet();
