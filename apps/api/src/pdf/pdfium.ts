@@ -64,6 +64,12 @@ const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
 /** `first`, then `then`. */
 const times = ([a, b, c, d, e, f]: Matrix, [A, B, C, D, E, F]: Matrix): Matrix => [a * A + b * C, a * B + b * D, c * A + d * C, c * B + d * D, e * A + f * C + E, e * B + f * D + F];
 
+/** The matrix that undoes another; null for one that flattens the page. */
+function inverted([a, b, c, d, e, f]: Matrix): Matrix | null {
+  const det = a * d - b * c;
+  return det === 0 ? null : [d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det];
+}
+
 /** The box around a box's corners carried by a matrix. */
 function transformed(box: Box, [a, b, c, d, e, f]: Matrix): Box {
   const corners = [
@@ -76,6 +82,10 @@ function transformed(box: Box, [a, b, c, d, e, f]: Matrix): Box {
   const ys = corners.map(([, y]) => y);
   return { left: Math.min(...xs), right: Math.max(...xs), bottom: Math.min(...ys), top: Math.max(...ys) };
 }
+
+/** Page.unevenArea: pixels a point, and how many pixels one drawing may have (four bytes each). */
+const AREA_SCALE = 2;
+const MAX_AREA_PIXELS = 8_000_000;
 
 /** An open document: the bytes stay in wasm memory until it is closed. */
 export class Document {
@@ -183,6 +193,21 @@ export class Page {
     return this.m.FPDF_GetPageHeightF(this.handle);
   }
 
+  /** Whether a picture (from 0, in pictureContents' order) is a stencil: one bit a pixel and no colours of its own, painted through in the colour set on the page. */
+  isStencil(n: number): boolean {
+    const m = this.m;
+    // FPDF_IMAGEOBJ_METADATA: width, height, two resolutions, bits a pixel, colour space (0 is none known), marked content.
+    const at = rt(m).wasmExports.malloc(28);
+    try {
+      const object = this.imageObjects().reverse()[n]?.object;
+      if (object === undefined || !m.FPDFImageObj_GetImageMetadata(object, this.handle, at)) return true;
+      const [bits, space] = new Uint32Array(rt(m).HEAPU8.buffer, at + 16, 2);
+      return bits === 1 && space === 0;
+    } finally {
+      rt(m).wasmExports.free(at);
+    }
+  }
+
   /** The bounds of every picture drawn directly on the page. */
   pictures(): Box[] {
     return this.bounds(true);
@@ -247,9 +272,10 @@ export class Page {
     }
   }
 
-  private imageObjects(): Array<{ object: number; box: Box }> {
+  /** `matrix` carries the unit square the picture fills to its place on the page. */
+  private imageObjects(): Array<{ object: number; box: Box; matrix: Matrix }> {
     const m = this.m;
-    const out: Array<{ object: number; box: Box }> = [];
+    const out: Array<{ object: number; box: Box; matrix: Matrix }> = [];
     // FS_RECTF's four floats (FPDFPageObj_GetBounds), then FS_MATRIX's six.
     const at = rt(m).wasmExports.malloc(40);
     try {
@@ -261,7 +287,8 @@ export class Page {
         if (type === FPDF_PAGEOBJ_IMAGE) {
           m.FPDFPageObj_GetBounds(object, at, at + 4, at + 8, at + 12);
           const [left = 0, bottom = 0, right = 0, top = 0] = new Float32Array(rt(m).HEAPU8.buffer, at, 4);
-          out.push({ object, box: transformed({ left, bottom, right, top }, matrix) });
+          m.FPDFPageObj_GetMatrix(object, at + 16);
+          out.push({ object, box: transformed({ left, bottom, right, top }, matrix), matrix: times([...new Float32Array(rt(m).HEAPU8.buffer, at + 16, 6)] as Matrix, matrix) });
         } else if (type === FPDF_PAGEOBJ_FORM) {
           m.FPDFPageObj_GetMatrix(object, at + 16);
           const inner = [...new Float32Array(rt(m).HEAPU8.buffer, at + 16, 6)] as Matrix;
@@ -676,6 +703,101 @@ export class Page {
     return cost;
   }
 
+  /** The matrix that draws this area of the page into a bitmap at `scale` pixels a point, its top left at the bitmap's, y down; null when the page has no size. */
+  private areaMatrix(area: Box, scale: number): Matrix | null {
+    const m = this.m;
+    const at = rt(m).wasmExports.malloc(8);
+    try {
+      // PDFium draws page points through the page's display matrix (to a device of the page's size in points), then
+      // through ours. Ours undoes the display matrix (read from three points, to a thousandth of a point) and carries
+      // the area's top left to the bitmap's, at `scale`, y down.
+      const fine = 1024;
+      const device = (x: number, y: number): [number, number] => {
+        m.FPDF_PageToDevice(this.handle, 0, 0, Math.round(this.width * fine), Math.round(this.height * fine), 0, x, y, at, at + 4);
+        const [dx = 0, dy = 0] = new Int32Array(rt(m).HEAPU8.buffer, at, 2);
+        return [dx / fine, dy / fine];
+      };
+      const [e, f] = device(0, 0);
+      const [ax, ay] = device(1, 0);
+      const [cx, cy] = device(0, 1);
+      // The display matrix [a b c d e f] and its inverse; then the inverse, then (x - left, top - y) times the scale.
+      const inverse = inverted([ax - e, ay - f, cx - e, cy - f, e, f]);
+      return inverse && times(inverse, [scale, 0, 0, -scale, -area.left * scale, area.top * scale]);
+    } finally {
+      rt(m).wasmExports.free(at);
+    }
+  }
+
+  /**
+   * Whether these areas of a picture (from 0, in pictureContents' order; in its own pixels, from its top left corner) are each one
+   * colour on the page as it is drawn, whatever lies over or under the picture: the first that is not, by its place, -1 when all
+   * are, or null when the page cannot be drawn within MAX_DRAW_COST. What is drawn inside `apart` is left out, and so is an edge
+   * of a pixel or two, where an area's colour runs into its neighbour's.
+   */
+  unevenArea(n: number, size: { width: number; height: number }, areas: ReadonlyArray<readonly [number, number, number, number]>, apart: readonly Box[], tolerance: number): number | null {
+    const m = this.m;
+    const picture = this.imageObjects().reverse()[n];
+    const toPicture = picture === undefined ? null : inverted(picture.matrix);
+    const seen = this.visible();
+    if (picture === undefined || toPicture === null || seen === null) return null;
+    const area = { left: Math.max(picture.box.left, seen.left), right: Math.min(picture.box.right, seen.right), bottom: Math.max(picture.box.bottom, seen.bottom), top: Math.min(picture.box.top, seen.top) };
+    // Nothing of the picture is on the page a viewer shows.
+    if (area.left >= area.right || area.bottom >= area.top) return -1;
+    if (this.drawCost(area) > MAX_DRAW_COST) return null;
+    const scale = Math.min(AREA_SCALE, Math.sqrt(MAX_AREA_PIXELS / ((area.right - area.left) * (area.top - area.bottom))));
+    const [width, height] = [Math.ceil((area.right - area.left) * scale), Math.ceil((area.top - area.bottom) * scale)];
+    const ours = this.areaMatrix(area, scale);
+    const bitmap = ours === null ? 0 : m.FPDFBitmap_Create(width, height, 0);
+    if (ours === null || bitmap === 0) return null;
+    const at = rt(m).wasmExports.malloc(40);
+    try {
+      new Float32Array(rt(m).HEAPU8.buffer, at, 6).set(ours);
+      new Float32Array(rt(m).HEAPU8.buffer, at + 24, 4).set([0, 0, width, height]);
+      m.FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xffffffff);
+      m.FPDF_RenderPageBitmapWithMatrix(bitmap, this.handle, at, at + 24, 0);
+      const [stride, start, pixels] = [m.FPDFBitmap_GetStride(bitmap), m.FPDFBitmap_GetBuffer(bitmap), rt(m).HEAPU8];
+      // How many of the picture's pixels one step of the bitmap crosses, each way; an edge is that and a half, and one of its own.
+      const [a, b, c, d, e, f] = toPicture;
+      const edgeX = 1 + (1.5 * size.width * Math.hypot(a, c)) / scale;
+      const edgeY = 1 + (1.5 * size.height * Math.hypot(b, d)) / scale;
+      // The bitmap's rows and columns (from, to) that meet a box of the page.
+      const cells = (box: Box): [number, number, number, number] => [
+        Math.max(0, Math.floor((box.left - area.left) * scale)),
+        Math.min(width, Math.ceil((box.right - area.left) * scale)),
+        Math.max(0, Math.floor((area.top - box.top) * scale)),
+        Math.min(height, Math.ceil((area.top - box.bottom) * scale)),
+      ];
+      const left = new Uint8Array(width * height);
+      for (const box of apart) {
+        const [x0, x1, y0, y1] = cells(box);
+        for (let row = y0; row < y1 && x0 < x1; row++) left.fill(1, row * width + x0, row * width + x1);
+      }
+      return areas.findIndex(([x0, y0, x1, y1]) => {
+        const least = [255, 255, 255];
+        const most = [0, 0, 0];
+        const place = transformed({ left: x0 / size.width, right: x1 / size.width, bottom: 1 - y1 / size.height, top: 1 - y0 / size.height }, picture.matrix);
+        const [from, to, first, last] = cells(place);
+        for (let row = first; row < last; row++) {
+          for (let column = from; column < to; column++) {
+            if (left[row * width + column] === 1) continue;
+            const [x, y] = [area.left + (column + 0.5) / scale, area.top - (row + 0.5) / scale];
+            const [u, v] = [(a * x + c * y + e) * size.width, (1 - (b * x + d * y + f)) * size.height];
+            if (u < x0 + edgeX || u > x1 - edgeX || v < y0 + edgeY || v > y1 - edgeY) continue;
+            for (let channel = 0; channel < 3; channel++) {
+              const value = pixels[start + row * stride + column * 4 + channel] as number;
+              least[channel] = Math.min(least[channel] as number, value);
+              most[channel] = Math.max(most[channel] as number, value);
+            }
+          }
+        }
+        return most.some((value, channel) => value - (least[channel] as number) > tolerance);
+      });
+    } finally {
+      rt(m).wasmExports.free(at);
+      m.FPDFBitmap_Destroy(bitmap);
+    }
+  }
+
   /**
    * The page's area drawn at SHOW_SCALE (each pixel's luminance, a row at a time, y down) with every object, and without
    * these; null when PDFium cannot, or (fix round 4) when drawing it would cost more than MAX_DRAW_COST (Page.drawCost),
@@ -691,24 +813,8 @@ export class Page {
     const height = Math.ceil((area.top - area.bottom) * SHOW_SCALE);
     const at = rt(m).wasmExports.malloc(64);
     try {
-      // PDFium draws page points through the page's display matrix (to a device of the page's size in points), then
-      // through ours. Ours undoes the display matrix (read from three points, to a thousandth of a point) and carries
-      // the area's top left to the bitmap's, at SHOW_SCALE, y down.
-      const fine = 1024;
-      const device = (x: number, y: number): [number, number] => {
-        m.FPDF_PageToDevice(this.handle, 0, 0, Math.round(this.width * fine), Math.round(this.height * fine), 0, x, y, at, at + 4);
-        const [dx = 0, dy = 0] = new Int32Array(rt(m).HEAPU8.buffer, at, 2);
-        return [dx / fine, dy / fine];
-      };
-      const [e, f] = device(0, 0);
-      const [ax, ay] = device(1, 0);
-      const [cx, cy] = device(0, 1);
-      // The display matrix [a b c d e f] and its inverse; then the inverse, then (x - left, top - y) times the scale.
-      const [a, b, c, d] = [ax - e, ay - f, cx - e, cy - f];
-      const det = a * d - b * c;
-      if (det === 0) return null;
-      const inverse: Matrix = [d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det];
-      const ours = times(inverse, [SHOW_SCALE, 0, 0, -SHOW_SCALE, -area.left * SHOW_SCALE, area.top * SHOW_SCALE]);
+      const ours = this.areaMatrix(area, SHOW_SCALE);
+      if (ours === null) return null;
       new Float32Array(rt(m).HEAPU8.buffer, at + 16, 6).set(ours);
       new Float32Array(rt(m).HEAPU8.buffer, at + 40, 4).set([0, 0, width, height]);
       const render = (): Float32Array | null => {

@@ -22,7 +22,11 @@
 //     the page draws them), compared by their content. A picture claimed as cut
 //     is nowhere on the public page. A picture painted over in part ({ picture,
 //     painted }) is gone too, and one new picture stands for it: as large, one
-//     colour in every claimed area, and the same everywhere else.
+//     colour in every claimed area, where it was not that before, and the same
+//     everywhere else. The area is one colour on the page as it is drawn, too,
+//     apart from the words there, which are compared as words. A picture with a
+//     mask, or one that is drawn in more places than one, is never taken as
+//     painted: the mask, or the other place, could still show what was there.
 //   - A page with no word in one of the files is claimed as such (noWords): a
 //     person has looked at it. Only there, and only when each page is one
 //     picture and no more, may that picture be another one: a scan that had to
@@ -36,6 +40,7 @@
 // being looked at before the bundle is made.
 // ============================================================================
 import { createHash } from 'node:crypto';
+import { PDFBool, PDFDict, PDFDocument, PDFName, type PDFObject, PDFStream } from '@cantoo/pdf-lib';
 import { canonicalJson } from '../content/hash.js';
 import { type Box, type PageChar, hull, matchedChars } from '../pdf/match.js';
 import { Document, type Page, pdfium } from '../pdf/pdfium.js';
@@ -131,6 +136,10 @@ interface PageWords {
   pictures: Array<{ box: Box; sha256: string }>;
   /** A picture's pixels, by its place in `pictures`; null when they cannot be read. */
   pixels: (n: number) => ReturnType<Page['picturePixels']>;
+  /** Whether this picture has a mask of any kind, or the page has one that size with a mask. */
+  masked: (n: number) => boolean;
+  /** Page.unevenArea, apart from the page's words. */
+  uneven: (n: number, size: { width: number; height: number }, areas: readonly Area[]) => number | null;
 }
 
 function wordsIn(chars: readonly PageChar[]): number[][] {
@@ -147,12 +156,41 @@ function wordsIn(chars: readonly PageChar[]): number[][] {
 
 const textOf = ({ chars }: PageWords, word: readonly number[]): string => word.map((i) => chars[i]?.text).join('').normalize('NFKC').toLowerCase();
 
+/** A character's box and a point around it, for what of its ink reaches over. */
+const grown = ({ left, right, bottom, top }: Box): Box => ({ left: left - 1, right: right + 1, bottom: bottom - 1, top: top + 1 });
+
+/** For each page, the sizes of its pictures, in its forms at any depth too, that have a mask of any kind or are a stencil. */
+async function maskedSizes(bytes: Uint8Array): Promise<Array<Set<string>>> {
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  return doc.getPages().map((page) => {
+    const sizes = new Set<string>();
+    const seen = new Set<PDFObject>();
+    const look = (resources: PDFObject | undefined): void => {
+      const names = resources instanceof PDFDict ? resources.lookup(PDFName.of('XObject')) : undefined;
+      if (!(names instanceof PDFDict)) return;
+      for (const [name] of names.entries()) {
+        const drawn = names.lookup(name);
+        if (!(drawn instanceof PDFStream) || seen.has(drawn)) continue;
+        seen.add(drawn);
+        const { dict } = drawn;
+        if (dict.lookup(PDFName.of('Subtype')) === PDFName.of('Form')) look(dict.lookup(PDFName.of('Resources')));
+        else if (['SMask', 'Mask'].some((key) => dict.has(PDFName.of(key))) || dict.lookup(PDFName.of('ImageMask')) === PDFBool.True) sizes.add(`${String(dict.lookup(PDFName.of('Width')))}x${String(dict.lookup(PDFName.of('Height')))}`);
+      }
+    };
+    look(page.node.Resources());
+    return sizes;
+  });
+}
+
 /** An open PDF, read a page at a time. */
 class Pages {
   private constructor(
     private readonly doc: Document,
     readonly audience: string,
   ) {}
+
+  /** For each page, the sizes ("96x48") of its pictures that have a soft mask, a mask or a colour key, or are one; see findMasks. */
+  private masks: Array<Set<string>> | undefined;
 
   static async open(bytes: Uint8Array, audience: string): Promise<Pages> {
     const doc = Document.open(await pdfium(), bytes);
@@ -164,6 +202,18 @@ class Pages {
     throw new LoadError(`page ${broken + 1} of the ${audience} PDF cannot be opened`);
   }
 
+  /** Looks for masks in the file itself, since PDFium names none. A file that cannot be read so has no answer, and every picture counts as masked. */
+  async findMasks(bytes: Uint8Array): Promise<void> {
+    this.masks = await maskedSizes(bytes).catch(() => undefined);
+  }
+
+  /** In how many places of the whole document a picture with this content is drawn. */
+  places(sha256: string): number {
+    this.drawn ??= Array.from({ length: this.count }, (_, index) => this.read(index).pictures.map((picture) => picture.sha256)).flat();
+    return this.drawn.filter((digest) => digest === sha256).length;
+  }
+  private drawn: string[] | undefined;
+
   get count(): number {
     return this.doc.pageCount;
   }
@@ -173,7 +223,17 @@ class Pages {
     this.doc.flatten(index);
     return this.doc.page(index, (page) => {
       const { chars } = page.chars();
-      return { chars, words: wordsIn(chars), pictures: page.pictureContents(), pixels: (n) => this.doc.page(index, (again) => again.picturePixels(n)) };
+      return {
+        chars,
+        words: wordsIn(chars),
+        pictures: page.pictureContents(),
+        pixels: (n) => this.doc.page(index, (again) => again.picturePixels(n)),
+        masked: (n) => this.doc.page(index, (again) => {
+          const size = again.picturePixels(n);
+          return size === null || again.isStencil(n) || this.masks === undefined || this.masks[index]?.has(`${size.width}x${size.height}`) !== false;
+        }),
+        uneven: (n, size, areas) => this.doc.page(index, (again) => again.unevenArea(n, size, areas, chars.flatMap((c) => (c.box === null ? [] : [grown(c.box)])), SAME_PIXEL)),
+      };
     });
   }
 
@@ -261,7 +321,7 @@ function markedWords({ chars, words }: PageWords, quotes: readonly string[]): nu
 }
 
 /** One page of both files: the public one is the members one without what was claimed. Returns how many of the cutting tool's lines it has. */
-function comparePage(page: number, full: PageWords, shown: PageWords, claims: Claimed, quotes: readonly string[]): number {
+function comparePage(page: number, full: PageWords, shown: PageWords, claims: Claimed, quotes: readonly string[], places: Places): number {
   const { words: claimed } = claims;
   const text = (of: PageWords) => (n: number): string => textOf(of, of.words[n] as number[]);
   const publicWords = shown.words.map((word) => textOf(shown, word));
@@ -277,18 +337,18 @@ function comparePage(page: number, full: PageWords, shown: PageWords, claims: Cl
   const passages = markedWords(full, quotes).filter((n) => !claimed.has(n));
   const torn = above0(difference(passages.map(text(full)), markedWords(shown, quotes).map(text(shown))).values());
   if (torn > 0) throw new LoadError(`page ${page} of the public PDF has ${some(torn, 'word')} of a marked passage, and not as that passage`);
-  comparePictures(page, full, shown, claims);
+  comparePictures(page, full, shown, claims, places);
   return captions.length;
 }
 
 /** The public page's pictures are the members page's without the claimed ones, each painted one with its new picture in its place. */
-function comparePictures(page: number, full: PageWords, shown: PageWords, { pictures, painted, noWords }: Claimed): void {
+function comparePictures(page: number, full: PageWords, shown: PageWords, { pictures, painted, noWords }: Claimed, places: Places): void {
   const digests = (of: PageWords): string[] => of.pictures.map((picture) => picture.sha256);
   const gone = new Set(digests(full).filter((_digest, n) => pictures.has(n) || painted.has(n)));
   const kept = digests(shown).filter((digest) => gone.has(digest)).length;
   if (kept > 0) throw new LoadError(`page ${page} of the public PDF still has ${some(kept, 'picture')} claimed as cut`);
   // One scan for another: only where the pages are nothing else, and a person has looked at them (noWords).
-  if (noWords && full.pictures.length === 1 && shown.pictures.length === 1 && gone.size === 0) return;
+  if (noWords && full.words.length === 0 && full.pictures.length === 1 && shown.pictures.length === 1 && gone.size === 0) return;
   // Each picture that stays takes one like it off the public page's list; what is left there is new.
   const fresh = digests(shown).map((digest, n) => ({ digest, n }));
   let lost = 0;
@@ -298,13 +358,31 @@ function comparePictures(page: number, full: PageWords, shown: PageWords, { pict
     else fresh.splice(at, 1);
   }
   for (const [n, { cut, areas }] of painted) {
-    const said = fresh.map((picture) => paintedOver(full.pixels(n), shown.pixels(picture.n), areas));
+    if (full.masked(n)) throw new LoadError(`cuts[${cut}]: picture ${n} of page ${page} has a mask, or its size is that of one that has: take it out whole`);
+    if (places.members(digests(full)[n] as string) > 1) throw new LoadError(`cuts[${cut}]: picture ${n} of page ${page} is drawn in more places than one: take it out whole`);
+    const said = fresh.map((picture) => paintedOver(full.pixels(n), shown.pixels(picture.n), areas) || paintSeen(picture, shown, areas, places));
     const at = said.indexOf('');
     if (at < 0) throw new LoadError(`cuts[${cut}]: page ${page} of the public PDF has no picture painted so: ${said[0] ?? 'it has no new picture'}`);
     fresh.splice(at, 1);
   }
   if (fresh.length > 0) throw new LoadError(`page ${page} of the public PDF has ${some(fresh.length, 'picture')} that the members page does not have`);
   if (lost > 0) throw new LoadError(`page ${page} of the public PDF lacks ${some(lost, 'picture')} of the members page that no cut claims`);
+}
+
+/** In how many places of each document a picture with this content is drawn. */
+interface Places {
+  members: (sha256: string) => number;
+  public: (sha256: string) => number;
+}
+
+/** Whether the paint is what the page shows: '' when it is, else what is wrong. */
+function paintSeen({ digest, n }: { digest: string; n: number }, shown: PageWords, areas: readonly Area[], places: Places): string {
+  if (shown.masked(n)) return 'the new picture has a mask, or its size is that of one that has';
+  if (places.public(digest) > 1) return 'the new picture is drawn in more places than one';
+  const { width, height } = shown.pixels(n) as NonNullable<Pixels>;
+  const uneven = shown.uneven(n, { width, height }, areas);
+  if (uneven === null) return 'the page cannot be drawn to look at it';
+  return uneven < 0 ? '' : `area ${uneven} is not one colour on the page as it is drawn`;
 }
 
 type Pixels = ReturnType<Page['picturePixels']>;
@@ -317,6 +395,7 @@ function paintedOver(before: Pixels, after: Pixels, areas: readonly Area[]): str
   const covered = new Uint8Array(width * height);
   for (const [k, [x0, y0, x1, y1]] of areas.entries()) {
     if (x1 > width || y1 > height) return `area ${k} goes past its ${width} by ${height} pixels`;
+    let changed = false;
     const [least, most] = [[255, 255, 255, 255], [0, 0, 0, 0]];
     for (let y = y0; y < y1; y++) {
       covered.fill(1, y * width + x0, y * width + x1);
@@ -324,9 +403,11 @@ function paintedOver(before: Pixels, after: Pixels, areas: readonly Area[]): str
         const value = after.rgba[at] as number;
         least[at % 4] = Math.min(least[at % 4] as number, value);
         most[at % 4] = Math.max(most[at % 4] as number, value);
+        changed ||= Math.abs(value - (before.rgba[at] as number)) > SAME_PIXEL;
       }
     }
     if (most.some((value, channel) => value - (least[channel] as number) > SAME_COLOUR)) return `area ${k} is not one colour`;
+    if (!changed) return `area ${k} is as it was before`;
   }
   for (let at = 0; at < before.rgba.length; at++) {
     if (covered[at >> 2] === 0 && Math.abs((before.rgba[at] as number) - (after.rgba[at] as number)) > SAME_PIXEL) return 'it differs outside the claimed areas';
@@ -382,12 +463,14 @@ export async function checkFiles({ pdfs, cuts = [], marks, approval }: Files): P
     const beyond = cuts.findIndex((cut) => cut.page > members.count);
     if (beyond >= 0) throw new LoadError(`cuts[${beyond}]: the members PDF has no page ${cuts[beyond]?.page}`);
     const quotes = marks.map((mark) => mark.quote);
+    if (countCuts(cuts).painted > 0) await Promise.all([members.findMasks(pdfs.members), shown.findMasks(pdfs.public)]);
+    const places: Places = { members: members.places.bind(members), public: shown.places.bind(shown) };
     let captions = 0;
     const read: { public: string[][]; members: string[][] } = { public: [], members: [] };
     for (let index = 0; index < members.count; index++) {
       const full = members.read(index);
       const publicPage = shown.read(index);
-      captions += comparePage(index + 1, full, publicPage, claimedOn(index + 1, cuts, full, publicPage), quotes);
+      captions += comparePage(index + 1, full, publicPage, claimedOn(index + 1, cuts, full, publicPage), quotes, places);
       read.members.push(texts(full));
       read.public.push(texts(publicPage));
     }

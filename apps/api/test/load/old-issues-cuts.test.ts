@@ -1,13 +1,12 @@
 // What the loader itself finds in the two PDFs, whatever the bundle says of them: on every page the public
 // words are the members words without exactly the claimed cuts; and a bundle never undoes a later one.
 // On a migrated database, each refusal with nothing written. Every person and number here is made up.
-import { PDFDocument, PDFName } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFName, type PDFPage, PDFString } from '@cantoo/pdf-lib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { readPages } from '../../src/load/files.js';
 import { NOTHING_CUT, NOTHING_TO_MARK } from '../../src/load/load.js';
 import { as } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
-import { linesPdf, unmappedFixture } from '../pdf/fixtures.js';
+import { linesPdf } from '../pdf/fixtures.js';
 import { ADDRESS, EMAIL, KEPT, MARKS, MEMBERS_ONLY, NAME, PHONE, type V3Options, bundleJson, claimOf, membersPdf, publicPdf, resaved, sha256 } from './bundle.js';
 import { type IssueDb, issueDb } from './issue-db.js';
 
@@ -229,7 +228,7 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
       const good = await painted();
       const bare = await issue(good.period);
       await db.refused({ ...good, publicPdf: bare.publicPdf }, says('it has no new picture'));
-      await db.refused({ ...good, publicPdf: await pictured(good.publicPdf, 2, 41) }, /^page 3 of the public PDF has 1 picture that the members page does not have$/);
+      await db.refused({ ...good, publicPdf: await pictured(good.publicPdf, 2, 41) }, says('area 0 is not one colour on the page as it is drawn'));
       const scan = await PDFDocument.load(bare.publicPdf);
       const png = await scan.embedPng(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
       scan.getPage(2).drawImage(png, { x: 60, y: 300, width: 200, height: 40 });
@@ -237,10 +236,106 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
     });
   });
 
-  it('never passes over a glyph that has no text of its own: it counts as a word', async () => {
-    // Four glyphs of a font that says nothing of what they are.
-    const [page] = await readPages(await unmappedFixture());
-    expect(page?.words).toHaveLength(1);
+  describe('a picture painted over, looked at again', () => {
+    const AREA = [4, 8, 60, 20];
+    type Drawing = { stencil?: boolean; mask?: boolean; twice?: 'here' | 'on page 1'; turned?: boolean; over?: string };
+    /** Both files with the picture of page 3 drawn so; the public one is painted over in AREA. */
+    const both = async (members: Drawing, shown: Drawing = members, claimed = AREA, done = [AREA]) => {
+      const good = await issue();
+      const draw = async (pdf: Uint8Array, { stencil = false, mask = false, twice, turned = false, over = '' }: Drawing, paint: number[][]) => {
+        const doc = await PDFDocument.load(pdf);
+        const { context } = doc;
+        const gray = (seed: number, areas: number[][]) => {
+          const samples = Uint8Array.from({ length: 4096 }, (_v, i) => (i * seed) % 251);
+          for (const [x0, y0, x1, y1] of areas as Array<[number, number, number, number]>) for (let y = y0; y < y1; y++) samples.fill(255, y * 64 + x0, y * 64 + x1);
+          return samples;
+        };
+        const image = { Type: 'XObject', Subtype: 'Image', Width: 64, Height: 64, ColorSpace: 'DeviceGray', BitsPerComponent: 8 };
+        const bits = Uint8Array.from({ length: 512 }, (_v, i) => (paint.length > 0 && i >= 64 && i < 160 ? 255 : (i * 37) % 251));
+        const picture = (areas: number[][]) => context.register(
+          stencil
+            ? context.flateStream(bits, { Type: 'XObject', Subtype: 'Image', Width: 64, Height: 64, ImageMask: true, BitsPerComponent: 1 })
+            : context.flateStream(gray(37, areas), { ...image, ...(mask ? { SMask: context.register(context.flateStream(gray(41, []), image)) } : {}) }),
+        );
+        for (const index of twice === 'on page 1' ? [2, 0] : [2]) {
+          const page = doc.getPage(index);
+          // On page 1 it stays as it was: the place that was forgotten.
+          page.node.setXObject(PDFName.of('Pic'), picture(index === 0 ? [] : paint));
+          // Turned a quarter: up the page instead of along it.
+          const place = turned ? '0 200 -40 0 200 200 cm' : '200 0 0 40 60 300 cm';
+          page.node.addContentStream(context.register(context.stream(`q ${place} /Pic Do Q${twice === 'here' ? ' q 200 0 0 40 60 200 cm /Pic Do Q' : ''} ${over}`)));
+        }
+        return doc.save({ useObjectStreams: false });
+      };
+      return { ...good, membersPdf: await draw(good.membersPdf, members, []), publicPdf: await draw(good.publicPdf, shown, done), cuts: [...good.cuts, { page: 3, picture: 0, painted: [claimed] }] };
+    };
+    /** Lines of a drawing over the painted area: no word, and no picture. */
+    const LINES = 'q 2 w 80 329 m 90 333 l 100 329 l 110 333 l S Q';
+
+    it('is loaded as it lies on the page, or turned, and with words over the paint', async () => {
+      for (const drawing of [{}, { turned: true }]) expect((await db.apply(await both(drawing))).status).toBe('loaded');
+      const good = await both({});
+      const doc = await PDFDocument.load(good.publicPdf);
+      doc.getPage(2).drawText('For members only.', { x: 90, y: 328, size: 6 });
+      expect((await db.apply({ ...good, publicPdf: await doc.save({ useObjectStreams: false }), captions: 2 })).status).toBe('loaded');
+    });
+    it('is refused when the claimed area was one colour before, though the picture was saved otherwise', async () => {
+      // One pixel of it is another gray, so it is not the same picture; the claimed area was painted in both.
+      const good = await issue();
+      const blank = (samples: Uint8Array) => samples.fill(255, 8 * 64, 20 * 64);
+      const membersPdf = await pictured(good.membersPdf, 2, 37, [], blank);
+      const publicPdf = await pictured(good.publicPdf, 2, 37, [], (samples) => (blank(samples)[0] = 5));
+      await db.refused({ ...good, membersPdf, publicPdf, cuts: [...good.cuts, { page: 3, picture: 0, painted: [AREA] }] }, /^cuts\[1\]: page 3 of the public PDF has no picture painted so: area 0 is as it was before$/);
+    });
+    it('is refused with a mask of any kind, in either file: what was there could still show', async () => {
+      for (const drawing of [{ mask: true }, { stencil: true }]) await db.refused(await both(drawing), /^cuts\[1\]: picture 0 of page 3 has a mask, or its size is that of one that has: take it out whole$/);
+      await db.refused(await both({}, { mask: true }), /^cuts\[1\]: page 3 of the public PDF has no picture painted so: the new picture has a mask, or its size is that of one that has$/);
+    });
+    it('is refused when it is drawn in more places than one, on its page or another', async () => {
+      for (const twice of ['here', 'on page 1'] as const) await db.refused(await both({ twice }), /^cuts\[1\]: picture 0 of page 3 is drawn in more places than one: take it out whole$/);
+      await db.refused(await both({}, { twice: 'here' }), /has no picture painted so: the new picture is drawn in more places than one$/);
+    });
+    it('is refused when the page shows something else over the paint, also on a turned picture', async () => {
+      const seen = /has no picture painted so: area 0 is not one colour on the page as it is drawn$/;
+      await db.refused(await both({}, { over: LINES }), seen);
+      await db.refused(await both({ turned: true }, { turned: true, over: 'q 2 w 168 240 m 172 250 l 168 260 l S Q' }), seen);
+    });
+  });
+
+  it('refuses a page of words given as one picture, whatever the bundle says of it', async () => {
+    const good = await issue();
+    const membersPdf = await pictured(good.membersPdf, 2);
+    const publicPdf = await pictured(await pages([`Pensa Mensa ${good.period}`, ...SHARED], ['Letters', NOTE], []), 2, 38);
+    await db.refused({ ...good, membersPdf, publicPdf, cuts: [...good.cuts, { page: 3, start: 0, words: 6 }, { page: 3, noWords: true }] }, /^page 3 of the public PDF has 1 picture that the members page does not have$/);
+  });
+
+  describe('refuses what else a public page can show', () => {
+    /** Three words drawn on page 3 of the public PDF, in one of the ways a page can hold them. */
+    const drawn = async (draw: (doc: PDFDocument, page: PDFPage) => void) => {
+      const good = await issue();
+      const doc = await PDFDocument.load(good.publicPdf);
+      draw(doc, doc.getPage(2));
+      return { ...good, publicPdf: await doc.save({ useObjectStreams: false }) };
+    };
+    const HELVETICA = { Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica', Encoding: 'WinAnsiEncoding' };
+
+    it('words in an annotation, drawn over the page', async () => {
+      const bundle = await drawn((doc, page) => {
+        const { context } = doc;
+        const look = context.register(context.stream('BT /F1 12 Tf 2 4 Td (Corwin 555 0188) Tj ET', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 300, 20], Resources: { Font: { F1: HELVETICA } } }));
+        page.node.addAnnot(context.register(context.obj({ Type: 'Annot', Subtype: 'FreeText', Rect: [72, 300, 372, 320], F: 4, DA: PDFString.of('/F1 12 Tf 0 g'), Contents: PDFString.of('Corwin 555 0188'), AP: { N: look } })));
+      });
+      await db.refused(bundle, /^page 3 of the public PDF has 3 words that the members page/);
+    });
+    it('letters whose text the file does not give: they count as words, and are never passed over', async () => {
+      const bundle = await drawn((doc, page) => {
+        const { context } = doc;
+        const map = '/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /X def /CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfrange <41> <5A> <E041> endbfrange endcmap end end';
+        page.node.setFontDictionary(PDFName.of('F9'), context.register(context.obj({ ...HELVETICA, ToUnicode: context.register(context.stream(map)) })));
+        page.node.addContentStream(context.register(context.stream('BT /F9 12 Tf 72 300 Td (CORWIN) Tj ET')));
+      });
+      await db.refused(bundle, /^page 3 of the public PDF has 1 word that the members page/);
+    });
   });
 
   it('loads a page that is one scan and no word, the same or painted over, only when the bundle says so', async () => {
@@ -323,6 +418,9 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
       await db.content.withdraw({ itemId: first.itemId }, WEBMASTER);
       await db.refused({ ...again, period: month() }, words);
       await db.refused({ period: month(), audience: 'members', membersPdf: again.membersPdf }, words);
+      // The same words set in another order on their page.
+      const lines = [`Pensa Mensa ${good.period}`, ...SHARED];
+      await db.refused({ period: month(), audience: 'members', membersPdf: await pages(lines.reverse(), ['Letters', ...SECTION], LAST) }, words);
       const old = { publicPdf: await publicPdf('old one'), membersPdf: await membersPdf('old one') };
       await db.loadOld(await bundleJson({ period: month(), ...old }));
       await db.refused({ period: month(), publicPdf: resaved(old.publicPdf), membersPdf: resaved(old.membersPdf) }, words);
