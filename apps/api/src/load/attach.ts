@@ -29,13 +29,13 @@
 import { type Db, type Env, createPool } from '../db/pool.js';
 import { inTransaction } from '../db/tx.js';
 import { HEX64, LoadError, REFERENCE, type Stdin, known, matching, object, own, readBundleJson } from './input.js';
+import { ISSUE_SLUG } from './issue.js';
 import { type IssueLinks, LINK_FILES, attachLinks, hasLinks, linksSha256, parseLinks, refuseWithheldTargets, storedLinks, withheldQuotes } from './links.js';
 import { LOADER, approvedFiles, checkPublicInputs, findIssue } from './load.js';
 
 export const LINKS_FORMAT = 'nwfl-links/1';
 /** 1000 links of 2 KiB fit well inside this. */
 export const MAX_LINKS_BUNDLE_BYTES = 4 * 1024 * 1024;
-const SLUG = /^pensa-mensa-[0-9]{4}-(0[1-9]|1[0-2])$/;
 
 export interface LinksBundle {
   slug: string;
@@ -57,7 +57,7 @@ export function parseLinksBundle(input: unknown): LinksBundle {
   const json = object(input, 'the links bundle');
   known(json, 'the links bundle', ['format', 'issue', 'sha256', 'links', 'approval']);
   if (own(json, 'format') !== LINKS_FORMAT) throw new LoadError(`the links bundle's format must be ${LINKS_FORMAT}`);
-  const slug = matching(own(json, 'issue'), SLUG, 'issue', "an issue's slug, pensa-mensa-YYYY-MM");
+  const slug = matching(own(json, 'issue'), ISSUE_SLUG, 'issue', "an issue's slug, pensa-mensa-YYYY-MM, or one of its extras'");
 
   const shaJson = object(own(json, 'sha256'), 'sha256');
   known(shaJson, 'sha256', LINK_FILES);

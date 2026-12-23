@@ -106,10 +106,12 @@ import { MAX_ORIGINAL_BYTES, inputsFor, storeOriginal } from '../pdf/store.js';
 import { FileMarkError, addFileMarks } from '../redaction/file-marks.js';
 import { policyCells } from '../redaction/lens.js';
 import { cellKey, resolveAction } from '../redaction/policy.js';
-import { HEX64, LoadError, REFERENCE, type Stdin, known, matching, object, own, readBundleJson, wholeNumber } from './input.js';
+import { HEX64, LoadError, REFERENCE, type Stdin, known, matching, object, own, readBundleJson } from './input.js';
+import { type Contract, type Issue, issueContract, parseIssue, parseOlderIssue } from './issue.js';
 import { type FileHashes, type IssueLinks, LINK_FILES, attachLinks, linksSha256, parseLinks, refuseWithheldTargets, storedLinks, withheldQuotes } from './links.js';
 
 export { LoadError, type Stdin, type StdinKind, stdinKind } from './input.js';
+export { type Issue, issueContract } from './issue.js';
 
 export { LOADER };
 /** The personal-data categories a mark may carry (0014's list without business_venue, which is not personal data). */
@@ -130,13 +132,6 @@ export type MarkCounts = Partial<Record<MarkCategory, number>>;
 export interface Mark {
   quote: string;
   category: MarkCategory;
-}
-
-export interface Issue {
-  /** The first month of the issue, YYYY-MM. */
-  period: string;
-  volume: number;
-  number: number;
 }
 
 export interface Bundle {
@@ -167,21 +162,6 @@ export interface LoadResult {
   gone?: MarkCounts;
   /** How many marks the bundle adds, withheld from the public, the new public file does not hold. */
   notInPublic?: MarkCounts;
-}
-
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-
-/** The S4 contract: built from the period, volume and number alone, so it can carry no personal data. */
-export function issueContract(issue: Issue): { slug: string; title: string; summary: string } {
-  const [year, month] = issue.period.split('-').map(Number) as [number, number];
-  const first = MONTHS[month - 1] as string;
-  // A December issue runs into January of the next year, so each month carries its own year.
-  const months = month === 12 ? `${first} ${year}-${MONTHS[0] as string} ${year + 1}` : `${first}-${MONTHS[month] as string} ${year}`;
-  return {
-    slug: `pensa-mensa-${issue.period}`,
-    title: `Pensa Mensa, ${months}`,
-    summary: `Volume ${issue.volume}, Number ${issue.number}`,
-  };
 }
 
 /** The marks' hash, as the editor approves it at H7: SHA-256 of the canonical JSON of the marks, sorted by category, then quote. */
@@ -257,11 +237,7 @@ export function parseBundle(input: unknown): Bundle {
   known(json, 'the bundle', ['format', 'issue', 'office', 'approval', 'pdfs', 'marks', ...(format === FORMAT ? [] : ['links'])]);
   const linked = format === FORMAT_V2 || (v3 && Object.hasOwn(json, 'links'));
 
-  const issueJson = object(own(json, 'issue'), 'issue');
-  known(issueJson, 'issue', ['period', 'volume', 'number']);
-  const period = matching(own(issueJson, 'period'), /^[0-9]{4}-(0[1-9]|1[0-2])$/, 'issue.period', 'the first month, YYYY-MM');
-  // Any month 01-12: the S4 title names a December issue's two years (issueContract).
-  const issue: Issue = { period, volume: wholeNumber(own(issueJson, 'volume'), 'issue.volume', 999), number: wholeNumber(own(issueJson, 'number'), 'issue.number', 12) };
+  const issue = v3 ? parseOlderIssue(own(json, 'issue')) : parseIssue(own(json, 'issue'));
 
   const office = matching(own(json, 'office'), /^[a-z0-9][a-z0-9-]{0,62}$/, 'office', "an office's slug");
 
@@ -309,9 +285,14 @@ const LOADER_CALLER: Caller = Object.freeze({ kind: 'anonymous', subject: LOADER
 const FILE_AUDIENCES = ['public', 'members'] as const;
 const sha256 = (bytes: Uint8Array): Buffer => createHash('sha256').update(bytes).digest();
 
-/** The self_breakglass reason: the operator's approval reference and the hashes approved with it. */
-const approvalReason = (approval: Bundle['approval']): string =>
-  `Issue loader, approved as ${approval.reference}: marks sha256 ${approval.marksSha256}, public inputHash ${approval.publicInputHash}, members sha256 ${approval.membersSha256}` +
+/** An issue's title and number in words. */
+const titled = ({ title, summary }: Contract): string => `${title} (${summary === '' ? 'no volume or number' : summary})`;
+
+/** The self_breakglass reason: the operator's approval reference and the hashes approved with it; in nwfl-issue/3 also what the issue is called and who posts it. */
+const approvalReason = ({ format, issue, office, approval }: Bundle): string =>
+  `Issue loader, approved as ${approval.reference}` +
+  (format === FORMAT_V3 ? ` for everyone: ${titled(issueContract(issue))}, posted as ${office}` : '') +
+  `: marks sha256 ${approval.marksSha256}, public inputHash ${approval.publicInputHash}, members sha256 ${approval.membersSha256}` +
   (approval.linksSha256 === undefined ? '' : `, links sha256 ${approval.linksSha256}`) +
   (approval.revises === undefined ? '' : `, revises public sha256 ${approval.revises}, marks gone from public: ${inWords(approval.goneMarks)}, added marks not in public: ${inWords(approval.notInPublic)}`);
 
@@ -354,7 +335,7 @@ async function unchanged(client: TxClient, bundle: Bundle, slug: string, existin
     const files = { public: publicFile.sha256.toString('hex'), members: membersFile.sha256.toString('hex') };
     if (linksSha256(files, stored.links) !== linksSha256(files, bundle.links)) throw new LoadError(`${slug} is already loaded with other links: the loader never revises an issue`);
   }
-  if (existing.approval_reason !== approvalReason(bundle.approval)) throw new LoadError(`${slug} is already loaded under another approval: the loader never revises an issue`);
+  if (existing.approval_reason !== approvalReason(bundle)) throw new LoadError(`${slug} is already loaded under another approval: the loader never revises an issue`);
   return { status: 'unchanged', itemId: existing.id, publicFileId: publicFile.id, membersFileId: membersFile.id, marks: marks.length };
 }
 
@@ -362,7 +343,7 @@ async function unchanged(client: TxClient, bundle: Bundle, slug: string, existin
 type Replacing = (itemId: string, files: { public: string; members: string }) => Promise<void>;
 
 /** A first run (or, with `replacing`, a replacement): the item, its version, both files and their originals, the marks, the check against the approval, ready, approved, published. */
-async function loadIssue(client: TxClient, bundle: Bundle, contract: ReturnType<typeof issueContract>, replacing?: Replacing): Promise<LoadResult> {
+async function loadIssue(client: TxClient, bundle: Bundle, contract: Contract, replacing?: Replacing): Promise<LoadResult> {
   const office = (await client.query<{ id: string }>(`SELECT id FROM office WHERE slug = $1`, [bundle.office])).rows[0];
   if (office === undefined) throw new LoadError(`unknown office '${bundle.office}'`);
   const itemId = randomUUID();
@@ -425,7 +406,7 @@ async function loadIssue(client: TxClient, bundle: Bundle, contract: ReturnType<
     toState: 'ready',
     actingOfficeId: office.id,
   });
-  const reason = approvalReason(bundle.approval);
+  const reason = approvalReason(bundle);
   // The rule in force, recorded with the approval; the loader breaks glass under either (SOLO-APPROVE).
   const rule = await readRule(client, 'content');
   // Approve, then publish, in this one transaction: the only way 0029 lets an approver publish their own
@@ -465,7 +446,7 @@ async function refuseLostLinks(client: TxClient, slug: string, files: { public: 
 }
 
 /** A bundle that names what it replaces: the live issue is checked whole, set aside, and the issue loaded as a new item (see the header). */
-async function replaceIssue(client: TxClient, bundle: Bundle, contract: ReturnType<typeof issueContract>, existing: Existing): Promise<LoadResult> {
+async function replaceIssue(client: TxClient, bundle: Bundle, contract: Contract, existing: Existing): Promise<LoadResult> {
   const { slug } = contract;
   if (existing.kind !== 'document' || !existing.loaded) throw new LoadError(`${slug} already exists and was not written by the loader: it is never touched`);
   if (existing.state !== 'published') throw new LoadError(`${slug} is not published: only a live issue's files are replaced`);

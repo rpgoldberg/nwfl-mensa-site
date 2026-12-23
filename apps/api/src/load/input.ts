@@ -1,6 +1,6 @@
 // ============================================================================
-// What the two stdin commands share: the issue loader (load.ts, nwfl-issue/1
-// and /2) and the links command (attach.ts, nwfl-links/1). Their bundles
+// What the two stdin commands share: the issue loader (load.ts, nwfl-issue/1,
+// /2 and /3) and the links command (attach.ts, nwfl-links/1). Their bundles
 // arrive on stdin and nowhere else, bounded, as UTF-8 JSON, and are read by
 // known fields only, as own keys. A refusal names the field, never its value.
 // ============================================================================
@@ -27,8 +27,8 @@ export function known(json: Json, where: string, keys: readonly string[]): void 
 
 export const own = (json: Json, key: string): unknown => (Object.hasOwn(json, key) ? json[key] : undefined);
 
-export function wholeNumber(value: unknown, where: string, max: number): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > max) throw new LoadError(`${where} must be a whole number from 1 to ${max}`);
+export function wholeNumber(value: unknown, where: string, max: number, min = 1): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) throw new LoadError(`${where} must be a whole number from ${min} to ${max}`);
   return value;
 }
 

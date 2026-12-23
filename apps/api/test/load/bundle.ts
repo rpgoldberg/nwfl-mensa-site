@@ -173,6 +173,9 @@ export function stdinOf(text: string | Buffer, kind: 'pipe' | 'socket' | 'file' 
 /** What an nwfl-issue/3 bundle says; the approval is its own unless a field here says otherwise. */
 export interface V3Options {
   period?: string;
+  /** How many months the issue covers; default 1. */
+  months?: unknown;
+  extra?: unknown;
   volume?: number;
   number?: number;
   office?: string;
@@ -196,7 +199,13 @@ export async function v3Json(options: V3Options = {}): Promise<Record<string, un
   const membersSha = sha256(members).toString('hex');
   return {
     format: 'nwfl-issue/3',
-    issue: { period, volume: options.volume ?? 19, number: options.number ?? 3 },
+    issue: {
+      period,
+      months: options.months ?? 1,
+      ...(options.volume === undefined ? {} : { volume: options.volume }),
+      ...(options.number === undefined ? {} : { number: options.number }),
+      ...(options.extra === undefined ? {} : { extra: options.extra }),
+    },
     office: options.office ?? 'editor',
     approval: {
       reference: options.reference ?? 'ARCHIVE',

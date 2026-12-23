@@ -1,8 +1,9 @@
 // LOAD-OLD: the nwfl-issue/3 bundle, for the older issues, and what it says that /1 and /2 do not.
 // Every rule here needs no database. Every person here is made up.
 import { describe, expect, it } from 'vitest';
+import { EXTRAS, issueContract } from '../../src/load/issue.js';
 import { LoadError, parseBundle } from '../../src/load/load.js';
-import { LINKS, bundleJson, v3Json } from './bundle.js';
+import { LINKS, type V3Options, bundleJson, v3Json } from './bundle.js';
 
 type Json = Record<string, unknown>;
 
@@ -54,5 +55,56 @@ describe('the format nwfl-issue/3', () => {
       expect(refusal(withIn(json, 'approval', { nothingToMark: 'x' }))).toBe('approval: unknown field nothingToMark');
       expect(refusal(withIn(json, 'approval', { replaces: {} }))).toBe('approval: unknown field replaces');
     }
+  });
+});
+
+describe('the period, volume, number and extras of an older issue', () => {
+  const contract = async (options: V3Options) => issueContract(parseBundle(await v3Json(options)).issue);
+
+  it('names a monthly issue by its one month, a two-month one as the earlier formats do', async () => {
+    expect(await contract({ period: '2015-03' })).toEqual({ slug: 'pensa-mensa-2015-03', title: 'Pensa Mensa, March 2015', summary: '' });
+    expect((await contract({ period: '2015-12' })).title).toBe('Pensa Mensa, December 2015');
+    expect(await contract({ period: '2026-10', months: 2, volume: 30, number: 5 })).toEqual(issueContract({ period: '2026-10', volume: 30, number: 5 }));
+    expect((await contract({ period: '2016-12', months: 2 })).title).toBe('Pensa Mensa, December 2016-January 2017');
+  });
+
+  it('gives the volume and the number as printed, each only where the issue has it', async () => {
+    expect((await contract({ volume: 19, number: 3 })).summary).toBe('Volume 19, Number 3');
+    expect((await contract({ volume: 19 })).summary).toBe('Volume 19');
+    // A wrong number is shown as it was printed.
+    expect((await contract({ number: 137 })).summary).toBe('Number 137');
+  });
+
+  it("gives a month's extras a title and an address of their own, which start as the month's issue does", async () => {
+    expect(await contract({ extra: { kind: 'flyer' } })).toEqual({ slug: 'pensa-mensa-2015-03-flyer', title: 'Pensa Mensa, March 2015: Flyer', summary: '' });
+    expect(await contract({ extra: { kind: 'flyer', n: 2 } })).toMatchObject({ slug: 'pensa-mensa-2015-03-flyer-2', title: 'Pensa Mensa, March 2015: Flyer 2' });
+    expect(await contract({ months: 2, extra: { kind: 'special-edition' } })).toMatchObject({ slug: 'pensa-mensa-2015-03-special-edition', title: 'Pensa Mensa, March-April 2015: Special edition' });
+    const slugs = new Set<string>();
+    for (const kind of Object.keys(EXTRAS)) {
+      const { slug } = await contract({ extra: { kind } });
+      expect(slug).toMatch(/^pensa-mensa-2015-03-[a-z]+(-[a-z]+)*$/);
+      slugs.add(slug);
+    }
+    expect(slugs.size).toBe(Object.keys(EXTRAS).length);
+  });
+
+  it.each([
+    ['no months', { months: undefined }, 'issue.months must be a whole number from 1 to 2'],
+    ['three months', { months: 3 }, 'issue.months must be a whole number from 1 to 2'],
+    ['months in words', { months: '1' }, 'issue.months must be a whole number from 1 to 2'],
+    ['a month that is not one', { period: '2015-13' }, 'issue.period must be the first month, YYYY-MM'],
+    ['a volume of 0', { volume: 0 }, 'issue.volume must be a whole number from 1 to 999'],
+    ['a null number', { number: null }, 'issue.number must be a whole number from 1 to 999'],
+    ['a title', { title: 'Free text' }, 'issue: unknown field title'],
+    ['an extra in words', { extra: 'flyer' }, 'issue.extra must be a JSON object'],
+    ['an extra of no known kind', { extra: { kind: 'Pat at home' } }, /^issue\.extra\.kind must be one of calendar, /],
+    ['an extra named like an own key of every object', { extra: { kind: 'constructor' } }, /^issue\.extra\.kind must be one of /],
+    ['an extra with a title', { extra: { kind: 'flyer', title: 'x' } }, 'issue.extra: unknown field title'],
+    ['a first extra that is counted, so an extra has one address', { extra: { kind: 'flyer', n: 1 } }, 'issue.extra.n must be a whole number from 2 to 9'],
+    ['a tenth extra', { extra: { kind: 'flyer', n: 10 } }, 'issue.extra.n must be a whole number from 2 to 9'],
+  ])('refuses %s', async (_label, fields, message) => {
+    const said = refusal(withIn(await v3Json(), 'issue', fields));
+    if (typeof message === 'string') expect(said).toBe(message);
+    else expect(said).toMatch(message);
   });
 });
