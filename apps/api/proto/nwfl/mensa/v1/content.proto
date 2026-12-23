@@ -240,6 +240,13 @@ message ContentItem {
   // When the item last changed: its latest audited step (a read is no
   // change). Officer reads only.
   google.protobuf.Timestamp last_changed_at = 9;
+  // Of a loaded newsletter issue, or an extra of one: the first month it covers,
+  // "2015-03", as the issue loader recorded it, whatever the title says since.
+  // Set only by ListPublishedItems in PUBLISHED_ITEM_ORDER_ISSUE_DATE; empty on
+  // any other item.
+  string issue_month = 10;
+  // The item is an extra of that month, such as a flyer, not the issue itself.
+  bool issue_extra = 11;
 }
 
 // The pinned (frozen edition) or live version of an item in an edition.
@@ -515,6 +522,11 @@ message ListPublishedItemsRequest {
   int32 page_size = 3;
   string page_token = 4;
   PublishedItemOrder order = 5;
+  // Only the newsletter's loaded issues, and their extras, whose first month is
+  // in these years, both included; 0 leaves that end open, and both 0 (the
+  // default) name no issue and leave nothing out. From 1 to 9999.
+  int32 issue_year_from = 6;
+  int32 issue_year_to = 7;
 }
 
 enum PublishedItemOrder {

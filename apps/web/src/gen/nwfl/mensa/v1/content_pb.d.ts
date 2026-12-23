@@ -669,6 +669,23 @@ export declare type ContentItem = Message<"nwfl.mensa.v1.ContentItem"> & {
    * @generated from field: google.protobuf.Timestamp last_changed_at = 9;
    */
   lastChangedAt?: Timestamp | undefined;
+
+  /**
+   * Of a loaded newsletter issue, or an extra of one: the first month it covers,
+   * "2015-03", as the issue loader recorded it, whatever the title says since.
+   * Set only by ListPublishedItems in PUBLISHED_ITEM_ORDER_ISSUE_DATE; empty on
+   * any other item.
+   *
+   * @generated from field: string issue_month = 10;
+   */
+  issueMonth: string;
+
+  /**
+   * The item is an extra of that month, such as a flyer, not the issue itself.
+   *
+   * @generated from field: bool issue_extra = 11;
+   */
+  issueExtra: boolean;
 };
 
 /**
@@ -762,6 +779,20 @@ export declare type ListPublishedItemsRequest = Message<"nwfl.mensa.v1.ListPubli
    * @generated from field: nwfl.mensa.v1.PublishedItemOrder order = 5;
    */
   order: PublishedItemOrder;
+
+  /**
+   * Only the newsletter's loaded issues, and their extras, whose first month is
+   * in these years, both included; 0 leaves that end open, and both 0 (the
+   * default) name no issue and leave nothing out. From 1 to 9999.
+   *
+   * @generated from field: int32 issue_year_from = 6;
+   */
+  issueYearFrom: number;
+
+  /**
+   * @generated from field: int32 issue_year_to = 7;
+   */
+  issueYearTo: number;
 };
 
 /**

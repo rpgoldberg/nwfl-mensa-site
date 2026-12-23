@@ -389,6 +389,23 @@ describe('grpcReads as a signed-in reader', () => {
     });
   };
 
+  it('gives the issues of some years whole, or not at all: a list cut off at the last page asked for is unavailable', async () => {
+    const api = await grpcServer((router) =>
+      router.service(ContentService, {
+        listPublishedItems: (req) => {
+          const at = Number(req.pageToken || 0);
+          return { items: [{ slug: `item-${at}` }], nextPageToken: at < 3 ? String(at + 1) : '' };
+        },
+      }),
+    );
+    const reads = grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, () => {});
+    for (const years of [{ from: 2009, to: 2009 }, { to: 2006 }, { from: 2026 }]) {
+      await expect(reads.listPublishedItems(ContentKind.DOCUMENT, 1, undefined, 3, years)).rejects.toBeInstanceOf(ApiUnavailable);
+      expect(await reads.listPublishedItems(ContentKind.DOCUMENT, 1, undefined, 4, years)).toHaveLength(4);
+    }
+    expect(await reads.listPublishedItems(ContentKind.DOCUMENT, 1, undefined, 3)).toHaveLength(3);
+  });
+
   it('PUBLISH-TRUTH P5: follows the page token, as the reader, up to the pages asked for and never further', async () => {
     const asked: string[] = [];
     const api = await grpcServer((router) =>
@@ -422,6 +439,18 @@ describe('grpcReads as a signed-in reader', () => {
     await reads.listPublishedItems(ContentKind.DOCUMENT, 50);
     await reads.listPublishedItems(ContentKind.ARTICLE, 10);
     expect(orders).toEqual([PublishedItemOrder.ISSUE_DATE, PublishedItemOrder.UNSPECIFIED]);
+  });
+
+  it('asks for the issues of some years when told to, and names none otherwise', async () => {
+    const years: number[][] = [];
+    const api = await grpcServer((router) => {
+      router.service(ContentService, { listPublishedItems: (req) => (years.push([req.issueYearFrom, req.issueYearTo]), { items: [] }) });
+    });
+    const reads = grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, () => {});
+    await reads.listPublishedItems(ContentKind.DOCUMENT, 49, undefined, 1, { from: 2015, to: 2015 });
+    await reads.listPublishedItems(ContentKind.DOCUMENT, 49, undefined, 1, { to: 2006 });
+    await reads.listPublishedItems(ContentKind.DOCUMENT, 24);
+    expect(years).toEqual([[2015, 2015], [0, 2006], [0, 0]]);
   });
 
   it('sends the bearer on ListPublishedItems and ReadFile when given one, and on nothing else', async () => {

@@ -143,6 +143,20 @@ describe('hitView', () => {
     expect(at(ContentKind.MINUTES)).toEqual(['/minutes#minutes-spring-picnic', 'Minutes, Tuesday, 3 March 2026']);
   });
 
+  // An issue found by its title is named as the list names it, and opened there, on its year's page.
+  it("opens an issue, or an extra, at its line on its year's page, and gives no date: the day it was loaded says nothing of it", () => {
+    const at = (title: string) => {
+      const view = hitView(news({ kind: ContentKind.DOCUMENT, title }), 'picnic');
+      return view?.kind === 'item' ? [view.label, view.href, view.meta] : undefined;
+    };
+    expect(at('Pensa Mensa, March 2015')).toEqual(['Pensa Mensa, March 2015', '/news/2015#issue-2015-03', 'Newsletter']);
+    expect(at('Pensa Mensa, December 2015-January 2016')).toEqual(['Pensa Mensa, December 2015-January 2016', '/news/2015#issue-2015-12', 'Newsletter']);
+    expect(at('Pensa Mensa, March 2015: Flyer 2')).toEqual(['Pensa Mensa, March 2015: Flyer 2', '/news/2015#issue-2015-03-flyer-2', 'Newsletter']);
+    // Older than the first year, or dated after this one: the page that holds it.
+    expect(at('Pensa Mensa, April 1999')?.[1]).toBe('/news/2006#issue-1999-04');
+    expect(at('Pensa Mensa, April 2999')?.[1]).toBe(`/news/${new Date().getFullYear()}#issue-2999-04`);
+  });
+
   it('drops a hit of a kind no page lists, and a hit that is neither an issue page nor an item', () => {
     expect(hitView(news({ kind: ContentKind.PAGE }), 'picnic')).toBeUndefined();
     expect(hitView(news({ kind: ContentKind.UNSPECIFIED }), 'picnic')).toBeUndefined();

@@ -40,6 +40,8 @@ export const LIVE: Readonly<Record<string, (c: RouteContext) => string[]>> = {
   '/minutes': () => ['/minutes'],
   // The newsletter's issues, once the issue loader has published one; the bundled sample until then.
   '/news': () => ['/news'],
+  // A year with issues, one with another, and one with none.
+  '/news/[year]': () => ['/news/2026', '/news/2025', '/news/2007'],
   '/officers': () => ['/officers'],
   // ARCHIVE-SEARCH S4: the form, and a search; test/search-contract.test.ts holds what the page may read.
   '/search': () => ['/search', '/search?q=picnic'],
