@@ -2731,6 +2731,12 @@
             "number": 3,
             "type": "bytes",
             "label": "optional"
+          },
+          {
+            "name": "replaces",
+            "number": 4,
+            "type": "string",
+            "label": "optional"
           }
         ]
       },
@@ -3067,6 +3073,24 @@
         "type": "enum",
         "label": "optional",
         "message": "nwfl.mensa.v1.PictureNamesRule"
+      }
+    ]
+  },
+  "PictureService.TakeDownPicture": {
+    "input": "nwfl.mensa.v1.TakeDownPictureRequest",
+    "fields": [
+      {
+        "name": "picture_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "reason",
+        "number": 2,
+        "type": "enum",
+        "label": "optional",
+        "message": "nwfl.mensa.v1.PictureRemovalReason"
       }
     ]
   },

@@ -100,16 +100,18 @@ const FROZEN: Record<Name, unknown[]> = {
     { function: 'pdf_stale_on_mark()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
     { function: 'pdf_stale_on_policy()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
     // Event pictures (0049): none of the five names pdf_original, pdf_copy or any PDF table; pictures are not in the database.
+    // Marks as removed the pictures of one set that no version under way shows, by way of picture_set_clear, as the system; an audit row each. The nightly clearing calls it.
+    { function: 'picture_clear_unused(uuid,text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     // The Admin's two answers, one row of picture_rule; an audit row. The api calls it.
     { function: 'picture_rule_set(text,text,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     // Copies the live version's picture entries and places to the draft made from it; an audit row. The api calls it.
     { function: 'picture_set_carry(uuid,uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
-    // Marks as removed the pictures no version under way shows, for the set's office, the Admin or the system; an audit row each. No api calls it yet, so the owner alone may.
+    // Marks as removed the pictures no version under way shows, for the set's office, the Admin or the system; an audit row each. Only picture_clear_unused calls it, so the owner alone may.
     { function: 'picture_set_clear(uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
     // Reads whether sets are open and holds that row until the transaction ends. The app role's own triggers call it.
     { function: 'picture_sets_hold()', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
-    // Marks one picture removed and may blank its two texts; an audit row. No api calls it yet, so the owner alone may.
-    { function: 'picture_take_down(uuid,boolean,uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
+    // Marks one picture removed and blanks its texts, for an officer, the Admin or the Webmaster; an audit row. The api calls it.
+    { function: 'picture_take_down(uuid,text,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     { function: 'publication_ledger_lock()', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator', 'nwfl_worker'] },
     { function: 'publication_ledger_lock_trigger()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
     { function: 'publication_ledger_original(bigint,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
