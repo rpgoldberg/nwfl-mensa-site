@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ContentKind, ContentService, FiguresState, MinutesState, type ReportInMinutes, ReportState } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
 import { MarkField, MarkSubjectKind, RedactionCategory, RedactionPolicyService } from '../../src/gen/nwfl/mensa/v1/redaction_pb.js';
-import { type Api, as, insertId, startApi } from '../helpers/api.js';
+import { type Api, as, dumpSteady, insertId, startApi } from '../helpers/api.js';
 import { freezeChecked } from '../helpers/content.js';
 import { live } from '../helpers/pg.js';
 
@@ -389,8 +389,8 @@ describe.skipIf(!live)('COMPOSE C1: what an issue still needs', () => {
       await content.saveTreasurerReport({ editionId: ed, report: { ...REPORT, checksCents: 37730n, endingCents: 889855n } }, TREASURER);
       const refused = await content.tickReportCompared({ editionId: ed, minutesSha256: pair.minutesSha256, reportSha256: pair.reportSha256 }, EDITOR).catch((error: Error) => error.message);
       expect(refused).toMatch(/changed/);
-      const audits = JSON.stringify((await api.pool.query(`SELECT * FROM audit_event WHERE subject_id = $1`, [ed])).rows);
-      for (const text of [refused, JSON.stringify(api.logs), audits]) {
+      const audits = dumpSteady((await api.pool.query(`SELECT * FROM audit_event WHERE subject_id = $1`, [ed])).rows);
+      for (const text of [refused, dumpSteady(api.logs), audits]) {
         for (const word of [...AMOUNT_WORDS, 'Zorbleton', 'raffle']) expect(text, word).not.toContain(word);
       }
     });

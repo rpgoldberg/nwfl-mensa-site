@@ -57,6 +57,6 @@ updates:
           - minor
           - patch
     ignore:
-      # The tests' Postgres stays on production's major, 17.
+      # The migration image's Postgres stays on the live major (LIVE_PG_MAJOR in apps/api/scripts/live-pg.sh).
       - dependency-name: "postgres"
         update-types: ["version-update:semver-major"]

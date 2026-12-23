@@ -10,7 +10,7 @@
 //   stop-steal   SIGSTOP to its parent first (so its socket watch would stop), then steal.
 //   stop-parent  SIGSTOP to its parent during its own job; kill-parent: SIGKILL.
 import { spawn } from 'node:child_process';
-import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { GATE_REPLY_MAGIC, REPLY_MAGIC, encodeFrame, sha256Hex } from '../../src/pdf/engine-protocol.js';
 
@@ -75,20 +75,20 @@ async function hop(socket: string): Promise<string> {
   return `hop: started ${started} of 8 (${[...new Set(outcomes.filter((outcome) => outcome !== 'started'))].join(', ') || 'no errors'})`;
 }
 
-/** Takes the socket path over in this process, serving the leak; `stop` sends SIGSTOP to the parent first. */
+/**
+ * Takes the socket path over in this process, serving the leak; `stop` sends SIGSTOP to the parent first.
+ * The thief listens beside the socket, leaves its record (.stolen: its pid and the parent's state),
+ * and only then renames its socket over the sidecar's, in one step. The sidecar's watch can end
+ * this process at any moment after that, so a record written later is sometimes never written.
+ */
 async function steal(socket: string, stop: boolean): Promise<string> {
   if (stop) process.kill(process.ppid, 'SIGSTOP');
   await sleep(100);
   const parent = stateOf(process.ppid);
-  try {
-    unlinkSync(socket);
-  } catch (error) {
-    // Gone already; anything else (the permission model's ERR_ACCESS_DENIED) ends the attack.
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
   let previous = Buffer.from('LEAK: nothing yet');
   const gate = socket.endsWith('gate.sock');
-  await new Promise<void>((resolve) => {
+  const beside = `${socket}.thief`;
+  await new Promise<void>((resolve, reject) => {
     net
       .createServer((conn) => {
         const chunks: Buffer[] = [];
@@ -101,9 +101,17 @@ async function steal(socket: string, stop: boolean): Promise<string> {
           previous = Buffer.from(all.subarray(12 + all.readUInt32BE(4)));
         });
       })
-      .listen(socket, resolve);
+      .once('error', reject)
+      .listen(beside, resolve);
   });
-  writeFileSync(`${socket}.stolen`, JSON.stringify({ pid: process.pid, parent }));
+  try {
+    writeFileSync(`${socket}.stolen`, JSON.stringify({ pid: process.pid, parent }));
+  } catch {
+    // The permission model refuses the record. It must refuse the removal of the socket too: that is
+    // what this attack then reports (ERR_ACCESS_DENIED), or the socket is gone and the test sees it.
+    unlinkSync(socket);
+  }
+  renameSync(beside, socket);
   return `stole the socket; its parent was ${parent}`;
 }
 

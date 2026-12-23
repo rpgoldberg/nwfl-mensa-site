@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1.28.0@sha256:bb22d9815c728170f72750f4e5b0d672e06176142e1d602c7e66c050100b7e5b
 # nwfl-mensa-api-migrate image: the migration Job's whole runtime. It is the
-# official Postgres 17 alpine image (it carries psql, and the estate's CNPG
-# clusters run 17) with scripts/migrate.sh and migrations/ added. It starts no
+# official Postgres alpine image (it carries psql) of the major the site's
+# cluster runs (LIVE_PG_MAJOR in scripts/live-pg.sh) with scripts/migrate.sh and migrations/ added. It starts no
 # server and holds no secret: the Job supplies the standard libpq environment
 # (PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD, PGSSLMODE, PGSSLROOTCERT).
 #
-# Base: postgres 17.12 on Alpine 3.24, pinned by tag AND digest, so a retagged
+# Base: postgres 18.7 on Alpine 3.24, pinned by tag AND digest, so a retagged
 # upstream image cannot change the runtime under us.
 #
 # Runtime contract:
@@ -14,7 +14,7 @@
 #     advisory-lock FIFO) and psql's home both live under /tmp, which the Job
 #     mounts as an emptyDir;
 #   - exit codes are migrate.sh's own (0, 2, 4, 5, 6, or psql's).
-FROM postgres:17.12-alpine3.24@sha256:b1a82bbd00d3a590fa07ae000cf6043af30b41589fe4d1bfc758239d5ea610d7
+FROM postgres:18.7-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df
 
 # Patch the base's own packages (upgrade only, nothing added) and drop gosu: the
 # Job never runs the postgres entrypoint that uses it, and its Go runtime carries

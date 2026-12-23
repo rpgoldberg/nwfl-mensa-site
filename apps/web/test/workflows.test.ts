@@ -138,7 +138,7 @@ describe('dependabot.yml', () => {
     expect(t).toMatch(/^ {6}# .*PDFJS-6\.5.*\n(?: {6}# .*\n)* {6}- dependency-name: "pdfjs-dist"$/m);
   });
 
-  it('stops the postgres image majors, so the tests stay on production Postgres 17 (DEP-89)', () => {
+  it('stops the postgres image majors, so the migration image stays on the live major (DEP-89)', () => {
     expect(ignores('docker')).toEqual(['postgres major']);
     expect(ignores('github-actions')).toEqual([]);
   });
