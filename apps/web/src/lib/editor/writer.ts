@@ -77,13 +77,16 @@ export function ourNews(writing: readonly EditorItem[], published: readonly Edit
 /** About this many words fill a page of the newsletter. */
 export const WORDS_PER_PAGE = 500;
 
-/** The words a reader reads: the marks, link addresses and members fences left out. */
+/**
+ * The words a reader reads: the marks, link addresses and members fences left out. Counted in one pass: a
+ * pattern that finds no whole mark still takes what it has read (and leaves it as it is), so nothing is read twice.
+ */
 export function wordCount(markup: string): number {
   return markup
-    .replace(/\]\([^)\s]*\)/g, ' ')
+    .replace(/\]\([^)\s]*(\)?)/g, (all, end?: string) => (end ? ' ' : all))
     .replace(/:members\[/g, ' ')
-    .replace(/^\s*:::.*$/gm, ' ')
-    .replace(/^\s*(?:#{1,6}|[-*]|\d+\.|>)\s+/gm, ' ')
+    .replace(/^\s*(:::.*)?/gm, (all, fence?: string) => (fence ? ' ' : all))
+    .replace(/^\s*((?:#{1,6}|[-*]|\d+\.|>)\s+)?/gm, (all, mark?: string) => (mark ? ' ' : all))
     .split(/\s+/)
     .filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
 }
