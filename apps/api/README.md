@@ -1288,8 +1288,9 @@ The rules the database itself enforces:
   and times each event, and its payload never holds a membership number or a
   last name under any spelling; `content_version_editor` is append-only and a
   version is never deleted;
-- a picture set (0046, event pictures) goes to ready, approval and publishing
-  only while every question about each picture is answered; from ready on its
+- a picture set (0049, event pictures) goes to ready, approval and publishing
+  only while every question about each picture is answered, in texts a reader
+  can see, and only at READ COMMITTED; from ready on its
   pictures, texts and places are frozen; it is never for the newsletter, an
   edition (a pin, its layout, every issue) or email; a picture that is taken down is refused to everyone at
   once and for good, and its id is never used again; a version made from the
