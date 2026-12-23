@@ -105,6 +105,12 @@
 //                       has not answered waits for its first day, then needs
 //                       confirmed_warning (late-check.ts). Nothing about the group is
 //                       written: chapter or guest is decided when read.
+//                       Both decisions, and GrantAffiliate, hold for the
+//                       sign-up as its card showed it (seen, seen-card.ts):
+//                       compared under the row's lock, changed since is
+//                       ABORTED and nothing is written. Without seen, as
+//                       before it, but an unanswered sign-up is never
+//                       approved or granted (OFFICER_VERIFY on).
 //   MarkLateCheckSeen   approvers and the Admin, never about
 //                       themselves: takes an answer that came after an
 //                       approval by hand off the list ListSignupRequests

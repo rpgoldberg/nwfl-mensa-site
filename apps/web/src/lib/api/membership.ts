@@ -180,6 +180,8 @@ export interface PendingSignup extends Typed {
   freshCheck?: true;
   /** The check has not answered and the sign-up's first day is not over: it cannot be approved yet. */
   awaitingCheck?: true;
+  /** The API's short value for all this card shows: a decision sends it back. Absent from an older API. */
+  seen?: string;
 }
 
 /** An answer of the membership check that came after an approver approved the sign-up without it. It changed nothing. */
@@ -290,9 +292,9 @@ export class ProfileRefused extends Error {
   }
 }
 
-/** own: the approver's own sign-up; closed: decided already, gone, or not one the API can find. */
+/** own: the approver's own sign-up; closed: decided already, gone, or not one the API can find; changed: not as it was `seen` any more. */
 export class DecisionRefused extends Error {
-  constructor(readonly reason: 'own' | 'closed') {
+  constructor(readonly reason: 'own' | 'closed' | 'changed') {
     super(`the decision was refused (${reason})`);
     this.name = 'DecisionRefused';
   }
@@ -326,8 +328,8 @@ export interface MembershipApi {
   /** Takes one of those off the approvers' list; it changes nothing else. */
   markLateCheckSeen(as: Reader, requestId: string): Promise<void>;
   /** VET fix 1: confirmedWarning, the approver confirmed an email mismatch, an error or a person not found, or resolved a duplicate claim. */
-  approveSignup(as: Reader, requestId: string, options?: { confirmedWarning?: boolean }): Promise<void>;
-  rejectSignup(as: Reader, requestId: string): Promise<void>;
+  approveSignup(as: Reader, requestId: string, options?: { confirmedWarning?: boolean; seen?: string }): Promise<void>;
+  rejectSignup(as: Reader, requestId: string, options?: { seen?: string }): Promise<void>;
   /** REOPEN: the Admin and the Membership Officer only. */
   listRejectedSignups(as: Reader): Promise<RejectedSignup[]>;
   reopenSignup(as: Reader, requestId: string): Promise<void>;
@@ -342,7 +344,8 @@ export interface MembershipApi {
   getMember(as: Reader, id: string): Promise<MemberDetail | undefined>;
   removeMember(as: Reader, subject: string): Promise<void>;
   confirmMember(as: Reader, subject: string): Promise<MyAccount>;
-  grantAffiliate(as: Reader, subject: string): Promise<MyAccount>;
+  /** `seen`: of the person's waiting sign-up, as it was shown (PendingSignup). */
+  grantAffiliate(as: Reader, subject: string, options?: { seen?: string }): Promise<MyAccount>;
   revokeAffiliate(as: Reader, id: string): Promise<MyAccount>;
 }
 
@@ -447,6 +450,7 @@ const DECISION_REFUSALS: Partial<Record<Code, DecisionRefused['reason']>> = {
   [Code.FailedPrecondition]: 'closed',
   [Code.NotFound]: 'closed',
   [Code.InvalidArgument]: 'closed',
+  [Code.Aborted]: 'changed',
 };
 
 /** SIGNUP-RETRY: none from an older API, or for a state the site does not know: the page then says the sign-up waits. */
@@ -539,6 +543,7 @@ function pendingOf(request: SignupRequest): PendingSignup {
     ...(request.tryNumber > 0 ? { tryNumber: request.tryNumber, triesAllowed: request.triesAllowed } : {}),
     ...(request.freshCheck ? { freshCheck: true as const } : {}),
     ...(request.awaitingCheck ? { awaitingCheck: true as const } : {}),
+    ...(request.seen !== '' ? { seen: request.seen } : {}),
     ...earlierClaimOf(request.earlierClaim),
   };
 }
@@ -740,16 +745,16 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
         'ApproveSignup',
         as,
         async (headers) => {
-          await membership.approveSignup({ requestId, confirmedWarning: options?.confirmedWarning === true }, { headers });
+          await membership.approveSignup({ requestId, confirmedWarning: options?.confirmedWarning === true, seen: options?.seen ?? '' }, { headers });
         },
         decisionRefused,
       ),
-    rejectSignup: (as, requestId) =>
+    rejectSignup: (as, requestId, options) =>
       call(
         'RejectSignup',
         as,
         async (headers) => {
-          await membership.rejectSignup({ requestId }, { headers });
+          await membership.rejectSignup({ requestId, seen: options?.seen ?? '' }, { headers });
         },
         decisionRefused,
       ),
@@ -837,7 +842,7 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
         decisionRefused,
       ),
     confirmMember: (as, subject) => call('ConfirmMember', as, async (headers) => accountOf((await membership.confirmMember({ subject }, { headers })).account), decisionRefused),
-    grantAffiliate: (as, subject) => call('GrantAffiliate', as, async (headers) => accountOf((await membership.grantAffiliate({ subject }, { headers })).account), decisionRefused),
+    grantAffiliate: (as, subject, options) => call('GrantAffiliate', as, async (headers) => accountOf((await membership.grantAffiliate({ subject, seen: options?.seen ?? '' }, { headers })).account), decisionRefused),
     revokeAffiliate: (as, id) => {
       if (!MEMBER_ID.test(id)) return Promise.reject(new DecisionRefused('closed'));
       return call('RevokeAffiliate', as, async (headers) => accountOf((await membership.revokeAffiliate({ id }, { headers })).account), decisionRefused);

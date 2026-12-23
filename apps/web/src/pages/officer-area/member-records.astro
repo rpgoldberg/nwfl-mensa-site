@@ -96,7 +96,7 @@ if (Astro.request.method === 'POST') {
       await api.correctMembershipNumber(reader, form.requestId, { membershipNumber: form.membershipNumber, reason: form.reason });
       return Astro.redirect(`${HERE}?done=corrected`, 303);
     } catch (error) {
-      if (error instanceof DecisionRefused) refused = ERASE_REFUSED[error.reason];
+      if (error instanceof DecisionRefused) refused = ERASE_REFUSED[error.reason === 'own' ? 'own' : 'closed'];
       else if (error instanceof CorrectionRefused) refused = CORRECT_REFUSED[error.reason];
       else problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
       if (refused !== undefined) Astro.response.status = 409;

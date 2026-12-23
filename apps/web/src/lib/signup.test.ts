@@ -515,7 +515,7 @@ describe('the queue\'s words (D4)', () => {
 
   it('says each refusal in plain words', () => {
     expect(Object.keys(SIGNUP_REFUSED).sort()).toEqual(['invalid', 'on_file', 'profile']);
-    expect(Object.keys(DECISION_REFUSED).sort()).toEqual(['awaiting', 'closed', 'own', 'unconfirmed']);
+    expect(Object.keys(DECISION_REFUSED).sort()).toEqual(['awaiting', 'changed', 'closed', 'own', 'unconfirmed']);
     expect(DECISION_REFUSED.own).toBe('Nothing was changed: no one approves or rejects their own sign-up.');
   });
 });

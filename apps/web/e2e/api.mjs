@@ -66,7 +66,7 @@ import { connectNodeAdapter } from '@connectrpc/connect-node';
 import { LOOKS_ID, LOOKS_PDF } from './picture-pdf.mjs';
 import { LONG_ID, LONG_PAGES, ORIGINAL_ID, ORIGINAL_PDF, PICTURE_ID, PICTURE_PDF, PUBLIC_ISSUE_PDF, REPEAT_ID, REPEAT_PDF, SPREAD_ID, SPREAD_PDF, longPdf, membersIssuePdf } from './synthetic-pdf.mjs';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import http2 from 'node:http2';
 import net from 'node:net';
 import { ApprovalRule, ApprovalRuleService, ApprovalScope } from '../src/gen/nwfl/mensa/v1/approval_pb.js';
@@ -871,13 +871,19 @@ function recordFor(person, id) {
   return record;
 }
 
+/** SignupRequest `seen`: a made-up digest, the same while the stand-in runs. @param {string} id */
+const seenOf = (id) => createHash('sha256').update(id).digest('hex');
+
 /** A pending sign-up this sign-in may decide, marked decided. @param {{ sub: string, session: string }} person @param {string} id @param {boolean} approve */
-function decide(person, id, approve, confirmedWarning = false) {
+function decide(person, id, approve, confirmedWarning = false, seen = '') {
   const request = SIGNUP_QUEUE.find((r) => r.requestId === id);
   if (request === undefined) throw new ConnectError('sign-up not found', Code.NotFound);
   if (request.sub === person.sub) throw new ConnectError('no one decides their own sign-up', Code.PermissionDenied);
   const decided = DECIDED.get(person.session) ?? new Map();
   if (decided.has(id)) throw new ConnectError('this sign-up is already decided', Code.FailedPrecondition);
+  // As the API: a decision on a card that shows something else by now.
+  if (seen !== '' && seen !== seenOf(id)) throw new ConnectError('this sign-up has changed since it was shown: look at it again', Code.Aborted);
+  if (approve && seen === '' && request.verification === Verification.UNCHECKED && request.handApproval !== undefined) throw new ConnectError('the membership check has not answered', Code.FailedPrecondition);
   // OFFICER-VERIFY: what the card says an approver may do by hand; with nothing said, as before (R33).
   if (approve && request.handApproval === HandApproval.NEEDS_CHECK) {
     throw new ConnectError('an invited sign-up is approved only once the membership check confirmed it', Code.FailedPrecondition);
@@ -1104,6 +1110,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
           ...(r.localGroup !== undefined ? { localGroup: r.localGroup, localGroupStanding: r.localGroupStanding } : {}),
           ...(r.handApproval !== undefined ? { handApproval: r.handApproval } : {}),
           awaitingCheck: r.awaitingCheck === true,
+          seen: seenOf(r.requestId),
           ...(r.earlierClaim
             ? {
                 earlierClaim: {
@@ -1133,7 +1140,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       throw new ConnectError('sign-up not found', Code.NotFound);
     },
     approveSignup: async (req, ctx) => {
-      decide(await approverOf(ctx), req.requestId, true, req.confirmedWarning);
+      decide(await approverOf(ctx), req.requestId, true, req.confirmedWarning, req.seen);
       return { account: { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP } };
     },
     markLateCheckSeen: async (req, ctx) => {
@@ -1143,7 +1150,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       return {};
     },
     rejectSignup: async (req, ctx) => {
-      decide(await approverOf(ctx), req.requestId, false);
+      decide(await approverOf(ctx), req.requestId, false, false, req.seen);
       return {};
     },
     listRejectedSignups: async (_req, ctx) => {

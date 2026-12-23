@@ -2,14 +2,14 @@
 // has no Approve button in its first day; after that Approve needs the box; an answer that came after an approval by
 // hand is shown with what it said, and a button that takes it off the list. Every person is made up.
 import { experimental_AstroContainer as AstroContainer } from 'astro/container';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const fake = vi.hoisted(() => ({ queue: {} as object, approve: (): Promise<void> => Promise.resolve(), seen: vi.fn<(as: unknown, id: string) => Promise<void>>(() => Promise.resolve()) }));
+const fake = vi.hoisted(() => ({ queue: {} as object, approve: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()), reject: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()), seen: vi.fn<(as: unknown, id: string) => Promise<void>>(() => Promise.resolve()) }));
 vi.mock('../../src/lib/auth/flow', async (actual) => ({ ...(await actual<object>()), runtimeDeps: () => ({}) }));
 vi.mock('../../src/lib/api/membership', async (actual) => ({
   ...(await actual<object>()),
   sessionReader: () => ({ reader: { bearer: 'x' }, lapsed: false }),
-  membershipApi: () => ({ signupQueue: () => Promise.resolve(fake.queue), listRejectedSignups: () => Promise.resolve([]), approveSignup: () => fake.approve(), markLateCheckSeen: fake.seen }),
+  membershipApi: () => ({ signupQueue: () => Promise.resolve(fake.queue), listRejectedSignups: () => Promise.resolve([]), approveSignup: fake.approve, rejectSignup: fake.reject, markLateCheckSeen: fake.seen }),
 }));
 import { DecisionRefused, type LateCheck, type PendingSignup } from '../../src/lib/api/membership';
 import SignUps from '../../src/pages/officer-area/sign-ups.astro';
@@ -61,7 +61,7 @@ describe('a sign-up the check has not answered', () => {
   });
 
   it('says why an approval was refused: the check has not answered, or the box was not ticked', async () => {
-    fake.approve = () => Promise.reject(new DecisionRefused('closed'));
+    fake.approve.mockRejectedValue(new DecisionRefused('closed'));
     const form = { decision: 'approve', request: ID };
     const early = await open({ requests: [{ ...SIGNUP, awaitingCheck: true }] }, form);
     expect(early.status).toBe(409);
@@ -70,6 +70,64 @@ describe('a sign-up the check has not answered', () => {
     expect((await open({ requests: [SIGNUP] }, form)).text).toContain('Nothing was changed: tick the box by the warning');
   });
 });
+// A decision is on the sign-up as its card showed it: the page sends the card's own value back with it.
+describe('a sign-up that changed after the page was opened', () => {
+  const [OLD, NOW] = ['a'.repeat(64), 'b'.repeat(64)];
+  const CHANGED = 'This sign-up has changed since you opened the page. Please look at it again.';
+  const now: PendingSignup = { ...SIGNUP, verification: 'not_found', verifiedOn: '2026-12-22', seen: NOW };
+  beforeEach(() => {
+    for (const call of [fake.approve, fake.reject]) call.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('each form on a card carries what the card showed, and the decision sends it', async () => {
+    const { main } = await open({ requests: [now] });
+    expect(main.match(new RegExp(`<input type="hidden" name="shown" value="${NOW}"`, 'g'))).toHaveLength(2);
+    await open({ requests: [now] }, { decision: 'approve', request: ID, confirmed: 'yes', shown: NOW });
+    expect(fake.approve).toHaveBeenCalledWith({ bearer: 'x' }, ID, { confirmedWarning: true, seen: NOW });
+    const step = await open({ requests: [now] }, { decision: 'reject', request: ID, shown: NOW });
+    expect(step.text).toContain('Reject this sign-up?');
+    expect(step.main).toContain(`name="shown" value="${NOW}"`);
+    await open({ requests: [now] }, { decision: 'reject', request: ID, confirmed: 'yes', shown: NOW });
+    expect(fake.reject).toHaveBeenCalledWith({ bearer: 'x' }, ID, { seen: NOW });
+  });
+
+  it.each(['approve', 'reject'])('%s refused by the API as changed: says so, and shows the card as it is now, no box ticked', async (decision) => {
+    for (const call of [fake.approve, fake.reject]) call.mockRejectedValue(new DecisionRefused('changed'));
+    const { status, text, main } = await open({ requests: [now] }, { decision, request: ID, confirmed: 'yes', shown: OLD });
+    expect(status).toBe(409);
+    expect(text).toContain(CHANGED);
+    expect(main).toMatch(/<p class="notice" role="alert">This sign-up has changed[^<]*<a href="#signup-0">Wren Waiting<\/a>/);
+    expect(text).toContain('The membership verification service did not confirm this person.');
+    expect(main).toMatch(/<input type="checkbox"[^>]*name="confirmed"/);
+    expect(main).not.toMatch(/<input type="checkbox"[^>]*checked/);
+  });
+
+  it('is not even asked about: the step before a rejection shows the change first', async () => {
+    const { status, text } = await open({ requests: [now] }, { decision: 'reject', request: ID, shown: OLD });
+    expect([status, text.includes(CHANGED), text.includes('Reject this sign-up?')]).toEqual([409, true, false]);
+    expect(fake.reject).not.toHaveBeenCalled();
+  });
+
+  it('gone from the list by now: the words alone', async () => {
+    fake.approve.mockRejectedValue(new DecisionRefused('changed'));
+    expect((await open({}, { decision: 'approve', request: ID, shown: OLD })).text).toContain(`${CHANGED} No sign-ups are waiting.`);
+  });
+
+  it('a page from before this sends nothing: an unanswered sign-up is not approved by it, and it says to look again', async () => {
+    fake.approve.mockRejectedValue(new DecisionRefused('closed'));
+    const { text } = await open({ requests: [{ ...SIGNUP, seen: NOW }] }, { decision: 'approve', request: ID, confirmed: 'yes' });
+    expect(fake.approve).toHaveBeenCalledWith({ bearer: 'x' }, ID, { confirmedWarning: true });
+    expect(text).toContain(CHANGED);
+    // It may still reject.
+    expect((await open({ requests: [now] }, { decision: 'reject', request: ID })).text).toContain('Reject this sign-up?');
+  });
+
+  it('a value no card has is not sent on', async () => {
+    expect((await open({ requests: [now] }, { decision: 'approve', request: ID, shown: 'x' })).status).toBe(400);
+    expect(fake.approve).not.toHaveBeenCalled();
+  });
+});
+
 describe('a member who has used their three new checks', () => {
   const USED: PendingSignup = { ...SIGNUP, displayName: 'Uri Usedup', verification: 'not_found', freshCheck: true, handApproval: 'needs_check' };
 

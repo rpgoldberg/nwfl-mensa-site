@@ -460,14 +460,15 @@ export function confirmText(verification: Check, handApproval?: HandApprovalStat
  * confirmation that was missing.
  */
 export function decisionRefusal(
-  reason: 'own' | 'closed',
+  reason: 'own' | 'closed' | 'changed',
   form: DecisionForm,
   queue: ReadonlyArray<Pick<PendingSignup, 'requestId' | 'verification' | 'handApproval' | 'awaitingCheck'>> | undefined,
-): 'own' | 'closed' | 'unconfirmed' | 'awaiting' {
+): Refused {
   if (reason !== 'closed' || form.decision !== 'approve') return reason;
   const waiting = queue?.find((r) => r.requestId === form.requestId);
   if (waiting?.awaitingCheck) return 'awaiting';
-  if (form.confirmed) return reason;
+  // Confirmed on a page that did not say what it showed: an unanswered sign-up is not approved by it.
+  if (form.confirmed) return form.shown === undefined && waiting?.verification === 'unchecked' && waiting.handApproval === 'open' ? 'changed' : reason;
   return waiting !== undefined && approvableByHand(waiting) && confirmText(waiting.verification, waiting.handApproval) !== undefined ? 'unconfirmed' : reason;
 }
 
@@ -511,8 +512,12 @@ export interface DecisionForm {
    * approval of a warning outcome sends it as confirmed_warning (its box), which the API needs.
    */
   confirmed: boolean;
+  /** What the card showed (PendingSignup seen), which the decision is on; absent from a page or an API before it. */
+  shown?: string;
 }
 
+/** The API's `seen`: a digest. */
+const SHOWN = /^[0-9a-f]{64}$/;
 /** The API's request ids, lower-case. */
 const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -520,7 +525,9 @@ export function parseDecisionForm(field: (name: string) => string | undefined): 
   const decision = field('decision');
   const requestId = field('request') ?? '';
   if ((decision !== 'approve' && decision !== 'reject' && decision !== 'reopen' && decision !== 'seen') || !REQUEST_ID.test(requestId)) return { ok: false };
-  return { ok: true, value: { decision, requestId, confirmed: field('confirmed') === 'yes' } };
+  const shown = field('shown') ?? '';
+  if (shown !== '' && !SHOWN.test(shown)) return { ok: false };
+  return { ok: true, value: { decision, requestId, confirmed: field('confirmed') === 'yes', ...(shown !== '' ? { shown } : {}) } };
 }
 
 export type Done = 'approved' | 'rejected' | 'reopened';
@@ -602,7 +609,9 @@ export function doneText(done: Done): string {
   return DONE_TEXT[done];
 }
 
-export const DECISION_REFUSED: Record<'own' | 'closed' | 'unconfirmed' | 'awaiting', string> = {
+type Refused = 'own' | 'closed' | 'changed' | 'unconfirmed' | 'awaiting';
+export const DECISION_REFUSED: Record<Refused, string> = {
+  changed: 'This sign-up has changed since you opened the page. Please look at it again.',
   own: 'Nothing was changed: no one approves or rejects their own sign-up.',
   closed: 'Nothing was changed: this sign-up was already decided, or it cannot be approved as a member. The list below is as it is now.',
   unconfirmed: 'Nothing was changed: tick the box by the warning to say you confirmed it, then approve. The list below is as it is now.',
@@ -638,7 +647,7 @@ export const NOT_AN_APPROVER = 'Nothing was changed: only the sign-up approvers 
  * sign-up and for someone who may not approve at all (the Membership Officer's seat without the
  * approvers group); the page knows which, so it says the one that fits.
  */
-export function refusedText(refused: { reason: 'own' | 'closed' | 'unconfirmed' | 'awaiting'; reopen: boolean; seen?: boolean }, approver: boolean): string {
+export function refusedText(refused: { reason: Refused; reopen: boolean; seen?: boolean }, approver: boolean): string {
   if (refused.seen && approver) return SEEN_REFUSED[refused.reason === 'own' ? 'own' : 'closed'];
   if (refused.reopen) return REOPEN_REFUSED[refused.reason === 'own' ? 'own' : 'closed'];
   return refused.reason === 'own' && !approver ? NOT_AN_APPROVER : DECISION_REFUSED[refused.reason];

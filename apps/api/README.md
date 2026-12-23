@@ -340,6 +340,13 @@ by the handler for a precise answer, and by the database (`0007`).
   approvers (`late_checks`) until one of them has seen it
   (`MarkLateCheckSeen`). It changes neither the sign-up nor the account, and
   goes with the person's record.
+- **A decision is on what its card showed** (`src/membership/seen-card.ts`):
+  each open sign-up is listed with `seen`, a digest of the whole card and of
+  what its decision rests on. ApproveSignup, RejectSignup and GrantAffiliate
+  send it back; it is compared under the sign-up's lock, and one that has
+  changed since is refused (ABORTED), with nothing written. Without `seen` (an
+  earlier site) all is as before, but an unanswered sign-up is then never
+  approved or granted while `OFFICER_VERIFY` is on.
 - **Erasing a sign-up record, and correcting a number** (PROFILE-ERASE,
   `src/membership/service.ts`, migration `0036`): the Admin alone, never on
   their own sign-up. `ListSignupRecords` lists the decided sign-ups not yet

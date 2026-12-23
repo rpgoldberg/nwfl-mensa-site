@@ -232,6 +232,34 @@ describe('grpcMembership: the approvers\' queue', () => {
   });
 
   // Ruling 3: an approved member's fresh check that found an email mismatch waits in the queue, marked as such.
+  it('reads what a card showed, sends it back with a decision, and reads a changed sign-up as changed', async () => {
+    const seen = 'c'.repeat(64);
+    const got: string[] = [];
+    let changed = false;
+    const take = (req: { seen: string }) => {
+      if (changed) throw new ConnectError('this sign-up has changed since it was shown: look at it again', Code.Aborted);
+      got.push(req.seen);
+      return {};
+    };
+    const request = { requestId: ID, verification: Verification.UNCHECKED, route: AccountRoute.SIGNUP };
+    const server = await grpcServer((router) =>
+      router.service(MembershipService, { listSignupRequests: () => ({ requests: [{ ...request, seen }, request] }), approveSignup: take, rejectSignup: take, grantAffiliate: (req) => ({ ...take(req), account: { status: MemberStatus.AFFILIATE, route: AccountRoute.SIGNUP } }) }),
+    );
+    const api = grpcMembership(config(server.url), () => {});
+    // None from an API before it.
+    expect((await api.listSignupRequests(PERSON)).map((r) => r.seen)).toEqual([seen, undefined]);
+    await api.approveSignup(PERSON, ID, { seen });
+    await api.rejectSignup(PERSON, ID, { seen });
+    await api.rejectSignup(PERSON, ID);
+    await api.grantAffiliate(PERSON, 'sub-made-up', { seen });
+    await api.grantAffiliate(PERSON, 'sub-made-up');
+    expect(got).toEqual([seen, seen, '', seen, '']);
+    changed = true;
+    for (const decide of [api.approveSignup(PERSON, ID, { seen }), api.rejectSignup(PERSON, ID, { seen }), api.grantAffiliate(PERSON, 'sub-made-up', { seen })]) {
+      await expect(decide).rejects.toMatchObject({ name: 'DecisionRefused', reason: 'changed' });
+    }
+  });
+
   it('reads a fresh check held for an approver as one, and a first sign-up as not', async () => {
     const server = await grpcServer((router) =>
       router.service(MembershipService, {

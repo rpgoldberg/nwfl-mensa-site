@@ -35,6 +35,10 @@
 // approval has a card of its own below the queue, with what the check said; "I have seen this" takes it off the list
 // for every approver and changes nothing else.
 //
+// A decision is on the sign-up as its card showed it: each form carries the card's own value (PendingSignup seen), the
+// API refuses the decision when the sign-up has changed since, and the page then says so, names it, and shows the
+// card as it is now with no box ticked. The step before a rejection looks first.
+//
 // REOPEN: the Admin and the Membership Officer (the nwfl-office-membership seat; not every approver)
 // also see the rejected sign-ups that can still be reopened, newest first, each with a Reopen button
 // and a confirmation step, so a mistaken rejection can be fixed, each with what the person typed.
@@ -116,7 +120,7 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
 
 let confirming: DecisionForm | undefined;
 /** A decision the API refused, with its form: VET fix 1 tells a missing confirmation from a closed sign-up once the queue is read. */
-let refusedBy: { reason: 'own' | 'closed'; form: DecisionForm } | undefined;
+let refusedBy: { reason: 'own' | 'closed' | 'changed'; form: DecisionForm } | undefined;
 let problem: 'sign-in' | 'unavailable' | 'form' | undefined;
 
 if (Astro.request.method === 'POST') {
@@ -134,12 +138,13 @@ if (Astro.request.method === 'POST') {
     problem = 'sign-in';
   } else {
     try {
-      const { decision, requestId } = parsed.value;
-      if (decision === 'approve') await api.approveSignup(reader, requestId, { confirmedWarning: parsed.value.confirmed });
+      const { decision, requestId, shown } = parsed.value;
+      const seen = shown === undefined ? {} : { seen: shown };
+      if (decision === 'approve') await api.approveSignup(reader, requestId, { confirmedWarning: parsed.value.confirmed, ...seen });
       else if (decision === 'seen') {
         await api.markLateCheckSeen(reader, requestId);
         return Astro.redirect(HERE, 303);
-      } else if (decision === 'reject') await api.rejectSignup(reader, requestId);
+      } else if (decision === 'reject') await api.rejectSignup(reader, requestId, seen);
       else await api.reopenSignup(reader, requestId);
       return Astro.redirect(donePath(HERE, decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : 'reopened', requestId), 303);
     } catch (error) {
@@ -179,8 +184,19 @@ if (api !== undefined && reader !== undefined) {
   problem ??= api === undefined ? 'unavailable' : 'sign-in';
 }
 if (problem === 'unavailable') markUnavailable(Astro.response);
+// The step before a rejection is on the card as it was shown too: changed since, that is said first.
+if (confirming?.decision === 'reject' && confirming.shown !== undefined) {
+  const card = requests?.find((r) => r.requestId === confirming?.requestId);
+  if (card !== undefined && card.seen !== confirming.shown) {
+    refusedBy = { reason: 'changed', form: confirming };
+    confirming = undefined;
+    Astro.response.status = 409;
+  }
+}
 const refused: { reason: keyof typeof DECISION_REFUSED; reopen: boolean; seen: boolean } | undefined =
   refusedBy && { reason: decisionRefusal(refusedBy.reason, refusedBy.form, requests), reopen: refusedBy.form.decision === 'reopen', seen: refusedBy.form.decision === 'seen' };
+/** Where the changed sign-up stands in the list below, if it still does. */
+const changedAt = refused?.reason === 'changed' && refusedBy ? (requests?.findIndex((r) => r.requestId === refusedBy?.form.requestId) ?? -1) : -1;
 
 // WEB-SMALL-1: the banner only when the named sign-up's real state is the one named.
 const named = Astro.request.method === 'GET' ? doneFromQuery(Astro.url.searchParams) : undefined;
@@ -196,7 +212,7 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
     <p class="lead">Sign-ups that were rejected and can be reopened.</p>
   )}
   {done && <p class="notice" role="status">{doneText(done)}</p>}
-  {refused && <p class="notice" role="alert">{refusedText(refused, approver)}</p>}
+  {refused && <p class="notice" role="alert">{refusedText(refused, approver)}{changedAt >= 0 && <> <a href={`#signup-${changedAt}`}>{requests?.[changedAt]?.displayName}</a></>}</p>}
   {problem === 'form' && <p class="notice" role="alert">Nothing was changed: send the form again from the list below.</p>}
   {problem === 'sign-in' && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>, then try again.</p>}
   {problem === 'sign-in' && <PasswordNote />}
@@ -225,6 +241,7 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
       <form method="post" action={HERE}>
         <input type="hidden" name="decision" value="reject" />
         <input type="hidden" name="request" value={confirmed.requestId} />
+        {confirming?.shown && <input type="hidden" name="shown" value={confirming.shown} />}
         <input type="hidden" name="confirmed" value="yes" />
         <div class="btns">
           <button class="button" type="submit">{freshCheckOf(confirmed)?.usedUp ? 'Yes, let them ask again' : 'Yes, reject it'}</button>
@@ -268,12 +285,14 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
                   <form method="post" action={HERE} id={`signup-approve-${i}`}>
                     <input type="hidden" name="decision" value="approve" />
                     <input type="hidden" name="request" value={r.requestId} />
+                    {r.seen && <input type="hidden" name="shown" value={r.seen} />}
                     <button class="button" type="submit" aria-describedby={warning ? `signup-${i} signup-warning-${i}` : `signup-${i}`}>Approve</button>
                   </form>
                 )}
                 <form method="post" action={HERE}>
                   <input type="hidden" name="decision" value="reject" />
                   <input type="hidden" name="request" value={r.requestId} />
+                  {r.seen && <input type="hidden" name="shown" value={r.seen} />}
                   <button class="button button--secondary" type="submit" aria-describedby={`signup-${i}`}>{fresh?.usedUp ? 'Let them ask again' : 'Reject'}</button>
                 </form>
               </div>

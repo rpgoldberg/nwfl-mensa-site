@@ -41,6 +41,24 @@ test('after its first day it is approved only with the box ticked', async ({ pag
   await expect(card(page, 'Zuri Unanswered')).toHaveCount(0);
 });
 
+test('a sign-up that changed after the page was opened: neither approved nor rejected by it; the page says so and shows it as it is, no box ticked', async ({ page }) => {
+  for (const decision of ['Approve', 'Reject']) {
+    await page.goto(QUEUE);
+    const zuri = card(page, 'Zuri Unanswered');
+    // The page as it was opened: what its card showed then is not what the API has now.
+    await zuri.locator('input[name="shown"]').evaluateAll((fields: HTMLInputElement[]) => fields.forEach((field) => (field.value = 'a'.repeat(64))));
+    await zuri.getByText(VET_CONFIRMS['Zuri Unanswered']).click();
+    await zuri.getByRole('button', { name: decision }).click();
+    const alert = page.getByRole('alert');
+    await expect(alert).toHaveText('This sign-up has changed since you opened the page. Please look at it again. Zuri Unanswered');
+    await expect(zuri.getByRole('checkbox')).not.toBeChecked();
+    expect((await new AxeBuilder({ page }).withTags(TAGS).analyze()).violations).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await alert.getByRole('link', { name: 'Zuri Unanswered' }).click();
+    await expect(zuri.getByRole('heading')).toBeInViewport();
+  }
+});
+
 test('a late answer is shown with what it says, and taken off the list by a button of at least 44 px', async ({ page }) => {
   const section = page.getByRole('region', { name: 'Answers that came after an approval' });
   const late = section.locator('.late-card');
