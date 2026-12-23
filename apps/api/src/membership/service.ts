@@ -55,8 +55,9 @@
 //                       NAME-LOCK, switched on only: not while a fresh check
 //                       of them is not finished. NAME-FREE: names the check
 //                       confirmed are the member's to change, here and in
-//                       SubmitSignup's fresh check; a change touches nothing
-//                       the check said, nor the account, nor any power
+//                       SubmitSignup's fresh check; a change made here
+//                       touches nothing the check said, nor the account,
+//                       nor any power
 //   ListSignupRequests  approvers and the Admin: the pending sign-ups with
 //                       what they typed (PROFILE-ID: names and number) and the
 //                       verifier's outcome and date. VET: a duplicate claim
