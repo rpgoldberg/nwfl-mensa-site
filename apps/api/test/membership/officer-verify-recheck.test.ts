@@ -415,6 +415,23 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
     });
   });
 
+  it('takes an answer for a second fresh check only once the checker was given that one, not the first', async () => {
+    const person = await signUp('joiner');
+    await report(person.id, O.NOT_FOUND);
+    expect(await approve(person.id)).toBe('ok');
+    const token = `promoted.${person.i}`;
+    const ask = (firstName: string) => m().submitSignup({ firstName, lastName: 'Madeup' }, as(token));
+    await ask('Sam');
+    await report(person.id, O.NOT_FOUND);
+    await ask('Samuel');
+    const early = v().reportVerification({ requestId: person.id, outcome: O.VERIFIED_LOCAL, localGroup: CHAPTER, firstNameMatched: true }, as('verifier'));
+    expect(await code(early)).toBe('FailedPrecondition');
+    expect(await power(token)).toBe('PermissionDenied');
+    // Given to the checker, the same answer counts.
+    await report(person.id, O.VERIFIED_LOCAL, { localGroup: CHAPTER, firstNameMatched: true });
+    expect(await power(token)).toBe('ok');
+  });
+
   // Fix round 4, B2 (the orchestrator's ruling, from rulings B and 3 and DESIGN J S2b): a grant never settles
   // what the approvers' queue must. An email-only mismatch waits for an approver's confirmation, and a person
   // whose check reported the chapter's own group is no guest, so neither is granted affiliate standing.

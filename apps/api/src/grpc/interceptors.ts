@@ -32,6 +32,7 @@ import {
   type TextMapGetter,
 } from '@opentelemetry/api';
 import { Code, ConnectError, type Interceptor } from '@connectrpc/connect';
+import { connectionError } from '../db/errors.js';
 import { type AuthOptions, authInterceptor } from '../auth/caller.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import { pictureCallInterceptor } from './picture-calls.js';
@@ -98,6 +99,15 @@ export function clipped(error: ConnectError): ConnectError {
   return new ConnectError(`${characters.slice(0, MESSAGE_MAX - 1).join('')}…`, error.code, error.metadata, undefined, error);
 }
 
+/** A stream's messages; a database connection lost on the way ends it as it ends a call with one answer. */
+async function* lossesSaid<T>(messages: AsyncIterable<T>): AsyncIterable<T> {
+  try {
+    yield* messages;
+  } catch (error) {
+    throw connectionError(error)?.status ?? error;
+  }
+}
+
 export function accessLogInterceptor(logger: StructuredLogger): Interceptor {
   return (next) => async (req) => {
     const started = performance.now();
@@ -109,11 +119,16 @@ export function accessLogInterceptor(logger: StructuredLogger): Interceptor {
     try {
       const response = await next(req);
       logger.info({ rpc, code: 'ok', duration_ms: duration(), request_id: requestId }, 'rpc');
-      return response;
+      return response.stream ? { ...response, message: lossesSaid(response.message) } : response;
     } catch (error) {
       if (error instanceof ConnectError) {
         logger.info({ rpc, code: codeName(error.code), duration_ms: duration(), request_id: requestId }, 'rpc');
         throw clipped(error);
+      }
+      const gone = connectionError(error);
+      if (gone !== undefined) {
+        logger.warn({ rpc, code: codeName(gone.status.code), error_code: gone.code, duration_ms: duration(), request_id: requestId }, 'rpc');
+        throw gone.status;
       }
       const name = error instanceof Error ? error.name : typeof error;
       logger.error({ rpc, code: codeName(Code.Internal), error: name, duration_ms: duration(), request_id: requestId }, 'rpc');

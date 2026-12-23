@@ -391,13 +391,14 @@ async function refuseReplaced(client: TxClient, itemId: string): Promise<void> {
 /**
  * A takedown's writes, once its checks have passed: the item withdrawn (410 to the public at once), out of every
  * frozen edition it is pinned in, audited, an approval waiting to be published voided, and the ledger recorded.
- * Shared by Withdraw and the issue loader, which names what replaced the item (`payload`).
+ * Shared by Withdraw and the issue loader, which names what replaced the item (`payload`), and says so (`note`); the
+ * loader also sets aside an issue an officer took down already, which stays withdrawn, from then on for good.
  */
 export async function withdrawItem(
   client: TxClient,
   caller: Caller,
-  item: Pick<ItemRow, 'id' | 'working_version_id'>,
-  options: { voidedFor: string | null; payload?: Record<string, unknown> },
+  item: Pick<ItemRow, 'id' | 'state' | 'working_version_id'>,
+  options: { voidedFor: string | null; note?: string; payload?: Record<string, unknown> },
 ): Promise<void> {
   await client.query(`UPDATE content_item SET state = 'withdrawn', withdrawn_at = now(), updated_at = now() WHERE id = $1`, [item.id]);
   // A takedown beats the pin: the item stays out of every frozen edition it is pinned in, even once republished.
@@ -407,8 +408,9 @@ export async function withdrawItem(
     subjectKind: 'content_item',
     subjectId: item.id,
     itemId: item.id,
-    fromState: 'published',
+    fromState: item.state,
     toState: 'withdrawn',
+    note: options.note ?? null,
     ...(options.payload === undefined ? {} : { payload: options.payload }),
   });
   // A change approved and waiting to be published is voided, so no Publish quietly undoes the takedown (S1).

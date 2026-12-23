@@ -1,7 +1,8 @@
 // Synthetic issue bundles for the loader's tests (MLOGIN S3). Every person,
 // phone, address and email here is made up; no real newsletter is used.
 import { createHash } from 'node:crypto';
-import { type Mark, marksSha256 } from '../../src/load/load.js';
+import { type LoadResult, type Mark, marksSha256 } from '../../src/load/load.js';
+import { readPages } from '../../src/load/files.js';
 import { type IssueLinks, type Link, hostOf, linksSha256, targetHolds } from '../../src/load/links.js';
 import { linkLabel, roundRect } from '../../src/pdf/link-annots.js';
 import { inputHash } from '../../src/pdf/store.js';
@@ -167,5 +168,122 @@ export function stdinOf(text: string | Buffer, kind: 'pipe' | 'socket' | 'file' 
       yield bytes.subarray(0, Math.floor(bytes.length / 2));
       yield bytes.subarray(Math.floor(bytes.length / 2));
     })(),
+  };
+}
+
+/** The same options as an nwfl-issue/3 bundle: the two-month issue, with links only where they are given; `revises` names the live public file it replaces, with `membersPdf` or `oldMembers` beside it. */
+export async function issueJson(options: Omit<BundleOptions, 'format'> & { oldMembers?: Uint8Array; cutLines?: string[]; cuts?: CutJson[] | null } = {}): Promise<Record<string, unknown>> {
+  const { revises, oldMembers, period = '2026-10', volume = 30, number = 5, reference = 'PUBCOPY', ...rest } = options;
+  const members = oldMembers ?? options.membersPdf ?? (await membersPdf(period));
+  return v3Json({ ...rest, period, months: 2, volume, number, reference, ...(revises === undefined ? {} : { replaces: { state: 'live', public: revises, members: sha256(members).toString('hex') } }) });
+}
+
+/** What a repeated run reports of a loaded issue. */
+export const repeated = ({ itemId, publicFileId, membersFileId, marks }: LoadResult) => ({ status: 'unchanged', itemId, publicFileId, membersFileId, marks });
+
+/** One of a bundle's cuts, as the cutting tool writes it. */
+export type CutJson = { page: number; start: number; words: number } | { page: number; picture: number; painted?: number[][] } | { page: number; noWords: true };
+
+/** approval.cutsSha256, worked out here on its own (README), so the loader's own way is checked against it. */
+export function cutsHash(cuts: readonly CutJson[]): string {
+  const kind = (cut: CutJson): number => ('words' in cut ? 0 : 'picture' in cut ? 1 : 2);
+  const start = (cut: CutJson): number => ('words' in cut ? cut.start : 'picture' in cut ? cut.picture : 0);
+  const sorted = [...cuts].sort((a, b) => a.page - b.page || kind(a) - kind(b) || start(a) - start(b));
+  const text = sorted.map((cut) => ('words' in cut ? `{"page":${cut.page},"start":${cut.start},"words":${cut.words}}` : 'picture' in cut ? `{"page":${cut.page},${cut.painted === undefined ? '' : `"painted":${JSON.stringify(cut.painted)},`}"picture":${cut.picture}}` : `{"noWords":true,"page":${cut.page}}`));
+  return createHash('sha256').update(`{"cuts":[${text.join(',')}],"v":1}`).digest('hex');
+}
+
+/** The claim that these words, as they stand in the PDF, were cut from it; undefined when they are on none of its pages. */
+export async function claimOf(pdf: Uint8Array, text: string, onPage?: number): Promise<CutJson | undefined> {
+  const wanted = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  for (const [index, { words }] of (await readPages(pdf)).entries()) {
+    if (onPage !== undefined && onPage !== index + 1) continue;
+    const start = words.findIndex((_word, i) => wanted.every((word, k) => words[i + k]?.text === word));
+    if (start >= 0) return { page: index + 1, start, words: wanted.length };
+  }
+  return undefined;
+}
+/** The claims that these lines were cut, those of them the PDF has; by default the members-only line. */
+export async function linesCut(pdf: Uint8Array, lines: readonly string[] = [MEMBERS_ONLY]): Promise<CutJson[]> {
+  const cuts = await Promise.all(lines.map((line) => claimOf(pdf, line).catch(() => undefined)));
+  return cuts.flatMap((cut) => cut ?? []);
+}
+
+/** The same PDF in other bytes: its text and pages are the ones it had. */
+export const resaved = (pdf: Uint8Array): Uint8Array => new Uint8Array([...pdf, 0x0a]);
+
+/** What an nwfl-issue/3 bundle says; the approval is its own unless a field here says otherwise. */
+export interface V3Options {
+  period?: string;
+  /** How many months the issue covers; default 1. */
+  months?: unknown;
+  extra?: unknown;
+  /** Default everyone; with members, the bundle has no public PDF and no publicInputHash. */
+  audience?: 'everyone' | 'members';
+  volume?: number;
+  number?: number;
+  office?: string;
+  reference?: string;
+  marks?: Mark[];
+  /** approval.nothingToMark. */
+  nothingToMark?: unknown;
+  /** approval.nothingCut. */
+  nothingCut?: unknown;
+  /** What was cut from the public PDF, by default `cutLines` (the members-only line), unless nothingCut is given. Null: none, and no hash. */
+  cutLines?: string[];
+  cuts?: CutJson[] | null;
+  cutsSha256?: string;
+  captions?: unknown;
+  /** approval.replaces: the state and the files, by sha256, of the issue the bundle replaces; goneMarks is {} with it unless given. */
+  replaces?: unknown;
+  goneMarks?: unknown;
+  notInPublic?: unknown;
+  publicPdf?: Uint8Array;
+  membersPdf?: Uint8Array;
+  links?: IssueLinks;
+  marksSha256?: string;
+  publicInputHash?: string;
+  membersSha256?: string;
+}
+
+/** An nwfl-issue/3 bundle, as the loader reads it from stdin. */
+export async function v3Json(options: V3Options = {}): Promise<Record<string, unknown>> {
+  const period = options.period ?? '2015-03';
+  const members = options.membersPdf ?? (await membersPdf(period));
+  const forMembers = options.audience === 'members';
+  const pub = options.publicPdf ?? (await publicPdf(period));
+  const marks = options.marks ?? MARKS;
+  const { links } = options;
+  const membersSha = sha256(members).toString('hex');
+  const cuts = options.cuts === undefined ? (forMembers || options.nothingCut !== undefined ? null : await linesCut(members, options.cutLines)) : options.cuts;
+  return {
+    format: 'nwfl-issue/3',
+    audience: options.audience ?? 'everyone',
+    issue: {
+      period,
+      months: options.months ?? 1,
+      ...(options.volume === undefined ? {} : { volume: options.volume }),
+      ...(options.number === undefined ? {} : { number: options.number }),
+      ...(options.extra === undefined ? {} : { extra: options.extra }),
+    },
+    office: options.office ?? 'editor',
+    approval: {
+      reference: options.reference ?? 'ARCHIVE',
+      marksSha256: options.marksSha256 ?? marksSha256(marks),
+      ...(forMembers ? {} : { publicInputHash: options.publicInputHash ?? publicInputHash(pub, marks, links?.public ?? []) }),
+      membersSha256: options.membersSha256 ?? membersSha,
+      ...(options.nothingToMark === undefined ? {} : { nothingToMark: options.nothingToMark }),
+      ...(options.nothingCut === undefined ? {} : { nothingCut: options.nothingCut }),
+      ...(options.captions === undefined ? {} : { captions: options.captions }),
+      ...(cuts === null ? {} : { cutsSha256: options.cutsSha256 ?? cutsHash(cuts) }),
+      ...(options.replaces === undefined ? {} : { replaces: options.replaces }),
+      ...(options.replaces === undefined && options.goneMarks === undefined ? {} : { goneMarks: options.goneMarks ?? {} }),
+      ...(options.notInPublic === undefined ? {} : { notInPublic: options.notInPublic }),
+      ...(links === undefined ? {} : { linksSha256: linksSha256({ public: sha256(pub).toString('hex'), members: membersSha }, links) }),
+    },
+    pdfs: { ...(forMembers ? {} : { public: Buffer.from(pub).toString('base64') }), members: Buffer.from(members).toString('base64') },
+    marks: marks.map((mark) => ({ ...mark })),
+    ...(cuts === null ? {} : { cuts }),
+    ...(links === undefined ? {} : { links: linksJson(links) }),
   };
 }

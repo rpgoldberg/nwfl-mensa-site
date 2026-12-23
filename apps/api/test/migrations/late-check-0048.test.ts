@@ -47,8 +47,8 @@ describe.skipIf(!live)('schema after 0048', () => {
     const sub = `sub-0048-${n}`;
     const { rows } = await app.query<{ id: string }>(
       `INSERT INTO signup_request (sub, display_name, email, first_name, last_name, membership_number, decision, decided_at, decided_by_sub)
-       VALUES ($1, 'Pat Sample', 'pat@example.org', 'Pat', 'Sample', '7654321', 'approved', now(), 'officer-1') RETURNING id`,
-      [sub],
+       VALUES ($1, 'Pat Sample', 'pat@example.org', 'Pat', 'Sample', $2, 'approved', now(), 'officer-1') RETURNING id`,
+      [sub, String(7_654_000 + n)],
     );
     await app.query(`INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ($1, 'member', 'signup', 'officer-1', now(), current_date)`, [sub]);
     const id = rows[0]?.id as string;

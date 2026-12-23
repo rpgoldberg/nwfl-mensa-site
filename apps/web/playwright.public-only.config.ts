@@ -15,6 +15,7 @@ const servers = (Array.isArray(base.webServer) ? base.webServer : [])
 
 export default defineConfig({
   ...base,
+  globalTimeout: process.env['CI'] ? 2 * 60_000 : 0,
   webServer: servers,
   testDir: 'e2e/public-only',
   testIgnore: [],

@@ -31,8 +31,8 @@ export async function seedAccount(pool: pg.Pool, account: Seeded): Promise<void>
   await pool.query(
     `INSERT INTO signup_request (sub, display_name, email, first_name, last_name, membership_number, verification, verified_on, local_group, first_name_matched,
        decision, decided_at, decided_by_sub)
-     VALUES ($1, 'Pat Madeup', $1 || '@example.org', 'Pat', 'Madeup', '5550001', $2, CASE WHEN $2 <> 'unchecked' THEN '2026-10-01'::date END, $3, $4, 'approved', now(), 'sub-approver')`,
-    [account.sub, verification, account.check.localGroup ?? null, firstNameMatched],
+     VALUES ($1, 'Pat Madeup', $1 || '@example.org', 'Pat', 'Madeup', $5, $2, CASE WHEN $2 <> 'unchecked' THEN '2026-10-01'::date END, $3, $4, 'approved', now(), 'sub-approver')`,
+    [account.sub, verification, account.check.localGroup ?? null, firstNameMatched, numberFor(account.sub)],
   );
 }
 
@@ -40,4 +40,9 @@ export async function seedAccount(pool: pg.Pool, account: Seeded): Promise<void>
 export function accountId(name: string): string {
   const hex = createHash('sha256').update(name).digest('hex');
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join('-');
+}
+
+/** A made-up person's membership number, twelve digits and the same for the same name: one number, one member (0050). */
+export function numberFor(name: string): string {
+  return `9${(BigInt(`0x${createHash('sha256').update(name).digest('hex').slice(0, 16)}`) % 100_000_000_000n).toString().padStart(11, '0')}`;
 }

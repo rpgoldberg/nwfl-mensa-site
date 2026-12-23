@@ -38,10 +38,10 @@ function harness(answer: (text: string, values: unknown[] | undefined) => Answer
   const statements: Array<{ text: string; values: unknown[] | undefined }> = [];
   const logs: Array<{ level: string; fields: Record<string, unknown>; message: string }> = [];
   let released = 0;
-  const query = (text: string, values?: unknown[]): Promise<{ rows: unknown[]; rowCount: number }> => {
+  const query = (text: string, values?: unknown[]): Promise<{ rows: unknown[]; rowCount: number; command: string }> => {
     statements.push({ text, values });
     const said = answer(text, values);
-    return said instanceof Error ? Promise.reject(said) : Promise.resolve({ rows: said.rows, rowCount: said.rows.length });
+    return said instanceof Error ? Promise.reject(said) : Promise.resolve({ rows: said.rows, rowCount: said.rows.length, command: text });
   };
   const db = { query, connect: () => Promise.resolve({ query, release: () => void released++ }) } as unknown as Db;
   const logger = {
@@ -101,7 +101,7 @@ describe('search: the handler', () => {
   it('reads the members\' index for a guest member too once OFFICER_VERIFY is on, as caller.ts decides, and the public\'s with no standing', async () => {
     const read = async (token: string): Promise<string | undefined> => {
       const statements: string[] = [];
-      const query = (text: string): Promise<{ rows: unknown[]; rowCount: number }> => (statements.push(text), Promise.resolve({ rows: [], rowCount: 0 }));
+      const query = (text: string): Promise<{ rows: unknown[]; rowCount: number; command: string }> => (statements.push(text), Promise.resolve({ rows: [], rowCount: 0, command: text }));
       const db = { query, connect: () => Promise.resolve({ query, release: () => undefined }) } as unknown as Db;
       const logger = { info: () => undefined, warn: () => undefined } as unknown as StructuredLogger;
       const standing = { standingOf: (subject: string) => Promise.resolve(subject === 'sub-guest' ? ('guest' as const) : subject === 'sub-lapsed' ? ('none' as const) : ('chapter' as const)) };

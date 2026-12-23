@@ -202,8 +202,11 @@ export function typedFacts(typed: Typed): Array<[string, string]> {
  * typed, how the person came, and the day they signed up when the API sent it. The membership check
  * follows as its own pair across the card (checkText), so its sentence is never squeezed into a cell.
  */
+/** One number, one member holds for numbers on file: said where a person has none. */
+export const NO_NUMBER = 'No number on file';
+
 export function pendingFacts(signup: Pick<PendingSignup, 'firstName' | 'lastName' | 'membershipNumber' | 'route' | 'createdAt' | 'tryNumber' | 'triesAllowed'>): Array<[string, string]> {
-  const facts: Array<[string, string]> = [...typedFacts(signup), ['How they came', ROUTE_TEXT[signup.route]]];
+  const facts: Array<[string, string]> = [...typedFacts(signup), ...(signup.membershipNumber === undefined ? [['Membership number', NO_NUMBER] as [string, string]] : []), ['How they came', ROUTE_TEXT[signup.route]]];
   if (signup.createdAt) facts.push(['Signed up', formatMoment(signup.createdAt)]);
   if (signup.tryNumber !== undefined) facts.push(['Try', `${signup.tryNumber} of ${signup.triesAllowed}`]);
   return facts;
@@ -411,7 +414,7 @@ export function checkText(verification: Check, verifiedOn: string | undefined): 
  * confirm the person, the membership is confirmed another way, unless the sign-up cannot be approved by
  * hand at all (an invited one, INVITE_UNCONFIRMED).
  */
-export function checkWarning(signup: Pick<PendingSignup, 'verification' | 'earlierClaim' | 'handApproval' | 'awaitingCheck' | 'freshCheck'>): string | undefined {
+export function checkWarning(signup: Pick<PendingSignup, 'verification' | 'earlierClaim' | 'otherClaims' | 'membershipNumber' | 'numberTaken' | 'handApproval' | 'awaitingCheck' | 'freshCheck'>): string | undefined {
   // Nothing to approve, so nothing to do before it.
   if (freshCheckOf(signup)?.usedUp) return undefined;
   // Still unanswered after its first day. The API says "by hand" only while the officer check is on.
@@ -425,12 +428,48 @@ export function checkWarning(signup: Pick<PendingSignup, 'verification' | 'earli
   if (signup.verification === 'not_found' && approvableByHand(signup)) {
     return 'The membership verification service did not confirm this person. Confirm the membership another way before approving.';
   }
-  if (signup.verification !== 'duplicate_claim') return undefined;
+  // An open claim on the number is settled with this one (sharedNumber), and says more.
+  if (signup.verification !== 'duplicate_claim' || sharedNumber(signup) !== undefined) return undefined;
   const earlier = signup.earlierClaim;
   const when = earlier?.signedUpAt === undefined ? '' : `, ${formatMoment(earlier.signedUpAt)}`;
   // Fix 1 (N2): a claim since closed is never named.
-  const which = earlier === undefined ? '' : earlier.closed ? `: an earlier claim (since closed)${when}` : ` (${[earlier.displayName, earlier.email].filter(Boolean).join(', ')}${when})`;
-  return `Another account already claimed this number${which}. Don’t approve until an officer resolves it.`;
+  const which = earlier === undefined ? '' : earlier.closed ? `: an earlier claim (since closed)${when}` : ` (${named(earlier)}${when})`;
+  return `Another account claimed this number before${which}. Nobody else waits or is approved with it here now. Confirm with the member that the number is theirs before approving.`;
+}
+
+/** Who a claim is, never by the name alone: a person chooses it. */
+const named = (claim: EarlierClaim): string => [claim.displayName, claim.email].filter(Boolean).join(', ');
+const digits = (number: string | undefined): string => (number ?? '').replace(/^0+/, '');
+
+/**
+ * One number, one member: the other open claims on this sign-up's number, in words. Taken: a member holds it, so this
+ * one is not approved until that is settled. Waiting: only one of them can have it, so approving this one rejects the
+ * others, which the approver says in a box of its own (reject_other_claims). None when nobody else claims the number.
+ */
+export function sharedNumber(
+  signup: Pick<PendingSignup, 'earlierClaim' | 'otherClaims' | 'membershipNumber' | 'numberTaken'>,
+): { taken: string } | { waiting: string; box: string } | undefined {
+  // The check's earlier claim may be on another number by now (corrected).
+  const claims = [signup.earlierClaim, ...(signup.otherClaims ?? [])].filter((claim) => claim !== undefined && !claim.closed && claim.membershipNumber !== undefined && digits(claim.membershipNumber) === digits(signup.membershipNumber)) as EarlierClaim[];
+  if (signup.numberTaken) {
+    const holder = claims.find((claim) => claim.approved);
+    return { taken: `Another member already has this membership number${holder ? `: ${named(holder)}` : ''}. Only one person can have it. The Admin can correct that member’s number or erase their record, on the Member records page. After that this sign-up can be approved.` };
+  }
+  // Which claims wait is known only from an API that says what the check answered on each.
+  const waiting = claims.filter((claim) => claim.verification !== undefined);
+  if (waiting.length === 0) return undefined;
+  const one = waiting.length === 1;
+  const who = waiting.map((claim) => `${claim.displayName} (${claim.email ?? 'no email'})`).join('; ');
+  return {
+    waiting: `${one ? 'Someone else is' : `${waiting.length} other people are`} also waiting with this membership number: ${who}. Only one person can have it. Approving this sign-up rejects the other${one ? '' : 's'}.`,
+    box: `This number belongs to this person. Reject the sign-up${one ? '' : 's'} of ${who} too.`,
+  };
+}
+
+/** Where a claim beside this one stands, and what the check said of it. */
+export function claimFacts(claim: EarlierClaim): Array<[string, string]> {
+  if (claim.verification === undefined) return [];
+  return [['Where it stands', claim.approved ? 'Approved member' : 'Waiting for approval'], ['Membership check', checkText(claim.verification, claim.verifiedOn)]];
 }
 
 /** NAME-HISTORY: an earlier claim whose name was changed after the check confirmed another; none for any other. */
@@ -448,7 +487,7 @@ export function nameChangedText(claim: Pick<EarlierClaim, 'nameChanged'>): strin
 export function confirmText(verification: Check, handApproval?: HandApprovalState): string | undefined {
   if (verification === 'unchecked' && handApproval !== undefined) return 'I know this person is a member.';
   if (verification === 'email_mismatch') return 'I confirmed with the member that this sign-up is theirs.';
-  if (verification === 'duplicate_claim') return 'I resolved the earlier claim on this number.';
+  if (verification === 'duplicate_claim') return 'I confirmed with the member that this number is theirs.';
   if (verification === 'error') return 'The check could not be completed, so I confirmed the membership another way.';
   if (verification === 'not_found') return 'The service did not confirm this person, so I confirmed the membership another way.';
   return undefined;
@@ -463,11 +502,13 @@ export function confirmText(verification: Check, handApproval?: HandApprovalStat
 export function decisionRefusal(
   reason: 'own' | 'closed' | 'changed',
   form: DecisionForm,
-  queue: ReadonlyArray<Pick<PendingSignup, 'requestId' | 'verification' | 'handApproval' | 'awaitingCheck'>> | undefined,
+  queue: ReadonlyArray<Pick<PendingSignup, 'requestId' | 'verification' | 'handApproval' | 'awaitingCheck' | 'earlierClaim' | 'otherClaims' | 'membershipNumber' | 'numberTaken'>> | undefined,
 ): Refused {
   if (reason !== 'closed' || form.decision !== 'approve') return reason;
   const waiting = queue?.find((r) => r.requestId === form.requestId);
   if (waiting?.awaitingCheck) return 'awaiting';
+  if (waiting?.numberTaken) return 'taken';
+  if (waiting !== undefined && !form.others && sharedNumber(waiting) !== undefined && approvableByHand(waiting)) return 'unconfirmed';
   // Confirmed on a page that did not say what it showed: an unanswered sign-up is not approved by it.
   if (form.confirmed) return form.shown === undefined && waiting?.verification === 'unchecked' && waiting.handApproval === 'open' ? 'changed' : reason;
   return waiting !== undefined && approvableByHand(waiting) && confirmText(waiting.verification, waiting.handApproval) !== undefined ? 'unconfirmed' : reason;
@@ -513,6 +554,8 @@ export interface DecisionForm {
    * approval of a warning outcome sends it as confirmed_warning (its box), which the API needs.
    */
   confirmed: boolean;
+  /** The box about the others on the number: they are rejected with this approval. */
+  others?: true;
   /** What the card showed (PendingSignup seen), which the decision is on; absent from a page or an API before it. */
   shown?: string;
 }
@@ -528,7 +571,7 @@ export function parseDecisionForm(field: (name: string) => string | undefined): 
   if ((decision !== 'approve' && decision !== 'reject' && decision !== 'reopen' && decision !== 'seen') || !REQUEST_ID.test(requestId)) return { ok: false };
   const shown = field('shown') ?? '';
   if (shown !== '' && !SHOWN.test(shown)) return { ok: false };
-  return { ok: true, value: { decision, requestId, confirmed: field('confirmed') === 'yes', ...(shown !== '' ? { shown } : {}) } };
+  return { ok: true, value: { decision, requestId, confirmed: field('confirmed') === 'yes', ...(field('others') === 'yes' ? { others: true as const } : {}), ...(shown !== '' ? { shown } : {}) } };
 }
 
 export type Done = 'approved' | 'rejected' | 'reopened';
@@ -563,7 +606,8 @@ export function bannerShown(done: Done, decision: Decision | undefined): boolean
 }
 
 /** What an approver may do by hand: the API's answer (switched on); with none, the rule as before (R33). */
-function handApprovalOf(signup: Pick<PendingSignup, 'handApproval' | 'verification' | 'awaitingCheck'>): HandApprovalState | 'not_as_member' | 'awaiting' {
+function handApprovalOf(signup: Pick<PendingSignup, 'handApproval' | 'verification' | 'awaitingCheck' | 'numberTaken'>): HandApprovalState | 'not_as_member' | 'awaiting' | 'taken' {
+  if (signup.numberTaken) return 'taken';
   if (signup.awaitingCheck) return 'awaiting';
   return signup.handApproval ?? (signup.verification === 'verified_other_group' ? 'not_as_member' : 'open');
 }
@@ -574,16 +618,16 @@ function handApprovalOf(signup: Pick<PendingSignup, 'handApproval' | 'verificati
  * pass it too), another group's member as a guest. Switched off, as before: everyone
  * but an other-group match.
  */
-export function approvableByHand(signup: Pick<PendingSignup, 'handApproval' | 'verification' | 'awaitingCheck'>): boolean {
+export function approvableByHand(signup: Pick<PendingSignup, 'handApproval' | 'verification' | 'awaitingCheck' | 'numberTaken'>): boolean {
   const state = handApprovalOf(signup);
   return state === 'open' || state === 'as_guest';
 }
 
 /** The note a card carries about approving it by hand, if any. */
-export function approvalNote(signup: Pick<PendingSignup, 'handApproval' | 'verification' | 'awaitingCheck' | 'freshCheck'>): string | undefined {
+export function approvalNote(signup: Pick<PendingSignup, 'handApproval' | 'verification' | 'awaitingCheck' | 'freshCheck' | 'numberTaken'>): string | undefined {
   // Said by the card's own note (freshCheckOf).
   if (freshCheckOf(signup)?.usedUp) return undefined;
-  return { awaiting: CHECK_AWAITED, open: undefined, as_guest: GUEST_APPROVAL, needs_check: INVITE_UNCONFIRMED, not_as_member: OTHER_GROUP_TEXT }[handApprovalOf(signup)];
+  return { taken: undefined, awaiting: CHECK_AWAITED, open: undefined, as_guest: GUEST_APPROVAL, needs_check: INVITE_UNCONFIRMED, not_as_member: OTHER_GROUP_TEXT }[handApprovalOf(signup)];
 }
 
 /** With the officer check switched off, an other-group match is not approved as a member. */
@@ -610,10 +654,11 @@ export function doneText(done: Done): string {
   return DONE_TEXT[done];
 }
 
-type Refused = 'own' | 'closed' | 'changed' | 'unconfirmed' | 'awaiting';
+type Refused = 'own' | 'closed' | 'changed' | 'unconfirmed' | 'awaiting' | 'taken';
 export const DECISION_REFUSED: Record<Refused, string> = {
   changed: 'This sign-up has changed since you opened the page. Please look at it again.',
-  own: 'Nothing was changed: no one approves or rejects their own sign-up.',
+  taken: 'Nothing was changed: another member already has this membership number. The list below is as it is now.',
+  own: 'Nothing was changed: no one decides on their own sign-up, or on another with their own membership number.',
   closed: 'Nothing was changed: this sign-up was already decided, or it cannot be approved as a member. The list below is as it is now.',
   unconfirmed: 'Nothing was changed: tick the box by the warning to say you confirmed it, then approve. The list below is as it is now.',
   awaiting: 'Nothing was changed: the membership check has not answered yet, so this sign-up cannot be approved now. The list below is as it is now.',

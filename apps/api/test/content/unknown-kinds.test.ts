@@ -36,7 +36,7 @@ import { backfillItems } from '../../src/search/backfill.js';
 import { type Api, MEMBER, NOW, OFFICER, as, dump, insertId, startApi } from '../helpers/api.js';
 import { paragraph, publishItem, text } from '../helpers/content.js';
 import { MIGRATOR, MIGRATOR_PW, live, url, urlFor } from '../helpers/pg.js';
-import { bundleJson } from '../load/bundle.js';
+import { issueJson } from '../load/bundle.js';
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src');
 
@@ -310,7 +310,7 @@ describe.skipIf(!live).each(['picture_set', 'poem'])('a published %s, which is n
     await past(`UPDATE content_item SET slug = 'pensa-mensa-2026-10' WHERE id = $1`, [item]);
     await past(`UPDATE content_version SET created_by_sub = $2 WHERE item_id = $1`, [item, LOADER]);
     try {
-      await expect(applyBundle(api.pool, parseBundle(await bundleJson()))).rejects.toThrow('was not written by the loader: it is never touched');
+      await expect(applyBundle(api.pool, parseBundle(await issueJson()))).rejects.toThrow('was not written by the loader: it is never touched');
     } finally {
       await past(`UPDATE content_item SET slug = $2 WHERE id = $1`, [item, before.slug]);
     }
