@@ -18,6 +18,7 @@ const UNDO: Readonly<Record<number, string>> = {
        DROP FUNCTION redaction_mark_allowed(uuid, text[]);
        DROP INDEX audit_event_signoff_refused`,
   47: `DROP TRIGGER signup_request_names_confirmed ON signup_request; DROP TRIGGER signup_request_name_history ON signup_request; DROP FUNCTION signup_request_names_confirmed(), signup_request_name_history(); ALTER TABLE signup_request DROP COLUMN names_confirmed; DROP TABLE member_name_history`,
+  48: `DROP TRIGGER signup_request_late_check_erased ON signup_request; DROP FUNCTION signup_request_late_check_erased(); DROP TABLE signup_late_check`,
   // The picture sets: the triggers on the content tables go with their functions. The two lists are
   // as 0045 left them, for new rows. Sets stay as items and every used picture id is forgotten: for tests, never a way
   // back for a site.

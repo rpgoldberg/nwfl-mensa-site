@@ -1,0 +1,26 @@
+---
+// VET: the earlier sign-up a duplicate claim names, beside the later one, so an approver can compare: who (never the
+// display name alone: a person chooses it), what it typed, and (NAME-HISTORY) whether its name was changed after the
+// check confirmed another. Nothing for a claim since closed, whose name the API does not send.
+import type { EarlierClaim } from '../lib/api/membership';
+import { nameChangedText, typedFacts } from '../lib/signup';
+
+interface Props {
+  claim: EarlierClaim | undefined;
+  /** The heading's id, one to a card. */
+  id: string;
+}
+const { claim, id } = Astro.props;
+const shown = claim && !claim.closed && (claim.displayName !== '' || typedFacts(claim).length > 0) ? claim : undefined;
+const changed = shown && nameChangedText(shown);
+---
+{shown && (
+  <section class="earlier-claim" aria-labelledby={id}>
+    <h3 id={id}>The earlier claim</h3>
+    {shown.displayName && <p class="earlier-claim__who"><b>{shown.displayName}</b><br />{shown.email}</p>}
+    <dl class="facts facts--grid">
+      {typedFacts(shown).map(([label, value]) => <div><dt>{label}</dt><dd>{value}</dd></div>)}
+    </dl>
+    {changed && <p class="earlier-claim__changed">{changed}</p>}
+  </section>
+)}

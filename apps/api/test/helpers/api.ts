@@ -11,6 +11,7 @@ import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import type { OfficerVerify } from '../../src/auth/config.js';
 import { dbStanding } from '../../src/auth/standing.js';
 import { loginWalled } from '../../src/content/item-links.js';
+import { MembershipService } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MachineVerdict } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { LinkCheckService } from '../../src/gen/nwfl/mensa/v1/link_check_pb.js';
 import { apiRoutes } from '../../src/grpc/routes.js';
@@ -20,6 +21,7 @@ import { createStructuredLogger } from '../../src/platform/logger.js';
 import type { SearchLimits } from '../../src/search/limits.js';
 import { APP, APP_PW, WORKER, WORKER_PW, dockerExec, dropDatabase, freshDatabase, migrate, treeBelow, urlFor, testPool } from './pg.js';
 import { captureLogs, closeHard, listen } from './servers.js';
+import { accountId } from './standing.js';
 
 export const MEMBER = { headers: { authorization: 'Bearer member-token' } };
 export const OFFICER = { headers: { authorization: 'Bearer officer-token' } };
@@ -57,7 +59,7 @@ export const PEOPLE: Record<string, VerifiedToken> = {
   'joiner-token': { client: 'site', subject: 'sub-joiner', groups: ['nwfl-pending'], scopes: [], name: 'Jamie Example', email: 'jamie@example.org' },
   'joiner2-token': { client: 'site', subject: 'sub-joiner2', groups: ['nwfl-pending'], scopes: [], name: 'Robin Sample', email: 'robin@example.org' },
   'joiner3-token': { client: 'site', subject: 'sub-joiner3', groups: ['nwfl-pending'], scopes: [], name: 'Morgan Fictional', email: 'morgan@example.org' },
-  'affiliate-token': { client: 'site', subject: 'sub-affiliate', groups: ['nwfl-affiliates', 'nwfl-role-rvc'], scopes: [], name: 'Avery Madeup', email: 'avery@example.org' },
+  'affiliate-token': { client: 'site', subject: accountId('sub-affiliate'), groups: ['nwfl-affiliates', 'nwfl-role-rvc'], scopes: [], name: 'Avery Madeup', email: 'avery@example.org' },
   'noprofile-token': { client: 'site', subject: 'sub-noprofile', groups: ['nwfl-pending'], scopes: [] },
   'bademail-token': { client: 'site', subject: 'sub-bademail', groups: ['nwfl-pending'], scopes: [], name: 'Lee Example', email: 'not an address' },
   // W-SIGNUP D2: invited by an officer (fc INVITE1): the enrolee groups and <prefix>invited; still signs up.
@@ -230,4 +232,21 @@ export async function linksCheckedOk(api: Pick<Api, 'client'>): Promise<void> {
     await checker.recordLinkVerdicts({ verdicts: ok.map((url) => ({ url, verdict: MachineVerdict.OK })) }, token);
     if (!more) return;
   }
+}
+
+/** SignupRequest `seen` of one open sign-up, as the approver `who` is shown it; empty when it is not on the queue. */
+export async function seenOf(api: Pick<Api, 'client'>, requestId: string, who = as('approver-token')): Promise<string> {
+  return (await api.client(MembershipService).listSignupRequests({}, who)).requests.find((r) => r.requestId === requestId)?.seen ?? '';
+}
+
+/**
+ * The checker is given a sign-up whose fresh check was asked for, as ListPendingVerifications records it: an answer
+ * belongs to a fresh check only after that. Nothing is written for any other sign-up.
+ */
+export async function givenToChecker(api: Pick<Api, 'pool'>, requestId: string): Promise<void> {
+  await api.pool.query(
+    `INSERT INTO audit_event (actor_kind, actor_sub, actor_groups, action, subject_kind, subject_id)
+     SELECT 'verifier', 'svc-nwfl-verifier', '{}', 'verification_listed', 'signup_request', id::text FROM signup_request WHERE id = $1 AND recheck_requested_at IS NOT NULL`,
+    [requestId],
+  );
 }

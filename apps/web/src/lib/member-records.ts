@@ -119,9 +119,12 @@ export function recordsShownNote(count: number): string | undefined {
 
 export type Done = 'erased' | 'erased-access' | 'already' | 'corrected';
 
+/** The site erases its own record only. The account at the sign-in service is the Admin's to remove, there. */
+const SIGN_IN_ACCOUNT = 'One step is left, and it is yours: remove their sign-in account too, in the sign-in service. It still holds their name and email address.';
+
 const DONE_TEXT: Record<Done, string> = {
-  erased: 'Erased. Only the date and the decision are kept.',
-  'erased-access': 'Erased. Only the date and the decision are kept, and the person’s member access has ended.',
+  erased: `Erased here. Only the date and the decision are kept. ${SIGN_IN_ACCOUNT}`,
+  'erased-access': `Erased here. Only the date and the decision are kept, and the person’s member access has ended. ${SIGN_IN_ACCOUNT}`,
   already: 'Nothing was changed: this record was already erased.',
   corrected: 'Corrected. The member’s account page now shows the new number.',
 };

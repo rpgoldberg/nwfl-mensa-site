@@ -1,6 +1,7 @@
 // OFFICER-VERIFY: an account with member standing, and (optionally) the approved sign-up whose check
 // reported its local group and confirmed its first name (fix round 3: an officer power needs both). The site stores only the group as reported; chapter or guest is decided when
 // it is read (auth/standing.ts), against CHAPTER_GROUP_NAME. Every subject and name is made up.
+import { createHash } from 'node:crypto';
 import type pg from 'pg';
 
 export interface Seeded {
@@ -33,4 +34,10 @@ export async function seedAccount(pool: pg.Pool, account: Seeded): Promise<void>
      VALUES ($1, 'Pat Madeup', $1 || '@example.org', 'Pat', 'Madeup', '5550001', $2, CASE WHEN $2 <> 'unchecked' THEN '2026-10-01'::date END, $3, $4, 'approved', now(), 'sub-approver')`,
     [account.sub, verification, account.check.localGroup ?? null, firstNameMatched],
   );
+}
+
+/** A made-up person's account id in the one form a grant takes, a lowercase UUID: the same for the same name. */
+export function accountId(name: string): string {
+  const hex = createHash('sha256').update(name).digest('hex');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join('-');
 }

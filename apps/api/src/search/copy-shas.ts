@@ -20,6 +20,11 @@
 // swapped without starting anew, so the time the server started is part of the
 // key as well (WRITTEN), read in the same statement as the row: after a restart,
 // a restore or a failover nothing remembered matches, and all is hashed again.
+// One recovery keeps the start time: a server process that is killed makes the
+// database recover without starting anew. What is remembered is still right
+// then, as long as commits are synchronous (the default; nothing in the API sets
+// it otherwise): with synchronous_commit off, a commit could be lost there and
+// its number be used again.
 //
 // The first search after a start would still hash every copy it meets, on its
 // reader's time. So a warmer (startCopyWarmer,
