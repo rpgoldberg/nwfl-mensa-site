@@ -233,6 +233,25 @@ describe('an issue whose title was changed after it was loaded', () => {
     expect((await year(2016)).main).not.toContain(file);
   });
 
+  it('has a line whatever the title is: the list has as many as the API gave documents', async () => {
+    // Made from a fixed seed, so a failure can be run again: the loader's own words, other years and months, marks and blanks.
+    let seed = 20261223;
+    const pick = <T,>(from: readonly T[]): T => from[(seed = (seed * 48271) % 2147483647) % from.length]!;
+    const PARTS = ['Pensa Mensa', ', ', 'March', 'May-June', 'December 2014-January', ' 2015', ' 2016', ' 1999', ' 99999', ': ', 'Flyer', ' 2', 'Calendar', ' ', '<b>', '&', '"', '\u00a0', '\u202e', 'é', '-', '(corrected)', '__proto__'];
+    const count = async () => new Set([...(await year(2015)).main.matchAll(/<a href="\/read\/([^"]*)">[^<]*[^<\s][^<]*</g)].map((m) => m[1])).size;
+    made.push(flyer('2015-03'), flyer('2015-07'));
+    for (let round = 0; round < 150; round++) {
+      const titles: string[] = [];
+      made = made.map((i) => {
+        if (!i.period.startsWith('2015')) return i;
+        const retitled = Array.from({ length: pick([0, 1, 2, 3, 5, 8]) }, () => pick(PARTS)).join('');
+        titles.push(retitled);
+        return { ...i, retitled };
+      });
+      expect(await count(), JSON.stringify(titles)).toBe(14);
+    }
+  });
+
   it('is still the current one on News and Home, and an extra is still an extra', async () => {
     made = made.map((i) => (i.period === '2026-10' ? { ...i, retitled: 'Pensa Mensa, autumn 2026' } : i));
     made.push(flyer('2026-10', { retitled: 'Pensa Mensa, a flyer' }), flyer('2015-03', { retitled: 'Pensa Mensa, March 2015: Flier' }));

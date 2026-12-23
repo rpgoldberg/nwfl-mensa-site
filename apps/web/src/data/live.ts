@@ -33,7 +33,7 @@ import { ApiNotFound, type ApiReads, ApiTokenRefused, ApiUnavailable, type FileR
 import { type CalendarEvent, type CalendarVenue, type EventCategoryName, type EventStatus, centralParts, eventPath, todayCentral } from '../lib/calendar';
 import { type View, documentHtml, hasMembers, hasRedacted, withheldHtml } from '../lib/document';
 import { LINK_ID } from '../lib/out';
-import { currentIssue, readTitle } from './issues';
+import { currentIssue, monthName, readTitle } from './issues';
 import { type Issue, type Office, newestFirst } from './site-data';
 
 /** A published item as a page shows it. */
@@ -311,7 +311,8 @@ function issueView(item: ContentItem, members = false): Issue | undefined {
   const period = item.issueMonth || title?.period;
   if (period === undefined) return undefined;
   const extra = item.issueMonth === '' ? title?.extra : item.issueExtra ? (title?.extra ?? 'Extra') : undefined;
-  const words = { period, label: live.title, summary: live.summary };
+  // Never a link without words.
+  const words = { period, label: live.title.trim() === '' ? `Pensa Mensa, ${monthName(period)}` : live.title, summary: live.summary };
   const rest = { source: 'pipeline' as const, ...(extra === undefined ? {} : { extra }) };
   // The issue loader's members copy: audience members, role primary (apps/api/src/load/load.ts).
   const copy = members ? membersPdfs(live.files)[0] : undefined;

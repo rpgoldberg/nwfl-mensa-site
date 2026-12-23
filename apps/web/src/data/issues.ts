@@ -33,7 +33,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
 /** Months counted from year 0, so periods can be compared and added to. */
 const monthNumber = (period: string) => Number(period.slice(0, 4)) * 12 + Number(period.slice(5, 7)) - 1;
 const periodOf = (month: number) => `${String(Math.floor(month / 12)).padStart(4, '0')}-${pad((month % 12) + 1)}`;
-const monthName = (period: string) => `${MONTHS[Number(period.slice(5, 7)) - 1]} ${period.slice(0, 4)}`;
+export const monthName = (period: string) => `${MONTHS[Number(period.slice(5, 7)) - 1]} ${period.slice(0, 4)}`;
 
 export interface TitleRead {
   /** The first month, YYYY-MM. */
