@@ -172,8 +172,11 @@ function officerVerifyOf(value: string | undefined): boolean {
   throw new Error('OFFICER_VERIFY must be on or off (unset is off)');
 }
 
-/** A remote, cached key set per client (jose's defaults: 5 s timeout, 10 min cache, 30 s cooldown). */
-export function toClientConfigs(specs: ClientSpec[], keySet: (url: URL) => JWTVerifyGetKey = (url) => createRemoteJWKSet(url)): ClientConfig[] {
+/** How long after a read an unknown key id cannot cause another one, so tokens with made-up ids never keep us asking. */
+const KEY_SET_COOLDOWN_MS = 30_000;
+
+/** A remote, cached key set per client (otherwise jose's defaults: 5 s timeout, 10 min cache). */
+export function toClientConfigs(specs: ClientSpec[], keySet: (url: URL) => JWTVerifyGetKey = (url) => createRemoteJWKSet(url, { cooldownDuration: KEY_SET_COOLDOWN_MS })): ClientConfig[] {
   return specs.map(({ jwksUrl, ...client }) => ({ ...client, jwks: keySet(new URL(jwksUrl)) }));
 }
 
