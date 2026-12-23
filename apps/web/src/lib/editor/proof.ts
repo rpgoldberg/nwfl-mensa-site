@@ -9,6 +9,8 @@
 // the site makes them at the freeze and again whenever what a copy may print changes; the Editor never builds one.
 import { ApiNotFound, type Reader } from '../api/client';
 import { type EditorApi, EditorRefused, type IssueAudience, NotAllowed, type ProofView, SignInAgain } from '../api/editor';
+import { type Look, unconfirmed } from '../not-confirmed';
+import { ISSUE_LINKS } from './issue';
 
 export const PROOF_LINKS = {
   build: (id: string) => `/officer-area/issues/${id}/proof`,
@@ -134,7 +136,7 @@ export function proofStatusLine(job: ProofView, now: Date = new Date()): string 
   return `This proof of ${copy} is ready: ${plural(job.pages, 'page', 'pages')}.`;
 }
 
-export type BuildOutcome = { redirect: string } | { status: number; notice?: string; signIn?: true; gone?: true; unavailable?: true };
+export type BuildOutcome = { redirect: string } | { status: number; notice?: string; look?: Look; signIn?: true; gone?: true; unavailable?: true };
 
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
@@ -150,7 +152,7 @@ export async function runBuildProof(api: EditorApi, reader: Reader | undefined, 
     if (error instanceof NotAllowed) return { status: 403, notice: 'No proof was built: only the Newsletter Editor or the Admin can build one, of a copy they may read.' };
     if (error instanceof ApiNotFound) return { status: 404, gone: true };
     if (error instanceof EditorRefused) return { status: 409, notice: `No proof was built: ${sentence(error.reason)}` };
-    return { status: 503, unavailable: true, notice: 'No proof was built: the site could not reach its records just now. Try again in a few minutes.' };
+    return unconfirmed(error, { href: ISSUE_LINKS.issue(editionId), label: 'Look at the issue' }, 'asked for') ?? { status: 503, unavailable: true, notice: 'No proof was built: the site could not reach its records just now. Try again in a few minutes.' };
   }
 }
 
@@ -168,7 +170,7 @@ export async function runRemakeFinals(api: EditorApi, reader: Reader | undefined
     if (error instanceof NotAllowed) return { status: 403, notice: 'Nothing was asked: only the Newsletter Editor or the Admin can ask for the final PDFs again.' };
     if (error instanceof ApiNotFound) return { status: 404, gone: true };
     if (error instanceof EditorRefused) return { status: 409, notice: `Nothing was asked: ${sentence(error.reason)}` };
-    return { status: 503, unavailable: true, notice: 'Nothing was asked: the site could not reach its records just now. Try again in a few minutes.' };
+    return unconfirmed(error, { href: ISSUE_LINKS.issue(editionId), label: 'Look at the issue' }, 'asked for') ?? { status: 503, unavailable: true, notice: 'Nothing was asked: the site could not reach its records just now. Try again in a few minutes.' };
   }
 }
 

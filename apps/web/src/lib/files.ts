@@ -11,8 +11,11 @@
 // missing one, byte for byte, and not ready is the public's answer too.
 // PDFVIEW: { download: true } (the reader's Download, ?download=1) answers the
 // same file as an attachment under the same name; nothing else changes.
+// An issue whose first month is a year ago or more says noindex, so search engines leave it out.
+import { oldIssueFile } from '../data/issues';
 import type { LiveData } from '../data/live';
 import { ApiUnavailable, type Reader } from './api/client';
+import { todayCentral } from './calendar';
 
 export const NOT_READY_TEXT = 'This file is being prepared; try again in a minute.';
 const SAFE_NAME = /^[a-z0-9][a-z0-9-]{0,79}\.pdf$/;
@@ -49,6 +52,7 @@ export async function serveFile(live: Pick<LiveData, 'file'> | undefined, id: st
       'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${filename}"`,
       'Content-Length': String(file.size),
       'X-Content-Type-Options': 'nosniff',
+      ...(oldIssueFile(file.filename, todayCentral(new Date())) ? { 'X-Robots-Tag': 'noindex' } : {}),
       ...(as === undefined ? {} : { 'Cache-Control': 'private, no-store' }),
     },
   });

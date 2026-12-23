@@ -221,6 +221,12 @@
         "number": 5,
         "type": "string",
         "label": "optional"
+      },
+      {
+        "name": "new_id",
+        "number": 6,
+        "type": "string",
+        "label": "optional"
       }
     ]
   },
@@ -531,6 +537,18 @@
         "type": "enum",
         "label": "optional",
         "message": "nwfl.mensa.v1.PublishedItemOrder"
+      },
+      {
+        "name": "issue_year_from",
+        "number": 6,
+        "type": "int32",
+        "label": "optional"
+      },
+      {
+        "name": "issue_year_to",
+        "number": 7,
+        "type": "int32",
+        "label": "optional"
       }
     ]
   },
@@ -2002,6 +2020,12 @@
         "number": 2,
         "type": "bool",
         "label": "optional"
+      },
+      {
+        "name": "new_id",
+        "number": 3,
+        "type": "string",
+        "label": "optional"
       }
     ]
   },
@@ -2151,6 +2175,12 @@
         "number": 2,
         "type": "bool",
         "label": "proto3_optional"
+      },
+      {
+        "name": "new_id",
+        "number": 3,
+        "type": "string",
+        "label": "optional"
       }
     ]
   },

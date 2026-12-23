@@ -1,0 +1,19 @@
+---
+// A plain link to the page of every year, the same for every reader and whatever each year holds
+// (src/data/issues.ts), so the links tell nothing of what is loaded. The search of all of them is right under it.
+import { issueYears } from '../data/issues';
+
+interface Props {
+  today: string;
+  /** The year of the page the links are on. */
+  current?: number;
+}
+const { today, current } = Astro.props;
+---
+<nav class="years" aria-labelledby="years-title">
+  <h2 id="years-title">Every issue, by year</h2>
+  <ul>
+    {issueYears(today).map((year) => <li><a href={`/news/${year}`} aria-current={year === current ? 'page' : undefined}><span class="visually-hidden">Issues from </span>{year}</a></li>)}
+  </ul>
+</nav>
+<p><a href="/search">Search the newsletter archive</a></p>

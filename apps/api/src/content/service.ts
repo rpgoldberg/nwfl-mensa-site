@@ -54,7 +54,7 @@ import { linkHandlers } from './link-target.js';
 import { loadLens } from '../redaction/lens.js';
 import { type Lens, subjectKey } from '../redaction/render.js';
 import { bylineFor, itemHidden, slugFor } from './redact.js';
-import { ISSUE_DATE } from './issue-order.js';
+import { ISSUE_DATE, isExtra } from './issue-order.js';
 import { readable } from './readable.js';
 
 export interface ContentDeps {
@@ -272,6 +272,14 @@ export async function rosterAsOf(db: Pick<Db, 'query'>, date: string): Promise<O
   );
 }
 
+/** The first and the last day of the years asked for; null for an end left open. */
+function issueYears(from: number, to: number): [string | null, string | null] {
+  for (const year of [from, to]) if (year < 0 || year > 9999) throw new ConnectError('an issue year is from 1 to 9999', Code.InvalidArgument);
+  if (from !== 0 && to !== 0 && from > to) throw new ConnectError('issue_year_from is after issue_year_to', Code.InvalidArgument);
+  const day = (year: number, rest: string) => (year === 0 ? null : `${String(year).padStart(4, '0')}-${rest}`);
+  return [day(from, '01-01'), day(to, '12-31')];
+}
+
 export function contentRoutes(deps: ContentDeps): (router: ConnectRouter) => void {
   const { db } = deps;
   const audienceOf = (ctx: HandlerContext): Audience => callerOf(ctx.values).audience;
@@ -332,6 +340,8 @@ export function contentRoutes(deps: ContentDeps): (router: ConnectRouter) => voi
         const decoded = byIssue ? pageKey('items-by-issue', request.pageToken, [isIsoDate, isMicroTimestamp, isUuid]) : pageKey('items', request.pageToken, [isMicroTimestamp, isUuid]);
         const after = decoded === undefined || byIssue ? decoded : [NO_ISSUE, ...decoded];
         if (request.officeId !== '' && !UUID.test(request.officeId)) throw new ConnectError('office_id is not an id', Code.InvalidArgument);
+        // The issues of some years, by the same date; NULL for an open end. With neither end, no item is left out.
+        const [from, to] = issueYears(request.issueYearFrom, request.issueYearTo);
         const query = itemQuery(audience, 'live', issued);
         // Items the lens hides are skipped, and the next page starts after the last item SHOWN, so
         // a page token never carries a hidden item's key. A page is filled from as many reads as it
@@ -346,10 +356,12 @@ export function contentRoutes(deps: ContentDeps): (router: ConnectRouter) => voi
              WHERE i.state = 'published' AND ${query.visible}
                AND ($1::text IS NULL OR i.kind = $1)
                AND ($2::uuid IS NULL OR i.office_id = $2)
+               AND ($7::date IS NULL OR ${ISSUE_DATE} >= $7)
+               AND ($8::date IS NULL OR ${ISSUE_DATE} <= $8)
                AND ($3::timestamptz IS NULL OR (${issued}, v.published_at, i.id) < ($6::date, $3, $4::uuid))
              ORDER BY ${issued} DESC, v.published_at DESC, i.id DESC
              LIMIT $5`,
-            [KIND_NAMES.get(request.kind) ?? null, request.officeId === '' ? null : request.officeId, cursor?.[1] ?? null, cursor?.[2] ?? null, size + 1, cursor?.[0] ?? null],
+            [KIND_NAMES.get(request.kind) ?? null, request.officeId === '' ? null : request.officeId, cursor?.[1] ?? null, cursor?.[2] ?? null, size + 1, cursor?.[0] ?? null, from, to],
           );
           const lens = await loadLens(db, audience, { items: rows.map((row) => row.id), versions: rows.map((row) => row.version_id) });
           for (const row of rows) {
@@ -365,7 +377,11 @@ export function contentRoutes(deps: ContentDeps): (router: ConnectRouter) => voi
         const last = page.at(-1);
         const files = await filesFor(db, page, audience);
         return {
-          items: page.map((row) => itemMessage(row, audience, files, lenses.get(row.id) as Lens)),
+          items: page.map((row) => {
+            const item = itemMessage(row, audience, files, lenses.get(row.id) as Lens);
+            if (row.issued !== NO_ISSUE) Object.assign(item, { issueMonth: row.issued.slice(0, 7), issueExtra: isExtra(row.slug) });
+            return item;
+          }),
           nextPageToken: kept.length > size && last !== undefined ? (byIssue ? encodeToken('items-by-issue', keyOf(last)) : encodeToken('items', [last.published_key, last.id])) : '',
         };
       },

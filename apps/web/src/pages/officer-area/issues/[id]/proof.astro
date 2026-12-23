@@ -5,6 +5,7 @@
 // back to the issue page. A refusal is said in plain words, with the way back.
 // Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). An id that is
 // not one: the plain not-found page. Astro's origin check refuses a cross-site post first.
+import LookFirst from '../../../../components/LookFirst.astro';
 import PasswordNote from '../../../../components/PasswordNote.astro';
 import Base from '../../../../layouts/Base.astro';
 import { editorApi, editorReader } from '../../../../lib/api/editor';
@@ -57,6 +58,6 @@ if (outcome?.unavailable) markUnavailable(Astro.response);
       <PasswordNote />
     </>
   )}
-  {outcome?.notice && <p class="notice" role="alert">{outcome.notice}</p>}
+  {outcome?.notice && <p class="notice" role="alert">{outcome.notice} <LookFirst look={outcome.look} /></p>}
   {gate === 'ok' && <p><a class="button button--secondary" href={ISSUE_LINKS.issue(id)}>Back to the issue</a></p>}
 </Base>

@@ -237,11 +237,11 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
 
   describe('a picture painted over, looked at again', () => {
     const AREA = [4, 8, 60, 20];
-    type Drawing = { stencil?: boolean; mask?: boolean; key?: boolean; state?: boolean; inForm?: boolean; twice?: 'here' | 'on page 1'; turned?: boolean; over?: string };
+    type Drawing = { stencil?: boolean; mask?: boolean; key?: boolean; cut?: boolean; note?: boolean; state?: boolean; inForm?: boolean; twice?: 'here' | 'on page 1'; turned?: boolean; over?: string };
     /** Both files with the picture of page 3 drawn so; the public one is painted over in AREA. */
     const both = async (members: Drawing, shown: Drawing = members, claimed = AREA, done = [AREA]) => {
       const good = await issue();
-      const draw = async (pdf: Uint8Array, { stencil = false, mask = false, key = false, state = false, inForm = false, twice, turned = false, over = '' }: Drawing, paint: number[][]) => {
+      const draw = async (pdf: Uint8Array, { stencil = false, mask = false, key = false, cut = false, note = false, state = false, inForm = false, twice, turned = false, over = '' }: Drawing, paint: number[][]) => {
         const doc = await PDFDocument.load(pdf);
         const { context } = doc;
         const gray = (seed: number, areas: number[][]) => {
@@ -254,7 +254,7 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
         const picture = (areas: number[][]) => context.register(
           stencil
             ? context.flateStream(bits, { Type: 'XObject', Subtype: 'Image', Width: 64, Height: 64, ImageMask: true, BitsPerComponent: 1 })
-            : context.flateStream(gray(37, areas), { ...image, ...(mask ? { SMask: context.register(context.flateStream(gray(41, []), image)) } : {}), ...(key ? { Mask: [0, 0] } : {}) }),
+            : context.flateStream(gray(37, areas), { ...image, ...(mask ? { SMask: context.register(context.flateStream(gray(41, []), image)) } : {}), ...(key ? { Mask: [0, 0] } : {}), ...(cut ? { Mask: context.register(context.flateStream(bits, { Type: 'XObject', Subtype: 'Image', Width: 64, Height: 64, ImageMask: true, BitsPerComponent: 1 })) } : {}) }),
         );
         for (const index of twice === 'on page 1' ? [2, 0] : [2]) {
           const page = doc.getPage(index);
@@ -263,6 +263,12 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
           // In a form of its own, as some programs put every picture.
           const form = () => context.register(context.stream('/In Do', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 1, 1], Resources: { XObject: { In: drawn } } }));
           page.node.setXObject(PDFName.of('Pic'), inForm ? form() : drawn);
+          // The picture in a stamp, and not on the page itself, though the page names it too.
+          if (note) {
+            const look = context.register(context.stream('q 200 0 0 40 0 0 cm /In Do Q', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 200, 40], Resources: { XObject: { In: drawn } } }));
+            page.node.addAnnot(context.register(context.obj({ Type: 'Annot', Subtype: 'Stamp', Rect: [60, 300, 260, 340], F: 4, AP: { N: look } })));
+            continue;
+          }
           // A soft mask set for all that is drawn after it, not one of the picture's own.
           if (state) {
             const group = context.register(context.stream('0.5 g 60 300 200 40 re f', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 612, 792], Group: { S: 'Transparency', CS: 'DeviceGray' } }));
@@ -295,9 +301,15 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
       await db.refused({ ...good, membersPdf, publicPdf, cuts: [...good.cuts, { page: 3, picture: 0, painted: [AREA] }] }, /^cuts\[1\]: page 3 of the public PDF has no picture painted so: area 0 is as it was before$/);
     });
     it('is refused with a mask of any kind, in either file: what was there could still show', async () => {
-      for (const drawing of [{ mask: true }, { mask: true, inForm: true }, { key: true }, { state: true }, { stencil: true }]) await db.refused(await both(drawing), /^cuts\[1\]: picture 0 of page 3 has a mask, or its size is that of one that has: take it out whole$/);
-      for (const drawing of [{ key: true }, { state: true }]) await db.refused(await both({}, drawing), /has no picture painted so: the new picture has a mask, or its size is that of one that has$/);
-      await db.refused(await both({}, { mask: true }), /^cuts\[1\]: page 3 of the public PDF has no picture painted so: the new picture has a mask, or its size is that of one that has$/);
+      for (const drawing of [{ mask: true }, { mask: true, inForm: true }, { key: true }, { cut: true }, { state: true }, { stencil: true }]) await db.refused(await both(drawing), /^cuts\[1\]: picture 0 of page 3 has a mask, or cannot be told from one that has: take it out whole$/);
+      for (const drawing of [{ key: true }, { cut: true }, { state: true }]) await db.refused(await both({}, drawing), /has no picture painted so: the new picture has a mask, or cannot be told from one that has$/);
+      await db.refused(await both({}, { mask: true }), /^cuts\[1\]: page 3 of the public PDF has no picture painted so: the new picture has a mask, or cannot be told from one that has$/);
+    });
+    it('is refused in an annotation, with a mask or without: such a picture is taken out whole', async () => {
+      for (const drawing of [{ note: true, mask: true }, { note: true }]) await db.refused(await both(drawing), /^cuts\[1\]: picture 0 of page 3 has a mask, or cannot be told from one that has: take it out whole$/);
+      const gone = await both({ note: true, mask: true });
+      const bare = await issue(gone.period);
+      expect(await db.apply({ ...gone, publicPdf: bare.publicPdf, cuts: [...bare.cuts, { page: 3, picture: 0 }] })).toMatchObject({ status: 'loaded', cuts: { pictures: 1 } });
     });
     it('is refused while the picture as it was stands on any public page, and loaded once every place of it is painted', async () => {
       await db.refused(await both({ twice: 'on page 1' }), /^cuts\[1\]: picture 0 of page 3, claimed as painted over, still stands unpainted in the public PDF: picture 0 of page 1$/);

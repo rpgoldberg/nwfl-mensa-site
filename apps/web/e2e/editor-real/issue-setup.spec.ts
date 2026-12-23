@@ -360,7 +360,7 @@ test("the save rule on an event (FIX-PR2A-1): a bidi override in its calendar no
   await page.getByRole('radio', { name: 'Everyone' }).check();
   await page.getByLabel('Note shown on the calendar').fill('Bring \u202Edice');
   await page.getByRole('button', { name: 'Add the event' }).click();
-  await expect(page).toHaveURL(/\/officer-area\/events\/new$/);
+  await expect(page).toHaveURL(/\/officer-area\/events\/new\?form=[0-9a-f-]{36}$/);
   await expect(page.getByText('Nothing was saved: The note shown on the calendar has a hidden character in it (U+202E) that cannot be saved.')).toBeVisible();
   await expect(page.getByLabel('Title')).toHaveValue(title);
   // Nothing was written: the public calendar feed has no such event.

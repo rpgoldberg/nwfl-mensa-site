@@ -157,6 +157,12 @@ export interface PictureOptions {
 export { apiSetup } from '../../../server/api-setup.mjs';
 
 /** What the site reads, and nothing it could write with. */
+/** Years of the newsletter's issues, by the first month of each; an end left out is open. */
+export interface Years {
+  from?: number;
+  to?: number;
+}
+
 export interface ApiReads {
   listOccurrences(from: string, to: string): Promise<EventOccurrence[]>;
   /** Rejects with ApiNotFound when the API has no such event. */
@@ -165,9 +171,10 @@ export interface ApiReads {
   getRoster(): Promise<Office[]>;
   /**
    * With a reader, as them (A14); a refused token rejects with ApiTokenRefused. `pages` (PUBLISH-TRUTH P5): how many
-   * pages to read at most, each after the last by its page token; one when not given.
+   * pages to read at most, each after the last by its page token; one when not given. `years`: only the
+   * newsletter's issues and extras of these years, both included; an API that does not know it leaves none out.
    */
-  listPublishedItems(kind: ContentKind, pageSize: number, as?: Reader, pages?: number): Promise<ContentItem[]>;
+  listPublishedItems(kind: ContentKind, pageSize: number, as?: Reader, pages?: number, years?: Years): Promise<ContentItem[]>;
   /** With a reader, as them (A14); a refused token rejects with ApiTokenRefused. */
   readFile(id: string, as?: Reader): Promise<FileRead>;
   /** LINKS L4. With a reader, as them; a refused token rejects with ApiTokenRefused. */
@@ -389,7 +396,7 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
     getOccurrence: (id) => call('GetOccurrence', async () => (await events.getOccurrence({ id })).occurrence, true),
     listSeries: () => call('ListSeries', async () => (await events.listSeries({ includeInactive: false })).series),
     getRoster: () => call('GetRoster', async () => (await content.getRoster({})).offices),
-    listPublishedItems: (kind, pageSize, as, pages = 1) => {
+    listPublishedItems: (kind, pageSize, as, pages = 1, years = {}) => {
       const headers = authorization(as);
       // The documents hold the newsletter's issues, and an older issue is loaded long after it was printed: asked for by
       // issue date, the current one is always on the first page. An API that does not know the order leaves it as it was.
@@ -400,11 +407,13 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
           const items: ContentItem[] = [];
           let pageToken = '';
           for (let page = 0; page < pages; page++) {
-            const got = await content.listPublishedItems({ kind, pageSize, pageToken, order }, headers ? { headers } : {});
+            const got = await content.listPublishedItems({ kind, pageSize, pageToken, order, issueYearFrom: years.from ?? 0, issueYearTo: years.to ?? 0 }, headers ? { headers } : {});
             items.push(...got.items);
             pageToken = got.nextPageToken;
             if (pageToken === '') break;
           }
+          // The list of some years is whole or it is none: a page never shows a part of it as all there is.
+          if (pageToken !== '' && (years.from !== undefined || years.to !== undefined)) throw new Error('more than the pages asked for');
           return items;
         },
         false,

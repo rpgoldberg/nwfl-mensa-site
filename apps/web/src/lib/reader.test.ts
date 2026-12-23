@@ -42,7 +42,7 @@ function api(mine: FileRead['kind'], publics: FileRead['kind'], log: string[] = 
 
 describe('the notices', () => {
   it('say what the copy is, in plain words', () => {
-    expect(PUBLIC_COPY).toBe('Public copy: some personal details are hidden for privacy. Members can sign in for the full issue.');
+    expect(PUBLIC_COPY).toBe('Public copies: some personal details are hidden for privacy. Members who sign in see the full issues, and may find more here.');
     expect(MEMBERS_COPY).toBe('Members copy');
     expect(NEEDS_SCRIPT).toBe('Reading the issue on this page needs JavaScript, which is off or blocked. You can still open it in another app, or download it.');
   });
