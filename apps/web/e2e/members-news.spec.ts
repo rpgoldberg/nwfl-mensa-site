@@ -456,10 +456,10 @@ test.describe('the members view, for every reader', () => {
       await expect(page.locator('html')).toHaveAttribute('data-size', String(SIZES.at(-1)));
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
       const links = page.locator('main a[href^="/documents/"]');
-      // Public and members copy of each issue, and both PDFs of the article.
-      await expect(links).toHaveCount(NEWSLETTER.issues.length * 2 + 2);
+      // Public and members copy of each issue, the one copy of the issue for members only, and both PDFs of the article.
+      await expect(links).toHaveCount(NEWSLETTER.issues.length * 2 + 1 + 2);
       const read = page.locator('main a[href^="/read/"]');
-      await expect(read).toHaveCount(NEWSLETTER.issues.length * 2);
+      await expect(read).toHaveCount(NEWSLETTER.issues.length * 2 + 1);
       for (const link of [...(await links.all()), ...(await read.all())]) {
         const box = (await link.boundingBox())!;
         expect(box.height, await link.innerText()).toBeGreaterThanOrEqual(48);

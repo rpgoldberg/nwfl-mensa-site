@@ -902,7 +902,7 @@ main > .cols { max-width: none; }
 .yr:first-of-type { margin-top: var(--space-4); }
 .issues { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
 .issues > li {
-  display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-3);
+  display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3);
   padding: var(--space-2) var(--space-3);
   border: var(--border) solid var(--line-soft); border-radius: var(--radius); background: var(--surface);
 }
@@ -911,10 +911,11 @@ main > .cols { max-width: none; }
 .issues > li { scroll-margin-top: var(--space-4); }
 .issues > li:target { outline: 3px solid var(--focus); outline-offset: var(--space-2); }
 .issue-month { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; }
-.issues > li.missing > .muted, .issues .members-rule { flex-basis: 100%; }
+/* The volume and number under the links in every row, however long the month's name is. */
+.issues > li > .muted, .extras > li > .muted, .issues .members-rule { flex-basis: 100%; }
 /* The extras of an issue or a month, set in under it. */
 .extras { list-style: none; margin: 0; padding: 0 0 0 var(--space-4); flex-basis: 100%; border-left: 0.25rem solid var(--line-soft); }
-.extras > li { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: var(--space-3); }
+.extras > li { display: flex; flex-wrap: wrap; column-gap: var(--space-3); }
 .extras a { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; }
 .extras .pdf-files a { font-weight: 400; }
 .not-all { margin: var(--space-4) 0 0; }
@@ -941,6 +942,7 @@ main > .cols { max-width: none; }
 .copy-notice a { font-weight: 700; text-decoration: underline; }
 .copy-notice--members { font-weight: 700; }
 main > .copy-notice, main > .members-rule { margin: var(--space-4) 0 0; }
+main > .copy-notice + * { margin-top: var(--space-4); }
 /* The file itself, beside the reader's button: small in look, a full-size target all the same. */
 .pdf-files { display: flex; flex-wrap: wrap; column-gap: var(--space-4); margin: 0; flex-basis: 100%; }
 .pdf-files a { display: inline-flex; align-items: center; min-height: var(--target); font-size: var(--fs-small); font-weight: 400; }
