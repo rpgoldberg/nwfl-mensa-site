@@ -208,6 +208,10 @@ message SignupRequest {
   // unanswered (verification UNCHECKED, OFFICER_VERIFY on), it is approved only
   // with confirmed_warning. False while OFFICER_VERIFY is off.
   bool awaiting_check = 19;
+  // The sign-up as this answer shows it, as a short value: another one as soon
+  // as anything shown here, or that its decision rests on, has changed.
+  // ApproveSignup, RejectSignup and GrantAffiliate take it back.
+  string seen = 20;
 }
 
 // An answer of the membership check that came after an approver had approved
@@ -448,7 +452,10 @@ service MembershipService {
   // error or did not find the person, is approved only with confirmed_warning
   // set; without it, FAILED_PRECONDITION, and nothing changes. OFFICER_VERIFY
   // on: so is one the check has not answered, and not in its first 24 hours
-  // (SignupRequest awaiting_check).
+  // (SignupRequest awaiting_check), and only with seen.
+  // seen (SignupRequest) names the state the approver decided on: when the
+  // sign-up has changed since, either call is ABORTED and nothing changes.
+  // Without it, as before it was asked for, but for the unanswered one above.
   rpc ApproveSignup(ApproveSignupRequest) returns (ApproveSignupResponse);
   rpc RejectSignup(RejectSignupRequest) returns (RejectSignupResponse);
   // Approvers only (and the Admin), never about themselves: takes a LateCheck
@@ -474,8 +481,9 @@ service MembershipService {
   // member, which dates its verification today (a lapsed account becomes a
   // member again). No one confirms themselves.
   rpc ConfirmMember(ConfirmMemberRequest) returns (ConfirmMemberResponse);
-  // Not a sign-up the check has not answered in its first 24 hours
-  // (FAILED_PRECONDITION), as ApproveSignup.
+  // Not a sign-up the check has not answered in its first 24 hours, nor later
+  // without seen (FAILED_PRECONDITION), and not one that has changed since it
+  // was seen (ABORTED), as ApproveSignup.
   // Admin or Webmaster only. Member-level reading for an invited affiliate,
   // with the verifier's other-group result as its verification when there is
   // one, and the grantor's attestation otherwise. OFFICER-VERIFY (switched
@@ -601,6 +609,8 @@ message ApproveSignupRequest {
   // Needed to approve any of them; the audit records it. Ignored for every
   // other outcome.
   bool confirmed_warning = 2;
+  // SignupRequest seen, as it was shown to the approver.
+  string seen = 3;
 }
 
 message ApproveSignupResponse {
@@ -609,6 +619,8 @@ message ApproveSignupResponse {
 
 message RejectSignupRequest {
   string request_id = 1;
+  // SignupRequest seen, as it was shown to the approver.
+  string seen = 2;
 }
 
 message RejectSignupResponse {}
@@ -664,6 +676,9 @@ message GrantAffiliateRequest {
   // The Authentik subject of the account: a lowercase UUID, else
   // INVALID_ARGUMENT, so nothing else is ever kept as an account's id.
   string subject = 1;
+  // SignupRequest seen of the person's waiting sign-up, as it was shown to the
+  // Admin; empty for a person with none.
+  string seen = 2;
 }
 
 message GrantAffiliateResponse {

@@ -229,6 +229,7 @@ import { AWAITING_CHECK } from './late-check.js';
 import { handApproval, localStanding } from './local-group.js';
 import { earlierNamesOf, requireChangeLeft } from './name-history.js';
 import { cleanName, nameProblem } from './names.js';
+import { type Card, requireAsSeen, withSeen } from './seen-card.js';
 import { MAX_TRIES, REPLACED, TRY_NUMBER, closeTry, openSignup, replaceable, signupTryOf } from './signup-try.js';
 
 export interface MembershipDeps {
@@ -276,6 +277,8 @@ const CONFIRM_FIRST: Partial<Record<string, string>> = {
 const CONFIRM_UNANSWERED = 'the membership check has not answered: approve only someone you know is a member, with confirmed_warning';
 /** And in its first day. */
 const NOT_ANSWERED_YET = 'the membership check has not answered yet: wait for it';
+/** And after it, by a site that does not say what its page showed: the check may have answered since. */
+const UNANSWERED_UNSEEN = 'the membership check has not answered: decide on the sign-up as it is listed now, with its seen';
 const EMAIL = /^[^@\s]+@[^@\s]+$/;
 /** The most characters in a first or a last name (0005, 0028). */
 const MAX_NAME = 80;
@@ -415,6 +418,17 @@ const MAX_RECHECKS = MAX_TRIES;
 const auditOf = (alias: string): string => `${alias}.subject_kind = 'signup_request' AND ${alias}.subject_id = s.id::text`;
 const RECHECKS = `(SELECT count(*)::int FROM audit_event q WHERE ${auditOf('q')} AND q.action = 'recheck_requested'
     AND q.id > coalesce((SELECT max(d.id) FROM audit_event d WHERE ${auditOf('d')} AND d.action IN ('recheck_declined', 'recheck_confirmed_email_mismatch')), 0))`;
+
+/** What a decision rests on beside the card (seen-card.ts), for `s` and its account `a`: every audited change counts, the check's reading of its list does not. */
+const RESTS_ON_COLUMNS = `a.status AS account_status, s.conflicting_request_id AS conflicting, s.recheck_requested_at IS NOT NULL AS fresh_asked, s.recheck_outcome AS fresh_outcome,
+  (SELECT max(q.id)::text FROM audit_event q WHERE ${auditOf('q')} AND q.action <> 'verification_listed') AS last_change`;
+interface RestsOnRow {
+  account_status: string | null;
+  conflicting: string | null;
+  fresh_asked: boolean;
+  fresh_outcome: string | null;
+  last_change: string | null;
+}
 
 /** Ruling 3: a fresh check's email mismatch, held for an approver; for signup_request aliased `s`. */
 const HELD_FOR_APPROVER = `s.recheck_outcome = 'email_mismatch' AND s.decision = 'approved' AND s.reopened_at IS NULL`;
@@ -606,6 +620,116 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
     } catch (error) {
       throw dbError(error);
     }
+  };
+
+  /** Beside the card itself, what its decision rests on (seen-card.ts), for signup_request `s` and its account `a`. */
+  const restsOn = (row: RestsOnRow, earlier: string | null = null) => [row.account_status, row.conflicting, earlier, row.fresh_asked, row.fresh_outcome, row.last_change];
+
+  /**
+   * The approvers' queue as they see it, each card with its `seen` (seen-card.ts); with `only`, that sign-up's card
+   * alone, by the same words, for the decision on it. `historyReader`: the caller reads earlier names (earlier-claim.ts).
+   */
+  const openCards = async (q: Pick<Db, 'query'>, historyReader: boolean, only: string | null = null): Promise<Card[]> => {
+    const { rows } = await q.query<
+      TypedRow & EarlierRow & {
+        id: string;
+        display_name: string;
+        email: string;
+        verification: string;
+        verified_on: string | null;
+        created_at: Date;
+        route: string;
+        awaiting: boolean;
+        first_name_matched: boolean | null;
+        local_group: string | null;
+        try_number: number;
+        earlier_decision: string | null;
+      } & RestsOnRow
+    >(
+      `SELECT ${RESTS_ON_COLUMNS}, c.decision AS earlier_decision, s.id, s.display_name, s.email, s.verification, s.verified_on::text AS verified_on, s.created_at, coalesce(a.route, 'signup') AS route,
+         s.first_name, s.last_name, s.membership_number, s.first_name_matched, s.local_group, ${TRY_NUMBER} AS try_number, ${AWAITING_CHECK} AS awaiting,
+         ${earlierColumns('$1')}
+       FROM signup_request s LEFT JOIN member_account a ON a.sub = s.sub
+         ${earlierJoin('s.conflicting_request_id')}
+       WHERE s.decision = 'pending' AND ($2::uuid IS NULL OR s.id = $2) ORDER BY s.created_at, s.id`,
+      [historyReader, only],
+    );
+    // Ruling 3, switched on only: the fresh checks an approver has to settle, after the sign-ups: those
+    // held (an email mismatch), and those of a member who has used all three.
+    const { rows: fresh } =
+      officerVerify === null
+        ? { rows: [] }
+        : await q.query<CheckedRow & RestsOnRow & TypedRow & { id: string; display_name: string; email: string; created_at: Date; route: string; recheck_first_name_matched: boolean | null; recheck_local_group: string | null }>(
+            `SELECT ${CHECKED_COLUMNS}, ${RESTS_ON_COLUMNS}, s.id, s.display_name, s.email, s.created_at, coalesce(a.route, 'signup') AS route, s.first_name, s.last_name, s.recheck_first_name_matched, s.recheck_local_group
+             FROM signup_request s JOIN member_account a ON a.sub = s.sub AND a.status IN ('member', 'affiliate')
+             WHERE s.decision = 'approved' AND s.reopened_at IS NULL AND (${HELD_FOR_APPROVER} OR (${RECHECKS} >= $1 AND $2::date IS NOT NULL))
+               AND ($3::uuid IS NULL OR s.id = $3) ORDER BY s.created_at, s.id`,
+            [MAX_RECHECKS, today(), only],
+          );
+    const settle = fresh.flatMap((row) => {
+      const usedUp = checksUsedUp(row, (officerVerify as OfficerVerify).chapterGroup);
+      if (!usedUp && row.recheck_outcome !== 'email_mismatch') return [];
+      // Used up: what the last check said, or, when it replaced the earlier answers, what they say now.
+      const said = usedUp
+        ? row.recheck_outcome === null
+          ? { verification: row.verification as string, first: row.first_name_matched, group: row.local_group }
+          : { verification: row.recheck_outcome, first: null, group: null }
+        : { verification: 'email_mismatch', first: row.recheck_first_name_matched, group: row.recheck_local_group };
+      return [{ ...row, ...said, usedUp }];
+    });
+    const waiting = rows.map((row) => {
+      const card = create(SignupRequestSchema, {
+        requestId: row.id,
+        displayName: row.display_name,
+        email: row.email,
+        verification: VERIFICATIONS[row.verification],
+        ...(row.verified_on !== null ? { verifiedOn: protoDate(row.verified_on) } : {}),
+        createdAt: timestampFromDate(row.created_at),
+        route: ROUTES[row.route],
+        ...typedFields(row),
+        // SIGNUP-RETRY: "try 2 of 3".
+        tryNumber: row.try_number,
+        triesAllowed: MAX_TRIES,
+        // OFFICER-VERIFY, switched on only: what the check said, and what an approver may do by hand.
+        ...(officerVerify !== null
+          ? {
+              ...(row.first_name_matched !== null ? { firstNameMatched: row.first_name_matched } : {}),
+              localGroup: row.local_group ?? '',
+              localGroupStanding: localStanding(row.local_group, row.verification, chapterGroup),
+              handApproval: handApproval(decidedBy(row), officerVerify),
+              awaitingCheck: row.awaiting,
+            }
+          : {}),
+        ...earlierClaimOf(row),
+      });
+      return withSeen(card, restsOn(row, row.earlier_decision));
+    });
+    const settling = settle.map((row) => {
+      const card = create(SignupRequestSchema, {
+        requestId: row.id,
+        displayName: row.display_name,
+        email: row.email,
+        verification: VERIFICATIONS[row.verification],
+        createdAt: timestampFromDate(row.created_at),
+        route: ROUTES[row.route],
+        ...typedFields(row),
+        ...(row.first !== null ? { firstNameMatched: row.first } : {}),
+        localGroup: row.group ?? '',
+        localGroupStanding: localStanding(row.group, row.verification, chapterGroup),
+        handApproval: row.usedUp ? HandApproval.NEEDS_CHECK : HandApproval.OPEN,
+        freshCheck: true,
+      });
+      return withSeen(card, restsOn(row));
+    });
+    return [...waiting, ...settling];
+  };
+
+  /**
+   * Holds a decision to the card it was made on, the sign-up's row locked by the caller: ABORTED when anything on it
+   * has changed since. A site from before `seen` sends none.
+   */
+  const requireSeen = async (client: TxClient, caller: Caller, id: string, seen: string): Promise<void> => {
+    if (seen !== '') requireAsSeen((await openCards(client, isSignupReopener(caller), id))[0], seen);
   };
 
   /** The pending sign-up an approver may decide, locked. */
@@ -850,51 +974,6 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         requireMembershipApprover(caller);
         // NAME-HISTORY: an earlier name is for the Admin and the Membership Officer alone; another approver is told only that there is one.
         const historyReader = isSignupReopener(caller);
-        const { rows } = await db.query<
-          TypedRow & EarlierRow & {
-            id: string;
-            display_name: string;
-            email: string;
-            verification: string;
-            verified_on: string | null;
-            created_at: Date;
-            route: string;
-            awaiting: boolean;
-            first_name_matched: boolean | null;
-            local_group: string | null;
-            try_number: number;
-          }
-        >(
-          `SELECT s.id, s.display_name, s.email, s.verification, s.verified_on::text AS verified_on, s.created_at, coalesce(a.route, 'signup') AS route,
-             s.first_name, s.last_name, s.membership_number, s.first_name_matched, s.local_group, ${TRY_NUMBER} AS try_number, ${AWAITING_CHECK} AS awaiting,
-             ${earlierColumns('$1')}
-           FROM signup_request s LEFT JOIN member_account a ON a.sub = s.sub
-             ${earlierJoin('s.conflicting_request_id')}
-           WHERE s.decision = 'pending' ORDER BY s.created_at, s.id`,
-          [historyReader],
-        );
-        // Ruling 3, switched on only: the fresh checks an approver has to settle, after the sign-ups: those
-        // held (an email mismatch), and those of a member who has used all three.
-        const { rows: fresh } =
-          officerVerify === null
-            ? { rows: [] }
-            : await db.query<CheckedRow & TypedRow & { id: string; display_name: string; email: string; created_at: Date; route: string; recheck_first_name_matched: boolean | null; recheck_local_group: string | null }>(
-                `SELECT ${CHECKED_COLUMNS}, s.id, s.display_name, s.email, s.created_at, coalesce(a.route, 'signup') AS route, s.first_name, s.last_name, s.recheck_first_name_matched, s.recheck_local_group
-                 FROM signup_request s JOIN member_account a ON a.sub = s.sub AND a.status IN ('member', 'affiliate')
-                 WHERE s.decision = 'approved' AND s.reopened_at IS NULL AND (${HELD_FOR_APPROVER} OR (${RECHECKS} >= $1 AND $2::date IS NOT NULL)) ORDER BY s.created_at, s.id`,
-                [MAX_RECHECKS, today()],
-              );
-        const settle = fresh.flatMap((row) => {
-          const usedUp = checksUsedUp(row, (officerVerify as OfficerVerify).chapterGroup);
-          if (!usedUp && row.recheck_outcome !== 'email_mismatch') return [];
-          // Used up: what the last check said, or, when it replaced the earlier answers, what they say now.
-          const said = usedUp
-            ? row.recheck_outcome === null
-              ? { verification: row.verification as string, first: row.first_name_matched, group: row.local_group }
-              : { verification: row.recheck_outcome, first: null, group: null }
-            : { verification: 'email_mismatch', first: row.recheck_first_name_matched, group: row.recheck_local_group };
-          return [{ ...row, ...said, usedUp }];
-        });
         // Switched on only: the check's answers that came after an approval by hand, until an approver has seen them.
         const { rows: late } =
           officerVerify === null
@@ -923,49 +1002,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
               ...earlierClaimOf(row),
             }),
           ),
-          requests: rows.map((row) =>
-            create(SignupRequestSchema, {
-              requestId: row.id,
-              displayName: row.display_name,
-              email: row.email,
-              verification: VERIFICATIONS[row.verification],
-              ...(row.verified_on !== null ? { verifiedOn: protoDate(row.verified_on) } : {}),
-              createdAt: timestampFromDate(row.created_at),
-              route: ROUTES[row.route],
-              ...typedFields(row),
-              // SIGNUP-RETRY: "try 2 of 3".
-              tryNumber: row.try_number,
-              triesAllowed: MAX_TRIES,
-              // OFFICER-VERIFY, switched on only: what the check said, and what an approver may do by hand.
-              ...(officerVerify !== null
-                ? {
-                    ...(row.first_name_matched !== null ? { firstNameMatched: row.first_name_matched } : {}),
-                    localGroup: row.local_group ?? '',
-                    localGroupStanding: localStanding(row.local_group, row.verification, chapterGroup),
-                    handApproval: handApproval(decidedBy(row), officerVerify),
-                    awaitingCheck: row.awaiting,
-                  }
-                : {}),
-              ...earlierClaimOf(row),
-            }),
-          ).concat(
-            settle.map((row) =>
-              create(SignupRequestSchema, {
-                requestId: row.id,
-                displayName: row.display_name,
-                email: row.email,
-                verification: VERIFICATIONS[row.verification],
-                createdAt: timestampFromDate(row.created_at),
-                route: ROUTES[row.route],
-                ...typedFields(row),
-                ...(row.first !== null ? { firstNameMatched: row.first } : {}),
-                localGroup: row.group ?? '',
-                localGroupStanding: localStanding(row.group, row.verification, chapterGroup),
-                handApproval: row.usedUp ? HandApproval.NEEDS_CHECK : HandApproval.OPEN,
-                freshCheck: true,
-              }),
-            ),
-          ),
+          requests: await openCards(db, historyReader),
         };
       },
 
@@ -975,6 +1012,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         const id = requestId(request.requestId);
         return tx(async (client) => {
           const row = await decidable(client, caller, id);
+          await requireSeen(client, caller, id, request.seen);
           if (row.usedUp) throw precondition(CHECKS_USED);
           if (row.held) {
             if (!request.confirmedWarning) throw precondition(CONFIRM_FIRST['email_mismatch'] as string);
@@ -990,6 +1028,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             throw precondition(INVITE_UNCONFIRMED);
           }
           if (row.awaiting) throw precondition(NOT_ANSWERED_YET);
+          if (officerVerify !== null && row.verification === 'unchecked' && request.seen === '') throw precondition(UNANSWERED_UNSEEN);
           const confirmFirst = confirmFirstOf(row.verification);
           if (confirmFirst !== undefined && !request.confirmedWarning) throw precondition(confirmFirst);
           await decide(client, id, 'approved', caller.subject as string);
@@ -1032,6 +1071,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         const id = requestId(request.requestId);
         return tx(async (client) => {
           const row = await decidable(client, caller, id);
+          await requireSeen(client, caller, id, request.seen);
           if (row.held || row.usedUp) {
             await settleHeld(client, caller, row, false);
             return {};
@@ -1182,11 +1222,16 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             current?.status === 'member' &&
             signup?.decision === 'approved' &&
             groupStanding({ verification: signup.verification, localGroup: signup.local_group }, officerVerify.chapterGroup) === 'guest';
+          if (request.seen !== '') {
+            if (signup === undefined) requireAsSeen(undefined, request.seen);
+            else await requireSeen(client, caller, signup.id, request.seen);
+          }
           if (officerVerify !== null && signup !== undefined) {
             // Fix round 4 (B2), switched on: a grant never settles what the approvers' queue must (rulings B and 3).
             if (signup.decision === 'pending' && signup.verification === 'email_mismatch') throw precondition(GRANT_AFTER_APPROVER);
             // A grant approves the sign-up, so it waits for the check as an approval does.
             if (signup.awaiting) throw precondition(NOT_ANSWERED_YET);
+            if (signup.decision === 'pending' && signup.verification === 'unchecked' && request.seen === '') throw precondition(UNANSWERED_UNSEEN);
             // The chapter's own are approved or confirmed, never granted (DESIGN J S2b).
             const group = groupStanding({ verification: signup.verification, localGroup: signup.local_group }, officerVerify.chapterGroup);
             if (group === 'chapter') throw precondition(GRANT_NOT_CHAPTER);

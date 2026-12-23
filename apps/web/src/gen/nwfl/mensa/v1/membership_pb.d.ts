@@ -225,6 +225,15 @@ export declare type SignupRequest = Message<"nwfl.mensa.v1.SignupRequest"> & {
    * @generated from field: bool awaiting_check = 19;
    */
   awaitingCheck: boolean;
+
+  /**
+   * The sign-up as this answer shows it, as a short value: another one as soon
+   * as anything shown here, or that its decision rests on, has changed.
+   * ApproveSignup, RejectSignup and GrantAffiliate take it back.
+   *
+   * @generated from field: string seen = 20;
+   */
+  seen: string;
 };
 
 /**
@@ -983,6 +992,13 @@ export declare type ApproveSignupRequest = Message<"nwfl.mensa.v1.ApproveSignupR
    * @generated from field: bool confirmed_warning = 2;
    */
   confirmedWarning: boolean;
+
+  /**
+   * SignupRequest seen, as it was shown to the approver.
+   *
+   * @generated from field: string seen = 3;
+   */
+  seen: string;
 };
 
 /**
@@ -1015,6 +1031,13 @@ export declare type RejectSignupRequest = Message<"nwfl.mensa.v1.RejectSignupReq
    * @generated from field: string request_id = 1;
    */
   requestId: string;
+
+  /**
+   * SignupRequest seen, as it was shown to the approver.
+   *
+   * @generated from field: string seen = 2;
+   */
+  seen: string;
 };
 
 /**
@@ -1210,6 +1233,14 @@ export declare type GrantAffiliateRequest = Message<"nwfl.mensa.v1.GrantAffiliat
    * @generated from field: string subject = 1;
    */
   subject: string;
+
+  /**
+   * SignupRequest seen of the person's waiting sign-up, as it was shown to the
+   * Admin; empty for a person with none.
+   *
+   * @generated from field: string seen = 2;
+   */
+  seen: string;
 };
 
 /**
@@ -2052,7 +2083,10 @@ export declare const MembershipService: GenService<{
    * error or did not find the person, is approved only with confirmed_warning
    * set; without it, FAILED_PRECONDITION, and nothing changes. OFFICER_VERIFY
    * on: so is one the check has not answered, and not in its first 24 hours
-   * (SignupRequest awaiting_check).
+   * (SignupRequest awaiting_check), and only with seen.
+   * seen (SignupRequest) names the state the approver decided on: when the
+   * sign-up has changed since, either call is ABORTED and nothing changes.
+   * Without it, as before it was asked for, but for the unanswered one above.
    *
    * @generated from rpc nwfl.mensa.v1.MembershipService.ApproveSignup
    */
@@ -2129,8 +2163,9 @@ export declare const MembershipService: GenService<{
     output: typeof ConfirmMemberResponseSchema;
   },
   /**
-   * Not a sign-up the check has not answered in its first 24 hours
-   * (FAILED_PRECONDITION), as ApproveSignup.
+   * Not a sign-up the check has not answered in its first 24 hours, nor later
+   * without seen (FAILED_PRECONDITION), and not one that has changed since it
+   * was seen (ABORTED), as ApproveSignup.
    * Admin or Webmaster only. Member-level reading for an invited affiliate,
    * with the verifier's other-group result as its verification when there is
    * one, and the grantor's attestation otherwise. OFFICER-VERIFY (switched

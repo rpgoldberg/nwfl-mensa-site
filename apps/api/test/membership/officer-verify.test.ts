@@ -20,7 +20,7 @@ import { ApprovalRuleService } from '../../src/gen/nwfl/mensa/v1/approval_pb.js'
 import { dbStanding } from '../../src/auth/standing.js';
 import { AccountRoute, HandApproval, LocalGroupStanding, MembershipService, OfficerTools, SignupDecision } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MembershipVerifierService, VerificationOutcome } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
-import { type Api, NOW, startApi } from '../helpers/api.js';
+import { type Api, NOW, startApi, seenOf } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
 import { seedAccount } from '../helpers/standing.js';
 
@@ -201,7 +201,7 @@ describe.skipIf(!live)('OFFICER-VERIFY: membership', () => {
   });
 
   describe('approval by hand', () => {
-    const approve = (api: Api, requestId: string, confirmedWarning = false) => code(api.client(MembershipService).approveSignup({ requestId, confirmedWarning }, as('approver')));
+    const approve = (api: Api, requestId: string, confirmedWarning = false, seen = '') => code(api.client(MembershipService).approveSignup({ requestId, confirmedWarning, seen }, as('approver')));
 
     it.each<[string, VerificationOutcome | null, { firstNameMatched?: boolean; localGroup?: string }]>([
       ['unchecked', null, {}],
@@ -259,9 +259,9 @@ describe.skipIf(!live)('OFFICER-VERIFY: membership', () => {
         const id = await signUp(api(), `${kind}.${next()}`);
         if (_which === 'on') {
           await api().pool.query(`UPDATE signup_request SET created_at = created_at - interval '25 hours' WHERE id = $1`, [id]);
-          expect(await approve(api(), id)).toBe('FailedPrecondition');
+          expect(await approve(api(), id, false, await seenOf(api(), id, as('approver')))).toBe('FailedPrecondition');
         }
-        expect(await approve(api(), id, _which === 'on')).toBe('ok');
+        expect(await approve(api(), id, _which === 'on', await seenOf(api(), id, as('approver')))).toBe('ok');
         expect(await signupRow(api(), id)).toMatchObject({ decision: 'approved', status: 'member' });
       });
     });

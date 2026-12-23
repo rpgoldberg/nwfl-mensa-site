@@ -11,6 +11,7 @@ import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import type { OfficerVerify } from '../../src/auth/config.js';
 import { dbStanding } from '../../src/auth/standing.js';
 import { loginWalled } from '../../src/content/item-links.js';
+import { MembershipService } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MachineVerdict } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { LinkCheckService } from '../../src/gen/nwfl/mensa/v1/link_check_pb.js';
 import { apiRoutes } from '../../src/grpc/routes.js';
@@ -231,4 +232,9 @@ export async function linksCheckedOk(api: Pick<Api, 'client'>): Promise<void> {
     await checker.recordLinkVerdicts({ verdicts: ok.map((url) => ({ url, verdict: MachineVerdict.OK })) }, token);
     if (!more) return;
   }
+}
+
+/** SignupRequest `seen` of one open sign-up, as the approver `who` is shown it; empty when it is not on the queue. */
+export async function seenOf(api: Pick<Api, 'client'>, requestId: string, who = as('approver-token')): Promise<string> {
+  return (await api.client(MembershipService).listSignupRequests({}, who)).requests.find((r) => r.requestId === requestId)?.seen ?? '';
 }

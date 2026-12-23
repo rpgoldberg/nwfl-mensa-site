@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { VerifiedToken } from '../../src/auth/caller.js';
 import { LocalGroupStanding, MemberStatus, MembershipService, OfficerTools, Verification } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { ClaimReleaseKind, MembershipVerifierService, VerificationOutcome } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
-import { type Api, PEOPLE, as, dump, startApi } from '../helpers/api.js';
+import { type Api, PEOPLE, as, dump, startApi, seenOf } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
 import { seedAccount } from '../helpers/standing.js';
 
@@ -41,7 +41,7 @@ describe.skipIf(!live)('A sign-up the membership check has not answered', () => 
   const approvedUnanswered = async (api: Api, groups?: string[]) => {
     const p = await signUp(api, groups);
     await aDayLater(api, p.id);
-    await m(api).approveSignup({ requestId: p.id, confirmedWarning: true }, APPROVER);
+    await m(api).approveSignup({ requestId: p.id, confirmedWarning: true, seen: await seenOf(api, p.id) }, APPROVER);
     return p;
   };
   const queued = async (api: Api, id: string) => (await m(api).listSignupRequests({}, APPROVER)).requests.find((r) => r.requestId === id);
@@ -81,8 +81,8 @@ describe.skipIf(!live)('A sign-up the membership check has not answered', () => 
       const p = await signUp(on);
       await aDayLater(on, p.id);
       expect(await queued(on, p.id)).toMatchObject({ verification: Verification.UNCHECKED, awaitingCheck: false });
-      expect(await code(m(on).approveSignup({ requestId: p.id }, APPROVER))).toBe(Code.FailedPrecondition);
-      expect((await m(on).approveSignup({ requestId: p.id, confirmedWarning: true }, APPROVER)).account?.status).toBe(MemberStatus.MEMBER);
+      expect(await code(m(on).approveSignup({ requestId: p.id, seen: await seenOf(on, p.id) }, APPROVER))).toBe(Code.FailedPrecondition);
+      expect((await m(on).approveSignup({ requestId: p.id, confirmedWarning: true, seen: await seenOf(on, p.id) }, APPROVER)).account?.status).toBe(MemberStatus.MEMBER);
       expect(await audited(on, p.id)).toEqual([['signup', null], ['approve', 'approved'], ['approve_confirmed_unchecked', null]]);
     });
 
@@ -96,7 +96,7 @@ describe.skipIf(!live)('A sign-up the membership check has not answered', () => 
       expect((await queued(on, p.id))?.awaitingCheck).toBe(true);
       await aDayLater(on, p.id);
       expect((await queued(on, p.id))?.awaitingCheck).toBe(false);
-      expect(await code(m(on).approveSignup({ requestId: p.id, confirmedWarning: true }, APPROVER))).toBe(Code.FailedPrecondition);
+      expect(await code(m(on).approveSignup({ requestId: p.id, confirmedWarning: true, seen: await seenOf(on, p.id) }, APPROVER))).toBe(Code.FailedPrecondition);
     });
 
     it('switched off, nothing waits: approved at once, with no confirmation, as before', async () => {
@@ -130,7 +130,7 @@ describe.skipIf(!live)('A sign-up the membership check has not answered', () => 
     it('opens no officer tools, even when it confirms everything', async () => {
       const p = await signUp(on, ['nwfl-users']);
       await aDayLater(on, p.id);
-      await m(on).approveSignup({ requestId: p.id, confirmedWarning: true }, APPROVER);
+      await m(on).approveSignup({ requestId: p.id, confirmedWarning: true, seen: await seenOf(on, p.id) }, APPROVER);
       const token = Object.keys(PEOPLE).find((t) => PEOPLE[t]?.subject === p.sub) as string;
       PEOPLE[token] = { ...(PEOPLE[token] as VerifiedToken), groups: ['nwfl-users', 'nwfl-officers'] };
       expect((await m(on).getMyAccount({}, p.me)).officerTools).toBe(OfficerTools.AWAITING_CHECK);
