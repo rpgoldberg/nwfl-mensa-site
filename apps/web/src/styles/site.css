@@ -806,6 +806,9 @@ main:focus:not(:focus-visible) { outline: none; }
   border-radius: 0 var(--radius) var(--radius) 0;
 }
 
+/* A sign-in that has run out: the way back in is a full target within its line. */
+.run-out a { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; }
+
 /* S2: which password to use, beside a way in to sign in: the lead size, in the page's ink. */
 .password-note { font-size: var(--fs-lead); }
 .password-note p { margin: 0; }
