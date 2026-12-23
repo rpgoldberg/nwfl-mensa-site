@@ -260,6 +260,7 @@ describe('accountView (D3)', () => {
         invalid: 'The new check was not asked for. Check your names, and try again.',
         on_file: 'A new check could not be asked for: one is already under way, or none is needed. Nothing was changed.',
         profile: 'A new check could not be asked for. Please contact the Membership Officer.',
+        too_many: 'The new check was not asked for. You have already changed your name 5 times today. You can ask again with the name shown below, or change it tomorrow.',
       });
       expect(FRESH_CHECK_ASKED).toBe('Thank you. A new membership check has been asked for.');
     });
@@ -642,6 +643,7 @@ describe('the profile and the number line (PROFILE-ID)', () => {
     expect(PROFILE_REFUSED).toEqual({
       invalid: 'Your profile was not saved. Check your first and last name, and save it again.',
       not_member: 'Your profile can only be changed once your account has member access.',
+      too_many: 'Your name was not changed. You have already changed it 5 times today. You can change it again tomorrow.',
     });
   });
 
