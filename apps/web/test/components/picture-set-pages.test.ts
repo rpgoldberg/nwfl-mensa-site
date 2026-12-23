@@ -230,6 +230,18 @@ describe('the questions', () => {
     expect(out.html).toContain('value="Reading day"');
     expect(site.saved).toEqual([]);
   });
+  it('keeps them when the session itself is gone, and reads nothing of the set', async () => {
+    const out = await picture(B, { form: { ...said, consentOffice: OFFICE }, session: null });
+    expect(out.status).toBe(401);
+    expect(out.text).toContain('Your sign-in has run out, so nothing was saved. Your answers are still here.');
+    expect(out.html).toContain('value="Reading day"');
+    expect(out.html).toMatch(/id="child-no"[^>]*checked/);
+    expect(out.html).toContain(`<option value="${OFFICE}" selected`);
+    expect(out.html).toContain(`value="${BASE}"`);
+    for (const theirs of ['Lunch, October', 'Four people eat', 'Secretary', `/${B}/512`]) expect(out.html, theirs).not.toContain(theirs);
+    expect(site.saved).toEqual([]);
+    expect((await picture(B, { form: { alt: 'x'.repeat(17 * 1024) }, session: null })).status).toBe(413);
+  });
   it('keeps an event and an office that are no longer listed as choices', async () => {
     const gone = '44444444-4444-4444-8444-444444444444';
     site.get = undefined;

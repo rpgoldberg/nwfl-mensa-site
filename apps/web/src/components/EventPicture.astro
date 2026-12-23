@@ -14,10 +14,12 @@ interface Props {
   first?: boolean | undefined;
   /** Words before the caption. */
   when?: string;
+  /** Where its copies are: the public address, but for an officer's preview. */
+  copies?: string;
 }
-const { picture, sizes, crop = false, first = false, when } = Astro.props;
+const { picture, sizes, crop = false, first = false, when, copies = `/pictures/${Astro.props.picture.id}` } = Astro.props;
 const saveData = Astro.request.headers.get('save-data')?.trim().toLowerCase() === 'on';
-const address = (size: string) => `/pictures/${picture.id}/${size}`;
+const address = (size: string) => `${copies}/${size}`;
 const webp = webpSources(picture, saveData);
 const jpeg = saveData ? undefined : picture.copies.find((copy) => copy.size === '1024-jpeg');
 // What an old browser shows, and whose shape keeps the space.

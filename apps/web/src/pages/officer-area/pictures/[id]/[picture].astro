@@ -20,19 +20,23 @@ import { readForm } from '../../../../lib/form';
 
 export const prerender = false;
 
+const FORM_LIMIT = 16 * 1024;
+
 const id = Astro.params.id ?? '';
 const pictureId = Astro.params.picture ?? '';
 const HERE = PICTURE_LINKS.picture(id, pictureId);
 const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
 const session = Astro.locals.session;
-if (!session) return signInFirst(SIGN_IN);
-if (!editorAdmits(session)) return Astro.rewrite('/404');
+// Answers sent after the session ended come back on the page, from the post alone: nothing of the set is read for them.
+const kept = !session && Astro.request.method === 'POST' ? await readForm(Astro.request, FORM_LIMIT) : undefined;
+if (!session && kept === undefined) return signInFirst(SIGN_IN);
+if (session && !editorAdmits(session)) return Astro.rewrite('/404');
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
 const post = Astro.request.method === 'POST';
 const pictures = officerPicturesApi();
 const { reader } = editorReader(session, runtimeDeps());
-const opened = await openSet({ editor: editorApi(), pictures, reader }, session, id);
+const opened = session ? await openSet({ editor: editorApi(), pictures, reader }, session, id) : { view: 'sign_in' as const };
 if (opened.view === 'not_found') return Astro.rewrite('/404');
 const all = opened.view === 'set' ? opened.version.pictures.filter((p) => !p.removed) : [];
 const at = all.findIndex((p) => p.pictureId === pictureId);
@@ -44,7 +48,7 @@ let wrong: ReturnType<typeof mistakesIn> = {};
 let failed: NotSaved | undefined;
 let base = opened.view === 'set' ? opened.base : '';
 if (post) {
-  const read = await readForm(Astro.request, 16 * 1024);
+  const read = kept ?? (await readForm(Astro.request, FORM_LIMIT));
   if (!read.ok) return new Response(read.status === 413 ? 'Too large.' : 'Send the form.', { status: read.status, headers: read.status === 413 ? { Connection: 'close' } : {} });
   answers = answersIn(read.field);
   wrong = mistakesIn(answers, read.field);
@@ -77,8 +81,8 @@ let rule: PictureRule | undefined;
 let events: { id: string; title: string }[] = [];
 if (showForm && reader) [rule, events] = await Promise.all([pictures?.rule(reader).catch(() => undefined), officerEventsApi()?.series(reader).catch(() => []) ?? []]);
 const offices = opened.view === 'set' ? opened.roster : [];
-/** One that was chosen and is no longer listed stays a choice, so that saving does not lose it. */
-const kept = (list: readonly { id: string; title: string }[], chosen: string) => (chosen === '' || list.some((o) => o.id === chosen) ? list : [...list, { id: chosen, title: 'The one chosen before (no longer listed)' }]);
+/** One that was chosen and is not in the list stays a choice, so that saving does not lose it. */
+const choices = (list: readonly { id: string; title: string }[], chosen: string) => (chosen === '' || list.some((o) => o.id === chosen) ? list : [...list, { id: chosen, title: 'The one chosen before' }]);
 const saved = !post && Astro.url.searchParams.get('done') === 'saved';
 const thisYear = Number(todayCentral(new Date()).slice(0, 4));
 const years = [...new Set([...Array.from({ length: 12 }, (_unused, n) => String(thisYear - n)), ...(answers.year ? [answers.year] : [])])];
@@ -138,7 +142,7 @@ const FIELD_OF: Record<string, string> = { consentOn: 'consentOn', month: 'month
         </fieldset>
         <div class="field">
           <label for="series">Is it one of our regular events?</label>
-          <select id="series" name="series"><option value="">No, or I do not know</option>{kept(events, answers.series).map((e) => <option value={e.id} selected={answers.series === e.id}>{e.title}</option>)}</select>
+          <select id="series" name="series"><option value="">No, or I do not know</option>{choices(events, answers.series).map((e) => <option value={e.id} selected={answers.series === e.id}>{e.title}</option>)}</select>
         </div>
         <fieldset id={questionId('rights')}>
           <legend>Do we have the right to show it?</legend>
@@ -166,7 +170,7 @@ const FIELD_OF: Record<string, string> = { consentOn: 'consentOn', month: 'month
           <div class="choice"><input type="radio" id="how-in_person" name="how" value="in_person" checked={c.how === 'in_person'} /><label for="how-in_person">In person or by phone</label></div>
           <div class="choice"><input type="radio" id="how-by_email" name="how" value="by_email" checked={c.how === 'by_email'} /><label for="how-by_email">In writing, by email</label></div>
           <div class="field"><label for="consentOn">The day the last of them said yes</label>{wrong.consentOn && <p class="error">Problem: {wrong.consentOn}</p>}<input type="date" id="consentOn" name="consentOn" value={answers.consentOn} /></div>
-          <div class="field"><label for="consentOffice">The office that asked them</label><select id="consentOffice" name="consentOffice"><option value="">Choose</option>{kept(offices, answers.consentOffice).map((o) => <option value={o.id} selected={answers.consentOffice === o.id}>{o.title}</option>)}</select></div>
+          <div class="field"><label for="consentOffice">The office that asked them</label><select id="consentOffice" name="consentOffice"><option value="">Choose</option>{choices(offices, answers.consentOffice).map((o) => <option value={o.id} selected={answers.consentOffice === o.id}>{o.title}</option>)}</select></div>
         </fieldset>
         <fieldset id={questionId('names')}>
           <legend>Does your text above name anybody?</legend>
@@ -193,7 +197,7 @@ const FIELD_OF: Record<string, string> = { consentOn: 'consentOn', month: 'month
           <p class="hint" id="places-hint">Tick none to keep it in the set only. Each place shows one picture.</p>
           {([['home', 'Home'], ['about_first', 'About us, the first picture'], ['about_second', 'About us, the second picture'], ['join', 'Join']] as const).map(([value, label]) => <div class="choice"><input type="checkbox" id={`place-${value}`} name={`place_${value}`} checked={answers.places.includes(value)} /><label for={`place-${value}`}>{label}</label></div>)}
           <div class="choice"><input type="checkbox" id="place-event" name="place_event" checked={answers.placeSeries !== '' || wrong.placeSeries !== undefined} /><label for="place-event">The page of a regular event</label></div>
-          <div class="field"><label for="placeSeries">Which event?</label>{wrong.placeSeries && <p class="error">Problem: {wrong.placeSeries}</p>}<select id="placeSeries" name="placeSeries"><option value="">Choose</option>{kept(events, answers.placeSeries).map((e) => <option value={e.id} selected={answers.placeSeries === e.id}>{e.title}</option>)}</select></div>
+          <div class="field"><label for="placeSeries">Which event?</label>{wrong.placeSeries && <p class="error">Problem: {wrong.placeSeries}</p>}<select id="placeSeries" name="placeSeries"><option value="">Choose</option>{choices(events, answers.placeSeries).map((e) => <option value={e.id} selected={answers.placeSeries === e.id}>{e.title}</option>)}</select></div>
         </fieldset>
         <fieldset id={questionId('crop')} aria-describedby="crop-hint">
           <legend>Which part must stay in view?</legend>

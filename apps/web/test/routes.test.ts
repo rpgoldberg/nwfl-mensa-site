@@ -42,7 +42,8 @@ describe('the route registry (e2e/routes.ts)', () => {
       expect(source, route).not.toMatch(/\bliveData\b/);
       expect(source, route).toMatch(/lib\/api\/(officer|membership|editor)/);
       // EDITOR E3: the edit page alone keeps the text of a save posted after the session ended (below).
-      if (route === '/officer-area/news/[id]') expect(source, route).toMatch(/if \(!session && kept === undefined\) return (Astro\.redirect|signInFirst)\(/);
+      // M5: so do the questions about a picture, from the post alone too.
+      if (route === '/officer-area/news/[id]' || route === '/officer-area/pictures/[id]/[picture]') expect(source, route).toMatch(/if \(!session && kept === undefined\) return (Astro\.redirect|signInFirst)\(/);
       // Round 2: the auto-save endpoint answers a script, so no session is a plain 401, never a page.
       else if (route === '/officer-area/news/[id]/autosave') expect(source, route).toMatch(/if \(!session\) return answer\(401, /);
       else expect(source, route).toMatch(/if \(!session\) return (Astro\.redirect|signInFirst)\(/);
@@ -54,6 +55,12 @@ describe('the route registry (e2e/routes.ts)', () => {
     // Only a post, only with no session, and only from what was posted: before any API call is made.
     expect(source).toMatch(/const kept = !session && Astro\.request\.method === 'POST' \? await keptText\(Astro\.request\) : undefined;/);
     expect(source.indexOf('const kept =')).toBeLessThan(source.indexOf('editorApi()'));
+  });
+
+  it("keeps a session-less save's answers about a picture from the post alone, reading nothing from the API (M5)", () => {
+    const source = readFileSync(path.join(PAGES, byRoute.get('/officer-area/pictures/[id]/[picture]')!), 'utf8');
+    expect(source).toMatch(/const kept = !session && Astro\.request\.method === 'POST' \? await readForm\(Astro\.request, FORM_LIMIT\) : undefined;/);
+    expect(source).toMatch(/const opened = session \? await openSet\(.*\) : \{ view: 'sign_in' as const \};/);
   });
 
   it('lists the writer screens as OFFICER routes (EDITOR E3)', () => {

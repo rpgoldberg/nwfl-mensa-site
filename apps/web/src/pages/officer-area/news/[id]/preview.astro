@@ -21,6 +21,7 @@ import { ApiNotFound } from '../../../../lib/api/client';
 import { type EditionSummary, EditorRefused, type EditorItem, NotAllowed, type Preview, SignInAgain, editorAdmits, editorApi, editorReader } from '../../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
+import { PICTURE_LINKS } from '../../../../lib/editor/picture-links';
 import { editFormFor, problemLines } from '../../../../lib/editor/form';
 import { parseSend, pickerOptions } from '../../../../lib/editor/issue';
 import { EDIT_LINKS, type RosterOffice, mayWriteFor, postingOffices, submitTargets } from '../../../../lib/editor/writer';
@@ -61,6 +62,8 @@ else {
     problem = error instanceof SignInAgain ? 'sign-in' : 'unavailable';
   }
   if (item !== undefined && !mayWriteFor(postingOffices(session.groups, roster), item)) return Astro.rewrite('/404');
+  // M5: a set of pictures is seen and sent on its own page.
+  if (item?.kind === 'picture_set') return Astro.redirect(PICTURE_LINKS.preview(id), 303);
 }
 
 const working = item?.working;

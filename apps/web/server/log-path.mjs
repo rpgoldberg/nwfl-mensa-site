@@ -60,6 +60,7 @@ export const PARAM_ROUTES = Object.freeze({
   '/officer-area/pictures/[id]/[picture]': 'uuid',
   '/officer-area/pictures/[id]/[picture]/[size]': 'uuid',
   '/officer-area/pictures/[id]/add': 'uuid',
+  '/officer-area/pictures/[id]/preview': 'uuid',
   '/officer-area/news/[id]/autosave': 'uuid',
   '/officer-area/news/[id]/preview': 'uuid',
   '/out/[id]': 'link',

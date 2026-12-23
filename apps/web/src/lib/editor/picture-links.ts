@@ -14,6 +14,8 @@ export const PICTURE_LINKS = {
   picture: (id: string, picture: string) => `${HOME}/${id}/${picture}`,
   /** Its bytes, for officers. */
   copy: (id: string, picture: string, size: '512' | '1024') => `${HOME}/${id}/${picture}/${size}`,
+  /** Where the copies of one are, for the pages' own component (EventPicture). */
+  copies: (id: string, picture: string) => `${HOME}/${id}/${picture}`,
 } as const;
 
 /** Where a piece in the officers' lists opens: a picture set on its own page, everything else in the editor. */

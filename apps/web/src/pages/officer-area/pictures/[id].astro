@@ -74,6 +74,7 @@ const leaving = all.findIndex((p) => p.pictureId === asked);
       {opened.item.working?.sendBackNote && <p class="notice" role="note"><b>Sent back with a note:</b> {opened.item.working.sendBackNote}</p>}
       {!opened.open && <p class="notice" role="note">{SETS_CLOSED}</p>}
       <NotSavedNote what={failed} here={HERE} />
+      {done === 'sent' && <p class="notice" role="status">Sent for approval. Another officer looks at it now. You will find it here.</p>}
       {done === 'moved' && <p class="notice" role="status">Moved.</p>}
       {done === 'out' && <p class="notice" role="status">Taken out of this set.</p>}
       {done === 'saved' && <p class="notice" role="status">Your answers are saved.</p>}

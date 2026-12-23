@@ -74,6 +74,7 @@ export const OFFICER: Readonly<Record<string, readonly string[]>> = {
   '/officer-area/pictures/[id]': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003'],
   '/officer-area/pictures/[id]/[picture]': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003/c0e20000-0000-4000-8000-000000000004'],
   '/officer-area/pictures/[id]/[picture]/[size]': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003/c0e20000-0000-4000-8000-000000000004/512'],
+  '/officer-area/pictures/[id]/preview': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003/preview'],
   '/officer-area/pictures/[id]/add': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003/add'],
   '/officer-area/news': ['/officer-area/news'],
   '/officer-area/news/new': ['/officer-area/news/new'],
