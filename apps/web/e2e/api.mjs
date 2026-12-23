@@ -78,6 +78,7 @@ import { OfficeKind, TermStatus } from '../src/gen/nwfl/mensa/v1/roster_pb.js';
 import { PictureService } from '../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { SearchService } from '../src/gen/nwfl/mensa/v1/search_pb.js';
 import { createEventModel } from './events-model.mjs';
+import { pictureSets } from './picture-sets.mjs';
 import { createWorkflow } from './workflow.mjs';
 
 const port = Number(process.env['API_PORT'] ?? 9091);
@@ -939,6 +940,8 @@ function decide(person, id, approve, confirmedWarning = false, seen = '', reject
 /** The ids of the drawings a member can read, and one drawing for all of them. */
 const DRAWN = /^f7000000-0000-4000-8000-0000000001[0-2]\d$/;
 const DRAWING = drawing(512, 341, [40, 110, 120]);
+/** M5: the officers' picture sets, on the workflow's pieces. */
+const PICTURE_SETS = pictureSets(WORKFLOW.items, verifiedCaller);
 /** How many reads each person has under way. @type {Map<string, number>} */
 const READING = new Map();
 
@@ -1006,6 +1009,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
   // Event pictures: none at any place, so that every page is as it is without them (e2e/event-pictures.spec.ts has an API
   // of its own for the pages). For a member 24 drawings can be read, four at a time for each person, as from the real one.
   router.service(PictureService, {
+    ...PICTURE_SETS,
     getPlacedPicture: () => ({}),
     readPicture: async function* (req, ctx) {
       if ((await audienceOf(ctx)) === 'public' || !DRAWN.test(req.pictureId)) throw new ConnectError('picture not found', Code.NotFound);

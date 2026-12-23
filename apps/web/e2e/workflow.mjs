@@ -72,6 +72,8 @@ const KINDS = new Map([
   [ContentKind.MINUTES, 'minutes'],
   [ContentKind.TREASURER_SUMMARY, 'treasurer_summary'],
   [ContentKind.DOCUMENT, 'document'],
+  // Its pictures are e2e/picture-sets.mjs's, on the version.
+  [ContentKind.PICTURE_SET, 'picture_set'],
 ]);
 /** @type {Record<string, ContentKind>} */
 const KIND_OUT = Object.fromEntries([...KINDS].map(([k, v]) => [v, k]));
@@ -514,7 +516,7 @@ export function createWorkflow({ offices, now = () => new Date(), ruleFor = () =
   };
 
   /** @param {Version} v @param {Targets} targets @param {string} editionId */
-  const hashOf = (v, targets, editionId) => new Uint8Array(createHash('sha256').update(JSON.stringify([v.title, v.summary, v.visibility, v.markup, targets, editionId])).digest());
+  const hashOf = (v, targets, editionId) => new Uint8Array(createHash('sha256').update(JSON.stringify([v.title, v.summary, v.visibility, v.markup, targets, editionId, ...(/** @type {any} */ (v).pictures ?? [])], (_key, value) => (typeof value === 'bigint' ? String(value) : value))).digest());
 
   /** A version as an officer reads it: with anything withheld, no markup and no hash. @param {Version} v @param {Caller} caller @param {boolean} withheld */
   const versionMessage = (v, caller, withheld) =>
