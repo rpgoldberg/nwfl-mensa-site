@@ -79,7 +79,7 @@ const LOGINS = {
   'turned-down': { id: '00000000-0000-4000-8000-0000000000d5', name: 'Dana Sample', groups: ['nwfl-users'] },
   // A member whose account ended: the API takes a new sign-up from them.
   ended: { id: '00000000-0000-4000-8000-0000000000d9', name: 'Sasha Sample', givenName: 'Sasha', groups: ['nwfl-users'] },
-  // A member again after their account ended, whose officer groups count for nothing yet.
+  // A member again after their account ended, whose officer tools are off for now.
   returned: { id: '00000000-0000-4000-8000-0000000000dc', name: 'Casey Returned', givenName: 'Casey', groups: ['nwfl-users', 'nwfl-officers', 'nwfl-office-secretary'] },
   'lone-approver': { id: '00000000-0000-4000-8000-0000000000d6', name: 'Jordan Placeholder', groups: ['nwfl-users', 'nwfl-membership-approvers'] },
   'lone-webmaster': { id: '00000000-0000-4000-8000-0000000000d7', name: 'Kai Example', groups: ['nwfl-users', 'nwfl-webmaster'] },

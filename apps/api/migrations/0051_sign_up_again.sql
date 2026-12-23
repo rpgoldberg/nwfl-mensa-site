@@ -196,7 +196,7 @@ CREATE TABLE officer_tools_hold (
   CONSTRAINT officer_tools_hold_lift_recorded CHECK ((lifted_at IS NULL) = (lifted_by_sub IS NULL))
 );
 COMMENT ON TABLE officer_tools_hold IS
-  'Who came back after their account ended: while lifted_at is empty, the officer groups of their sign-in count for nothing. Kept for good, by id alone.';
+  'Who came back after their account ended: while lifted_at is empty, their officer tools are off. Kept for good, by id alone.';
 ALTER TABLE officer_tools_hold ENABLE ROW LEVEL SECURITY;
 ALTER TABLE officer_tools_hold FORCE ROW LEVEL SECURITY;
 CREATE POLICY lgn4_grants_only ON officer_tools_hold AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true);
