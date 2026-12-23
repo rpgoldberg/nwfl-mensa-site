@@ -1,5 +1,5 @@
 // The officers' pages for event pictures, in a browser, against the stand-in API: from an empty set to one that another officer
-// approved, with the site's script and without any; the upload that is larger than every other request may be; the pages at the
+// approved, with the site's script and without any; the upload, with a limit of its own, while the site's usual limits stay; the pages at the
 // largest text on a small screen, in every theme. Every picture is a drawing, every person and word made up.
 import AxeBuilder from '@axe-core/playwright';
 import { type Browser, type Page, expect, test } from '@playwright/test';
@@ -12,7 +12,7 @@ import { signIn } from './signin';
 
 const LIST = '/officer-area/pictures';
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'wcag2aaa', 'best-practice'];
-/** A drawing as a file, as large as a phone's: far past the 64 KiB of every other form. No two are alike. */
+/** A drawing as a file, as large as a phone's; the site's usual limits stay for every other form. No two are alike. */
 const photo = (name: string, bytes = 3 * 1024 * 1024) => ({ name, mimeType: 'image/png', buffer: Buffer.concat([drawing(300, 200, [40, 110, 120]), randomBytes(bytes)]) });
 const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 async function axe(page: Page): Promise<string[]> {

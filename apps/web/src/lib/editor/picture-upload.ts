@@ -8,7 +8,7 @@
 //   Memory  one buffer of that length, for one picture at a time in the whole server (UploadPlace);
 //   Time    IDLE_MS without a byte, or WHOLE_MS in all, and the sender is given up.
 //
-// This is the one file that may read a body past Astro: test/body-limit.test.ts holds every other to that.
+// This is the one file under src that may read a body past Astro: test/body-limit.test.ts holds every other to that.
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 
 /** Node's own request, for the one page that reads it. */

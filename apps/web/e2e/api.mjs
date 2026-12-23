@@ -984,7 +984,7 @@ function decide(person, id, approve, confirmedWarning = false, seen = '', reject
 /** The ids of the drawings a member can read, and one drawing for all of them. */
 const DRAWN = /^f7000000-0000-4000-8000-0000000001[0-2]\d$/;
 const DRAWING = drawing(512, 341, [40, 110, 120]);
-/** M5: the officers' picture sets, on the workflow's pieces. */
+/** The officers' event picture sets, on the workflow's pieces. */
 const PICTURE_SETS = pictureSets(WORKFLOW.items, verifiedCaller);
 /** How many reads each person has under way. @type {Map<string, number>} */
 const READING = new Map();

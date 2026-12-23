@@ -1,4 +1,4 @@
-// Every body Astro reads is capped at 64 KiB (astro.config.mjs), for every address. One file alone may read a body past
+// Every body Astro reads is capped at 64 KiB (astro.config.mjs), for every address. One file under src alone may read a body past
 // Astro, with limits of its own: src/lib/editor/picture-upload.ts, for an officer's picture. This holds the rest to it.
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

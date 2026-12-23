@@ -1,4 +1,4 @@
-// Progressive enhancement for adding pictures (M5). Without this file the page sends one picture and comes back. With it
+// Progressive enhancement for adding event pictures. Without this file the page sends one picture and comes back. With it
 // up to ten may be chosen; they go one after the other, each a request of its own as the page's form is, and each has a line
 // that says where it is, in the page's own words. Same-origin module (CSP script-src 'self'), loaded by that page alone.
 

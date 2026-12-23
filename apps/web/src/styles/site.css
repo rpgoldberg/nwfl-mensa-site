@@ -2061,7 +2061,7 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
 .passages li + li { margin-top: var(--space-1); }
 .passages mark { white-space: nowrap; }
 
-/* M5: the officers' picture sets. The picture first and large; on a wide page the questions stand beside it. */
+/* The officers' event picture sets. The picture first and large; on a wide page the questions stand beside it. */
 .picture-sets, .set-pictures { display: grid; gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
 .set-pictures { max-width: 44rem; }
 .set-pictures__shot, .ask__shot { display: block; width: auto; max-width: 100%; height: auto; max-height: 36rem; border: var(--border) solid var(--line-soft); border-radius: var(--radius); }
@@ -2083,7 +2083,7 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
   .ask__shot { position: sticky; top: var(--space-4); }
 }
 
-/* M5: a set as visitors will see it, and as the approver judges it. */
+/* A set as visitors will see it, and as the approver judges it. */
 .seen { display: grid; gap: var(--space-5); margin: 0; padding: 0; list-style: none; }
 .seen > li { display: grid; gap: var(--space-3); min-width: 0; }
 .seen h2, .seen h3, .seen h4 { margin: 0; }
@@ -2093,7 +2093,7 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
 .seen .shot { max-width: 45rem; }
 @media (min-width: 64rem) { .seen__views { grid-template-columns: 20rem minmax(0, 1fr); align-items: start; } }
 
-/* M5: the pictures on their way, a line for each. The words say it all; the edge's color only repeats them. */
+/* The pictures on their way, a line for each. The words say it all; the edge's color only repeats them. */
 .sending { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 .sending li { display: grid; gap: var(--space-1); padding: var(--space-3); overflow-wrap: anywhere; border: var(--border) solid var(--line); border-left-width: 0.375rem; border-radius: var(--radius); }
 .sending li[data-state="added"], .sending li[data-state="already"] { border-left-color: var(--accent); }

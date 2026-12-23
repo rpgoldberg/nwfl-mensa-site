@@ -17,7 +17,7 @@ import { DraftChanged, EditorRefused, NotAllowed, STALE_BASE, SignInAgain, baseT
 import type { RemovalReason } from '../editor/picture-removal';
 import { failureOf } from './saving';
 
-/** A picture's whole time in the API: its own is at most 95 s (75 to store, 20 to delete), and the edge gives a page 125 s. */
+/** A picture's whole time in the API: longer than the API's own limit, so that its answer comes. */
 export const ADD_TIMEOUT_MS = 100_000;
 const CHUNK = 64 * 1024;
 /** The API's words when the picture service did not take a picture (apps/api/src/pictures/upload.ts): nothing was kept. */

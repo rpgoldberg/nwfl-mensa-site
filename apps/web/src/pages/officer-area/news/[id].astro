@@ -137,7 +137,7 @@ if (kept?.ok) {
     }
     if (item !== undefined && roster !== undefined) {
       if (!mayWriteFor(postingOffices(session.groups, roster), item)) return Astro.rewrite('/404');
-      // M5: a picture set has no text to edit here.
+      // A picture set has no text to edit here.
       if (item.kind === 'picture_set') return Astro.redirect(PICTURE_LINKS.set(id), 303);
       const form = editFormFor(item);
       if (!form.ok) {

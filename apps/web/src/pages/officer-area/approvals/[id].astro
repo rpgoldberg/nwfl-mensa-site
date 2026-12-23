@@ -110,7 +110,7 @@ else {
     try {
       [item, preview, history] = await Promise.all([api.getWorkingItem(reader, id), api.previewWorkingItem(reader, id), api.listItemHistory(reader, id)]);
       if (item.working?.status === 'ready' || item.working?.status === 'cleared') links = await api.getItemLinks(reader, id);
-      // M5: a set's pictures are read only now, after the piece. The approval names the piece's hash, which covers every
+      // A set's pictures are read only now, after the piece. The approval names the piece's hash, which covers every
       // picture and what is said of it: pictures changed in between carry another, and the API refuses the older one.
       if (item.kind === 'picture_set') [pictures, events] = await Promise.all([officerPicturesApi()?.set(reader, id), officerEventsApi()?.series(reader).catch(() => []) ?? []]);
     } catch (error) {
@@ -153,7 +153,7 @@ const title = working?.title ?? item?.live?.title ?? 'Review';
 const live = item?.live && working ? item.live : undefined;
 /** The choice shown: the one posted (the page again), else the latest answer. */
 const answerOf = (row: { key: string; answer: 'yes' | 'no' | 'none' }) => kept?.answers[row.key] ?? (row.answer === 'none' ? undefined : row.answer);
-/** M5: a set whose pictures could not be read has nothing on the page to approve. */
+/** A set whose pictures could not be read has nothing on the page to approve. */
 const unseen = item?.kind === 'picture_set' && pictures === undefined;
 const formShown = item !== undefined && !unseen && (ready || cleared);
 // N2: the problems at the top link only to the fields this page shows.

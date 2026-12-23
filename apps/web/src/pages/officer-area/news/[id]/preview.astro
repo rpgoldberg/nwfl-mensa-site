@@ -62,7 +62,7 @@ else {
     problem = error instanceof SignInAgain ? 'sign-in' : 'unavailable';
   }
   if (item !== undefined && !mayWriteFor(postingOffices(session.groups, roster), item)) return Astro.rewrite('/404');
-  // M5: a set of pictures is seen and sent on its own page.
+  // A set of pictures is seen and sent on its own page.
   if (item?.kind === 'picture_set') return Astro.redirect(PICTURE_LINKS.preview(id), 303);
 }
 
