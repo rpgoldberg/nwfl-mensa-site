@@ -80,6 +80,7 @@ function reads(over: Partial<ApiReads> = {}): ApiReads {
     readFile: () => Promise.resolve({ kind: 'not_found' }),
     getLinkTarget: () => Promise.resolve({ kind: 'not_found' }),
     search: () => Promise.resolve({ kind: 'ok', hits: [], hasMore: false }),
+    readPicture: () => Promise.resolve({ kind: 'not_found' }),
     ...over,
   };
 }
@@ -1405,5 +1406,17 @@ describe('liveData.minutes and liveData.treasurerSummaries as a reader', () => {
     await live.minutes();
     await live.treasurerSummaries();
     expect(asked).toEqual([50, 4, 12, 4]);
+  });
+});
+
+describe('liveData.picture', () => {
+  it("sends an enrolee's token and no other, and hands on the answer, a refused token too: who asks is counted by who is asked for", async () => {
+    const asked: unknown[][] = [];
+    const options = { room: () => true };
+    const live = liveData(reads({ readPicture: (...args) => (asked.push(args), args[2] === undefined ? Promise.resolve({ kind: 'busy' }) : Promise.reject(new ApiTokenRefused('ReadPicture'))) }));
+    const member = { bearer: 'member.token', enrolee: true };
+    await expect(live.picture('an id', '512', member, options)).rejects.toBeInstanceOf(ApiTokenRefused);
+    for (const reader of [undefined, { bearer: 'other.token' }, { bearer: 'no token', enrolee: true }]) expect(await live.picture('an id', '512', reader, options)).toEqual({ kind: 'busy' });
+    expect(asked).toEqual([member, undefined, undefined, undefined].map((as) => ['an id', '512', as, options]));
   });
 });

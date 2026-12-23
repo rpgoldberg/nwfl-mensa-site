@@ -36,6 +36,8 @@ export const LIVE: Readonly<Record<string, (c: RouteContext) => string[]>> = {
   '/read/[id]': (c) => (c.fileIds ?? []).map((id) => `/read/${id}`),
   // LINKS L4: the leaving page, for each link id the test knows, and one that is no link.
   '/out/[id]': (c) => ['/out/aaaaaaaaaaaaaaaaaaaaaaaaaa', ...(c.linkIds ?? []).map((id) => `/out/${id}`)],
+  // A picture's address: one that is no picture; the picture tests read real ones.
+  '/pictures/[id]/[size]': () => ['/pictures/0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20/1024'],
   '/finances': () => ['/finances'],
   '/minutes': () => ['/minutes'],
   // The newsletter's issues, once the issue loader has published one; the bundled sample until then.
