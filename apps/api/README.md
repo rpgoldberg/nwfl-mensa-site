@@ -184,8 +184,8 @@ in `test/pictures/store-contract.test.ts`. The tests use a store in memory in
 its place (`test/helpers/picture-store.ts`).
 
 `proto/nwfl/mensa/v1` holds the API: `EventService`, `ContentService`,
-`MembershipService`, `NewsletterService`, `MembershipVerifierService` and
-`SearchService`. The
+`MembershipService`, `NewsletterService`, `MembershipVerifierService`,
+`PictureService` and `SearchService`. The
 generated code under `src/gen` is committed; CI regenerates it and fails on a
 diff. `test/proto/contract.test.ts` walks the generated descriptors and holds
 the rules a handler cannot be trusted to keep:
