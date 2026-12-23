@@ -22,6 +22,7 @@
 // CLOSING. Every connection is ended that way. A plain close would leave what the reader has not taken in the
 // kernel for as long as they like; one that is not finished in time is reset, which lets go of it.
 import http from 'node:http';
+import { performance } from 'node:perf_hooks';
 import { logEntry } from './log.mjs';
 import { securityHeaders } from './policy.mjs';
 import { visitorOf, visitorShares } from './visitor.mjs';
@@ -39,17 +40,23 @@ const MB = 1024 * 1024;
 const LARGE_BYTES = 128 * 1024;
 /** The most of one answer that waits in memory: Linux's default send buffer (tcp_wmem, 4 MiB) and node's own. */
 const KERNEL_BYTES = 4 * MB + 128 * 1024;
-/** What all large answers may hold together. */
-export const LARGE_BUDGET = 80 * MB;
+/**
+ * What all large answers may hold in the kernel together. A PDF's own bytes, in this process, have a budget of
+ * their own besides (PDF_MEMORY, src/lib/pdf-answer.ts): the two were measured together.
+ */
+export const LARGE_BUDGET = 32 * MB;
 
 /**
  * max: the most connections open at once. headersMs: for the whole header to arrive. requestMs: for the
  * whole request, body and all (at most 64 KiB, astro.config.mjs). idleMs: no byte either way while a request is
  * answered; longer than the longest call to the API (a file's, 60 s). checkMs: how often the first two are
- * checked. largeMs: for a large answer to be taken, from its first byte. lingerMs: for the end of any other.
+ * checked. largeMs: for a large answer to be taken, from its first byte,
+ * or as long as a reader of `slowest` bytes a second needs for a very large one. stallMs: for its reader to take
+ * nothing, besides the time a reader of `slowest` bytes a second needs for the whole of it: at its
+ * end there is no sign of them. lingerMs: for the end of any other answer.
  * budget: LARGE_BUDGET. shares: count each visitor. everyMs: how often the log says that a limit is still being met.
  *
- * @typedef {{ max?: number, headersMs?: number, requestMs?: number, idleMs?: number, checkMs?: number, largeMs?: number, lingerMs?: number, budget?: number, shares?: boolean, everyMs?: number, log?: (line: string) => void }} Limits
+ * @typedef {{ max?: number, headersMs?: number, requestMs?: number, idleMs?: number, checkMs?: number, largeMs?: number, stallMs?: number, slowest?: number, lingerMs?: number, budget?: number, shares?: boolean, everyMs?: number, log?: (line: string) => void }} Limits
  */
 const LIMITS = {
   max: DEFAULT_MAX_CONNECTIONS,
@@ -58,6 +65,8 @@ const LIMITS = {
   idleMs: 120_000,
   checkMs: 5_000,
   largeMs: 300_000,
+  stallMs: 30_000,
+  slowest: 20 * 1024,
   lingerMs: 10_000,
   budget: LARGE_BUDGET,
   shares: false,
@@ -118,7 +127,7 @@ const YOURS = { status: 429, ...page('Too many pages were asked for at once', 'T
  * @param {Limits} [limits]
  */
 export function connectionLimit(limits = {}) {
-  const { max, largeMs, lingerMs, budget, shares, everyMs, log } = { ...LIMITS, ...limits };
+  const { max, largeMs, stallMs, slowest, lingerMs, budget, shares, everyMs, log } = { ...LIMITS, ...limits };
   const serving = max - SPARE_CONNECTIONS;
   const visitors = shares ? visitorShares() : undefined;
   /** Sockets with a request under way or a large answer not yet taken, and how many. @type {Map<Socket, number>} */
@@ -209,12 +218,13 @@ export function connectionLimit(limits = {}) {
       res.writeHead = writeHead;
       // The site policy (siteServer.mjs) has set every header by now, the handler's own among them.
       const bytes = req.method === 'HEAD' || args[0] === 304 ? 0 : Number(res.getHeader('content-length') ?? 0);
-      if (!(bytes > LARGE_BYTES)) {
+      // On a connection that ends with an earlier answer, this one is never sent: nothing of it reaches the kernel.
+      if (!(bytes > LARGE_BYTES) || ending.has(socket)) {
         restore();
         return writeHead.apply(this, /** @type {any} */ (args));
       }
       const held = Math.min(bytes, KERNEL_BYTES);
-      const whose = large + held > budget ? BUSY : place && !place.bytes(held) ? YOURS : undefined;
+      const whose = large + held > budget ? BUSY : place && !place.bytes(bytes) ? YOURS : undefined;
       if (whose) {
         restore();
         count(whose === BUSY ? 'refused' : 'visitor');
@@ -228,7 +238,9 @@ export function connectionLimit(limits = {}) {
       large += held;
       keep();
       ending.add(socket);
-      const late = setTimeout(() => socket.resetAndDestroy(), largeMs).unref();
+      const patience = stallMs + (bytes / slowest) * 1000;
+      socket.setTimeout(patience);
+      const late = setTimeout(() => socket.resetAndDestroy(), Math.max(largeMs, patience)).unref();
       socket.once('close', () => {
         clearTimeout(late);
         large -= held;
@@ -337,6 +349,66 @@ export function connectionLimit(limits = {}) {
   };
 }
 
+/** How long pages are started in one go before what has arrived meanwhile is looked at. */
+const TURN_MS = 20;
+/** How long newcomers may keep the pages that wait from being started. */
+const ARRIVALS_MS = 40;
+
+/**
+ * Starts pages in order, a little at a time, and only when nobody new is at the door. Node takes in about one
+ * new connection for each round of its loop, so a page started in every round would keep everyone else outside:
+ * a hundred pages of 10 ms, the health check among the last, for a second. While callers keep coming, the pages
+ * that wait still get their turn every ARRIVALS_MS.
+ */
+function inTurns() {
+  /** @type {(() => void)[]} */
+  const queue = [];
+  let spent = 0;
+  let planned = false;
+  let arrival = false;
+  let worked = 0;
+  /** @param {() => void} work */
+  const run = (work) => {
+    const from = performance.now();
+    work();
+    worked = performance.now();
+    spent += worked - from;
+    plan();
+  };
+  const turn = () => {
+    planned = false;
+    spent = 0;
+    const wait = arrival && performance.now() - worked < ARRIVALS_MS;
+    arrival = false;
+    if (wait) return plan();
+    while (spent < TURN_MS) {
+      const work = queue.shift();
+      if (!work) return;
+      run(work);
+    }
+  };
+  const plan = () => {
+    if (planned) return;
+    planned = true;
+    setImmediate(turn);
+  };
+  return {
+    /** A new connection. */
+    arrived() {
+      arrival = true;
+      plan();
+    },
+    /** @param {() => void} work */
+    start(work) {
+      if (queue.length === 0 && spent < TURN_MS && !arrival) run(work);
+      else {
+        queue.push(work);
+        plan();
+      }
+    },
+  };
+}
+
 /**
  * An HTTP server for `listener` behind the limits.
  *
@@ -347,12 +419,21 @@ export function connectionLimit(limits = {}) {
 export function limitedServer(listener, limits = {}) {
   const { max, headersMs, requestMs, idleMs, checkMs } = { ...LIMITS, ...limits };
   const limit = connectionLimit(limits);
+  const turns = inTurns();
   const server = http.createServer({ headersTimeout: headersMs, requestTimeout: requestMs, connectionsCheckingInterval: checkMs }, (req, res) => {
-    if (limit.admit(req, res)) listener(req, res);
+    if (!limit.admit(req, res)) return;
+    if (req.url === '/healthz') listener(req, res);
+    else {
+      turns.start(() => {
+        // Its reader may have gone while it waited.
+        if (!res.destroyed) listener(req, res);
+      });
+    }
   });
   server.timeout = idleMs;
   // Node's own limit is the backstop, a little above ours: it closes a connection unanswered.
   server.maxConnections = max + SPARE_CONNECTIONS;
+  server.on('connection', turns.arrived);
   server.on('connection', limit.connection);
   server.on('timeout', limit.timeout);
   server.on('drop', limit.dropped);

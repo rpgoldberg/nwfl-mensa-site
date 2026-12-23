@@ -227,8 +227,90 @@ describe('large answers', () => {
     await until(async () => (await status(port, '/once', B)) === 200);
   });
 
+  it('may be taken slowly: their reader has more time than the silence any other answer is allowed', async () => {
+    const { port } = await serve({ idleMs: 200, stallMs: 5000 });
+    const r = await send(port, `/big/${6 * MB}`, A, { read: false });
+    await new Promise((x) => setTimeout(x, 900));
+    r.socket.resume();
+    await until(() => r.ended() === 'end');
+    expect(r.bytes()).toBeGreaterThan(6 * MB);
+  });
+
+  it('leave a slow reader the time for the whole of a big one, as its end shows no sign of them', async () => {
+    // 10 MB at 5 MB a second: two seconds of silence are within it, though the connection holds only 4 MB.
+    const { port } = await serve({ stallMs: 200, slowest: 5 * MB });
+    const r = await send(port, `/big/${10 * MB}`, A, { read: false });
+    await new Promise((x) => setTimeout(x, 1500));
+    r.socket.resume();
+    await until(() => r.ended() !== '');
+    expect(r.ended()).toBe('end');
+    expect(r.bytes()).toBeGreaterThan(10 * MB);
+  });
+
+  it('are given up when their reader takes nothing for a while, long before the whole time is over', async () => {
+    const { port } = await serve({ budget: 3 * MB, stallMs: 200, slowest: 20 * MB });
+    await send(port, `/big/${2 * MB}`, A, { read: false });
+    await new Promise((x) => setTimeout(x, 100));
+    expect(await status(port, '/once', B)).toBe(503);
+    await until(async () => (await status(port, '/once', B)) === 200);
+  });
+
+  it('count whole against their visitor, though the connection never holds all of one', async () => {
+    const { port } = await serve();
+    const most = Math.floor(NAMED_SHARE.bytes / (10 * MB));
+    for (let i = 0; i < most; i++) await send(port, `/big/${10 * MB}`, A, { read: false });
+    await new Promise((x) => setTimeout(x, 200));
+    expect(await status(port, `/big/${10 * MB}`, A)).toBe(429);
+    expect(await status(port, `/big/${10 * MB}`, B)).toBe(200);
+  });
+
+  it('asked for many at once on one connection, count once: only the first can be answered there', async () => {
+    const warned = vi.fn();
+    process.on('warning', warned);
+    try {
+      const { port } = await serve({ budget: 5 * MB });
+      const r = await send(port, `/big/${2 * MB}`, A, { read: false });
+      r.socket.write(head(`/big/${2 * MB}`, A).repeat(9));
+      await new Promise((x) => setTimeout(x, 300));
+      expect(await status(port, '/once', B)).toBe(200);
+      r.socket.resume();
+      await until(() => r.ended() !== '');
+      expect(r.bytes()).toBeGreaterThan(2 * MB);
+      expect(r.bytes()).toBeLessThan(2 * MB + 2000);
+      await until(() => new Promise((resolve) => server!.getConnections((_e, n) => resolve(n === 0))));
+      expect(warned).not.toHaveBeenCalled();
+    } finally {
+      process.off('warning', warned);
+    }
+  });
+
+  it('asked for many at once from the first, count once too', async () => {
+    const { port } = await serve({ budget: 5 * MB });
+    const socket = net.connect(port, '127.0.0.1');
+    sockets.push(socket);
+    socket.on('error', () => undefined);
+    socket.pause();
+    socket.write(head(`/big/${2 * MB}`, A).repeat(10));
+    await new Promise((x) => setTimeout(x, 300));
+    expect(await status(port, '/once', B)).toBe(200);
+  });
+
+  it('have a longer whole time when they are big, for a reader who is slow but steady', async () => {
+    const { port } = await serve({ largeMs: 200, stallMs: 1000, slowest: 2 * MB });
+    const r = await send(port, `/big/${10 * MB}`, A, { read: false });
+    for (let i = 0; i < 8; i++) {
+      await new Promise((x) => setTimeout(x, 150));
+      r.socket.resume();
+      await new Promise((x) => setTimeout(x, 5));
+      r.socket.pause();
+    }
+    r.socket.resume();
+    await until(() => r.ended() === 'end');
+    expect(r.bytes()).toBeGreaterThan(10 * MB);
+  });
+
   it('are given up when they are not taken in time, and their bytes are free again', async () => {
-    const { port } = await serve({ budget: 3 * MB, largeMs: 400 });
+    const { port } = await serve({ budget: 3 * MB, largeMs: 400, slowest: 100 * MB, stallMs: 300 });
     const r = await send(port, `/big/${2 * MB}`, A, { read: false });
     await new Promise((x) => setTimeout(x, 100));
     expect(await status(port, '/once', B)).toBe(503);

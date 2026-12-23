@@ -9,7 +9,7 @@ import { createSiteServer } from '../siteServer.mjs';
 import { start } from '../start.mjs';
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => void;
-type Limits = { max?: number; headersMs?: number; requestMs?: number; idleMs?: number; checkMs?: number; everyMs?: number; log?: (line: string) => void };
+type Limits = { max?: number; stallMs?: number; slowest?: number; headersMs?: number; requestMs?: number; idleMs?: number; checkMs?: number; everyMs?: number; log?: (line: string) => void };
 
 let server: http.Server | undefined;
 const sockets: net.Socket[] = [];
@@ -150,8 +150,11 @@ describe('connections that wait: nothing sent, half a header, or kept open after
   ])('%s: the oldest is closed for a newcomer, who is served', async (_label, head, how) => {
     const { port } = await serve({ max: MAX });
     const waiting: Raw[] = [];
-    for (let i = 0; i < MAX; i++) waiting.push(await raw(port, head));
-    if (head.endsWith('\r\n\r\n')) await until(() => waiting.every((w) => w.text().includes('page')));
+    for (let i = 0; i < MAX; i++) {
+      const w = await raw(port, head);
+      waiting.push(w);
+      if (head.endsWith('\r\n\r\n')) await until(() => w.text().includes('page'));
+    }
     await until(async () => (await open()) === MAX);
     expect(await ask(port, '/about')).toMatchObject({ status: 200, how: 'end' });
     expect(await waiting[0]!.ended).toBe(how);
@@ -226,10 +229,55 @@ describe('the time limits: no place is held for long', () => {
   });
 
   it('close a reader who stops reading a long answer', async () => {
-    const { port } = await serve({ idleMs: 300 });
+    const { port } = await serve({ stallMs: 300, slowest: 1024 * 1024 * 1024 });
     const r = await raw(port, get('/big'));
     r.socket.pause();
     await until(async () => (await open()) === 0);
+  });
+});
+
+describe('many requests at the same moment', () => {
+  it('start a few at a time, in order: the health check does not wait for all of them', async () => {
+    const order: string[] = [];
+    const work = (ms: number) => {
+      const end = performance.now() + ms;
+      while (performance.now() < end);
+    };
+    const { port } = await serve({}, (req, res) => {
+      order.push(String(req.url));
+      work(10);
+      res.end('page');
+    });
+    const pages = await Promise.all(Array.from({ length: 100 }, () => raw(port)));
+    const probe = await raw(port);
+    let healthAt = 0;
+    probe.socket.once('data', () => (healthAt = order.length));
+    // All in one turn: a hundred pages of 10 ms each, and only then the health check.
+    pages.forEach((p, i) => p.socket.write(get(`/page-${i}`)));
+    probe.socket.write(get('/healthz'));
+    await probe.ended;
+    expect(probe.text()).toMatch(/^HTTP\/1\.1 200 /);
+    await Promise.all(pages.map((p) => p.ended));
+    expect(pages.every((p) => p.text().startsWith('HTTP/1.1 200 '))).toBe(true);
+    expect(healthAt).toBeLessThan(30);
+    expect(order.filter((o) => o !== '/healthz')).toHaveLength(100);
+  });
+
+  it('does not start one whose reader has gone by its turn', async () => {
+    let started = 0;
+    const { port } = await serve({}, (_req, res) => {
+      started++;
+      const end = performance.now() + 20;
+      while (performance.now() < end);
+      res.end('page');
+    });
+    const pages = await Promise.all(Array.from({ length: 60 }, () => raw(port)));
+    for (const p of pages) p.socket.write(get('/about'));
+    await until(() => started > 0);
+    for (const p of pages) p.socket.destroy();
+    await new Promise((r) => setTimeout(r, 1800));
+    expect(started).toBeLessThan(60);
+    expect(await open()).toBe(0);
   });
 });
 

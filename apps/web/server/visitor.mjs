@@ -68,11 +68,12 @@ const WINDOW_MS = 10_000;
 const MOST_ADDRESSES = 5_000;
 
 /**
- * active: requests in progress. forms: those of them that send a body. bytes: large answers not yet taken (connection-limit.mjs). requests: new ones in
+ * active: requests in progress. forms: those of them that send a body. bytes: large answers not
+ * yet taken, each at its whole size (connection-limit.mjs). requests: new ones in
  * ten seconds. A page is about 15 files, so a family, an office or a phone network behind one address can open
  * at least six pages at the same moment.
  */
-export const NAMED_SHARE = Object.freeze({ active: 120, forms: 10, bytes: 40 * MB, requests: 400 });
+export const NAMED_SHARE = Object.freeze({ active: 120, forms: 10, bytes: 24 * MB, requests: 400 });
 export const UNNAMED_SHARE = Object.freeze({ active: 16, forms: 4, bytes: 10 * MB, requests: 100 });
 
 /** @typedef {{ bytes(n: number): boolean, done(): void }} Place bytes: whether the visitor may have n more; done: the request is over. */
