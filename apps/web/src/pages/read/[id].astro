@@ -24,7 +24,7 @@ export const prerender = false;
 
 const auth = runtimeDeps();
 const { reader } = readerFor(Astro.locals.session, auth);
-const loaded = await attempt(() => readView(liveData(), Astro.params['id'], reader));
+const loaded = await attempt(() => readView(liveData(), Astro.params['id'], reader, Astro.locals.session !== undefined));
 const view = loaded.ok ? loaded.value : undefined;
 if (!loaded.ok) markUnavailable(Astro.response);
 else if (view?.kind === 'not_found') Astro.response.status = 404;

@@ -89,7 +89,7 @@ describe('readView', () => {
     const pdf = (...call: unknown[]): Promise<FileRead> => (asked.push(call.slice(1)), Promise.resolve({ kind: 'pdf', filename: 'x.pdf', size: 1, body: new ReadableStream() }));
     await readView({ file: pdf }, FILE, member);
     await readView({ file }, FILE, undefined);
-    expect(asked).toEqual([[member], [undefined, 'beside'], [undefined]]);
+    expect(asked).toEqual([[member, true], [undefined, true], [undefined, false]]);
   });
 
   it('a signed-in reader with a file the public may not have, or not yet: a members copy', async () => {

@@ -49,8 +49,8 @@ describe('FilePlaces', () => {
     const first = (await places.take(false)) as Leave;
     await places.take(false);
     const signedOut = places.take(false);
-    const beside = (await places.take('beside')) as Leave;
-    const next = places.take('beside');
+    const beside = (await places.take('signed-in-public')) as Leave;
+    const next = places.take('signed-in-public');
     expect(await now(signedOut)).toBe('waiting');
     expect(await now(next)).toBe('waiting');
     beside();

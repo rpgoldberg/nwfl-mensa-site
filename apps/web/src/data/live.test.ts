@@ -1173,6 +1173,16 @@ describe('liveData.file as a signed-in reader', () => {
     await expect(liveData(reads({ readFile: () => Promise.reject(new ApiTokenRefused('ReadFile')) })).file(FILE)).rejects.toBeInstanceOf(ApiTokenRefused);
   });
 
+  it('says who a call with no token is for: someone signed in, their token not sent or refused, or nobody', async () => {
+    const asked: unknown[] = [];
+    const live = liveData(reads({ readFile: (_id, as, who) => (asked.push([as?.bearer, who]), as ? Promise.reject(new ApiTokenRefused('ReadFile')) : Promise.resolve({ kind: 'not_found' as const })) }));
+    await live.file(FILE, { bearer: 'refused', enrolee: true }, true);
+    await live.file(FILE, { bearer: 'no.claim', enrolee: false }, true);
+    await live.file(FILE, undefined, true);
+    await live.file(FILE);
+    expect(asked).toEqual([['refused', undefined], [undefined, 'signed-in-public'], [undefined, 'signed-in-public'], [undefined, 'signed-in-public'], [undefined, undefined]]);
+  });
+
   it('reads the file as the public for a bearer that is not one b64token (S5a-1)', async () => {
     const asked: (string | undefined)[] = [];
     const live = liveData(reads({ readFile: (_id, as) => (asked.push(as?.bearer), Promise.resolve({ kind: 'not_found' as const })) }));

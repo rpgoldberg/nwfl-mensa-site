@@ -365,14 +365,14 @@ describe('grpcReads.readFile', () => {
     expect(tooBig).not.toBeInstanceOf(ApiBusy);
   });
 
-  it('takes a place as signed in, signed out, or beside a signed-in reader\'s page: that one with no token', async () => {
+  it('takes a place as signed in, signed out, or for someone signed in with no token sent', async () => {
     const api = await grpcServer((router) => router.service(ContentService, { async *readFile() { yield { part: { case: 'notReady' as const, value: {} } }; } }));
     const reads = grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, () => {});
     const take = vi.spyOn(filePlaces, 'take');
     await reads.readFile(FILE, { bearer: 'tok' });
     await reads.readFile(FILE);
-    await reads.readFile(FILE, undefined, 'beside');
-    expect(take.mock.calls).toEqual([[true], [false], ['beside']]);
+    await reads.readFile(FILE, undefined, 'signed-in-public');
+    expect(take.mock.calls).toEqual([[true], [false], ['signed-in-public']]);
     take.mockRestore();
     expect(api.seen.map((s) => s.headers['authorization'])).toEqual(['Bearer tok', undefined, undefined]);
   });

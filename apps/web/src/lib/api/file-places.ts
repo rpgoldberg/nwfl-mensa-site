@@ -14,17 +14,18 @@ export interface PlaceLimits {
   holdMs: number;
 }
 
-/** One under the API's own caps (8 at once, 5 with no reader, the fifth for 'beside'): it may count a call a moment after it ended here. */
+/** One under the API's own caps (8 at once, 5 with no reader, the fifth for 'signed-in-public'): it may count a call a moment after it ended here. */
 export const FILE_PLACES: PlaceLimits = { all: 7, signedOut: 4, waiting: 100, waitMs: 15_000, holdMs: 60_000 };
 
 export type Leave = () => void;
 
 /**
- * Who a call is for: a signed-in reader (true), a signed-out one (false), or 'beside', the public copy a signed-in
- * reader's page looks at beside theirs (reader.ts). That one goes with no token, and has one place more than
- * signed-out readers do, so it never waits behind them.
+ * Who a call is for: a signed-in reader, with their token (true); a signed-out one (false); or 'signed-in-public', a
+ * call for someone signed in that goes with no token: the look at the public copy (reader.ts), and any file for a
+ * reader whose token is not sent or was refused. Those have one place more than signed-out readers do, so they
+ * never wait behind them.
  */
-export type PlaceFor = boolean | 'beside';
+export type PlaceFor = boolean | 'signed-in-public';
 
 /**
  * A call let go partway is over at the API only once it has heard so: its place is given back a moment later. With
@@ -66,7 +67,7 @@ export class FilePlaces {
   }
 
   #free(who: PlaceFor): boolean {
-    return this.#held < this.limits.all && (who === true || this.#heldNoToken < this.limits.signedOut + (who === 'beside' ? 1 : 0));
+    return this.#held < this.limits.all && (who === true || this.#heldNoToken < this.limits.signedOut + (who === 'signed-in-public' ? 1 : 0));
   }
 
   #enter(who: PlaceFor): Leave {

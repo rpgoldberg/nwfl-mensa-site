@@ -9,4 +9,4 @@ import { serveFile } from '../../lib/files';
 export const prerender = false;
 
 export const GET: APIRoute = ({ params, locals, url }) =>
-  serveFile(liveData(), params['id'], readerFor(locals.session, runtimeDeps()).reader, { download: url.searchParams.get('download') === '1' });
+  serveFile(liveData(), params['id'], readerFor(locals.session, runtimeDeps()).reader, { download: url.searchParams.get('download') === '1', signedIn: locals.session !== undefined });
