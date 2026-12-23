@@ -94,7 +94,8 @@ jobs:
   e2e-part:
     name: E2E part (${{ matrix.browser }} ${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Also what ends a machine that is lost: GitHub reports it about five minutes after this limit.
+    timeout-minutes: 25
     strategy:
       # One part's failure must not hide another's.
       fail-fast: false
@@ -123,7 +124,7 @@ jobs:
       - run: npx playwright install --with-deps ${{ matrix.browser }}
         timeout-minutes: 5
       - run: npm run build
-      # playwright.config.ts ends a hang after 25 minutes and names its test. capped.sh leaves the machine
+      # playwright.config.ts ends a hang after 20 minutes and names its test. capped.sh leaves the machine
       # 4 GB and the larger share of the CPU, so that it cannot lose touch with GitHub.
       - env:
           PROJECTS: ${{ matrix.projects }}
