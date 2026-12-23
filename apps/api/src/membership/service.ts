@@ -57,18 +57,23 @@
 //                       confirmed are the member's to change, here and in
 //                       SubmitSignup's fresh check; a change made here
 //                       touches nothing the check said, nor the account,
-//                       nor any power
+//                       nor any power. NAME-HISTORY: the names before a change
+//                       are kept (0047); the same names again change nothing;
+//                       five changes a day at most (name-history.ts)
 //   ListSignupRequests  approvers and the Admin: the pending sign-ups with
 //                       what they typed (PROFILE-ID: names and number) and the
 //                       verifier's outcome and date. VET: a duplicate claim
 //                       shows the earlier sign-up the verifier named, by
-//                       display name, date and what it typed; one rejected or
+//                       display name, email, date and what it typed; one rejected or
 //                       reopened since is shown as closed, by date alone
 //                       (fix 1). OFFICER-VERIFY, switched on only: what the
 //                       check said of the first name and the local group, and
 //                       whether the sign-up may be approved by hand (the same
 //                       answer ApproveSignup holds to, local-group.ts).
-//                       SIGNUP-RETRY: and which of the person's tries it is
+//                       SIGNUP-RETRY: and which of the person's tries it is.
+//                       NAME-HISTORY: that the earlier claim's name was changed
+//                       after the check confirmed another; which one, only for
+//                       the Admin and the Membership Officer
 //   GetSignupRequest    approvers and the Admin: one sign-up's decision
 //                       (pending, approved, rejected, reopened), so the site
 //                       says "approved" only when it is; unspecified for a try
@@ -103,8 +108,9 @@
 //                       MEMBERS-PAGE: by a name to find and a filter (everyone,
 //                       due for the re-check, guest members)
 //   GetMember           MEMBERS-PAGE: approvers and the Admin, one listed account;
-//                       its profile only for the Admin and the Membership
-//                       Officer, each such read audited
+//                       its profile, with its earlier names (NAME-HISTORY), only
+//                       for the Admin and the Membership Officer, each such read
+//                       audited
 //   RemoveMember        approvers and the Admin, never themselves; a sign-up still open for the
 //                       account is rejected with it, and keeps what was typed.
 //                       PROFILE-ERASE: a member's profile (first name, last name,
@@ -150,7 +156,8 @@
 //   ListSignupRecords   PROFILE-ERASE, the Admin alone: the decided sign-ups not
 //                       erased, newest first, never their own, nor a try its
 //                       owner replaced (SIGNUP-RETRY; its person's open or
-//                       decided sign-up stands for it, and erases it too)
+//                       decided sign-up stands for it, and erases it too).
+//                       NAME-HISTORY: an approved member's earlier names with it
 //   EraseSignup         the Admin alone, never on their own: erases a person's
 //                       sign-up record at their request (0036
 //                       signup_request_erase): the display name, the email, the
@@ -210,6 +217,7 @@ import {
 } from '../gen/nwfl/mensa/v1/membership_pb.js';
 import { approveAccount } from './approve.js';
 import { handApproval, localStanding } from './local-group.js';
+import { earlierNamesOf, requireChangeLeft } from './name-history.js';
 import { MAX_TRIES, REPLACED, TRY_NUMBER, closeTry, openSignup, replaceable, signupTryOf } from './signup-try.js';
 
 export interface MembershipDeps {
@@ -287,9 +295,6 @@ const INVITE_UNCONFIRMED =
 const NUMBER_KEPT = 'the membership number on your account cannot be changed here';
 /** NAME-LOCK: why a name is not changed. INVALID_ARGUMENT: a site from before the lock says "not saved" to it, and nothing untrue. */
 const NAMES_BEING_CHECKED = 'a membership check of your names is not finished: they cannot be changed until it is';
-/** Each change of a name is an audit row, and the audit log only grows. */
-export const MAX_NAME_CHANGES_PER_HOUR = 20;
-export const NAMES_CHANGED_OFTEN = 'Your names were changed many times in the last hour. Please try again later.';
 const DECISIONS: Record<string, SignupDecision> = { pending: SignupDecision.PENDING, approved: SignupDecision.APPROVED, rejected: SignupDecision.REJECTED };
 /**
  * PROFILE-ERASE: the most decided sign-ups listed for the Admin, newest first, with no paging. Plenty for
@@ -656,6 +661,8 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             if (number !== '' && number !== row.membership_number) throw invalid(NUMBER_KEPT);
             const lastName = nameOf(request.lastName, 'last name');
             const firstName = nameOf(request.firstName, 'first name');
+            // NAME-HISTORY: other names are a change, and count as one.
+            if (firstName !== row.first_name || lastName !== row.last_name) await requireChangeLeft(client, sub);
             await client.query(`UPDATE signup_request SET first_name = $2, last_name = $3, recheck_requested_at = now(), recheck_outcome = NULL WHERE id = $1`, [
               row.id,
               firstName,
@@ -759,7 +766,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         const lastName = nameOf(request.lastName, 'last name');
         return tx(async (client) => {
           // Locked, so a check's answer that lands first is the one read here.
-          const { rows } = await client.query<CheckedRow & { id: string; first_name: string | null; last_name: string | null }>(
+          const { rows } = await client.query<CheckedRow & TypedRow & { id: string }>(
             `SELECT s.id, s.first_name, s.last_name, s.verification, s.first_name_matched, s.recheck_requested_at IS NOT NULL AS rechecking, s.recheck_outcome
              FROM signup_request s JOIN member_account a ON a.sub = s.sub
              WHERE s.sub = $1 AND s.reopened_at IS NULL AND s.decision = 'approved' AND a.status IN ('member', 'affiliate', 'lapsed') FOR UPDATE OF s`,
@@ -770,13 +777,9 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
           const { id } = row;
           const lock = nameLockOf(row, officerVerify !== null);
           if (lock !== NameLock.UNSPECIFIED) throw invalid(NAMES_BEING_CHECKED);
-          // The names on file, sent again, change nothing: no write and no audit row.
+          // NAME-HISTORY: the same names again are no change; a change is kept by the database (0047), in this transaction.
           if (firstName === row.first_name && lastName === row.last_name) return {};
-          const changes = await client.query<{ n: number }>(
-            `SELECT count(*)::int AS n FROM audit_event WHERE subject_kind = 'signup_request' AND subject_id = $1 AND action = 'profile_update' AND at > now() - interval '1 hour'`,
-            [id],
-          );
-          if ((changes.rows[0]?.n ?? 0) >= MAX_NAME_CHANGES_PER_HOUR) throw new ConnectError(NAMES_CHANGED_OFTEN, Code.ResourceExhausted);
+          await requireChangeLeft(client, caller.subject as string);
           await client.query(`UPDATE signup_request SET first_name = $2, last_name = $3 WHERE id = $1`, [id, firstName, lastName]);
           await recordAudit(client, caller, { action: 'profile_update', subjectKind: 'signup_request', subjectId: id });
           return {};
@@ -784,7 +787,10 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
       },
 
       listSignupRequests: async (_request, ctx) => {
-        requireMembershipApprover(callerIn(ctx));
+        const caller = callerIn(ctx);
+        requireMembershipApprover(caller);
+        // NAME-HISTORY: an earlier name is for the Admin and the Membership Officer alone; another approver is told only that there is one.
+        const historyReader = isSignupReopener(caller);
         const { rows } = await db.query<
           TypedRow & {
             id: string;
@@ -795,11 +801,15 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             created_at: Date;
             route: string;
             earlier_name: string | null;
+            earlier_email: string | null;
             earlier_at: Date | null;
             earlier_closed: boolean | null;
             earlier_first: string | null;
             earlier_last: string | null;
             earlier_number: string | null;
+            earlier_renamed: boolean;
+            confirmed_first: string | null;
+            confirmed_last: string | null;
             first_name_matched: boolean | null;
             local_group: string | null;
             try_number: number;
@@ -810,13 +820,18 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
           // PROFILE-ERASE: an erased earlier sign-up holds no name: it reads as closed too.
           `SELECT s.id, s.display_name, s.email, s.verification, s.verified_on::text AS verified_on, s.created_at, coalesce(a.route, 'signup') AS route,
              s.first_name, s.last_name, s.membership_number, s.first_name_matched, s.local_group, ${TRY_NUMBER} AS try_number,
-             CASE WHEN c.closed THEN '' ELSE c.display_name END AS earlier_name, c.created_at AS earlier_at, c.closed AS earlier_closed,
+             CASE WHEN c.closed THEN '' ELSE c.display_name END AS earlier_name, CASE WHEN c.closed THEN '' ELSE c.email END AS earlier_email, c.created_at AS earlier_at, c.closed AS earlier_closed,
              CASE WHEN c.closed THEN NULL ELSE c.first_name END AS earlier_first,
              CASE WHEN c.closed THEN NULL ELSE c.last_name END AS earlier_last,
-             CASE WHEN c.closed THEN NULL ELSE c.membership_number END AS earlier_number
+             CASE WHEN c.closed THEN NULL ELSE c.membership_number END AS earlier_number,
+             k.id IS NOT NULL AS earlier_renamed, CASE WHEN $1::boolean THEN k.first_name END AS confirmed_first, CASE WHEN $1::boolean THEN k.last_name END AS confirmed_last
            FROM signup_request s LEFT JOIN member_account a ON a.sub = s.sub
              LEFT JOIN (SELECT *, decision = 'rejected' OR erased_at IS NOT NULL AS closed FROM signup_request) c ON c.id = s.conflicting_request_id
+             -- NAME-HISTORY: the name the check confirmed last, when the claim now holds another.
+             LEFT JOIN LATERAL (SELECT h.id, h.first_name, h.last_name FROM member_name_history h WHERE h.sub = c.sub AND h.confirmed ORDER BY h.id DESC LIMIT 1) k
+               ON NOT c.closed AND NOT c.names_confirmed
            WHERE s.decision = 'pending' ORDER BY s.created_at, s.id`,
+          [historyReader],
         );
         // Ruling 3, switched on only: the fresh checks held for an approver (an email mismatch), after the sign-ups.
         const { rows: held } =
@@ -855,9 +870,13 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
                 ? {
                     earlierClaim: create(EarlierClaimSchema, {
                       displayName: row.earlier_name,
+                      email: row.earlier_email ?? '',
                       signedUpAt: timestampFromDate(row.earlier_at as Date),
                       closed: row.earlier_closed === true,
                       ...typedFields({ first_name: row.earlier_first, last_name: row.earlier_last, membership_number: row.earlier_number }),
+                      nameChangedAfterCheck: row.earlier_renamed,
+                      confirmedFirstName: row.confirmed_first ?? '',
+                      confirmedLastName: row.confirmed_last ?? '',
                     }),
                   }
                 : {}),
@@ -995,7 +1014,11 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
           if (!profileReader || !row.approved) return { member };
           // By ids alone: who read whose profile, and when; never what it holds.
           await recordAudit(client, caller, { action: 'member_viewed', subjectKind: 'member_account', subjectId: row.sub });
-          return { member, profile: create(MemberProfileSchema, { ...typedFields(row), localGroup: officerVerify !== null ? (row.local_group ?? '') : '' }) };
+          return {
+            member,
+            profile: create(MemberProfileSchema, { ...typedFields(row), localGroup: officerVerify !== null ? (row.local_group ?? '') : '' }),
+            earlierNames: (await earlierNamesOf(client, [row.sub])).get(row.sub) ?? [],
+          };
         });
       },
 
@@ -1195,15 +1218,16 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
       listSignupRecords: async (_request, ctx) => {
         const caller = callerIn(ctx);
         requireAdmin(caller);
-        const { rows } = await db.query<TypedRow & { id: string; display_name: string; email: string; decision: 'approved' | 'rejected'; reopened: boolean; decided_at: Date; status: string | null }>(
+        const { rows } = await db.query<TypedRow & { id: string; sub: string; display_name: string; email: string; decision: 'approved' | 'rejected'; reopened: boolean; decided_at: Date; status: string | null }>(
           // A reopened sign-up's account, if any, belongs to a later sign-up: it is not this row's standing.
-          `SELECT s.id, s.display_name, s.email, s.first_name, s.last_name, s.membership_number, s.decision, s.reopened_at IS NOT NULL AS reopened, s.decided_at,
+          `SELECT s.id, s.sub, s.display_name, s.email, s.first_name, s.last_name, s.membership_number, s.decision, s.reopened_at IS NOT NULL AS reopened, s.decided_at,
              CASE WHEN s.reopened_at IS NULL THEN a.status END AS status
            FROM signup_request s LEFT JOIN member_account a ON a.sub = s.sub
            WHERE s.decision <> 'pending' AND s.erased_at IS NULL AND s.sub <> $1 AND NOT ${REPLACED}
            ORDER BY s.decided_at DESC, s.id DESC LIMIT $2`,
           [caller.subject, MAX_RECORDS_LISTED],
         );
+        const earlier = await earlierNamesOf(db, rows.filter((row) => row.decision === 'approved').map((row) => row.sub));
         return {
           records: rows.map((row) =>
             create(SignupRecordSchema, {
@@ -1214,6 +1238,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
               decision: row.reopened ? SignupDecision.REOPENED : DECISIONS[row.decision],
               decidedAt: timestampFromDate(row.decided_at),
               ...(row.status !== null ? { accountStatus: STATUSES[row.status] } : {}),
+              earlierNames: (row.decision === 'approved' ? earlier.get(row.sub) : undefined) ?? [],
             }),
           ),
         };

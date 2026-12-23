@@ -34,12 +34,13 @@ describe('/privacy', () => {
     text = mainText(html);
   });
 
-  // OFFICER-VERIFY: 580 (was 520): the page is 564 words, up from the local group and first-name text and the later erasure text (PROFILE-ERASE).
-  it('is a page in the site layout, headed Privacy, under 580 words, and never says draft', () => {
+  // OFFICER-VERIFY: 580 (was 520): the local group and first-name text and the later erasure text (PROFILE-ERASE).
+  // NAME-HISTORY: 600, for the 20 words on earlier names.
+  it('is a page in the site layout, headed Privacy, under 600 words, and never says draft', () => {
     expect(html).toContain('<title>Privacy | Northwest Florida Mensa</title>');
     expect(html).toMatch(/<h1[^>]*>Privacy<\/h1>/);
     expect(html).toContain('class="skip-link"');
-    expect(text.split(' ').length).toBeLessThan(580);
+    expect(text.split(' ').length).toBeLessThan(600);
     expect(text.split(' ').length).toBeGreaterThan(150);
     expect(text).not.toMatch(/draft/i);
   });
@@ -274,6 +275,8 @@ describe('/privacy', () => {
         'the result of the membership check, and of any new check you ask for, and the date your membership was last confirmed.',
         'If your sign-up needs more than one try, we keep the earlier entries too.',
         'Once you are approved, the Your account page shows your name, number and local group, and you can correct your name there.',
+        // NAME-HISTORY (0047, api membership/service.ts): held by apps/api/test/membership/name-history.test.ts.
+        "If you change your name, we keep the earlier names. The site's Admin and the Membership Officer can see them.",
         "What we do not keep We never ask for the user name or password you use at American Mensa's website, and we do not keep them. We check your membership with Mensa's own records.",
         "Your password for this site is kept by our sign-in service; the site's own pages never see it. We do not keep your address, phone number or birthday.",
         "Who can see it You. The officers who approve sign-ups, and the site's Admin: what you typed, your email address and the result of the membership check.",
