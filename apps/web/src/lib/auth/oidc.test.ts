@@ -27,7 +27,10 @@ let signedAlg = 'ES256';
 beforeAll(async () => {
   keys = await generateKeyPair('ES256');
   const p384 = await generateKeyPair('ES384');
-  const jwk = { ...(await exportJWK(keys.publicKey)), kid: 'k1', alg: 'ES256', use: 'sig' };
+  const published = [
+    { ...(await exportJWK(keys.publicKey)), kid: 'k1', alg: 'ES256', use: 'sig' },
+    { ...(await exportJWK(p384.publicKey)), kid: 'k1', alg: 'ES384', use: 'sig' },
+  ];
   server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', issuer);
     const json = (body: unknown, status = 200) => {
@@ -48,7 +51,7 @@ beforeAll(async () => {
         code_challenge_methods_supported: ['S256'],
       });
     }
-    if (url.pathname === '/jwks') return json({ keys: [jwk] });
+    if (url.pathname === '/jwks') return json({ keys: published });
     if (url.pathname === '/token') {
       let body = '';
       for await (const chunk of req) body += chunk;
