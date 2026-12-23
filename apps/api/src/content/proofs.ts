@@ -178,15 +178,16 @@ export function proofHandlers(deps: { db: Db; logger: StructuredLogger; readImag
       const plan = await planFinals({ db, calendar, readImage: deps.readImage ?? NO_PICTURE_STORE }, edition);
       if (plan === undefined) throw new ConnectError('the edition was frozen before its contents were kept: it has no final PDFs', Code.FailedPrecondition);
       try {
-        await inTransaction(db, async (client) => {
+        return await inTransaction(db, async (client) => {
           await client.query(`SELECT 1 FROM edition WHERE id = $1 FOR UPDATE`, [edition.id]);
           const kept = await queueFinals(client, plan, { now: new Date(), asked: copies, copies });
           await recordAudit(client, caller, { action: 'finals_remake', subjectKind: 'edition', subjectId: edition.id, payload: { audiences: kept.queued } });
+          // The answer is read before the change is made: nothing after it can fail and say that nothing was asked.
+          return { finals: await latestFinals(client, calendarSource(client, deps.logger), edition, copies) };
         });
       } catch (error) {
         throw dbError(error);
       }
-      return { finals: await latestFinals(db, calendar, edition, copies) };
     },
 
     getProof: async (request, ctx) => {

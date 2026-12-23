@@ -14,7 +14,7 @@
 //
 // BOUNDS, so one caller cannot pin the pod's memory or starve the others:
 //   - MAX_CONCURRENT_STREAMS per connection (HTTP/2 SETTINGS), exactly the
-//     two budgets below together: the mesh proxy may carry all of the pod's
+//     two budgets below and the pictures' places together: the mesh proxy may carry all of the pod's
 //     traffic over one connection, and a lower cap would bind before the
 //     budgets and leave the site queued behind the edge;
 //   - budgets of active streams across all connections, each refused
@@ -27,9 +27,12 @@
 //     slow senders on the internet side can fill nothing, one edge client's
 //     slow calls cannot take the other's slots, and the site keeps its whole
 //     budget even on a connection the mesh proxy shares;
+//   - the calls that carry a picture count against neither budget: they have
+//     places of their own (picture-calls.ts), so they never take a page's;
 //   - READ_MAX_BYTES per message, checked on the envelope before buffering;
 //   - RECEIVE_DEADLINE_MS for the request body: a sender that has not
-//     finished by then has its stream cancelled, freeing what was buffered;
+//     finished by then has its stream cancelled, freeing what was buffered
+//     (a picture being sent has longer, UPLOAD_MS);
 //   - MAX_SESSION_MEMORY_MB for HTTP/2 session buffers.
 // Worst case held in request buffers: (MAX_ACTIVE_STREAMS + MAX_EDGE_STREAMS)
 // x READ_MAX_BYTES, 8 MiB (128 MiB while the limit was 4 MiB).
@@ -45,6 +48,8 @@ import http2 from 'node:http2';
 import { DEFAULT_EDGE_CLIENT_IDS, MACHINE_SERVICES, type TokenVerifier, isEdgePeer, rejectAllTokens } from '../auth/caller.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import { codeName } from './interceptors.js';
+import { MAX_PICTURE_READS, MAX_UPLOADS, MAX_UPLOAD_LOOKS, PICTURE_CALL_LIMITS, type PictureCallLimits, PicturePlaces, pictureCallKind } from './picture-calls.js';
+import { SERVED_SERVICES } from './routes.js';
 import { REQUEST_INFO, type RequestInfo, requestId } from './request.js';
 
 export const GRPC_PROTOCOLS = { grpc: true, grpcWeb: false, connect: false } as const;
@@ -65,9 +70,11 @@ export const MAX_ACTIVE_STREAMS = 24;
 export const MAX_EDGE_STREAMS_PER_CLIENT = 4;
 /** The agent's, the verifier's and the link checker's budgets together. */
 export const MAX_EDGE_STREAMS = 3 * MAX_EDGE_STREAMS_PER_CLIENT;
-export const MAX_CONCURRENT_STREAMS = MAX_ACTIVE_STREAMS + MAX_EDGE_STREAMS;
+export const MAX_CONCURRENT_STREAMS = MAX_ACTIVE_STREAMS + MAX_EDGE_STREAMS + MAX_PICTURE_READS + MAX_UPLOADS + MAX_UPLOAD_LOOKS;
 export const RECEIVE_DEADLINE_MS = 10_000;
 export const MAX_SESSION_MEMORY_MB = 16;
+/** How long the rest of a refused picture may still be on its way before its stream is closed. */
+const REFUSED_REST_MS = 50;
 
 const STATUS_UNIMPLEMENTED = String(Code.Unimplemented);
 const STATUS_RESOURCE_EXHAUSTED = String(Code.ResourceExhausted);
@@ -116,6 +123,8 @@ export interface GrpcServerOptions {
   receiveDeadlineMs?: number;
   maxActiveStreams?: number;
   maxEdgeStreamsPerClient?: number;
+  /** The calls that carry a picture. */
+  pictures?: Partial<PictureCallLimits>;
   /** Mesh identities of the edge (cloudflared), as the caller gate reads them. */
   edgeClientIds?: readonly string[];
   /** The caller gate's verifier: an edge stream's token is checked with it before admission. Without one, every edge stream is refused. */
@@ -147,6 +156,20 @@ export function createConnectHandler(options: GrpcServerOptions, values?: (reque
   });
 }
 
+/**
+ * The same routes, but registering any service that is not on SERVED_SERVICES throws, so the server does not start. The
+ * list is what the canary, the leak contract and the PDF gate look at; the service and the method themselves are compared, not their names.
+ */
+function onlyServed(routes: GrpcServerOptions['routes']): GrpcServerOptions['routes'] {
+  return (router) => {
+    routes(router);
+    // The method must be one of that service's own, at its own address: a method can say it belongs to another service.
+    const listed = ({ service, method, requestPath }: (typeof router.handlers)[number]): boolean => SERVED_SERVICES.includes(service) && service.methods.includes(method) && requestPath === `/${service.typeName}/${method.name}`;
+    const other = router.handlers.find((handler) => !listed(handler));
+    if (other !== undefined) throw new Error(`the server does not start: ${other.requestPath.slice(1)} is not on SERVED_SERVICES (grpc/routes.ts)`);
+  };
+}
+
 export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server {
   const { logger } = options;
   const receiveDeadlineMs = options.receiveDeadlineMs ?? RECEIVE_DEADLINE_MS;
@@ -155,8 +178,10 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
   const edgeIds = new Set(options.edgeClientIds ?? DEFAULT_EDGE_CLIENT_IDS);
   const verifier = options.verifier ?? rejectAllTokens;
   const limit: Record<Budget, number> = { site: maxActiveStreams, agent: maxEdgeStreamsPerClient, verifier: maxEdgeStreamsPerClient, linkcheck: maxEdgeStreamsPerClient };
+  const pictureLimits = { ...PICTURE_CALL_LIMITS, ...options.pictures };
+  const picturePlaces = new PicturePlaces(pictureLimits);
   const infos = new WeakMap<http2.Http2ServerRequest, RequestInfo>();
-  const connect = createConnectHandler(options, (request) => {
+  const connect = createConnectHandler({ ...options, routes: onlyServed(options.routes) }, (request) => {
     const values = createContextValues();
     values.set(REQUEST_INFO, infos.get(request));
     return values;
@@ -168,6 +193,7 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
     const info: RequestInfo = { id: requestId(request.headers), reached: false };
     infos.set(request, info);
     const rpc = RPC_PATH.exec(request.url.split('?', 1)[0] ?? '')?.[1] ?? 'unknown';
+    const kind = pictureCallKind(rpc);
     let status: string | undefined;
     let timedOut = false;
 
@@ -198,8 +224,11 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
         timedOut = true;
         request.stream.close(http2.constants.NGHTTP2_CANCEL);
       }
-    }, receiveDeadlineMs);
+    }, kind === 'upload' ? pictureLimits.uploadMs : receiveDeadlineMs);
+    let rest: NodeJS.Timeout | undefined;
     request.stream.once('close', () => {
+      clearTimeout(rest);
+      info.picture?.close();
       if (counted !== undefined) active[counted] -= 1;
       clearTimeout(deadline);
       if (info.reached || logger === undefined) return;
@@ -209,6 +238,29 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
     const refuse = (grpcStatus: string): void => {
       response.writeHead(200, { 'content-type': 'application/grpc', 'grpc-status': grpcStatus });
       response.end();
+    };
+    /** Refuses a picture's call on its headers (gRPC's trailers-only form): nothing of what it sends is kept. */
+    const refusePicture = (grpcStatus: string): void => {
+      status = grpcStatus;
+      response.setHeader('content-type', 'application/grpc');
+      response.setHeader('grpc-status', grpcStatus);
+      response.setHeader('grpc-message', fixedMessage(Number(grpcStatus)));
+      response.end();
+      request.resume();
+      rest = setTimeout(() => request.stream.close(http2.constants.NGHTTP2_NO_ERROR), REFUSED_REST_MS);
+    };
+    const admitPicture = (of: 'read' | 'upload'): void => {
+      const anonymous = request.headers['authorization'] === undefined;
+      if (of === 'upload' && anonymous) {
+        refusePicture(STATUS_UNAUTHENTICATED);
+        return;
+      }
+      info.picture = picturePlaces.admit(of, anonymous, (why) => {
+        logger?.info({ rpc, code: codeName(Code.Canceled), request_id: info.id, [why]: true }, 'rpc');
+        request.stream.close(http2.constants.NGHTTP2_CANCEL);
+      });
+      if (info.picture === undefined) refusePicture(STATUS_RESOURCE_EXHAUSTED);
+      else connect(request, response);
     };
     const admit = (budget: Budget): void => {
       if (request.stream.closed || request.stream.destroyed) return;
@@ -227,7 +279,8 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
       return;
     }
     if (!isEdgePeer(request.headers['l5d-client-id'], edgeIds)) {
-      admit('site');
+      if (kind === undefined) admit('site');
+      else admitPicture(kind);
       return;
     }
     void edgeBudget(request, rpc, verifier).then((decision) => {

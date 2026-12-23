@@ -1086,6 +1086,16 @@ export declare type CreateItemRequest = Message<"nwfl.mensa.v1.CreateItemRequest
    * @generated from field: string on_behalf_of = 5;
    */
   onBehalfOf: string;
+
+  /**
+   * The id the item gets, a version 4 UUID made by the page that
+   * holds the form. Sent again with the same id, nothing is written and the
+   * answer is what is stored (already). An id in use that is not the caller's
+   * own is FAILED_PRECONDITION. Empty: the database gives one.
+   *
+   * @generated from field: string new_id = 6;
+   */
+  newId: string;
 };
 
 /**
@@ -1102,6 +1112,13 @@ export declare type CreateItemResponse = Message<"nwfl.mensa.v1.CreateItemRespon
    * @generated from field: nwfl.mensa.v1.ContentItem item = 1;
    */
   item?: ContentItem | undefined;
+
+  /**
+   * The id of new_id was used by this caller before: nothing was written now.
+   *
+   * @generated from field: bool already = 2;
+   */
+  already: boolean;
 };
 
 /**
@@ -4639,6 +4656,13 @@ export enum ContentKind {
    * @generated from enum value: CONTENT_KIND_PAGE = 7;
    */
   PAGE = 7,
+
+  /**
+   * Event pictures: 1 to 20 pictures approved together. Its body stays empty.
+   *
+   * @generated from enum value: CONTENT_KIND_PICTURE_SET = 8;
+   */
+  PICTURE_SET = 8,
 }
 
 /**

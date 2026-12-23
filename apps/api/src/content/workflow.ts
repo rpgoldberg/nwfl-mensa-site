@@ -48,6 +48,9 @@
 // no queue lists it and no step can be taken on it (loadItem, itemGiven), so an
 // api rolled back past the release that brought a kind never has anyone approve
 // what it cannot show them.
+// A picture set (pictures/set.ts) takes these same steps: its hash covers its
+// pictures and is worked out again at Approve, a new version keeps them, it goes
+// to the website only, and what it lacks is said before each step.
 // The database enforces the transitions as well (0007); these checks give the
 // caller a precise answer first.
 // ============================================================================
@@ -59,6 +62,7 @@ import { type Audience, type Caller, callerOf } from '../auth/caller.js';
 import { type Roles, requireEditorReader, requireOffice, requirePublisher, requireReviewer, requireUser, rolesOf } from '../auth/roles.js';
 import { dbError } from '../db/errors.js';
 import { refuseLongText } from '../grpc/text-limit.js';
+import { madeBefore, newIdOf } from '../db/new-id.js';
 import type { Db } from '../db/pool.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
 import {
@@ -81,6 +85,7 @@ import { NESTED_TOO_DEEPLY, parseMarkup } from './markup.js';
 import { REPLACED, setAside } from './replaced.js';
 import { asLf, refuseHidden } from './save-text.js';
 import { deriveForApproval, normalizeTree, referencedFiles, toProtoDocument } from './tree.js';
+import { PICTURE_SET, carryPictures, pictureSetHash, refuseSetPrint, refuseSetText, requireComplete } from '../pictures/set.js';
 import { bylineFor, itemHidden, slugFor } from './redact.js';
 import { loadLens } from '../redaction/lens.js';
 import { TENANT } from '../redaction/policy.js';
@@ -107,7 +112,7 @@ const STATE_NAMES = namesOf(STATES);
 /** EDITOR E3: SaveDraft's refusal of a base someone else has changed since; the site tells it apart by these words. */
 export const STALE_BASE = 'This draft was changed by someone else since you opened it';
 /** A Timestamp as microseconds since the epoch, exactly (Postgres keeps microseconds). */
-function microsOf(at: Timestamp): string {
+export function microsOf(at: Timestamp): string {
   return (at.seconds * 1000000n + BigInt(Math.trunc(at.nanos / 1000))).toString();
 }
 /** Microseconds since the epoch, as a Timestamp. */
@@ -209,7 +214,7 @@ export async function loadItem(client: TxClient, itemId: string, lock = true): P
  * working items at all (not an officer, Admin or Webmaster) is told "not
  * found" whether the item exists or not, so the answer gives nothing away.
  */
-async function loadItemAs(client: TxClient, caller: Caller, itemId: string): Promise<ItemRow> {
+export async function loadItemAs(client: TxClient, caller: Caller, itemId: string): Promise<ItemRow> {
   const roles = requireUser(caller);
   const id = requireId(itemId, 'item_id');
   if (!roles.officer && !roles.admin && !roles.webmaster && roles.offices.length === 0) throw notFound();
@@ -248,8 +253,7 @@ function checkTargets(visibility: string, targets: Targets): void {
 }
 
 async function hashOf(client: TxClient, version: VersionRow, targets: Targets, editionId: string | null): Promise<Buffer> {
-  const { rows } = await client.query<{ sha256: Buffer }>(`SELECT sha256 FROM stored_file WHERE version_id = $1`, [version.id]);
-  return contentHash({
+  const text = {
     title: version.title,
     summary: version.summary,
     visibility: version.visibility,
@@ -257,8 +261,11 @@ async function hashOf(client: TxClient, version: VersionRow, targets: Targets, e
     targets,
     editionId,
     printAsIs: version.print_as_is,
-    fileHashes: rows.map((row) => row.sha256),
-  });
+  };
+  const { kind } = (await client.query<{ kind: string }>(`SELECT kind FROM content_item WHERE id = $1`, [version.item_id])).rows[0] as { kind: string };
+  if (kind === PICTURE_SET) return pictureSetHash(client, version.id, text);
+  const { rows } = await client.query<{ sha256: Buffer }>(`SELECT sha256 FROM stored_file WHERE version_id = $1`, [version.id]);
+  return contentHash({ ...text, fileHashes: rows.map((row) => row.sha256) });
 }
 
 export async function addEditor(client: TxClient, versionId: string, subject: string): Promise<void> {
@@ -504,6 +511,7 @@ async function newVersion(client: TxClient, item: ItemRow, from: VersionRow, cal
     [...caller.groups],
     traceId(),
   ]);
+  if (item.kind === PICTURE_SET) await carryPictures(client, from.id, version.id, caller);
   const carried: Carried = new Map(files.rows.map((file) => [file.source_file, file.carried_file]));
   if (carried.size === 0) return { version, carried };
   const named = await client.query<VersionRow>(`UPDATE content_version SET body_src = $2, body_ast = $3 WHERE id = $1 RETURNING *`, [
@@ -512,6 +520,22 @@ async function newVersion(client: TxClient, item: ItemRow, from: VersionRow, cal
     naming(carried, JSON.stringify(from.body_ast)),
   ]);
   return { version: named.rows[0] as VersionRow, carried };
+}
+
+/**
+ * The draft an edit writes to: the item's working version, back in draft, or a new version made from the live one.
+ * `base` is the item's working version, else its live one; `from` is the status the edit found.
+ */
+export async function openDraft(client: TxClient, caller: Caller, item: ItemRow, base: VersionRow): Promise<{ version: VersionRow; carried: Carried; from: string }> {
+  if (item.working_version_id === null) return { ...(await newVersion(client, item, base, caller)), from: 'draft' };
+  if (base.status === 'ready' || base.status === 'cleared') {
+    if (base.print_as_is) throw precondition('a print-as-is version can be approved or sent back, never edited');
+    // An edit after approval: the approval no longer counts (EDITOR A1), recorded as the save is, for the item's office.
+    if (base.status === 'cleared') await voidApproval(client, caller, base, 'edit', item.office_id);
+    else await client.query(`UPDATE content_version SET status = 'draft' WHERE id = $1`, [base.id]);
+    if (item.state === 'ready') await client.query(`UPDATE content_item SET state = 'draft' WHERE id = $1`, [item.id]);
+  }
+  return { version: base, carried: new Map(), from: base.status };
 }
 
 /**
@@ -525,7 +549,7 @@ function withholds(lens: Lens, row: Pick<VersionRow, 'item_id' | 'on_behalf_of'>
 }
 
 /** What a reviewer who cannot see the whole version is asked to leave to an officer who can. */
-export type WholeViewAct = 'approve it' | 'publish it' | 'check its links';
+export type WholeViewAct = 'edit it' | 'approve it' | 'publish it' | 'check its links';
 
 /**
  * A3B-HARDEN: approving, publishing and vouching for links need the whole version. A reviewer from whom
@@ -884,16 +908,24 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
       if (kind === undefined) throw invalid('kind is required');
       const title = publicLine(typedTitle.trim());
       if (title === '') throw invalid('title is required');
+      if (kind === PICTURE_SET) refuseSetText({ onBehalfOf: byline });
+      const newId = newIdOf(request.newId);
       return tx(async (client) => {
         const { rows } = await client.query<{ slug: string }>(`SELECT slug FROM office WHERE id = $1`, [requireId(request.officeId, 'office_id')]);
         const office = rows[0];
         if (office === undefined) throw invalid('unknown office');
         const { onBehalfOf } = requireOffice(caller, office.slug);
+        if (newId !== null && (await madeBefore(client, caller, 'content_item', newId))) return { item: await officerItem(client, newId, caller), already: true };
         // The form is checked here; for a taken address (this instant's included) the unique rule decides, and the insert
         // adds nothing.
         if (!SLUG.test(request.slug)) throw invalid('a web address has small letters, digits and hyphens only, and is at most 100 characters');
         const item = (
-          await client.query<{ id: string }>(`INSERT INTO content_item (slug, kind, office_id) VALUES ($1, $2, $3) ON CONFLICT (slug) DO NOTHING RETURNING id`, [request.slug, kind, request.officeId])
+          await client.query<{ id: string }>(`INSERT INTO content_item (slug, kind, office_id, id) VALUES ($1, $2, $3, coalesce($4::uuid, gen_random_uuid())) ON CONFLICT (slug) DO NOTHING RETURNING id`, [
+            request.slug,
+            kind,
+            request.officeId,
+            newId,
+          ])
         ).rows[0];
         if (item === undefined) throw new ConnectError('already exists', Code.AlreadyExists);
         const version = (
@@ -934,6 +966,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         const item = await loadItemAs(client, caller, request.itemId);
         const { onBehalfOf } = requireOffice(caller, item.office_slug);
         await refuseReplaced(client, item.id);
+        if (item.kind === PICTURE_SET) refuseSetText({ body: draft.bodyMarkup, visibility: VISIBILITY_NAMES.get(request.visibility) ?? '' });
         // The data-loss guard (EDITOR E1): a caller who reads this item with anything withheld got no
         // markup, so their save would overwrite the body with what they could not see.
         const base = await loadVersion(client, (item.working_version_id ?? item.live_version_id) as string);
@@ -960,21 +993,11 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
             return { item: await officerItem(client, item.id, caller), problems: parseMarkup(draft.bodyMarkup).problems };
           }
         }
-        let version = base;
-        if (item.working_version_id === null) {
-          const made = await newVersion(client, item, base, caller);
-          version = made.version;
-          // The form was filled from the live version: where its text names one of that version's files, the new one's own.
-          draft.bodyMarkup = naming(made.carried, draft.bodyMarkup);
-        }
-        const from = version.status;
-        if (version.status === 'ready' || version.status === 'cleared') {
-          if (version.print_as_is) throw precondition('a print-as-is version can be approved or sent back, never edited');
-          // An edit after approval: the approval no longer counts (EDITOR A1), recorded as the save is, for the item's office.
-          if (version.status === 'cleared') await voidApproval(client, caller, version, 'edit', item.office_id);
-          else await client.query(`UPDATE content_version SET status = 'draft' WHERE id = $1`, [version.id]);
-          if (item.state === 'ready') await client.query(`UPDATE content_item SET state = 'draft' WHERE id = $1`, [item.id]);
-        }
+        const opened = await openDraft(client, caller, item, base);
+        const { from } = opened;
+        let { version } = opened;
+        // The form was filled from the live version: where its text names one of that version's files, the new one's own.
+        draft.bodyMarkup = naming(opened.carried, draft.bodyMarkup);
         const title = publicLine(draft.title.trim());
         if (title === '') throw invalid('title is required');
         publicLine(draft.summary);
@@ -1028,9 +1051,13 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         if (version.status !== 'draft') throw precondition('only a draft can be marked ready');
         const problems = parseMarkup(version.body_src).problems;
         if (problems.length > 0) throw precondition(`the markup has ${problems.length} problem(s); fix them first`);
-        const targets: Targets = request.targets !== undefined ? plainTargets(request.targets) : { website: version.target_website, newsletter: version.visibility !== 'officers', email: false };
+        const targets: Targets = request.targets !== undefined ? plainTargets(request.targets) : { website: version.target_website, newsletter: version.visibility !== 'officers' && item.kind !== PICTURE_SET, email: false };
         checkTargets(version.visibility, targets);
         const editionId = request.editionId === '' ? null : request.editionId;
+        if (item.kind === PICTURE_SET) {
+          refuseSetPrint({ ...targets, editionId, printAsIs: request.printAsIs });
+          await requireComplete(client, version);
+        }
         if (editionId !== null) await openEdition(client, editionId);
         const ready = await readyVersion(client, item, version, { targets, editionId, printAsIs: request.printAsIs });
         await recordAudit(client, caller, {
@@ -1089,6 +1116,12 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         if (version.content_hash === null || !Buffer.from(request.contentHash).equals(version.content_hash)) {
           throw new ConnectError('the version changed since it was opened; reload it', Code.Aborted);
         }
+        if (item.kind === PICTURE_SET) {
+          // The version row does not hold the pictures, so its hash is worked out again from them as they are now.
+          const now = await hashOf(client, version, { website: version.target_website, newsletter: version.target_newsletter, email: version.target_email }, version.edition_id);
+          if (!now.equals(version.content_hash)) throw new ConnectError('the version changed since it was opened; reload it', Code.Aborted);
+          await requireComplete(client, version);
+        }
         // The rule under a share lock, after the item's lock and before the ledger head (0023's lock order).
         const rule = await readRule(client, 'content');
         const editors = (await client.query<{ subject: string }>(`SELECT subject FROM content_version_editor WHERE version_id = $1`, [version.id])).rows.map((row) => row.subject);
@@ -1113,6 +1146,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         const targets = request.targets !== undefined ? plainTargets(request.targets) : before;
         const beforeEdition = version.edition_id;
         checkTargets(version.visibility, targets);
+        if (item.kind === PICTURE_SET) refuseSetPrint({ ...targets, editionId: request.editionId === '' ? null : request.editionId });
         let editionId = beforeEdition;
         if (request.editionId !== '' && request.editionId !== beforeEdition) {
           await openEdition(client, request.editionId);
@@ -1143,7 +1177,8 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         // it; a later OK or CONFIRM replaces the DROP (the latest verdict wins). A DROP after Approve does not
         // stop Publish. The refusal names or counts only links the caller sees whole through their lens.
         const office = (await client.query<{ title: string }>(`SELECT title FROM office WHERE id = $1`, [item.office_id])).rows[0] as { title: string };
-        const refusal = await linkGate(
+        // A picture set has no text, and is printed with none of its office's events: it has no links to check.
+        const refusal = item.kind === PICTURE_SET ? undefined : await linkGate(
           client,
           deps,
           {
@@ -1176,6 +1211,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         if (!Buffer.from(request.contentHash).equals(version.content_hash as Buffer)) {
           throw new ConnectError('the version changed since it was opened; reload it', Code.Aborted);
         }
+        if (item.kind === PICTURE_SET) await requireComplete(client, version, true);
         if (item.state === 'withdrawn' && !request.republishWithdrawn) {
           throw precondition('this item was taken down: publishing puts it back on the website, so confirm that first');
         }

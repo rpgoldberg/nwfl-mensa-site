@@ -12,6 +12,7 @@
 // Not signed in: sign in first. Not an officer, the Admin or the Webmaster, an id that is not one, no
 // such item, or an item of an office the person does not hold: the plain not-found page.
 import ItemHeader from '../../../../components/ItemHeader.astro';
+import LookFirst from '../../../../components/LookFirst.astro';
 import PasswordNote from '../../../../components/PasswordNote.astro';
 import Previews from '../../../../components/Previews.astro';
 import Unavailable from '../../../../components/Unavailable.astro';
@@ -24,6 +25,7 @@ import { editFormFor, problemLines } from '../../../../lib/editor/form';
 import { parseSend, pickerOptions } from '../../../../lib/editor/issue';
 import { EDIT_LINKS, type RosterOffice, mayWriteFor, postingOffices, submitTargets } from '../../../../lib/editor/writer';
 import { readForm } from '../../../../lib/form';
+import { unconfirmed } from '../../../../lib/not-confirmed';
 
 export const prerender = false;
 
@@ -47,6 +49,7 @@ let preview: Preview | undefined;
 let roster: RosterOffice[] = [];
 let errors: Partial<Record<string, string>> = {};
 let refused: string | undefined;
+let unsure: ReturnType<typeof unconfirmed>;
 let gone = false;
 if (api === undefined) problem = 'unavailable';
 else if (reader === undefined) problem = 'sign-in';
@@ -95,7 +98,11 @@ if (Astro.request.method === 'POST' && item !== undefined && api !== undefined &
         } else if (error instanceof EditorRefused) {
           refused = error.reason;
           Astro.response.status = 400;
-        } else problem = 'unavailable';
+        } else {
+          unsure = unconfirmed(error, { href: EDIT_LINKS.list, label: 'Look at Our news' }, 'sent');
+          if (unsure === undefined) problem = 'unavailable';
+          else markUnavailable(Astro.response);
+        }
       }
     }
   }
@@ -112,6 +119,7 @@ const title = working?.title ?? item?.live?.title ?? 'Preview';
   {problem === 'sign-in' && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>}
   {problem === 'sign-in' && <PasswordNote />}
   {problem === 'unavailable' && <Unavailable what="The preview" />}
+  {unsure && <p class="notice" role="alert">{unsure.notice} <LookFirst look={unsure.look} /></p>}
   {refused !== undefined && <p class="notice" role="alert">It was not sent: {refused}</p>}
   {(errors['targets'] || errors['edition']) && (
     <section class="error-summary" aria-labelledby="error-summary-title" tabindex="-1" data-error-summary>

@@ -18,6 +18,8 @@ enum ContentKind {
   CONTENT_KIND_TREASURER_SUMMARY = 5;
   CONTENT_KIND_DOCUMENT = 6;
   CONTENT_KIND_PAGE = 7;
+  // Event pictures: 1 to 20 pictures approved together. Its body stays empty.
+  CONTENT_KIND_PICTURE_SET = 8;
 }
 
 enum ItemState {
@@ -622,10 +624,17 @@ message CreateItemRequest {
   string slug = 3;
   string title = 4;
   string on_behalf_of = 5;
+  // The id the item gets, a version 4 UUID made by the page that
+  // holds the form. Sent again with the same id, nothing is written and the
+  // answer is what is stored (already). An id in use that is not the caller's
+  // own is FAILED_PRECONDITION. Empty: the database gives one.
+  string new_id = 6;
 }
 
 message CreateItemResponse {
   ContentItem item = 1;
+  // The id of new_id was used by this caller before: nothing was written now.
+  bool already = 2;
 }
 
 message SaveDraftRequest {

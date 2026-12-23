@@ -16,6 +16,7 @@
 // approval, it says the freeze prints the version that is in, and the amounts were compared with that one.
 // Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). An id that
 // is not one, or no such issue: the plain not-found page. Astro's origin check refuses a cross-site post.
+import LookFirst from '../../../../components/LookFirst.astro';
 import PasswordNote from '../../../../components/PasswordNote.astro';
 import Unavailable from '../../../../components/Unavailable.astro';
 import Base from '../../../../layouts/Base.astro';
@@ -114,7 +115,7 @@ const membership = check?.membership;
     </>
   )}
   {problem === 'unavailable' && <Unavailable what="This issue" />}
-  {outcome?.notice && <p class="notice" role="alert">{outcome.notice}</p>}
+  {outcome?.notice && <p class="notice" role="alert">{outcome.notice} <LookFirst look={outcome.look} /></p>}
   {issue && edition && !open && <p class="lead">This issue is already frozen for print. {issue.pinCount === 1 ? '1 piece is' : `${issue.pinCount} pieces are`} pinned in it.</p>}
   {issue && edition && open && !numbered && <p class="notice" role="note">Set the volume and issue number before it is frozen. Nothing can be frozen without them.</p>}
   {issue && edition && open && numbered && checkRefused !== undefined && <p class="notice" role="note">{checkRefused}</p>}

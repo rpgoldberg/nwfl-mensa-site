@@ -19,6 +19,8 @@ import { ApiNotFound, type Reader } from '../api/client';
 import { type AmountPassage, type EditorApi, EditorRefused, type IssueChecks, type MinutesStateName, NotAllowed, SignInAgain, VersionChanged } from '../api/editor';
 import { countText, dollars } from './figures';
 import { ISSUE_LINKS, editionLabel } from './issue';
+import { NotConfirmed } from '../api/saving';
+import { notConfirmedText } from '../not-confirmed';
 
 /** C1-2: said on the issue page and the freeze page when the minutes are in and a newer version of them waits. */
 export function newerMinutesLine(checks: IssueChecks): string | undefined {
@@ -108,7 +110,7 @@ export function minutesWaitLine(minutes: MinutesStateName): string | undefined {
 
 type Field = (name: string) => string | undefined;
 const HEX64 = /^[0-9a-f]{64}$/;
-const back = (editionId: string, how: 'done' | 'changed' | 'refused') => ({ redirect: `${ISSUE_LINKS.issue(editionId)}?tick=${how}#still-needed` });
+const back = (editionId: string, how: 'done' | 'changed' | 'refused' | 'unknown') => ({ redirect: `${ISSUE_LINKS.issue(editionId)}?tick=${how}#still-needed` });
 
 export type TickOutcome = { redirect: string } | { signIn: true } | { status: number; text: string };
 
@@ -127,6 +129,7 @@ export async function runTick(api: EditorApi, reader: Reader | undefined, editio
     if (error instanceof SignInAgain) return { signIn: true };
     if (error instanceof NotAllowed) return { status: 403, text: "Only the Newsletter Editor or the Admin who reads the members' copy can tick this." };
     if (error instanceof ApiNotFound) return { status: 404, text: 'There is no such issue.' };
+    if (error instanceof NotConfirmed) return back(editionId, 'unknown');
     return { status: 503, text: 'The site could not reach its records just now. Nothing was ticked. Try again in a few minutes.' };
   }
 }
@@ -136,6 +139,8 @@ export function tickedLine(params: URLSearchParams): string | undefined {
   switch (params.get('tick')) {
     case 'done':
       return "Ticked: the Treasurer's report is compared with the minutes as they are now.";
+    case 'unknown':
+      return `${notConfirmedText('ticked')} The page below shows it as it is now.`;
     case 'changed':
       return "Nothing was ticked: the minutes or the Treasurer's report changed since the page was opened. Look at them again below.";
     case 'refused':

@@ -24,6 +24,7 @@ import { type Rule, type Scope, type Setting, isAdmin } from '../approval-rules'
 import type { Tokens } from '../auth/oidc';
 import { type ApiConfig, ApiUnavailable, READ_MAX_BYTES, type Reader, apiSetup, sendable } from './client';
 import { sessionReader } from './membership';
+import { failureOf } from './saving';
 
 /** The officer's token was refused, has run out, or is not one to send: sign in again. */
 export class OfficerSignInAgain extends Error {
@@ -85,7 +86,7 @@ export function grpcOfficer(config: ApiConfig, log: (line: string) => void): Off
         throw new ApprovalSettingMoved(rpc);
       }
       log(JSON.stringify({ level: 'error', msg: 'api call failed', rpc, code: codeName(code) }));
-      throw new ApiUnavailable(rpc);
+      throw failureOf([ApprovalRuleService], rpc, error);
     }
   };
 
