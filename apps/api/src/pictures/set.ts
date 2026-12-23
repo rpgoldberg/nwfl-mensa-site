@@ -3,7 +3,7 @@
 //
 //   requireComplete  before a set is made ready, approved or published: the sets
 //                    are open, and nothing is missing. The database refuses the
-//                    same (picture_set_problems, 0046's trigger); this says it in
+//                    same (picture_set_problems, 0049's triggers); this says it in
 //                    sentences first.
 //   pictureSetHash   the hash an approval is bound to: everything a reviewer
 //                    judges, each picture's copies, texts, answers, order and
