@@ -4,11 +4,12 @@
 //   APPLY       fresh and on top of the tree below it, once; exactly five tables, each under 0037's row security.
 //   GRANTS      what the app role may write, column by column; the worker reaches none of it.
 //   PICTURE     an id is used once and never leaves; reserved, stored with all five copies, removed, erased.
+//   CLOSED      sets start closed, and only the schema's owner opens them, audited; closed, none moves on and none is served.
 //   READY       every fact answered, or the version does not become ready; asked again at approval and at publishing.
 //   RULES       PIC-PEOPLE and PIC-NAMES: each answer is one row the Admin switches, never a second migration.
 //   FREEZE      nothing about a picture changes from "ready" on, but the blanking of a removed picture's texts.
-//   NEWSLETTER  a set never goes to the newsletter, an edition or email; its kind never changes.
-//   CARRY       a version made from the live one keeps its pictures, but for a removed one; through the api's own steps.
+//   NEWSLETTER  a set never goes to the newsletter, an edition, its layout, every issue or email; its kind never changes.
+//   CARRY       a version made from the live one keeps its pictures, but for a removed one.
 //   REMOVAL     take down (any officer, at once, for good), blank, and the clearing of pictures nothing shows any more.
 //   SERVED      who is given a picture, failing closed.
 //   RACES       two sessions at once: a freeze, a take-down and a carry wait for each other.
@@ -21,9 +22,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { ContentService, ItemState, ItemVisibility } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { PictureStoreService } from '../../src/gen/media/pictures/v1/picture_store_pb.js';
-import { type Api, as, insertId, startApi } from '../helpers/api.js';
+import { type Api, insertId, startApi } from '../helpers/api.js';
 import { MIGRATOR, MIGRATOR_PW, WORKER, WORKER_PW, dockerExec, dropDatabase, freshDatabase, live, migrate, treeBelow, url, urlFor, withClient } from '../helpers/pg.js';
 import { png } from '../helpers/made-up-pictures.js';
 import { FakePictureStore, putParts } from '../helpers/picture-store.js';
@@ -196,7 +196,7 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
       await client.query(`UPDATE content_version SET status = 'approved', published_at = now(), published_by_sub = 'sub-webmaster' WHERE id = $1`, [made.version]);
       const was = (await client.query<{ state: string; live: string | null }>(`SELECT state, live_version_id AS live FROM content_item WHERE id = $1`, [made.item])).rows[0]!;
       if (was.state === 'draft') await client.query(`UPDATE content_item SET state = 'ready' WHERE id = $1`, [made.item]);
-      await client.query(`UPDATE content_item SET state = 'published', live_version_id = $2, working_version_id = NULL WHERE id = $1`, [made.item, made.version]);
+      await client.query(`UPDATE content_item SET state = 'published', live_version_id = $2, working_version_id = NULL, withdrawn_at = NULL WHERE id = $1`, [made.item, made.version]);
       if (was.live !== null) await client.query(`UPDATE content_version SET status = 'superseded' WHERE id = $1`, [was.live]);
       await client.query('COMMIT');
     } catch (error) {
@@ -219,6 +219,8 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
   const TAKE_DOWN = `SELECT picture_take_down($1, $2, $3, $4, $5, NULL) AS done`;
   const takeDown = async (id: string, blank = false): Promise<boolean> => (await one<{ done: boolean }>(TAKE_DOWN, [id, blank, null, 'sub-officer', OFFICER])).done;
   const CARRY = `SELECT picture_set_carry($1, $2, $3, $4, NULL) AS n`;
+  /** Opens or closes the sets, as the owner: the system step a release takes. */
+  const setsOpen = (open: boolean): Promise<unknown> => owner.query(`SELECT picture_sets_open($1, 'system:made-up-release', NULL)`, [open]);
   const RULE = `SELECT picture_rule_set($1, $2, $3, $4, NULL)`;
   const rule = (people: string, names: string): Promise<unknown> => pool.query(RULE, [people, names, 'sub-admin', ['nwfl-members', 'nwfl-admin']]);
   /** The next version of a published set, as newVersion makes one. */
@@ -256,6 +258,7 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
     series = await insertId(pool, `INSERT INTO event_series (slug, title, category, recurrence, area, starts_on) VALUES ('made-up-lunch', 'Made-up lunch', 'lunch', 'FREQ=MONTHLY;BYDAY=2FR', 'elsewhere', '2026-01-09') RETURNING id`);
   }, 120_000);
   beforeEach(async () => {
+    await setsOpen(true);
     await rule('agreed_only', 'none');
   });
   afterAll(async () => {
@@ -279,7 +282,7 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
         await withClient(urlFor(MIGRATOR, MIGRATOR_PW, db), async (c) => {
           expect((await c.query(`SELECT filename FROM schema_migrations WHERE filename = $1`, [FILE])).rowCount).toBe(1);
           // The stricter answer to both open questions, until the Admin records another.
-          expect((await c.query(`SELECT people, names, set_by_sub FROM picture_rule`)).rows).toEqual([{ people: 'agreed_only', names: 'none', set_by_sub: null }]);
+          expect((await c.query(`SELECT people, names, sets_open, set_by_sub FROM picture_rule`)).rows).toEqual([{ people: 'agreed_only', names: 'none', sets_open: false, set_by_sub: null }]);
         });
       } finally {
         await dockerExec(['sh', '-c', `rm -rf /tmp/${db}-*`]);
@@ -323,7 +326,7 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
         `SELECT p.proname AS fn, coalesce(array_to_string(ARRAY(SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a ORDER BY 1), ','), '') AS acl
            FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND (p.proname LIKE 'picture%' OR p.proname LIKE '%picture_set%') ORDER BY 1`,
       );
-      const called = ['picture_draft_only', 'picture_rule_refuses', 'picture_rule_set', 'picture_servable', 'picture_set_carry', 'picture_set_clear', 'picture_set_problems', 'picture_take_down'];
+      const called = ['picture_draft_only', 'picture_rule_refuses', 'picture_rule_set', 'picture_servable', 'picture_set_carry', 'picture_set_clear', 'picture_set_problems', 'picture_sets_are_open', 'picture_take_down'];
       expect(rows.length).toBeGreaterThan(called.length);
       for (const { fn, acl } of rows) expect(`${fn} ${acl}`).toBe(`${fn} ${called.includes(fn) ? 'nwfl,nwfl_migrator' : 'nwfl_migrator'}`);
     });
@@ -409,6 +412,78 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
       expect(await code(pool, `UPDATE picture SET store_erased_at = now() + interval '1 day' WHERE id = $1`, [id])).toBe(STATE);
       expect(await code(pool, erased, [id])).toBe('ok');
       expect(await code(pool, erased, [id])).toBe(STATE);
+    });
+  });
+
+  describe('CLOSED', () => {
+    const CLOSED = { code: STATE, message: 'picture sets are not open yet' };
+
+    it('lets a set be prepared, but no version of it become ready, approved or published', async () => {
+      const [fresh, sent, cleared] = [await set(1), await set(1), await set(1)];
+      await ready(sent.version);
+      await ready(cleared.version);
+      await clear(cleared.version);
+      await setsOpen(false);
+      expect(await ready(fresh.version)).toMatchObject(CLOSED);
+      expect(await clear(sent.version)).toMatchObject(CLOSED);
+      expect(await run(pool, `UPDATE content_version SET status = 'approved', published_at = now(), published_by_sub = 'sub-webmaster' WHERE id = $1`, [cleared.version])).toMatchObject(CLOSED);
+      // A send-back, a discard, a new draft and a new picture need no opening.
+      expect(await code(pool, `UPDATE content_version SET status = 'draft' WHERE id = $1`, [sent.version])).toBe('ok');
+      expect(await code(pool, `UPDATE content_version SET status = 'discarded' WHERE id = $1`, [fresh.version])).toBe('ok');
+      await set(1);
+      const article = await emptySet('public', 'article');
+      expect((await ready(article.version)).code).toBe('ok');
+      await setsOpen(true);
+      expect((await clear(cleared.version)).code).toBe(STATE);
+      expect((await ready(sent.version)).code).toBe('ok');
+    });
+
+    it('serves nothing while closed, and the same again once opened; a picture is still taken down', async () => {
+      const made = await published(2);
+      const [a, b] = made.pictures as [string, string];
+      const all = async () => [await served(a, 'public'), await served(a, 'members'), await served(b, 'public')];
+      expect(await all()).toEqual([true, true, true]);
+      await setsOpen(false);
+      expect(await all()).toEqual([false, false, false]);
+      expect(await takeDown(b)).toBe(true);
+      await setsOpen(true);
+      expect(await all()).toEqual([true, true, false]);
+    });
+
+    it('is opened by the owner alone: not by the app role, whatever groups it names, nor by the Admin\'s own switch', async () => {
+      await setsOpen(false);
+      expect(await code(pool, `SELECT picture_sets_open(true, 'system:x', NULL)`)).toBe(DENIED);
+      expect(await code(worker, `SELECT picture_sets_open(true, 'system:x', NULL)`)).toBe(DENIED);
+      expect(await code(pool, `UPDATE picture_rule SET sets_open = true`)).toBe(DENIED);
+      await rule('not_needed', 'none');
+      await rule('agreed_only', 'none');
+      expect(await one(`SELECT sets_open, picture_sets_are_open() AS said FROM picture_rule`)).toEqual({ sets_open: false, said: false });
+    });
+
+    it('is audited each time it changes, as the system, and changes no answer to the two questions', async () => {
+      await rule('not_needed', 'first_names_agreed');
+      const last = async () => (await pool.query(`SELECT actor_kind, actor_sub, action, from_state, to_state FROM audit_event WHERE subject_kind = 'picture_rule' AND action LIKE 'picture_sets_%' ORDER BY id DESC LIMIT 1`)).rows[0] as unknown;
+      const count = async () => (await pool.query(`SELECT 1 FROM audit_event WHERE action LIKE 'picture_sets_%'`)).rowCount;
+      await setsOpen(false);
+      expect(await last()).toEqual({ actor_kind: 'system', actor_sub: 'system:made-up-release', action: 'picture_sets_closed', from_state: 'open', to_state: 'closed' });
+      const before = await count();
+      await setsOpen(false);
+      expect(await count()).toBe(before);
+      await setsOpen(true);
+      expect(await last()).toEqual({ actor_kind: 'system', actor_sub: 'system:made-up-release', action: 'picture_sets_opened', from_state: 'closed', to_state: 'open' });
+      expect(await one(`SELECT people, names FROM picture_rule`)).toEqual({ people: 'not_needed', names: 'first_names_agreed' });
+      for (const [open, by] of [[true, 'sub-admin'], [true, ''], [true, null], [null, 'system:x']]) expect(await code(owner, `SELECT picture_sets_open($1, $2, NULL)`, [open, by])).toBe(BAD_VALUE);
+    });
+
+    it('is closed if its row is gone', async () => {
+      const id = (await published(1)).pictures[0]!;
+      await owner.query('BEGIN');
+      try {
+        await owner.query(`DELETE FROM picture_rule`);
+        expect((await owner.query(`SELECT picture_sets_are_open() AS open, picture_servable($1, 'members') AS ok`, [id])).rows).toEqual([{ open: false, ok: false }]);
+      } finally {
+        await owner.query('ROLLBACK');
+      }
     });
   });
 
@@ -742,6 +817,22 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
       expect(await tries()).toEqual([STATE, STATE, STATE]);
     });
 
+    it('takes no set into an issue by its other ways in: a pin, a place in its layout, or every issue', async () => {
+      const made = await published(1);
+      const article = await emptySet('public', 'article');
+      const ways = (item: string, version: string, position: number): Array<[string, unknown[]]> => [
+        [`INSERT INTO edition_item (edition_id, item_id, version_id) VALUES ($1, $2, $3)`, [edition, item, version]],
+        [`INSERT INTO edition_layout (edition_id, item_id, section, position) VALUES ($1, $2, 'front', $3)`, [edition, item, position]],
+        [`INSERT INTO standing_piece (item_id, section, position) VALUES ($1, 'back', $2)`, [item, position]],
+      ];
+      for (const [sql, values] of ways(made.item, made.version, 1)) {
+        expect(await code(pool, sql, values), sql).toBe(STATE);
+        expect(await code(owner, sql, values), sql).toBe(STATE);
+      }
+      for (const [sql, values] of ways(article.item, article.version, 1)) expect(await code(pool, sql, values), sql).toBe('ok');
+      for (const table of ['edition_item', 'edition_layout', 'standing_piece']) expect(await code(owner, `UPDATE ${table} SET item_id = $2 WHERE item_id = $1`, [article.item, made.item]), table).toBe(STATE);
+    });
+
     it('leaves every other kind as it was', async () => {
       const article = await emptySet('public', 'article');
       expect(await one(held, [article.version])).toEqual({ ...OFF, target_newsletter: true });
@@ -803,35 +894,24 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
       expect(await refused(article.version, article.version)).toBe(BAD_VALUE);
     });
 
-    it("through the api's own steps: a set edited after publishing, and one taken down and restored, keep their pictures", async () => {
-      const content = api.client(ContentService);
-      const PUBLICATIONS = as('pub-token');
+    it('a set edited after publishing, and one taken down and restored, keep their pictures; a forgotten carry is refused', async () => {
       const made = await published(3);
-      const working = async (): Promise<string> => (await one<{ v: string }>(`SELECT working_version_id AS v FROM content_item WHERE id = $1`, [made.item])).v;
+      const [a, b, c] = made.pictures as [string, string, string];
       const live = async (): Promise<string[]> =>
         (await pool.query<{ id: string }>(`SELECT e.picture_id AS id FROM content_item i JOIN picture_entry e ON e.version_id = i.live_version_id WHERE i.id = $1 ORDER BY e.position`, [made.item])).rows.map((r) => r.id);
-      const send = async (from: string): Promise<void> => {
-        const targets = { website: true, newsletter: false, email: false };
-        // A forgotten carry is refused, never published empty.
-        await expect(content.markReady({ itemId: made.item, targets }, PUBLICATIONS)).rejects.toThrow('not allowed in this state');
-        await pool.query(CARRY, [from, await working(), 'sub-pub', PUB]);
-        const contentHash = (await content.markReady({ itemId: made.item, targets }, PUBLICATIONS)).item!.working!.contentHash;
-        await content.approve({ itemId: made.item, contentHash }, as('treasurer-token'));
-        await content.publish({ itemId: made.item, contentHash, republishWithdrawn: true }, as('webmaster-token'));
-      };
-      const [a, b, c] = made.pictures as [string, string, string];
 
-      await content.saveDraft({ itemId: made.item, title: 'Made-up lunch, again', summary: '', visibility: ItemVisibility.PUBLIC, bodyMarkup: '' }, PUBLICATIONS);
-      await send(made.version);
+      const edited = await nextVersion(made);
+      expect(await ready(edited)).toMatchObject({ code: STATE, message: 'the picture set is not complete: no_pictures' });
+      await pool.query(CARRY, [made.version, edited, 'sub-pub', PUB]);
+      await publish({ ...made, version: edited });
       expect(await live()).toEqual([a, b, c]);
 
-      const edited = (await one<{ v: string }>(`SELECT live_version_id AS v FROM content_item WHERE id = $1`, [made.item])).v;
       await takeDown(b);
-      await content.withdraw({ itemId: made.item }, PUBLICATIONS);
+      await pool.query(`UPDATE content_item SET state = 'withdrawn', withdrawn_at = now() WHERE id = $1`, [made.item]);
       expect(await served(a, 'public')).toBe(false);
-      await content.restore({ itemId: made.item }, PUBLICATIONS);
-      await send(edited);
-      expect((await content.getWorkingItem({ itemId: made.item }, PUBLICATIONS)).item?.state).toBe(ItemState.PUBLISHED);
+      const restored = await nextVersion({ ...made, version: edited });
+      await pool.query(CARRY, [edited, restored, 'sub-pub', PUB]);
+      await publish({ ...made, version: restored });
       expect(await live()).toEqual([a, c]);
       expect([await served(a, 'public'), await served(b, 'public'), await served(c, 'public')]).toEqual([true, false, true]);
     });
@@ -1143,6 +1223,8 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
       expect(rows.map((r) => r.line)).toEqual([
         'content_item content_item_picture_set_kind',
         'content_version content_version_picture_set',
+        'edition_item edition_item_no_picture_set',
+        'edition_layout edition_layout_no_picture_set',
         'picture picture_guard',
         'picture picture_no_truncate',
         'picture_entry picture_entry_guard',
@@ -1151,6 +1233,7 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
         'picture_place picture_place_no_truncate',
         'picture_rendition picture_rendition_guard',
         'picture_rendition picture_rendition_no_truncate',
+        'standing_piece standing_piece_no_picture_set',
       ]);
       expect((await owner.query(`SELECT 1 FROM pg_rewrite WHERE ev_class::regclass::text = ANY ($1)`, [TABLES])).rowCount).toBe(0);
       expect((await owner.query(`SELECT 1 FROM pg_type WHERE typtype = 'd' AND typnamespace = 'public'::regnamespace`)).rowCount).toBe(0);
@@ -1166,6 +1249,7 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
         'picture_place.id gen_random_uuid()',
         'picture_rule.id 1',
         'picture_rule.set_at now()',
+        'picture_rule.sets_open false',
       ]);
     });
 

@@ -10,16 +10,20 @@
 --   picture_rendition  The five copies as the store described them.
 --   picture_entry      A picture in one version of its set: its order, its texts and the officer's answers about it.
 --   picture_place      Where a version's picture goes on the site.
---   picture_rule       One row: the group's answers to PIC-PEOPLE and PIC-NAMES (below).
+--   picture_rule       One row: the group's answers to PIC-PEOPLE and PIC-NAMES (below), and whether sets are open.
 --
 -- What the database holds, whatever the api does:
+--   * CLOSED     sets start closed: while they are, no version of one becomes ready, approved or published, and
+--                picture_servable gives nothing to anyone. Only the schema's owner opens them, with picture_sets_open,
+--                as a step of the release after the api that shows them is live. The app role cannot, for any caller.
 --   * READY      a set becomes ready, is approved and is published only while picture_set_problems says nothing: 1 to 20
 --                pictures, all stored, every question answered, none "not sure". (At publishing a picture taken down
 --                since the approval is let through: it is shown to nobody.)
 --   * FREEZE     from ready on, nothing of an entry or a place changes, for the owner too. The approval's hash (M2) can
 --                therefore cover them. The one way past it: the texts of a REMOVED picture can be blanked.
 --   * HELD OFF   a set's version is never for the newsletter, an edition or email: a new one starts with them off,
---                whatever was asked, and turning one on is refused.
+--                whatever was asked, and turning one on is refused. Nor is a set pinned in an edition, given a place in
+--                its layout or printed in every issue.
 --   * REMOVED    for good: picture_take_down (any officer, the Admin or the Webmaster) and picture_set_clear (pictures
 --                no version in use shows) are the only ways, and nothing brings a picture back.
 --   * CARRY      picture_set_carry gives a version made from the live one the same pictures, facts and places, but no
@@ -38,15 +42,17 @@
 --     officer types; picture and picture_rule hold a sub. The GRANTs alone decide access, as in 0037.
 --   * Foreign-key actions: none. All eight keys are NO ACTION both ways (their check runs with row security off, and
 --     its DETAIL holds only uuids), so no code of ours ever runs inside a key action. None is on a typed column.
---   * Triggers: ten. BEFORE row guards on picture, picture_rendition, picture_entry and picture_place, one BEFORE
---     TRUNCATE on each, one on content_item (the kind never changes to or from a set) and one on content_version (READY
---     and HELD OFF; named to fire after content_version_approval_guard and content_version_freeze). They raise fixed
---     words, a table's name or TG_OP, never a value of the row. No table here is the child of an action, and
---     content_item and content_version are not either.
+--   * Triggers: thirteen. BEFORE row guards on picture, picture_rendition, picture_entry and picture_place, one BEFORE
+--     TRUNCATE on each, one on content_item (the kind never changes to or from a set), one on content_version (CLOSED,
+--     READY and HELD OFF; named to fire after content_version_approval_guard and content_version_freeze), and one on
+--     each of edition_item, edition_layout and standing_piece (HELD OFF; on insert and on a change of item_id). They raise fixed
+--     words, a table's name or TG_OP, never a value of the row. No table here is the child of an action, nor
+--     is any of the five others.
 --   * No rule and no domain is added. The CHECKs are table CHECKs.
---   * Defaults: fixed words, now() and gen_random_uuid(): each runs in the inserting statement and cannot raise.
+--   * Defaults: fixed words, false, now() and gen_random_uuid(): each runs in the inserting statement and cannot raise.
 --   * Functions: every one has a fixed search_path and no EXECUTE for PUBLIC. Four are SECURITY DEFINER (take down,
 --     clear, carry, set the rule), because the app role may not write those columns itself; each checks its caller.
+--     picture_sets_open is not: only the owner may run it, so it needs no more than the owner's own rights.
 --   Conclusion: nothing here can raise a value-bearing error on a listed table.
 --
 -- Locks: a change to an entry or a place holds its version FOR SHARE, and one to an entry its picture too, so making a
@@ -54,7 +60,7 @@
 -- every step of the workflow does.
 --
 -- An api from before this file runs unchanged: no column, function, policy or grant it uses is changed, its own kinds
--- pass the two new triggers untouched, and it can make no set.
+-- pass the five new triggers on older tables untouched, and it can make no set.
 --
 -- No transaction control here: migrate.sh wraps the file and its ledger row in one psql -1.
 
@@ -176,6 +182,8 @@ CREATE TABLE picture_rule (
   people     text        NOT NULL CONSTRAINT picture_rule_people CHECK (people IN ('agreed_only', 'not_needed', 'members_until_agreed')),
   -- PIC-NAMES, under a public picture: a) none  b) first_names_agreed.
   names      text        NOT NULL CONSTRAINT picture_rule_names CHECK (names IN ('none', 'first_names_agreed')),
+  -- Not a question of the group's: whether the release that shows sets is live. See picture_sets_open.
+  sets_open  boolean     NOT NULL DEFAULT false,
   -- NULL for the start.
   set_by_sub text        CONSTRAINT picture_rule_set_by CHECK (char_length(set_by_sub) BETWEEN 1 AND 255),
   set_at     timestamptz NOT NULL DEFAULT now()
@@ -218,7 +226,37 @@ GRANT DELETE ON picture_entry TO nwfl;
 GRANT INSERT (version_id, picture_id, place, series_id) ON picture_place TO nwfl;
 GRANT DELETE ON picture_place TO nwfl;
 
--- 5. What a set still lacks, in fixed words: the api shows them as sentences, and the trigger below refuses on any.
+-- 5. Whether sets are open. No row: closed.
+CREATE FUNCTION picture_sets_are_open() RETURNS boolean
+  LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $fn$
+  SELECT coalesce((SELECT r.sets_open FROM picture_rule r), false)
+$fn$;
+
+--    The step of the release, run by the owner (nwfl_migrator) once the api that shows sets is live, or to stop them:
+--      SELECT picture_sets_open(true, 'system:<the release>', NULL);
+CREATE FUNCTION picture_sets_open(p_open boolean, p_by text, p_trace text) RETURNS void
+  LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $fn$
+DECLARE
+  v_was boolean;
+BEGIN
+  IF p_open IS NULL OR p_by IS NULL OR p_by NOT LIKE 'system:_%' THEN
+    RAISE EXCEPTION 'say whether sets are open, and which system step says so' USING ERRCODE = '22023';
+  END IF;
+  SELECT r.sets_open INTO v_was FROM picture_rule r FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'there is no picture rule' USING ERRCODE = '55000';
+  END IF;
+  IF v_was = p_open THEN
+    RETURN;
+  END IF;
+  UPDATE picture_rule SET sets_open = p_open;
+  INSERT INTO audit_event (trace_id, actor_kind, actor_sub, action, subject_kind, subject_id, from_state, to_state)
+    VALUES (p_trace, 'system', p_by, CASE WHEN p_open THEN 'picture_sets_opened' ELSE 'picture_sets_closed' END, 'picture_rule', '1',
+            CASE WHEN v_was THEN 'open' ELSE 'closed' END, CASE WHEN p_open THEN 'open' ELSE 'closed' END);
+END
+$fn$;
+
+--    What a set still lacks, in fixed words: the api shows them as sentences, and the trigger below refuses on any.
 --    What the rule refuses to an audience. No row: the strictest answer.
 CREATE FUNCTION picture_rule_refuses(p_people text, p_names text, p_audience text) RETURNS TABLE (problem text)
   LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $fn$
@@ -283,7 +321,8 @@ $fn$;
 CREATE TRIGGER content_item_picture_set_kind BEFORE UPDATE OF kind ON content_item
   FOR EACH ROW EXECUTE FUNCTION content_item_picture_set_kind();
 
--- A set's versions: held off the newsletter, editions and email; ready, approved and published only when complete.
+-- A set's versions: held off the newsletter, editions and email; ready, approved and published only when sets are
+-- open and this one is complete.
 CREATE FUNCTION content_version_picture_set() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $fn$
 DECLARE
   v_problems text;
@@ -302,6 +341,9 @@ BEGIN
     RAISE EXCEPTION 'a picture set does not go to the newsletter or to email' USING ERRCODE = '55000';
   END IF;
   IF NEW.status IS DISTINCT FROM OLD.status AND NEW.status IN ('ready', 'cleared', 'approved') THEN
+    IF NOT picture_sets_are_open() THEN
+      RAISE EXCEPTION 'picture sets are not open yet' USING ERRCODE = '55000';
+    END IF;
     SELECT string_agg(DISTINCT p.problem, ', ' ORDER BY p.problem) INTO v_problems
       FROM picture_set_problems(NEW.id, NEW.visibility) p
      WHERE NOT (p.problem = 'removed' AND NEW.status = 'approved');
@@ -314,6 +356,22 @@ END
 $fn$;
 CREATE TRIGGER content_version_picture_set BEFORE INSERT OR UPDATE ON content_version
   FOR EACH ROW EXECUTE FUNCTION content_version_picture_set();
+
+-- The other ways into an issue: a pin, a place in the layout, and the pieces printed in every issue.
+CREATE FUNCTION picture_set_in_no_issue() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $fn$
+BEGIN
+  IF (SELECT i.kind FROM content_item i WHERE i.id = NEW.item_id) = 'picture_set' THEN
+    RAISE EXCEPTION 'a picture set does not go into an issue' USING ERRCODE = '55000';
+  END IF;
+  RETURN NEW;
+END
+$fn$;
+CREATE TRIGGER edition_item_no_picture_set BEFORE INSERT OR UPDATE OF item_id ON edition_item
+  FOR EACH ROW EXECUTE FUNCTION picture_set_in_no_issue();
+CREATE TRIGGER edition_layout_no_picture_set BEFORE INSERT OR UPDATE OF item_id ON edition_layout
+  FOR EACH ROW EXECUTE FUNCTION picture_set_in_no_issue();
+CREATE TRIGGER standing_piece_no_picture_set BEFORE INSERT OR UPDATE OF item_id ON standing_piece
+  FOR EACH ROW EXECUTE FUNCTION picture_set_in_no_issue();
 
 CREATE FUNCTION picture_never_emptied() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $fn$
 BEGIN
@@ -598,12 +656,12 @@ BEGIN
 END
 $fn$;
 
--- 10. Whether an audience (public, members) is given this picture now: stored, not removed, in the live version of a
+-- 10. Whether an audience (public, members) is given this picture now: sets are open, and it is stored, not removed, in the live version of a
 --     published set that is for the website, meant for that audience, allowed by the rule as it stands, while the
 --     site's privacy setting for pictures is "show" for it and no mark hides the piece. Anything missing: no.
 CREATE FUNCTION picture_servable(p_picture uuid, p_audience text) RETURNS boolean
   LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $fn$
-  SELECT p_audience IN ('public', 'members') AND EXISTS (
+  SELECT p_audience IN ('public', 'members') AND picture_sets_are_open() AND EXISTS (
     SELECT 1
       FROM picture p
       JOIN content_item i ON i.id = p.item_id AND i.kind = 'picture_set' AND i.state = 'published'
@@ -622,12 +680,13 @@ CREATE FUNCTION picture_servable(p_picture uuid, p_audience text) RETURNS boolea
                            WHERE r.tenant_id = 'nwflorida' AND r.audience = p_audience AND r.category = m.category), 'hide') = 'hide'))
 $fn$;
 
--- 11. Who calls what: the app role the eight it needs (some through its own triggers), PUBLIC none.
-REVOKE EXECUTE ON FUNCTION picture_rule_refuses(text, text, text), picture_set_problems(uuid, text), content_item_picture_set_kind(),
+-- 11. Who calls what: the app role the nine it needs (some through its own triggers), PUBLIC none, and only the owner
+--     picture_sets_open.
+REVOKE EXECUTE ON FUNCTION picture_sets_are_open(), picture_sets_open(boolean, text, text), picture_set_in_no_issue(), picture_rule_refuses(text, text, text), picture_set_problems(uuid, text), content_item_picture_set_kind(),
   content_version_picture_set(), picture_never_emptied(), picture_guard(), picture_rendition_guard(), picture_draft_only(uuid),
   picture_entry_guard(), picture_place_guard(), picture_rule_set(text, text, text, text[], text),
   picture_take_down(uuid, boolean, uuid, text, text[], text), picture_set_clear(uuid, text, text),
   picture_set_carry(uuid, uuid, text, text[], text), picture_servable(uuid, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION picture_rule_refuses(text, text, text), picture_set_problems(uuid, text), picture_draft_only(uuid),
+GRANT EXECUTE ON FUNCTION picture_sets_are_open(), picture_rule_refuses(text, text, text), picture_set_problems(uuid, text), picture_draft_only(uuid),
   picture_rule_set(text, text, text, text[], text), picture_take_down(uuid, boolean, uuid, text, text[], text),
   picture_set_clear(uuid, text, text), picture_set_carry(uuid, uuid, text, text[], text), picture_servable(uuid, text) TO nwfl;
