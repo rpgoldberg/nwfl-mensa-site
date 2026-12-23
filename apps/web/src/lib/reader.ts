@@ -63,7 +63,7 @@ export async function readView(live: Pick<LiveData, 'file'> | undefined, id: str
     // The public's copy of the same file, by its head: the reader's is the public's only when the public
     // has it too, under the same name and at the same size. Otherwise it is a members copy, or a member's
     // or an officer's own copy of a public file, with more in it than the public's: never "public".
-    const publics = await live.file(id);
+    const publics = await live.file(id, undefined, 'beside');
     await letGo(publics);
     if (publics.kind !== 'pdf' || publics.size !== mine.size || publics.filename !== mine.filename) copy = 'members';
   }

@@ -108,7 +108,7 @@ export interface LiveData {
   /** /news: the issues and the articles, as the reader may have them, or as the public with no reader. `signIn`: where Sign in is, for the public box. */
   news(as?: Reader, options?: { signIn?: string | undefined }): Promise<News>;
   /** A PDF as the public, or the reader, may have it; not found for anything that is not a file id. */
-  file(id: string, as?: Reader): Promise<FileRead>;
+  file(id: string, as?: Reader, beside?: 'beside'): Promise<FileRead>;
   /** LINKS L4: where a link in a PDF leads, as for file(); not found for anything that is not a link id. */
   link(id: string, as?: Reader): Promise<LinkRead>;
   /**
@@ -432,10 +432,10 @@ export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOption
       };
     },
 
-    file: async (id, given) => {
+    file: async (id, given, beside) => {
       if (!UUID.test(id)) return { kind: 'not_found' };
       const as = withEnroleeClaim(sendable(given));
-      if (as === undefined) return reads.readFile(id);
+      if (as === undefined) return beside ? reads.readFile(id, undefined, beside) : reads.readFile(id);
       try {
         return await reads.readFile(id, as);
       } catch (error) {
