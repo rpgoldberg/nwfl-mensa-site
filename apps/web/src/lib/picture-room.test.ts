@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PictureRoom, type RoomLimits } from './picture-room';
+import { PICTURE_LIMITS, PictureRoom, type RoomLimits } from './picture-room';
 
-const LIMITS: RoomLimits = { reads: 5, visitorReads: 3, personReads: 2, bytes: 100, visitorBytes: 80, personBytes: 60, waiting: 6, personWaiting: 3 };
+const LIMITS: RoomLimits = { reads: 5, visitorReads: 3, personReads: 2, bytes: 100, visitorBytes: 80, personBytes: 60, waiting: 6, visitorWaiting: 4, personWaiting: 3 };
 const soon = () => performance.now() + 5_000;
 const room = (over: Partial<RoomLimits> = {}) => new PictureRoom({ ...LIMITS, ...over });
 /** Whether a wait is over by now. */
@@ -43,12 +43,30 @@ describe('the places for picture reads', () => {
     expect(await r.enter('b', { until: soon(), signal: AbortSignal.abort() })).toBeUndefined();
     const mine = [1, 2, 3].map(() => r.enter('b', { until: soon() }));
     expect(await r.enter('b', { until: soon() })).toBeUndefined();
-    const others = [1, 2, 3].map(() => r.enter(undefined, { until: soon() }));
-    expect(await r.enter('c', { until: soon() })).toBeUndefined();
+    const others = [undefined, undefined, 'c'].map((who) => r.enter(who, { until: soon() }));
+    expect(await r.enter('d', { until: soon() })).toBeUndefined();
     first!.leave();
     (await mine[0])!.leave();
     expect(await mine[1]).toBeDefined();
     expect(await settled(others[0]!)).toBe(false);
+  });
+});
+
+describe('the line', () => {
+  it('keeps places for members: visitors alone never fill it', async () => {
+    const r = room({ reads: 1, visitorReads: 1 });
+    const first = await r.enter(undefined, { until: soon() });
+    const visitors = Array.from({ length: 10 }, () => r.enter(undefined, { until: soon() }));
+    expect((await Promise.all(visitors.map(settled))).filter((over) => !over)).toHaveLength(4);
+    const members = ['a', 'b'].map((who) => r.enter(who, { until: soon() }));
+    expect(await Promise.all(members.map(settled))).toEqual([false, false]);
+    expect(await settled(r.enter('c', { until: soon() }))).toBe(true);
+    first!.leave();
+    (await visitors[0])!.leave();
+  });
+
+  it('has a quarter of its places for members alone', () => {
+    expect([PICTURE_LIMITS.waiting, PICTURE_LIMITS.visitorWaiting]).toEqual([200, 150]);
   });
 });
 

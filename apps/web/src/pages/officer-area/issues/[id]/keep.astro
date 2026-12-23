@@ -8,6 +8,7 @@
 // longer offered (F4), or none chosen: the page again with no place chosen, why, and the places there are now.
 // Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). An id that is not one,
 // no such issue, or an address with no piece of it: the plain not-found page. Astro's origin check refuses a cross-site post.
+import LookFirst from '../../../../components/LookFirst.astro';
 import PasswordNote from '../../../../components/PasswordNote.astro';
 import Unavailable from '../../../../components/Unavailable.astro';
 import Base from '../../../../layouts/Base.astro';
@@ -116,7 +117,7 @@ const capital = (text: string) => `${text.slice(0, 1).toUpperCase()}${text.slice
     </>
   )}
   {refused && <p class="notice" role="alert">Nothing was saved: {refused}{/[.!?]$/.test(refused) ? '' : '.'}</p>}
-  {outcome?.notice && <p class="notice" role="alert">{outcome.notice}</p>}
+  {outcome?.notice && <p class="notice" role="alert">{outcome.notice} <LookFirst look={outcome.look} /></p>}
   {lost && !outcome?.notice && <p class="notice" role="alert">Nothing is saved yet. {lost}</p>}
 
   {preview && choice && item && (

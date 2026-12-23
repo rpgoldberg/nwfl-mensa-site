@@ -120,3 +120,59 @@ describe('a write outside a transaction', () => {
     expect(outside(files, config.options)).toEqual(Object.keys(NAMED).sort());
   }, 180_000);
 });
+
+/** In code after a transaction, in the same function: each use of the pool, `<file> <function> <what is read>`. */
+function afterCommit(name: string, text: string): string[] {
+  const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+  const out: string[] = [];
+  const isPool = (node: ts.Node): boolean => /^(deps\.)?db$/.test(node.getText(source));
+  const nameOf = (fn: ts.Node): string => {
+    const holder = fn.parent;
+    const named = ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn) ? fn : ts.isPropertyAssignment(holder) || ts.isVariableDeclaration(holder) ? holder : undefined;
+    return named?.name?.getText(source) ?? 'a function';
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && /^(inTransaction|tx)$/.test(node.expression.getText(source))) {
+      const fn = ts.findAncestor(node, (above) => above !== node && ts.isFunctionLike(above));
+      const look = (inner: ts.Node): void => {
+        if (inner.pos >= node.end && ts.isCallExpression(inner) && !/^(inTransaction|tx)$/.test(inner.expression.getText(source))) {
+          const on = ts.isPropertyAccessExpression(inner.expression) && isPool(inner.expression.expression);
+          if (on || inner.arguments.some(isPool)) out.push(`${path.relative(API, name)} ${nameOf(fn as ts.Node)} ${inner.expression.getText(source)}`);
+        }
+        ts.forEachChild(inner, look);
+      };
+      if (fn !== undefined) look(fn);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return [...new Set(out)].sort();
+}
+
+/** A connection lost there says "it was not made" of a change that was; so each is named, with why no person is told so. */
+const READ_AFTER: Record<string, string> = {
+  'src/content/editions.ts getEditionIssue editionMessages': 'a read: nothing but the record of the reading is written, and a repeat is a second reading, audited so',
+  'src/content/editions.ts getEditionIssue latestFinals': 'a read: nothing but the record of the reading is written, and a repeat is a second reading, audited so',
+  'src/content/editions.ts getEditionIssue latestProofs': 'a read: nothing but the record of the reading is written, and a repeat is a second reading, audited so',
+  'src/ledger/ledger.ts inTx fn': 'not after it but instead of it: the client its caller gives',
+  'src/membership/service.ts submitSignup db.query': 'the transaction before it ended the call, or wrote nothing',
+  'src/membership/service.ts submitSignup maySignUpAgain': 'the transaction before it ended the call, or wrote nothing',
+  'src/membership/service.ts submitSignup openSignup': 'the transaction before it ended the call, or wrote nothing',
+};
+
+describe('a read after the change is made', () => {
+  it('is found by the pool it uses; one inside the transaction, or before it, is not', () => {
+    const made = `const handlers = {
+      save: async () => { await before(db); await inTransaction(db, async (client) => { await answer(client); }); return answer(db, 1); },
+      put: async () => { const row = await tx((client) => one(client)); return deps.db.query(row); },
+      good: async () => { await db.query('SELECT 1'); return inTransaction(db, async (client) => answer(client)); },
+    };`;
+    expect(afterCommit(path.join(API, 'src/made-up.ts'), made)).toEqual(['src/made-up.ts put deps.db.query', 'src/made-up.ts save answer']);
+  });
+
+  it('is one of those named here, each with its reason', () => {
+    const src = path.join(API, 'src');
+    const files = (readdirSync(src, { recursive: true }) as string[]).filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts') && !name.startsWith('gen/')).map((name) => path.join(src, name));
+    expect(files.flatMap((name) => afterCommit(name, readFileSync(name, 'utf8'))).sort()).toEqual(Object.keys(READ_AFTER).sort());
+  });
+});

@@ -40,11 +40,12 @@ const pdf = (id: string) => `/documents/${id}.pdf`;
 const reader = (id: string) => `/read/${id}`;
 const MEMBERS_IDS = [...NEWSLETTER.issues.map((i) => i.membersPdf), ARTICLES.open.membersPdf];
 /** What only a member may see on /news, and what nobody may. The members articles' titles and summaries are public teasers (D1). */
-const MEMBERS_TEXT = [ARTICLES.open.passage, ARTICLES.members.body, NOT_SHOWN];
+// An issue for members only is in a member's list, and nowhere for anyone else.
+const MEMBERS_TEXT = [ARTICLES.open.passage, ARTICLES.members.body, NOT_SHOWN, NEWSLETTER.membersOnly.title];
 const TEASERS = [ARTICLES.members, ARTICLES.withheld];
 const TEASER_BOX = 'Members only, sign in to read.';
 const TEASER_NO_ACCESS = 'Members only. Your account does not have member access yet.';
-const NEVER = [ARTICLES.officers.title, ARTICLES.officers.body, ARTICLES.officers.pdf, NEWSLETTER.membersOnly.title, ...SOURCE_PDFS];
+const NEVER = [ARTICLES.officers.title, ARTICLES.officers.body, ARTICLES.officers.pdf, ...SOURCE_PDFS];
 
 async function axe(page: Page): Promise<string[]> {
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
@@ -455,10 +456,10 @@ test.describe('the members view, for every reader', () => {
       await expect(page.locator('html')).toHaveAttribute('data-size', String(SIZES.at(-1)));
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
       const links = page.locator('main a[href^="/documents/"]');
-      // Public and members copy of each issue, and both PDFs of the article.
-      await expect(links).toHaveCount(NEWSLETTER.issues.length * 2 + 2);
+      // Public and members copy of each issue, the one copy of the issue for members only, and both PDFs of the article.
+      await expect(links).toHaveCount(NEWSLETTER.issues.length * 2 + 1 + 2);
       const read = page.locator('main a[href^="/read/"]');
-      await expect(read).toHaveCount(NEWSLETTER.issues.length * 2);
+      await expect(read).toHaveCount(NEWSLETTER.issues.length * 2 + 1);
       for (const link of [...(await links.all()), ...(await read.all())]) {
         const box = (await link.boundingBox())!;
         expect(box.height, await link.innerText()).toBeGreaterThanOrEqual(48);

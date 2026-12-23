@@ -62,6 +62,7 @@ import { type Audience, type Caller, callerOf } from '../auth/caller.js';
 import { type Roles, requireEditorReader, requireOffice, requirePublisher, requireReviewer, requireUser, rolesOf } from '../auth/roles.js';
 import { dbError } from '../db/errors.js';
 import { refuseLongText } from '../grpc/text-limit.js';
+import { madeBefore, newIdOf } from '../db/new-id.js';
 import type { Db } from '../db/pool.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
 import {
@@ -908,16 +909,23 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
       const title = publicLine(typedTitle.trim());
       if (title === '') throw invalid('title is required');
       if (kind === PICTURE_SET) refuseSetText({ onBehalfOf: byline });
+      const newId = newIdOf(request.newId);
       return tx(async (client) => {
         const { rows } = await client.query<{ slug: string }>(`SELECT slug FROM office WHERE id = $1`, [requireId(request.officeId, 'office_id')]);
         const office = rows[0];
         if (office === undefined) throw invalid('unknown office');
         const { onBehalfOf } = requireOffice(caller, office.slug);
+        if (newId !== null && (await madeBefore(client, caller, 'content_item', newId))) return { item: await officerItem(client, newId, caller), already: true };
         // The form is checked here; for a taken address (this instant's included) the unique rule decides, and the insert
         // adds nothing.
         if (!SLUG.test(request.slug)) throw invalid('a web address has small letters, digits and hyphens only, and is at most 100 characters');
         const item = (
-          await client.query<{ id: string }>(`INSERT INTO content_item (slug, kind, office_id) VALUES ($1, $2, $3) ON CONFLICT (slug) DO NOTHING RETURNING id`, [request.slug, kind, request.officeId])
+          await client.query<{ id: string }>(`INSERT INTO content_item (slug, kind, office_id, id) VALUES ($1, $2, $3, coalesce($4::uuid, gen_random_uuid())) ON CONFLICT (slug) DO NOTHING RETURNING id`, [
+            request.slug,
+            kind,
+            request.officeId,
+            newId,
+          ])
         ).rows[0];
         if (item === undefined) throw new ConnectError('already exists', Code.AlreadyExists);
         const version = (

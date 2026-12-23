@@ -15,16 +15,15 @@ import IssueCard from '../components/IssueCard.astro';
 import ItemFiles from '../components/ItemFiles.astro';
 import SignInRunOut from '../components/SignInRunOut.astro';
 import Unavailable from '../components/Unavailable.astro';
-import { liveData, siteData } from '../data';
+import { liveData } from '../data';
 import { formatDate } from '../data/format';
-import { currentIssue } from '../data/site-data';
+import { currentIssue } from '../data/issues';
 import Base from '../layouts/Base.astro';
 import { attempt, markUnavailable } from '../lib/api/page';
 import { readerFor, signInLink } from '../lib/auth/bearer';
 import { runtimeDeps } from '../lib/auth/flow';
 import { MEMBERS_RULE } from '../lib/document';
 import { addDays, comingUp, todayCentral } from '../lib/calendar';
-import { visibleContent } from '../lib/content';
 import { MENSA_LINKS, SITE_NAME, page } from '../lib/site';
 
 const p = page('/');
@@ -41,15 +40,16 @@ const onTokenRefused = () => {
   refused = true;
 };
 const signIn = signInLink(auth, PUBLIC_ONLY, '/');
-const [week, report, announcements, pictures] = live
-  ? await Promise.all([attempt(() => live.events(today, addDays(today, 6))), attempt(() => live.presidentReport(reader, { signIn, onTokenRefused })), attempt(() => live.announcements(reader, { signIn, onTokenRefused })), live.pagePictures('home', reader)])
+const [week, report, announcements, issues, pictures] = live
+  ? await Promise.all([attempt(() => live.events(today, addDays(today, 6))), attempt(() => live.presidentReport(reader, { signIn, onTokenRefused })), attempt(() => live.announcements(reader, { signIn, onTokenRefused })), attempt(() => live.issues(reader, { onTokenRefused })), live.pagePictures('home', reader)])
   : [];
-if ([week, report, announcements].some((loaded) => loaded && !loaded.ok)) markUnavailable(Astro.response);
+if ([week, report, announcements, issues].some((loaded) => loaded && !loaded.ok)) markUnavailable(Astro.response);
 const picture = pictures?.[0];
 // W-LOOK2: what ended earlier today has left "Coming up".
 const coming = week?.ok ? comingUp(week.value, now) : [];
-// The fixture issues are made up: the card names no issue until the archive is real.
-const issue = siteData.isSample ? undefined : currentIssue(visibleContent(await siteData.issues(), { publicOnly: PUBLIC_ONLY }));
+// The current issue by its own date, as /news finds it. None, or a read that failed: the card names none,
+// and still leads to /news.
+const issue = issues?.ok ? currentIssue(issues.value, today) : undefined;
 ---
 <Base {...p}>
   <h1>{SITE_NAME}</h1>

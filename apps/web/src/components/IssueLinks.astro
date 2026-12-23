@@ -1,0 +1,29 @@
+---
+// One issue, or one extra, as a line of a list gives it: its title, a link that opens it in the site,
+// its volume and number as printed, and the PDF file itself. An issue for members only, which only a member's
+// view lists, opens the members copy and carries the line members' content has everywhere.
+import { type Issue, issueSummary } from '../data/site-data';
+import { MEMBERS_RULE } from '../lib/document';
+import { PUBLIC_COPY_ONLY, readerPath } from '../lib/reader';
+
+interface Props {
+  issue: Issue;
+  /** In a member's view, where this issue has a public copy alone: it says so. */
+  publicOnly?: boolean;
+}
+const { issue, publicOnly = false } = Astro.props;
+const { label, pdf, membersPdf, membersOnly } = issue;
+const main = membersOnly ? membersPdf : pdf;
+const summary = issueSummary(issue);
+---
+{main ? <a href={readerPath(main)}>{label}</a> : <span>{label}</span>}
+{pdf && membersPdf && <a href={readerPath(membersPdf)}>{label}, members copy</a>}
+{summary && <span class="muted volume">{summary}</span>}
+{membersOnly && <p class="members-rule">{MEMBERS_RULE}</p>}
+{main && (
+  <span class="pdf-files">
+    <a href={main}>PDF file<span class="visually-hidden"> of {label}</span></a>
+    {pdf && membersPdf && <a href={membersPdf}>Members PDF file<span class="visually-hidden"> of {label}</span></a>}
+  </span>
+)}
+{publicOnly && <span class="muted">{PUBLIC_COPY_ONLY}</span>}

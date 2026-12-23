@@ -26,8 +26,9 @@ const ALLOWED_IMPORTS = ['astro:env/server', '../components/PasswordNote.astro',
 
 const shaping = readFileSync('src/lib/search.ts', 'utf8');
 const shapingImports = moduleNames(shaping);
-// What the shaping may read: the API's answer and its types, the date format, and node's address check for the visitor limit.
-const SHAPING_IMPORTS = ['node:net', '../data/format', '../data/live', '../gen/nwfl/mensa/v1/content_pb.js', '../gen/nwfl/mensa/v1/search_pb.js', './api/client'];
+// What the shaping may read: the API's answer and its types, the date format, where the list has an issue by its title and
+// today's date for it, and node's address check for the visitor limit.
+const SHAPING_IMPORTS = ['node:net', '../data/format', '../data/issues', '../data/live', '../gen/nwfl/mensa/v1/content_pb.js', '../gen/nwfl/mensa/v1/search_pb.js', './api/client', './calendar'];
 const READS_ITS_OWN_COPY = /astro:content|getCollection|getEntry|import\.meta\.glob|data\/fixtures|siteData|site-data|lib\/content|\.\/content\b|node:fs|["']fs(?:\/promises)?["']|\bfetch\(/;
 // A module loaded at run time, which the import lists above never see: none is allowed in either source.
 const LOADS_AT_RUN_TIME = /\bimport\s*\(|\brequire\s*\(|createRequire/;

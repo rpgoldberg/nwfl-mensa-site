@@ -5,6 +5,7 @@ import type { Reader } from '../api/client';
 import { Duplicate, type EditorApi, EditorRefused, type NewIssue, NotAllowed, SignInAgain } from '../api/editor';
 import { ISSUE_LINKS } from './issue';
 import type { SaveOutcome } from './layout';
+import { unconfirmed } from '../not-confirmed';
 
 type Field = (name: string) => string | undefined;
 
@@ -109,6 +110,6 @@ export async function runNewIssue(api: EditorApi, reader: Reader | undefined, is
     if (error instanceof Duplicate) return { status: 409, notice: 'Nothing was saved: there is already an issue that starts in this month. Change the first day, or open that issue from the list.' };
     if (error instanceof NotAllowed) return { status: 403, notice: 'Nothing was saved: only the Newsletter Editor or the Admin can start an issue.' };
     if (error instanceof EditorRefused) return { status: 409, notice: `Nothing was saved: ${sentence(error.reason)}` };
-    return { status: 503, unavailable: true, notice: 'Nothing was saved: the site could not reach its records just now. Try again in a few minutes.' };
+    return unconfirmed(error, { href: ISSUE_LINKS.list, label: 'Look at the list of issues' }) ?? { status: 503, unavailable: true, notice: 'Nothing was saved: the site could not reach its records just now. Try again in a few minutes.' };
   }
 }

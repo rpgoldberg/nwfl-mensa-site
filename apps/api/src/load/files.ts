@@ -34,16 +34,21 @@
 //   - A marked passage that is not claimed is still read as that passage in the
 //     public file, not only its words.
 //
+//   - Pictures that the public file only stores, in whatever place, and the
+//     masks of a claimed one: pictures.ts.
+//
 // What it cannot see: whether a painted area covers all it should, what a scan
-// painted over shows, words drawn as lines and
-// shapes, and a passage nobody claimed and nobody cut. Those rest on the pages
-// being looked at before the bundle is made.
+// painted over shows, words drawn as lines and shapes or as a shading, a passage
+// nobody claimed and nobody cut, and a picture that rightly or wrongly stays on
+// one page though it was taken out of another. Those rest on the pages being
+// looked at before the bundle is made.
 // ============================================================================
 import { createHash } from 'node:crypto';
 import { PDFDict, PDFDocument, PDFName, type PDFObject, PDFStream } from '@cantoo/pdf-lib';
 import { canonicalJson } from '../content/hash.js';
 import { type Box, type PageChar, hull, matchedChars } from '../pdf/match.js';
 import { Document, type Page, pdfium } from '../pdf/pdfium.js';
+import { type PageClaims, checkStored } from './pictures.js';
 import { isUnreadable } from '../pdf/unreadable.js';
 import { LoadError, known, object, own, wholeNumber } from './input.js';
 
@@ -133,7 +138,7 @@ interface PageWords {
   chars: readonly PageChar[];
   /** Each word's characters, by their places in `chars`. */
   words: number[][];
-  pictures: Array<{ box: Box; sha256: string }>;
+  pictures: Array<{ box: Box; sha256: string; size: string }>;
   /** A picture's pixels, by its place in `pictures`; null when they cannot be read. */
   pixels: (n: number) => ReturnType<Page['picturePixels']>;
   /** Whether this picture has a mask of any kind, or the page has one that size with a mask. */
@@ -159,31 +164,53 @@ const textOf = ({ chars }: PageWords, word: readonly number[]): string => word.m
 /** A character's box and a point around it, for what of its ink reaches over. */
 const grown = ({ left, right, bottom, top }: Box): Box => ({ left: left - 1, right: right + 1, bottom: bottom - 1, top: top + 1 });
 
-/** On a page that sets a soft mask for whatever is drawn after it: every picture there counts as masked. */
+/** On a page that sets a soft mask for whatever is drawn after it, or has a picture in an annotation: every picture there counts as masked. */
 const ANY_SIZE = 'any';
+
+/** Every stream an annotation's appearance names: one for each way it can look (normal, rolled over, pressed) and for each state of that. */
+function eachStream(looks: PDFObject | undefined, take: (stream: PDFStream) => void): void {
+  if (looks instanceof PDFStream) take(looks);
+  else if (looks instanceof PDFDict) for (const name of looks.keys()) eachStream(looks.lookup(name), take);
+}
 
 /** For each page, the sizes of its pictures, in its forms at any depth too, that have a soft mask (in a JPEG 2000 file too), a mask or a colour key, or ANY_SIZE. A stencil is known by Page.isStencil. */
 export async function maskedSizes(bytes: Uint8Array): Promise<Array<Set<string>>> {
   const doc = await PDFDocument.load(bytes, { updateMetadata: false });
   return doc.getPages().map((page) => {
     const sizes = new Set<string>();
-    const seen = new Set<PDFObject>();
-    const look = (resources: PDFObject | undefined): void => {
-      if (!(resources instanceof PDFDict)) return;
+    /** Looks through what these resources name, and says whether a picture is among them. */
+    const look = (resources: PDFObject | undefined, seen = new Set<PDFObject>()): boolean => {
+      if (!(resources instanceof PDFDict)) return false;
       const states = resources.lookup(PDFName.of('ExtGState'));
       if (states instanceof PDFDict && states.keys().some((name) => { const state = states.lookup(name); return state instanceof PDFDict && state.has(PDFName.of('SMask')) && state.lookup(PDFName.of('SMask')) !== PDFName.of('None'); })) sizes.add(ANY_SIZE);
       const names = resources.lookup(PDFName.of('XObject'));
-      if (!(names instanceof PDFDict)) return;
+      if (!(names instanceof PDFDict)) return false;
+      let found = false;
       for (const [name] of names.entries()) {
         const drawn = names.lookup(name);
         if (!(drawn instanceof PDFStream) || seen.has(drawn)) continue;
         seen.add(drawn);
         const { dict } = drawn;
-        if (dict.lookup(PDFName.of('Subtype')) === PDFName.of('Form')) look(dict.lookup(PDFName.of('Resources')));
-        else if (['SMask', 'Mask'].some((key) => dict.has(PDFName.of(key))) || String(dict.lookup(PDFName.of('SMaskInData')) ?? 0) !== '0') sizes.add(`${String(dict.lookup(PDFName.of('Width')))}x${String(dict.lookup(PDFName.of('Height')))}`);
+        if (dict.lookup(PDFName.of('Subtype')) === PDFName.of('Form')) {
+          if (look(dict.lookup(PDFName.of('Resources')), seen)) found = true;
+          continue;
+        }
+        found = true;
+        if (['SMask', 'Mask'].some((key) => dict.has(PDFName.of(key))) || String(dict.lookup(PDFName.of('SMaskInData')) ?? 0) !== '0') sizes.add(`${String(dict.lookup(PDFName.of('Width')))}x${String(dict.lookup(PDFName.of('Height')))}`);
       }
+      return found;
     };
     look(page.node.Resources());
+    // An annotation is drawn into the page as it is read, and its pictures are the page's then. One that holds any is enough.
+    const notes = page.node.Annots();
+    for (let n = 0; n < (notes?.size() ?? 0); n++) {
+      const note = notes?.lookup(n);
+      const looks = note instanceof PDFDict ? note.lookup(PDFName.of('AP')) : undefined;
+      // Each on its own: the page may name the same picture among its own.
+      eachStream(looks, (drawn) => {
+        if (look(drawn.dict.lookup(PDFName.of('Resources')))) sizes.add(ANY_SIZE);
+      });
+    }
     return sizes;
   });
 }
@@ -326,8 +353,8 @@ function markedWords({ chars, words }: PageWords, quotes: readonly string[]): nu
   return words.flatMap((word, n) => (word.some((i) => marked.has(i)) ? [n] : []));
 }
 
-/** One page of both files: the public one is the members one without what was claimed. Returns how many of the cutting tool's lines it has. */
-function comparePage(page: number, full: PageWords, shown: PageWords, claims: Claimed, quotes: readonly string[], placeOf: PlaceOf): number {
+/** One page of both files: the public one is the members one without what was claimed. Returns how many of the cutting tool's lines it has, and what became of its pictures. */
+function comparePage(page: number, full: PageWords, shown: PageWords, claims: Claimed, quotes: readonly string[], placeOf: PlaceOf): { captions: number; pictures: PageClaims } {
   const { words: claimed } = claims;
   const text = (of: PageWords) => (n: number): string => textOf(of, of.words[n] as number[]);
   const publicWords = shown.words.map((word) => textOf(shown, word));
@@ -343,18 +370,19 @@ function comparePage(page: number, full: PageWords, shown: PageWords, claims: Cl
   const passages = markedWords(full, quotes).filter((n) => !claimed.has(n));
   const torn = above0(difference(passages.map(text(full)), markedWords(shown, quotes).map(text(shown))).values());
   if (torn > 0) throw new LoadError(`page ${page} of the public PDF has ${some(torn, 'word')} of a marked passage, and not as that passage`);
-  comparePictures(page, full, shown, claims, placeOf);
-  return captions.length;
+  return { captions: captions.length, pictures: comparePictures(page, full, shown, claims, placeOf) };
 }
 
 /** The public page's pictures are the members page's without the claimed ones, each painted one with its new picture in its place. */
-function comparePictures(page: number, full: PageWords, shown: PageWords, { pictures, painted, noWords }: Claimed, placeOf: PlaceOf): void {
+function comparePictures(page: number, full: PageWords, shown: PageWords, { pictures, painted, noWords }: Claimed, placeOf: PlaceOf): PageClaims {
+  const sizes = (of: PageWords): string[] => of.pictures.map((picture) => picture.size);
+  const claims: PageClaims = { members: sizes(full), public: sizes(shown), claimed: new Set([...pictures, ...painted.keys()]), fresh: new Set() };
   const digests = (of: PageWords): string[] => of.pictures.map((picture) => picture.sha256);
   const gone = new Set(digests(full).filter((_digest, n) => pictures.has(n) || painted.has(n)));
   const kept = digests(shown).filter((digest) => gone.has(digest)).length;
   if (kept > 0) throw new LoadError(`page ${page} of the public PDF still has ${some(kept, 'picture')} claimed as cut`);
   // One scan for another: only where the pages are nothing else, and a person has looked at them (noWords).
-  if (noWords && full.words.length === 0 && full.pictures.length === 1 && shown.pictures.length === 1 && gone.size === 0) return;
+  if (noWords && full.words.length === 0 && full.pictures.length === 1 && shown.pictures.length === 1 && gone.size === 0) return full.pictures[0]?.sha256 === shown.pictures[0]?.sha256 ? claims : { ...claims, claimed: new Set([0]), fresh: new Set([0]) };
   // Each picture that stays takes one like it off the public page's list; what is left there is new.
   const fresh = digests(shown).map((digest, n) => ({ digest, n }));
   let lost = 0;
@@ -364,18 +392,20 @@ function comparePictures(page: number, full: PageWords, shown: PageWords, { pict
     else fresh.splice(at, 1);
   }
   for (const [n, { cut, areas }] of painted) {
-    if (full.masked(n)) throw new LoadError(`cuts[${cut}]: picture ${n} of page ${page} has a mask, or its size is that of one that has: take it out whole`);
+    if (full.masked(n)) throw new LoadError(`cuts[${cut}]: picture ${n} of page ${page} has a mask, or cannot be told from one that has: take it out whole`);
     const still = placeOf(digests(full)[n] as string);
     if (still !== undefined) throw new LoadError(`cuts[${cut}]: picture ${n} of page ${page}, claimed as painted over, still stands unpainted in the public PDF: picture ${still.picture} of page ${still.page}`);
     const said = fresh.map((picture) =>
-      shown.masked(picture.n) ? 'the new picture has a mask, or its size is that of one that has' : paintedOver(full.pixels(n), shown.pixels(picture.n), areas) || paintSeen(picture.n, shown, areas),
+      shown.masked(picture.n) ? 'the new picture has a mask, or cannot be told from one that has' : paintedOver(full.pixels(n), shown.pixels(picture.n), areas) || paintSeen(picture.n, shown, areas),
     );
     const at = said.indexOf('');
     if (at < 0) throw new LoadError(`cuts[${cut}]: page ${page} of the public PDF has no picture painted so: ${said[0] ?? 'it has no new picture'}`);
+    claims.fresh.add((fresh[at] as { n: number }).n);
     fresh.splice(at, 1);
   }
   if (fresh.length > 0) throw new LoadError(`page ${page} of the public PDF has ${some(fresh.length, 'picture')} that the members page does not have`);
   if (lost > 0) throw new LoadError(`page ${page} of the public PDF lacks ${some(lost, 'picture')} of the members page that no cut claims`);
+  return claims;
 }
 
 /** Pages.placeOf, of the public file. */
@@ -470,15 +500,20 @@ export async function checkFiles({ pdfs, cuts = [], marks, approval }: Files): P
     if (countCuts(cuts).painted > 0) await Promise.all([members.findMasks(pdfs.members), shown.findMasks(pdfs.public)]);
     const placeOf = shown.placeOf.bind(shown);
     let captions = 0;
+    const pictures: PageClaims[] = [];
     const read: { public: string[][]; members: string[][] } = { public: [], members: [] };
     for (let index = 0; index < members.count; index++) {
       const full = members.read(index);
       const publicPage = shown.read(index);
-      captions += comparePage(index + 1, full, publicPage, claimedOn(index + 1, cuts, full, publicPage), quotes, placeOf);
+      const compared = comparePage(index + 1, full, publicPage, claimedOn(index + 1, cuts, full, publicPage), quotes, placeOf);
+      captions += compared.captions;
+      pictures.push(compared.pictures);
       read.members.push(texts(full));
       read.public.push(texts(publicPage));
     }
     if (captions !== (approval.captions ?? 0)) throw new LoadError(`lines of the cutting tool in the public PDF: approved ${approval.captions ?? 0}, found ${captions}`);
+    // One PDF for both stores what it stores.
+    if (!Buffer.from(pdfs.public).equals(pdfs.members)) await checkStored({ public: pdfs.public, members: pdfs.members }, pictures);
     return { public: wordsSha256(read.public), members: wordsSha256(read.members) };
   } finally {
     members.close();

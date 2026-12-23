@@ -32,6 +32,7 @@
 // origin check refuses a cross-site post first; the body is capped and must be a form
 // (src/lib/form.ts). The forms tell themselves apart by a hidden "form" field. A typed number is
 // never given back in the form after a problem, nor logged (D6).
+import LookFirst from '../components/LookFirst.astro';
 import PasswordNote from '../components/PasswordNote.astro';
 import SignInLinks from '../components/SignInLinks.astro';
 import Unavailable from '../components/Unavailable.astro';
@@ -40,6 +41,7 @@ import { MembershipSignInAgain, type MyAccount, type OfficerCheckState, type Off
 import { markUnavailable, signInFirst } from '../lib/api/page';
 import { runtimeDeps } from '../lib/auth/flow';
 import { readForm } from '../lib/form';
+import { unconfirmed } from '../lib/not-confirmed';
 import {
   ACCOUNT_PATH,
   FRESH_CHECK_ASKED,
@@ -111,6 +113,9 @@ let profileRefused: keyof typeof PROFILE_REFUSED | undefined;
 let recheckInvalid: { errors: ProfileErrors; values: ProfileForm } | undefined;
 let recheckRefused: keyof typeof FRESH_CHECK_REFUSED | undefined;
 let problem: 'sign-in' | 'unavailable' | undefined;
+/** A change that may have been made: the page below is read after it. */
+let unsure: ReturnType<typeof unconfirmed>;
+const LOOK = { href: HERE, label: 'Open your account page again' };
 const posted = Astro.request.method === 'POST';
 /** OFFICER-VERIFY: the caller's officer tools, as the API says (asked only for a sign-up from one who is not an enrolee). */
 const toolsOf = async (): Promise<OfficerToolsState> =>
@@ -143,7 +148,8 @@ if (posted) {
           profileRefused = error.reason;
           Astro.response.status = error.reason === 'invalid' ? 400 : 409;
         } else {
-          problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
+          unsure = unconfirmed(error, LOOK);
+        if (unsure === undefined) problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
         }
       }
     }
@@ -171,7 +177,8 @@ if (posted) {
           recheckRefused = error.reason;
           Astro.response.status = error.reason === 'invalid' ? 400 : 409;
         } else {
-          problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
+          unsure = unconfirmed(error, LOOK);
+        if (unsure === undefined) problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
         }
       }
     }
@@ -204,7 +211,8 @@ if (posted) {
         sentFor = formFor;
         Astro.response.status = error.reason === 'invalid' ? 400 : 409;
       } else {
-        problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
+        unsure = unconfirmed(error, LOOK);
+        if (unsure === undefined) problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
         unknown = retrying && problem === 'unavailable';
       }
     }
@@ -228,7 +236,7 @@ if (api !== undefined && reader !== undefined) {
 } else {
   problem ??= api === undefined ? 'unavailable' : 'sign-in';
 }
-if (problem === 'unavailable') markUnavailable(Astro.response);
+if (problem === 'unavailable' || unsure !== undefined) markUnavailable(Astro.response);
 
 const view = loaded ? accountView(session, account, officerTools, maySignUpAgain) : undefined;
 const sent = !posted && Astro.url.searchParams.get('sent') === '1' && view === 'waiting' && signupTry === undefined;
@@ -271,6 +279,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
   )}
   {problem === 'sign-in' && <PasswordNote />}
   {unknown && <p class="notice" role="alert">{RETRY_UNKNOWN} Before you send them again, <a href={HERE}>open this page again</a> to see where your sign-up stands.</p>}
+  {unsure && <p class="notice" role="alert">{unsure.notice} <LookFirst look={unsure.look} /></p>}
   {problem === 'unavailable' && !unknown && <Unavailable what="Your account" />}
   {refusal && <p class="notice" role="alert">{refusal}</p>}
   {profileRefused && <p class="notice" role="alert">{profileRefused === 'invalid' && nameLock ? nameKept(nameLock) : PROFILE_REFUSED[profileRefused]}</p>}

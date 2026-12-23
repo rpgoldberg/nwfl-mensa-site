@@ -669,6 +669,23 @@ export declare type ContentItem = Message<"nwfl.mensa.v1.ContentItem"> & {
    * @generated from field: google.protobuf.Timestamp last_changed_at = 9;
    */
   lastChangedAt?: Timestamp | undefined;
+
+  /**
+   * Of a loaded newsletter issue, or an extra of one: the first month it covers,
+   * "2015-03", as the issue loader recorded it, whatever the title says since.
+   * Set only by ListPublishedItems in PUBLISHED_ITEM_ORDER_ISSUE_DATE; empty on
+   * any other item.
+   *
+   * @generated from field: string issue_month = 10;
+   */
+  issueMonth: string;
+
+  /**
+   * The item is an extra of that month, such as a flyer, not the issue itself.
+   *
+   * @generated from field: bool issue_extra = 11;
+   */
+  issueExtra: boolean;
 };
 
 /**
@@ -762,6 +779,20 @@ export declare type ListPublishedItemsRequest = Message<"nwfl.mensa.v1.ListPubli
    * @generated from field: nwfl.mensa.v1.PublishedItemOrder order = 5;
    */
   order: PublishedItemOrder;
+
+  /**
+   * Only the newsletter's loaded issues, and their extras, whose first month is
+   * in these years, both included; 0 leaves that end open, and both 0 (the
+   * default) name no issue and leave nothing out. From 1 to 9999.
+   *
+   * @generated from field: int32 issue_year_from = 6;
+   */
+  issueYearFrom: number;
+
+  /**
+   * @generated from field: int32 issue_year_to = 7;
+   */
+  issueYearTo: number;
 };
 
 /**
@@ -1055,6 +1086,16 @@ export declare type CreateItemRequest = Message<"nwfl.mensa.v1.CreateItemRequest
    * @generated from field: string on_behalf_of = 5;
    */
   onBehalfOf: string;
+
+  /**
+   * The id the item gets, a version 4 UUID made by the page that
+   * holds the form. Sent again with the same id, nothing is written and the
+   * answer is what is stored (already). An id in use that is not the caller's
+   * own is FAILED_PRECONDITION. Empty: the database gives one.
+   *
+   * @generated from field: string new_id = 6;
+   */
+  newId: string;
 };
 
 /**
@@ -1071,6 +1112,13 @@ export declare type CreateItemResponse = Message<"nwfl.mensa.v1.CreateItemRespon
    * @generated from field: nwfl.mensa.v1.ContentItem item = 1;
    */
   item?: ContentItem | undefined;
+
+  /**
+   * The id of new_id was used by this caller before: nothing was written now.
+   *
+   * @generated from field: bool already = 2;
+   */
+  already: boolean;
 };
 
 /**

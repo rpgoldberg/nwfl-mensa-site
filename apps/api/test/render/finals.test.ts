@@ -471,6 +471,25 @@ describe.skipIf(!live)('the stored final PDFs (NEWS-RENDER R5b-1)', () => {
       expect(lone.finals.map((f) => [f.audience, f.status])).toEqual([[Audience.PUBLIC, ProofStatus.QUEUED]]);
     });
 
+    it('asks for them again and answers in one step: nothing is read once it is saved, so a connection lost then loses no answer', async () => {
+      const { id } = await frozenIssue('Osprey Flats');
+      await owner.query(`UPDATE render_job SET status = 'refused', refusal = 'gave_up', finished_at = now() - interval '16 minutes' WHERE edition_id = $1 AND kind = 'final'`, [id]);
+      const asked = async () => (await owner.query(`SELECT 1 FROM audit_event WHERE action = 'finals_remake' AND subject_id = $1`, [id])).rowCount;
+      const query = api.pool.query.bind(api.pool) as (...args: unknown[]) => Promise<unknown>;
+      let late = 0;
+      const counting = async (...args: unknown[]): Promise<unknown> => {
+        if ((await asked()) !== 0) late += 1;
+        return query(...args);
+      };
+      Object.assign(api.pool, { query: counting });
+      try {
+        expect((await content().remakeFinals({ editionId: id }, EDITOR)).finals.map((f) => f.status)).toEqual([ProofStatus.QUEUED, ProofStatus.QUEUED]);
+      } finally {
+        Object.assign(api.pool, { query });
+      }
+      expect([await asked(), late]).toEqual([1, 0]);
+    });
+
     // Fix round 1, S-3 (the challenger's X9): a current final whose bytes went (a newer one was stored) is made again.
     it('makes the first final again when a mark is added and then lifted (input A, B, then A)', async () => {
       const id = await edition();

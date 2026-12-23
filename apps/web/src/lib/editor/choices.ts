@@ -8,6 +8,7 @@ import { ApiNotFound, type Reader } from '../api/client';
 import { type ChoiceAsked, type ChoicePreview, type EditorApi, type EditorItem, EditorRefused, type IssueOrderView, type KindName, NotAllowed, type PlacedPiece, type PrintedView, type SavedChoiceView, type SectionName, SignInAgain, type SizeName, type SpotView, VersionChanged } from '../api/editor';
 import { ISSUE_LINKS } from './issue';
 import { EDITION_SECTIONS, NOT_PLACED, SECTION_WORDS, SIZES, type SaveOutcome } from './layout';
+import { unconfirmed } from '../not-confirmed';
 
 type Field = (name: string) => string | undefined;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -216,7 +217,8 @@ export async function runKeep(api: EditorApi, reader: Reader | undefined, editio
     if (error instanceof ApiNotFound) return { status: 404, gone: true };
     if (error instanceof NotAllowed) return { status: 403, notice: 'Nothing was saved: only the Newsletter Editor or the Admin can save a choice.' };
     if (error instanceof EditorRefused) return { status: 409, notice: `Nothing was saved: ${sentence(error.reason)}` };
-    return { status: 503, unavailable: true, notice: 'Nothing was saved: the site cannot keep a choice for later issues just now. Try again in a few minutes, or use "This issue only" on the layout page.' };
+    const look = { href: KEEP_LINKS.choices, label: 'Look at the saved choices' };
+    return unconfirmed(error, look) ?? { status: 503, unavailable: true, notice: 'Nothing was saved: the site cannot keep a choice for later issues just now. Try again in a few minutes, or use "This issue only" on the layout page.' };
   }
 }
 
@@ -232,7 +234,7 @@ export async function runRemove(api: EditorApi, reader: Reader | undefined, id: 
     if (error instanceof ApiNotFound) return { status: 409, notice: 'Nothing was removed: that choice is already gone.' };
     if (error instanceof NotAllowed) return { status: 403, notice: 'Nothing was removed: only the Newsletter Editor or the Admin can remove a choice.' };
     if (error instanceof EditorRefused) return { status: 409, notice: `Nothing was removed: ${sentence(error.reason)}` };
-    return { status: 503, unavailable: true, notice: 'Nothing was removed: the site could not reach its records just now. Try again in a few minutes.' };
+    return unconfirmed(error, { href: KEEP_LINKS.choices, label: 'Look at the saved choices' }, 'removed') ?? { status: 503, unavailable: true, notice: 'Nothing was removed: the site could not reach its records just now. Try again in a few minutes.' };
   }
 }
 
