@@ -244,6 +244,8 @@ test.describe('Our news: every item of the office, newest change first', () => {
       [WORKFLOW.takenDown.title, /^Taken down on [A-Z][a-z]+ \d{1,2}, \d{4}$/],
       [WORKFLOW.cleared.title, 'Approved, ready to publish'],
     ] as const) {
+      // From the first page each time: the tests share the list, so this one may stand before the last one.
+      await page.goto(LIST);
       const row = await rowOf(page, title);
       await expect(row.locator('.chip'), title).toHaveText(words);
       await expect(row.locator('[data-last-change]'), title).toHaveText(WHEN);
