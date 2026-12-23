@@ -280,7 +280,7 @@ describe('accountView (D3)', () => {
     expect(standingText('member', { status: 'member', route: 'signup', localGroup: 'chapter' })).toBe(STANDING_TEXT.member);
     expect(standingText('member', { status: 'member', route: 'signup' })).toBe(STANDING_TEXT.member);
     expect(standingText('waiting', { status: 'pending', route: 'invite' })).toBe(WAITING);
-    expect(GUEST_TEXT).toBe('Your account has guest member access: you can read everything our own members read, and see the members’ events.');
+    expect(GUEST_TEXT).toBe('Your account has guest member access: you can read everything our own members read.');
   });
 });
 

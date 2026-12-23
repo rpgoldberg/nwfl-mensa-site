@@ -303,7 +303,7 @@ export const FRESH_CHECK_REFUSED: Record<'invalid' | 'on_file' | 'profile', stri
 };
 
 /** A guest member's standing: they read what members read. */
-export const GUEST_TEXT = 'Your account has guest member access: you can read everything our own members read, and see the members’ events.';
+export const GUEST_TEXT = 'Your account has guest member access: you can read everything our own members read.';
 
 /**
  * D3: the form only for one of the group's enrolees with no account yet who is neither an officer nor

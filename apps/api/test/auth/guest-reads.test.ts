@@ -42,6 +42,8 @@ const PEOPLE = {
   guest: person('sub-gr-guest', []),
   /** A guest whose token names every role: the grant that would open them was never made. */
   guestHolder: person('sub-gr-holder', POWERS),
+  /** The same, whose first name the check did not confirm. */
+  guestPartial: person('sub-gr-guest-partial', POWERS),
   /** A guest the Admin granted, whose check confirmed them in full. */
   granted: person('sub-gr-granted', POWERS),
   moving: person('sub-gr-moving', []),
@@ -91,6 +93,7 @@ describe.skipIf(!live)('Guest members: an approved guest reads what members read
     await at('officer', { route: 'invite', check: { localGroup: CHAPTER } });
     await at('guest', { check: boston });
     await at('holder', { route: 'invite', check: boston });
+    await at('guest-partial', { check: { ...boston, firstNameMatched: false } });
     await at('granted', { status: 'affiliate', route: 'admin_grant', check: boston });
     await at('moving', { check: { verification: 'verified_other_group' } });
     await at('partial', { check: { localGroup: CHAPTER, firstNameMatched: false } });
@@ -170,11 +173,11 @@ describe.skipIf(!live)('Guest members: an approved guest reads what members read
     const member = await outcome(() => call('member'));
     expect(member).toMatch(/^ok /);
     expect(await outcome(() => call('stranger'))).not.toBe(member);
-    for (const who of ['guest', 'guestHolder'] as const) expect(await outcome(() => call(who)), who).toBe(member);
+    for (const who of ['guest', 'guestHolder', 'guestPartial'] as const) expect(await outcome(() => call(who)), who).toBe(member);
   });
 
   it("never gives a guest what only officers read: the item, its PDF, or the original of a members' copy", async () => {
-    for (const who of ['member', 'guest', 'guestHolder'] as const) {
+    for (const who of ['member', 'guest', 'guestHolder', 'guestPartial'] as const) {
       expect(await outcome(() => content().getPublishedItem({ slug: 'board-notes' }, as(who))), who).toMatch(/^NotFound/);
       expect(await outcome(() => content().readFile({ fileId: ids['board-notes-public'] as string }, as(who))), who).toMatch(/^NotFound/);
       expect(await outcome(() => content().listPublishedItems({}, as(who))), who).not.toContain('board-notes');
@@ -219,7 +222,7 @@ describe.skipIf(!live)('Guest members: an approved guest reads what members read
   it.each(swept)('%s: a guest, whatever roles their token names, gets what a member with no role gets', async (name, service, method) => {
     for (const request of [{}, filled(method)]) {
       const member = await callOf(service, method, 'member', request);
-      for (const who of ['guest', 'guestHolder'] as const) expect(await callOf(service, method, who, request), who).toBe(member);
+      for (const who of ['guest', 'guestHolder', 'guestPartial'] as const) expect(await callOf(service, method, who, request), who).toBe(member);
       if (!OPEN_TO_MEMBERS.includes(name)) expect(member).not.toMatch(/^ok /);
     }
   });
@@ -243,7 +246,7 @@ describe.skipIf(!live)('Guest members: an approved guest reads what members read
       const officer = await outcome(() => call('officer'));
       expect(officer, name).toMatch(/^ok /);
       expect(await outcome(() => call('granted')), name).toBe(officer);
-      for (const who of ['guest', 'guestHolder'] as const) expect(await outcome(() => call(who)), `${name} ${who}`).toMatch(/^(PermissionDenied|NotFound)/);
+      for (const who of ['guest', 'guestHolder', 'guestPartial'] as const) expect(await outcome(() => call(who)), `${name} ${who}`).toMatch(/^(PermissionDenied|NotFound)/);
     }
   });
 
