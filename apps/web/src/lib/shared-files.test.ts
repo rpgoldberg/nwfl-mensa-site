@@ -82,6 +82,7 @@ const open = (of: ReturnType<typeof api>, as?: Reader) => serveFile(of.live, FIL
 const text = async (answer: Response | Promise<Response>) => (await answer).text();
 
 beforeEach(() => void vi.spyOn(console, 'log').mockImplementation(() => undefined));
+beforeEach(() => sharedFiles.forget());
 afterEach(() => {
   sharedFiles.forget();
   vi.useRealTimers();
@@ -296,6 +297,7 @@ describe('large files on their way from the API', () => {
         },
       }, { highWaterMark: 0 });
     return {
+      id: name,
       come,
       head: () => Promise.resolve({ kind: 'pdf' as const, ...named, token: false }),
       read: () => (log.push(name), Promise.resolve({ kind: 'pdf' as const, ...named, body: body() })),
@@ -361,6 +363,64 @@ describe('large files on their way from the API', () => {
     for (const opened of await Promise.all([one, three])) if (opened.kind === 'pdf') opened.leave();
     expect(log).toEqual(['first', 'last']);
   });
+});
+
+describe('a file and its name', () => {
+  it.each([
+    ['longer', 'the text of another file, and more of it'],
+    ['as long', 'the members kopy'],
+  ])('is never another file in memory, %s, whose hash the API named for it', async (_what, other) => {
+    const text = 'the members copy';
+    const OTHER_FILE = '00000000-0000-4000-8000-000000000002';
+    const pdf = (words: string, named: string) => ({ kind: 'pdf' as const, filename: 'sample.pdf', size: words.length, sha256: named, audience: 'members' as const });
+    let known = sha256(other);
+    const live = {
+      fileHead: (id: string): Promise<HeadRead> => Promise.resolve({ ...(id === FILE ? pdf(text, known) : pdf(other, sha256(other))), token: true }),
+      file: (id: string): Promise<FileRead> => {
+        if (id !== FILE) return Promise.resolve({ ...pdf(other, sha256(other)), body: new Blob([other]).stream() });
+        // As the API does: it finds the right hash as it reads.
+        known = sha256(text);
+        return Promise.resolve({ ...pdf(text, known), body: new Blob([text]).stream() });
+      },
+    };
+    const first = await serveFile(live, OTHER_FILE, MEMBER, { person: 'p1' });
+    const second = await serveFile(live, FILE, MEMBER, { person: 'p2' });
+    expect([second.status, second.headers.get('content-length'), await second.text()]).toEqual([200, String(text.length), text]);
+    expect(await first.text()).toBe(other);
+  });
+
+  it('is not a copy in memory of another size', async () => {
+    const text = 'the members copy';
+    let size = text.length;
+    const live = {
+      fileHead: (): Promise<HeadRead> => Promise.resolve({ kind: 'pdf', filename: 'sample.pdf', size, sha256: sha256(text), audience: 'members', token: true }),
+      file: (): Promise<FileRead> => Promise.resolve({ kind: 'pdf', filename: 'sample.pdf', size: text.length, sha256: sha256(text), audience: 'members', body: new Blob([text]).stream() }),
+    };
+    expect(await (await serveFile(live, FILE, MEMBER, { person: 'p1' })).text()).toBe(text);
+    size = 5;
+    expect((await serveFile(live, FILE, MEMBER, { person: 'p2' })).status).toBe(503);
+  });
+});
+
+describe('an API that stays busy', () => {
+  it('ends the wait of the reader whose time is up, and of nobody who joined them later', async () => {
+    const bytes = Buffer.from('a sample');
+    const from = Date.now();
+    const named = { kind: 'pdf' as const, filename: 'sample.pdf', size: bytes.length, sha256: sha256('a sample'), audience: 'public' as const };
+    const source = {
+      id: FILE,
+      head: () => Promise.resolve({ ...named, token: false }),
+      read: () => (Date.now() - from < 1_500 ? Promise.reject(new ApiBusy('ReadFile')) : Promise.resolve({ ...named, body: new Blob([bytes]).stream() })),
+    };
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const first = openFile(source, { who: 'person 1', signedIn: true }, undefined, 400);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const later = [2, 3, 4].map((n) => openFile(source, { who: `person ${n}`, signedIn: true }, undefined, 10_000));
+    expect((await first).kind).toBe('busy');
+    const opened = await Promise.all(later);
+    expect(opened.map((one) => one.kind)).toEqual(['pdf', 'pdf', 'pdf']);
+    for (const one of opened) if (one.kind === 'pdf') one.leave();
+  }, 15_000);
 });
 
 describe('a hash the API had wrong', () => {

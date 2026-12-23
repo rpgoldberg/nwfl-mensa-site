@@ -1212,6 +1212,12 @@ describe('liveData.fileHead', () => {
     expect(await live.fileHead(FILE, { bearer: 'member.token', enrolee: true })).toEqual(named(true));
     for (const reader of [{ bearer: 'refused', enrolee: true }, { bearer: 'no.claim', enrolee: false }, { bearer: 'two words', enrolee: true }, undefined]) expect(await live.fileHead(FILE, reader)).toEqual(named(false));
     expect(asked).toEqual(['member.token', 'refused', undefined, undefined, undefined, undefined]);
+    const whom: unknown[] = [];
+    const each = liveData(reads({ fileHead: (_id, as, who) => (whom.push(who), as ? Promise.reject(new ApiTokenRefused('GetFileHead')) : Promise.resolve(named(false))) }));
+    await each.fileHead(FILE, { bearer: 'refused', enrolee: true }, true);
+    await each.fileHead(FILE, undefined, true);
+    await each.fileHead(FILE);
+    expect(whom).toEqual([undefined, 'signed-in-public', 'signed-in-public', undefined]);
     expect(await live.fileHead('../x', { bearer: 'member.token', enrolee: true })).toEqual({ kind: 'not_found' });
     expect(asked).toHaveLength(6);
   });

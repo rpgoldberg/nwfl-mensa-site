@@ -124,6 +124,68 @@ describe('thirty readers of one 9.5 MB file', () => {
   }, 60_000);
 });
 
+describe('asking which copy a reader is served', () => {
+  /** An API that answers each head after `ms`, and counts how many it is asked at once, in all and without a token. */
+  async function heads(ms: number) {
+    const seen = { now: 0, noToken: 0, most: 0, mostNoToken: 0, asked: 0 };
+    const server = http2.createServer(
+      connectNodeAdapter({
+        routes: (router) =>
+          router.service(ContentService, {
+            getFileHead: async (_req, ctx) => {
+              const none = ctx.requestHeader.get('authorization') === null;
+              seen.asked++;
+              seen.most = Math.max(seen.most, ++seen.now);
+              if (none) seen.mostNoToken = Math.max(seen.mostNoToken, ++seen.noToken);
+              await new Promise((resolve) => setTimeout(resolve, ms));
+              seen.now--;
+              if (none) seen.noToken--;
+              return { answer: { case: 'head', value: { filename: 'sample.pdf', mimeType: 'application/pdf', sizeBytes: 5n, sha256: HASH, audience: none ? FileAudience.PUBLIC : FileAudience.MEMBERS } } };
+            },
+          }),
+      }),
+    );
+    const sessions = new Set<http2.ServerHttp2Session>();
+    server.on('session', (s) => sessions.add(s));
+    await once(server.listen(0, '127.0.0.1'), 'listening');
+    closers.push(() => {
+      for (const s of sessions) s.destroy();
+      return new Promise((resolve) => server.close(resolve));
+    });
+    vi.resetModules();
+    const { grpcReads } = await import('./api/client');
+    const { liveData } = await import('../data/live');
+    const { readView } = await import('./reader');
+    return { seen, readView, live: liveData(grpcReads({ baseUrl: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`, timeoutMs: 5000 }, () => undefined)) };
+  }
+  const MEMBER = { bearer: 'sample.token', enrolee: true };
+
+  it('takes a few of the calls of the API at once, the others wait in turn, and all are answered', async () => {
+    const { seen, live } = await heads(20);
+    const all = await Promise.all(times(80, (n) => live.fileHead(FILE, n % 2 ? MEMBER : undefined)));
+    expect(all.every((head) => head.kind === 'pdf')).toBe(true);
+    expect(seen).toMatchObject({ asked: 80, most: 6 });
+  }, 20_000);
+
+  it('keeps places for signed-in readers while visitors wait for theirs', async () => {
+    const { seen, live } = await heads(300);
+    const visitors = times(40, () => live.fileHead(FILE));
+    await vi.waitFor(() => expect(seen.noToken).toBe(4));
+    const from = Date.now();
+    expect((await live.fileHead(FILE, MEMBER)).kind).toBe('pdf');
+    // Their own call and no more: the visitors' line takes ten times as long.
+    expect(Date.now() - from).toBeLessThan(1_200);
+    await Promise.all(visitors);
+    expect(seen.mostNoToken).toBe(4);
+  }, 20_000);
+
+  it('opens the page of an issue for sixty readers at once', async () => {
+    const { live, readView } = await heads(20);
+    const views = await Promise.all(times(60, (n) => readView(live, FILE, n % 2 ? MEMBER : undefined)));
+    expect(views.map((view) => view.kind)).toEqual(times(60, () => 'ok'));
+  }, 20_000);
+});
+
 describe('an API that says it is busy', () => {
   it('is asked again while the reader waits, for the head and for the file', async () => {
     const { seen, url } = await api({ refuse: 2 });
@@ -149,7 +211,7 @@ describe('an API that says it is busy', () => {
     const { grpcReads } = await import('./api/client');
     const { openFile, sharedFiles } = await import('./shared-files');
     const reads = grpcReads({ baseUrl: url, timeoutMs: 5000 }, () => undefined);
-    const source = { head: async () => (await reads.fileHead(FILE)) as never, read: () => reads.readFile(FILE) };
+    const source = { id: FILE, head: async () => (await reads.fileHead(FILE)) as never, read: () => reads.readFile(FILE) };
     const from = Date.now();
     expect(await openFile(source, { who: 'person p1', signedIn: true }, undefined, 1_500)).toEqual({ kind: 'busy' });
     expect(Date.now() - from).toBeGreaterThanOrEqual(1_400);

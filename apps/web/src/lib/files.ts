@@ -86,7 +86,7 @@ export async function serveFile(live: Pick<LiveData, 'file' | 'fileHead'> | unde
   try {
     let unnamed = false;
     const head = async (): Promise<HeadRead> => {
-      const named = await live.fileHead(id, as);
+      const named = await live.fileHead(id, as, person !== undefined);
       if (named.kind !== 'unnamed') return named;
       unnamed = true;
       return { kind: 'not_ready' };
@@ -99,7 +99,7 @@ export async function serveFile(live: Pick<LiveData, 'file' | 'fileHead'> | unde
       await file.body.cancel().catch(() => undefined);
       return new Response(null, { status: 200, headers: headers(file) });
     }
-    let file: Opened = await openFile({ head, read }, asker, gone);
+    let file: Opened = await openFile({ id, head, read }, asker, gone);
     if (unnamed) {
       const own = await read();
       file = own.kind === 'pdf' ? await openOwn(own, asker, gone) : own;

@@ -7,7 +7,8 @@
 //
 // - Each person signed in, and each address of those who are not, has a share: of places, and of copies that are in
 //   memory because they came. Past it they wait in a line of their own; nobody else waits behind them.
-// - Signed-out readers together have a part of the whole, for their places and the copies they brought, and signed-in readers never wait behind them.
+// - Signed-out readers together have a part of the whole, for their places and the copies they brought, and signed-in readers
+//   are let in before them. (Large files come from the API in one row for both: shared-files.ts.)
 // - A part is kept for small files, one for signed-in readers and one for the others.
 // - A copy nobody reads any more rests for a moment (REST_MS), as the usual next step is the same file again:
 //   the viewer, then Download. It goes at once when its memory is wanted.
@@ -24,7 +25,7 @@ export const ROOM = {
   small: { size: MIB, each: 4 * MIB },
   /** The most of a file one connection holds: Linux's send buffer and node's own. */
   connection: 4 * MIB + 128 * 1024,
-  /** Readers waiting at once, for one person or one address, and in all. */
+  /** Readers waiting at once: for one person, for one address, and in all, signed-in readers and the others apart. */
   line: { person: 8, address: 20, all: 200 },
 };
 export const REST_MS = 15_000;
@@ -57,8 +58,10 @@ interface Entry<C> {
   copy: C;
   readers: number;
   small: Asker['signedIn'] | undefined;
-  /** Who it counts for while it is read: the reader who came when nobody read it. */
+  /** Whose coming brought it: the reader who came when nobody read it. */
   by: Asker;
+  /** How many readers of theirs it has. It is on their account while there are any, and in the visitors' part, if they are one, while it is read at all. */
+  theirs: number;
   rest?: NodeJS.Timeout | undefined;
 }
 interface Waiter {
@@ -101,7 +104,7 @@ export class FileRoom<C extends Kept> {
     if (gone?.aborted) return Promise.resolve(undefined);
     if (this.#fits(asker, key, size)) return Promise.resolve(this.#come(asker, key, size, make, false));
     const most = this.room.line;
-    if (ms <= 0 || this.#line.length >= most.all || (!asker.shareless && this.#line.filter((w) => w.asker.who === asker.who).length >= (asker.signedIn ? most.person : most.address))) return Promise.resolve(undefined);
+    if (ms <= 0 || this.#line.filter((w) => w.asker.signedIn === asker.signedIn).length >= most.all || (!asker.shareless && this.#line.filter((w) => w.asker.who === asker.who).length >= (asker.signedIn ? most.person : most.address))) return Promise.resolve(undefined);
     return new Promise((resolve) => {
       const end = (stay: Stay<C> | undefined) => {
         clearTimeout(timer);
@@ -180,7 +183,7 @@ export class FileRoom<C extends Kept> {
       this.#gone(old);
     }
     if (entry === undefined) {
-      entry = { key, size, copy: make(), readers: 0, small: isSmall ? signedIn : undefined, by: asker };
+      entry = { key, size, copy: make(), readers: 0, small: isSmall ? signedIn : undefined, by: asker, theirs: 0 };
       this.#entries.set(key, entry);
       this.#copies++;
       this.#used += size;
@@ -189,6 +192,9 @@ export class FileRoom<C extends Kept> {
     const mine = entry;
     clearTimeout(mine.rest);
     if (mine.readers === 0) this.#bring(mine, asker);
+    // Once they have left it, whoever it was, it stays off their account.
+    const isTheirs = mine.by.who === who && (mine.readers === 0 || mine.theirs > 0);
+    if (isTheirs) mine.theirs++;
     mine.readers++;
     this.#readers++;
     this.#used += place;
@@ -208,8 +214,9 @@ export class FileRoom<C extends Kept> {
         if (!signedIn) this.#signedOut -= place;
         if (isSmall) this.#small[`${signedIn}`] -= place;
         add(this.#held, who, -place);
+        if (isTheirs && --mine.theirs === 0) add(this.#brought, who, -size);
         if (--mine.readers === 0) {
-          this.#broughtBack(mine);
+          if (!mine.by.signedIn) this.#signedOut -= size;
           if (mine.copy.whole && this.#entries.get(key) === mine) mine.rest = setTimeout(() => this.#gone(mine), REST_MS).unref();
           else this.#gone(mine);
         }
@@ -222,11 +229,6 @@ export class FileRoom<C extends Kept> {
     entry.by = by;
     add(this.#brought, by.who, entry.size);
     if (!by.signedIn) this.#signedOut += entry.size;
-  }
-
-  #broughtBack({ by, size }: Entry<C>): void {
-    add(this.#brought, by.who, -size);
-    if (!by.signedIn) this.#signedOut -= size;
   }
 
   #gone(entry: Entry<C>): void {

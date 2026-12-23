@@ -94,3 +94,11 @@ export class FilePlaces {
 
 /** The process's own: ReadFile and ReadProof share the API's caps. */
 export const filePlaces = new FilePlaces(FILE_PLACES);
+
+/**
+ * The places for asking which copy a reader is served (GetFileHead). It is a short call, but the pages use the same
+ * calls of the API: so only a few at once, however many readers come together, and some of them never for signed-out
+ * readers. The others wait in turn, which is short.
+ */
+export const HEAD_PLACES: PlaceLimits = { all: 6, signedOut: 4, waiting: 200, waitMs: 15_000, holdMs: 60_000 };
+export const headPlaces = new FilePlaces(HEAD_PLACES);

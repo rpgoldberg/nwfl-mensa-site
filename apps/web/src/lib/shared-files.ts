@@ -2,7 +2,7 @@
 //
 // The API decides, for every request, before a byte is sent: it is asked which copy this reader is served now
 // (GetFileHead, with the reader's own token or none), and names it by its hash and the audience it answered for.
-// Only the copy so named is looked for in memory, never "the file". So a copy for members is never found for a
+// Only the copy so named is looked for in memory, for that file, never "the file" alone. So a copy for members is never found for a
 // visitor, and a file withdrawn or corrected is out of reach at once, whatever is still in memory. Beside that, a
 // copy not for the public is never given to a request that went without a token.
 //
@@ -40,6 +40,8 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
 }
 
 export interface FileSource {
+  /** The file asked for. */
+  id: string;
   /** Which copy the reader is served now. */
   head(): Promise<HeadRead>;
   /** That copy's bytes. */
@@ -119,7 +121,7 @@ class Copy {
 }
 
 /** `ask`, again and again while the API says it is busy, until `until`. */
-async function patiently<T>(ask: () => Promise<T>, until: number, stop: () => boolean = () => false): Promise<T> {
+export async function patiently<T>(ask: () => Promise<T>, until: number, stop: () => boolean = () => false): Promise<T> {
   for (;;) {
     try {
       return await ask();
@@ -132,7 +134,8 @@ async function patiently<T>(ask: () => Promise<T>, until: number, stop: () => bo
 
 const room = new FileRoom<Copy>();
 const same = (a: Named, b: Named) => a.sha256 === b.sha256 && a.audience === b.audience;
-const keyOf = (named: Named) => `${named.sha256} ${named.audience}`;
+/** One copy of one file: a copy of another file is never found, whatever hash the API should name. */
+const keyOf = (id: string, named: Named) => `${id} ${named.sha256} ${named.audience} ${named.size}`;
 
 /** `work`, or undefined as soon as the reader is gone. */
 function unlessGone<T>(work: Promise<T>, gone: AbortSignal | undefined): Promise<T | undefined> {
@@ -171,7 +174,7 @@ export async function openFile(source: FileSource, asker: Asker, gone?: AbortSig
       if (named.kind !== 'pdf') return named;
       const { size } = named;
       const now = named;
-      stay = await room.enter(asker, keyOf(now), size, () => new Copy(now, source.read, until), until - Date.now(), gone);
+      stay = await room.enter(asker, keyOf(source.id, now), size, () => new Copy(now, source.read, until), until - Date.now(), gone);
       if (stay === undefined) return busy();
       if (stay.waited) counts.waited++;
       if (!stay.first) counts.shared++;
@@ -188,8 +191,10 @@ export async function openFile(source: FileSource, asker: Asker, gone?: AbortSig
         }
       } else {
         room.discard(stay.copy);
-        if (whole instanceof Error) throw whole;
-        if (++failures > 1) throw new ApiUnavailable('ReadFile');
+        // The time of the reader who began it was up, not this one's: once more, in their own time.
+        const theirs = whole instanceof ApiBusy && !stay.first && Date.now() < until;
+        if (whole instanceof Error && !theirs) throw whole;
+        if (!theirs && ++failures > 1) throw new ApiUnavailable('ReadFile');
         named = await ask();
       }
       stay.leave();

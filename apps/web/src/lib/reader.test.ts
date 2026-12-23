@@ -2,7 +2,7 @@
 // gives this reader, and says which: the public copy, with the notice that some personal details are
 // hidden, or a members copy. It reads the file's head only, never its bytes, and never a URL from the
 // query: the paths it gives are the same-origin /documents/<id>.pdf for that id, and its Download.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { FileRead, HeadRead, Reader } from './api/client';
 import { ApiBusy, ApiUnavailable } from './api/client';
 import { MEMBERS_COPY, NEEDS_SCRIPT, PUBLIC_COPY, PUBLIC_TAG, PUBLIC_TAG_NOTE, picturesSorted, readPaths, readView, readerPath } from './reader';
@@ -173,6 +173,21 @@ describe('readView with an API that names its copies', () => {
     expect(await readView(heads({ ...members, sha256: publics.sha256 }, publics).live, FILE, member)).toMatchObject({ copy: 'public' });
     for (const other of [{ kind: 'not_found' }, { kind: 'not_ready' }, new ApiBusy('GetFileHead')] as const) expect(await readView(heads(members, other).live, FILE, member)).toMatchObject({ kind: 'ok', copy: 'members' });
   });
+
+  it('waits and asks again while the API is busy, and says so once the time is up', async () => {
+    let busy = 2;
+    const fileHead = (): Promise<HeadRead> => (busy-- > 0 ? Promise.reject(new ApiBusy('GetFileHead')) : Promise.resolve(publics));
+    const live = { fileHead, file: () => Promise.reject(new Error('no file is read for the page')) };
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    expect(await readView(live, FILE, undefined)).toMatchObject({ kind: 'ok', copy: 'public' });
+    busy = 99;
+    await expect(readView(live, FILE, undefined, false, 600)).rejects.toBeInstanceOf(ApiBusy);
+    // Somebody who has left is not asked for again.
+    const before = busy;
+    await expect(readView(live, FILE, undefined, false, 5_000, AbortSignal.abort())).rejects.toBeInstanceOf(ApiBusy);
+    expect(before - busy).toBe(1);
+    vi.restoreAllMocks();
+  }, 10_000);
 
   it('says not found and not ready as the API does', async () => {
     for (const kind of ['not_found', 'not_ready'] as const) for (const reader of [undefined, member]) expect(await readView(heads({ kind }, { kind }).live, FILE, reader)).toEqual({ kind });

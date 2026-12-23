@@ -10,6 +10,8 @@
 // file id or nothing; no URL ever comes from the query.
 import type { LiveData } from '../data/live';
 import { ApiBusy, type FileRead, type HeadRead, type Reader } from './api/client';
+import { readerGone } from './pdf-answer';
+import { WAIT_MS, patiently } from './shared-files';
 
 export const PUBLIC_COPY = 'Public copy: some personal details are hidden for privacy. Members can sign in for the full issue.';
 /** A member's view, on an issue the API gave this reader as a public copy alone: its own short line, in its card or row. */
@@ -63,17 +65,18 @@ async function letGo(read: FileRead): Promise<void> {
  * The API being unavailable is let through (ApiUnavailable), for the page to say so. `signedIn`: someone is
  * signed in, whether or not `as` is there to send (LiveData.file).
  */
-export async function readView(live: Pick<LiveData, 'file' | 'fileHead'> | undefined, id: string | undefined, as: Reader | undefined, signedIn = as !== undefined): Promise<ReadView> {
+export async function readView(live: Pick<LiveData, 'file' | 'fileHead'> | undefined, id: string | undefined, as: Reader | undefined, signedIn = as !== undefined, ms = WAIT_MS, gone = readerGone()): Promise<ReadView> {
+  const until = Date.now() + ms;
   if (live === undefined || id === undefined || !FILE_ID.test(id)) return { kind: 'not_found' };
   /** Its head; an older API has none to ask for, and the file is let go at its own. */
   const headOf = async (reader: Reader | undefined, who: boolean): Promise<FileRead | HeadRead> => {
-    const head = await live.fileHead(id, reader);
+    const head = await live.fileHead(id, reader, who);
     if (head.kind !== 'unnamed') return head;
     const file = await live.file(id, reader, who);
     await letGo(file);
     return file;
   };
-  const mine = await headOf(as, signedIn);
+  const mine = await patiently(() => headOf(as, signedIn), until, () => gone?.aborted ?? false);
   if (mine.kind !== 'pdf') return { kind: mine.kind };
   let copy: Copy = 'public';
   if (as !== undefined) {

@@ -90,6 +90,29 @@ describe('a share each', () => {
     expect(await now(one, 'file 9', LARGE)).toBeDefined();
   });
 
+  it('no longer counts a file they brought once they have left it, though others read on', async () => {
+    const one = address('one');
+    for (const key of ['a', 'b']) {
+      const mine = (await now(one, key, LARGE)) as Stay<Copy>;
+      expect(await now(address(`other ${key}`), key, LARGE)).toBeDefined();
+      mine.leave();
+    }
+    expect(await now(one, 'c', LARGE)).toBeDefined();
+  });
+
+  it('goes on counting it while they read it at all, and the visitors part as long as anybody does', async () => {
+    const one = address('one');
+    for (const key of ['a', 'b']) {
+      const first = (await now(one, key, LARGE)) as Stay<Copy>;
+      expect(await now(one, key, LARGE)).toBeDefined();
+      first.leave();
+    }
+    expect(await now(one, 'c', LARGE)).toBeUndefined();
+    // Two copies and their two readers, and one more of each, is all that fits the visitors' part.
+    expect(await now(address('two'), 'c', LARGE)).toBeDefined();
+    expect(await now(address('three'), 'd', LARGE)).toBeUndefined();
+  });
+
   it('takes the biggest file there is, a proof of 20 MiB', async () => {
     expect(await now(person(1), 'proof', PROOF_MAX_BYTES)).toBeDefined();
   });
@@ -228,7 +251,20 @@ describe('waiting', () => {
     expect(vi.getTimerCount()).toBeLessThanOrEqual(12);
   });
 
-  it('is for at most two hundred', async () => {
+  it('is in a line for each kind: a full line of visitors turns no member away', async () => {
+    const end = room.fill();
+    const visitors = many(220, (n) => address(n % 11)).map((asker) => later(asker, 'a', LARGE));
+    await tick();
+    expect(visitors.filter((one) => one.over)).toHaveLength(20);
+    const member = later(person('late'), 'a', LARGE);
+    await tick();
+    expect(member.over).toBe(false);
+    end();
+    await tick();
+    expect(member.stay).toBeDefined();
+  });
+
+  it('is for at most two hundred of a kind', async () => {
     room.fill();
     const all = many(201, person).map((asker) => later(asker, 'a', LARGE));
     await tick();

@@ -3,6 +3,7 @@
 // While somebody's copy is in memory, or on its way there, what another reader may have changes; each time that reader
 // must get exactly what the API itself serves them now. Every name, number and word is made up.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import type { DescService } from '@bufbuild/protobuf';
 import type { Client } from '@connectrpc/connect';
 import { type LiveData, liveData } from '../src/data/live';
@@ -22,6 +23,7 @@ interface Pool {
   query<R = unknown>(sql: string, values?: unknown[]): Promise<{ rows: R[] }>;
 }
 interface Api {
+  db: string;
   pool: Pool;
   worker: Pool;
   baseUrl: string;
@@ -57,6 +59,8 @@ describe.skipIf(!live)('shared copies of files in front of the real API', () => 
   let api: Api;
   let harness: Harness;
   let marks: Marks;
+  let helpers: { urlFor(user: string, password: string, database: string): string };
+  let hashes: { forget(): void };
   let office: string;
   let prepare: () => Promise<unknown>;
   let publish: (audience: 'public' | 'members') => Promise<{ itemId: string; file: string }>;
@@ -74,6 +78,8 @@ describe.skipIf(!live)('shared copies of files in front of the real API', () => 
       // Members of this test's own, one for each case: a membership that ends stays ended.
       verifier: { verify: (token) => (/^m\d+$/.test(token) ? Promise.resolve({ client: 'site', subject: `sub-${token}`, groups: ['nwfl-users', 'nwfl-members'], scopes: [] }) : harness.fakeVerifier.verify(token)) },
     });
+    helpers = await load<typeof helpers>('api/test/helpers/pg.ts');
+    hashes = await load<typeof hashes>('api/src/pdf/copy-hash.ts');
     marks = await load<Marks>('api/src/gen/nwfl/mensa/v1/redaction_pb.ts');
     office = await harness.insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('publications', 'Publications Officer', 'appointed') RETURNING id`);
     prepare = () => drain(api.worker);
@@ -178,6 +184,31 @@ describe.skipIf(!live)('shared copies of files in front of the real API', () => 
     for (const member of members) expect(await get(from, file, member)).toEqual(mine);
     for (let n = 0; n < 3; n++) expect(await get(from, file)).toEqual(theirs);
     expect(calls).toEqual({ heads: 6, reads: 2 });
+  }, 60_000);
+
+  it.each([
+    ['at rest', false],
+    ['at rest, and withdrawn since', true],
+  ])('a piece whose recorded hash is that of another one in memory, %s: they get the piece they asked for', async (_what, withdrawn) => {
+    const [asked, other] = [await publish('public'), await publish('public')];
+    const [first, second] = [await newMember(), await newMember()];
+    const [mine, theirs] = [await truth(asked.file, second), await truth(other.file, first)];
+    // Only the database's owner can change what was recorded.
+    const { Client: Owner } = await load<{ Client: new (options: object) => { connect(): Promise<void>; query(sql: string, values?: unknown[]): Promise<{ rowCount: number }>; end(): Promise<void> } }>('api/node_modules/pg/esm/index.mjs');
+    const owner = new Owner({ connectionString: helpers.urlFor('postgres', new URL(process.env['NWFL_TEST_DATABASE_URL'] as string).password, api.db) });
+    await owner.connect();
+    await owner.query('ALTER TABLE publication_ledger DISABLE TRIGGER USER');
+    const changed = await owner.query(`UPDATE publication_ledger SET output_sha256 = sha256($2) WHERE subject_id = $1 AND audience = 'members'`, [asked.file, Buffer.from(theirs.bytes, 'latin1')]);
+    await owner.query('ALTER TABLE publication_ledger ENABLE TRIGGER USER');
+    await owner.end();
+    expect(changed.rowCount).toBeGreaterThan(0);
+    hashes.forget();
+    expect(await get(site, other.file, first)).toEqual(theirs);
+    if (withdrawn) await api.client(ContentService).withdraw({ itemId: other.itemId }, harness.as('webmaster-token'));
+    // The control: the API does name the other one's hash for it.
+    expect(await site.fileHead(asked.file, second)).toMatchObject({ sha256: createHash('sha256').update(theirs.bytes, 'latin1').digest('hex') });
+    expect(await get(site, asked.file, second)).toEqual(mine);
+    expect(mine.bytes).not.toBe(theirs.bytes);
   }, 60_000);
 
   describe("with a members copy in memory, or on its way there", () => {

@@ -35,7 +35,7 @@ import { type ContentItem, ContentKind, ContentService, FileAudience, type FileH
 import { type EventOccurrence, type EventSeries, EventService } from '../../gen/nwfl/mensa/v1/event_pb.js';
 import type { Office } from '../../gen/nwfl/mensa/v1/roster_pb.js';
 import { type SearchHit, SearchService } from '../../gen/nwfl/mensa/v1/search_pb.js';
-import { filePlaces, type Leave, leaveSoon } from './file-places';
+import { filePlaces, headPlaces, type Leave, leaveSoon } from './file-places';
 
 export interface ApiConfig {
   baseUrl: string;
@@ -164,7 +164,7 @@ export interface ApiReads {
   /** With a reader, as them (A14); a refused token rejects with ApiTokenRefused. 'signed-in-public': as the public, for someone signed in (file-places.ts). */
   readFile(id: string, as?: Reader, who?: 'signed-in-public'): Promise<FileRead>;
   /** Which copy ReadFile would serve, none of it read. With a reader, as them; a refused token rejects with ApiTokenRefused. 'unnamed': an older API. */
-  fileHead(id: string, as?: Reader): Promise<HeadRead | { kind: 'unnamed' }>;
+  fileHead(id: string, as?: Reader, who?: 'signed-in-public'): Promise<HeadRead | { kind: 'unnamed' }>;
   /** LINKS L4. With a reader, as them; a refused token rejects with ApiTokenRefused. */
   getLinkTarget(id: string, as?: Reader): Promise<LinkRead>;
   /** ARCHIVE-SEARCH. `page` is 1-based. With a reader, as them; a refused token rejects with ApiTokenRefused. */
@@ -277,8 +277,13 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
     }
   };
 
-  const fileHead = async (id: string, as?: Reader): Promise<HeadRead | { kind: 'unnamed' }> => {
+  const fileHead = async (id: string, as?: Reader, who?: 'signed-in-public'): Promise<HeadRead | { kind: 'unnamed' }> => {
     const headers = authorization(as);
+    const leave = await headPlaces.take(headers !== undefined || (who ?? false));
+    if (leave === undefined) {
+      log(JSON.stringify({ level: 'warn', msg: 'no place for the file', rpc: 'GetFileHead' }));
+      throw new ApiBusy('GetFileHead');
+    }
     try {
       return await call(
         'GetFileHead',
@@ -302,6 +307,8 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
     } catch (error) {
       if (error instanceof ApiNotFound) return { kind: 'not_found' };
       throw error;
+    } finally {
+      leave();
     }
   };
 

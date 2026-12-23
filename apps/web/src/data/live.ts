@@ -128,7 +128,7 @@ export interface LiveData {
    */
   file(id: string, as?: Reader, signedIn?: boolean): Promise<FileRead>;
   /** Which copy file() would give now, none of it read. 'unnamed': an older API, which cannot say. */
-  fileHead(id: string, as?: Reader): Promise<HeadRead | { kind: 'unnamed' }>;
+  fileHead(id: string, as?: Reader, signedIn?: boolean): Promise<HeadRead | { kind: 'unnamed' }>;
   /** LINKS L4: where a link in a PDF leads, as for file(); not found for anything that is not a link id. */
   link(id: string, as?: Reader): Promise<LinkRead>;
   /**
@@ -498,15 +498,15 @@ export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOption
       }
     },
 
-    fileHead: async (id, given) => {
+    fileHead: async (id, given, signedIn = false) => {
       if (!UUID.test(id)) return { kind: 'not_found' };
       const as = withEnroleeClaim(sendable(given));
-      if (as === undefined) return reads.fileHead(id);
+      if (as === undefined) return signedIn ? reads.fileHead(id, undefined, 'signed-in-public') : reads.fileHead(id);
       try {
         return await reads.fileHead(id, as);
       } catch (error) {
         if (!(error instanceof ApiTokenRefused)) throw error;
-        return reads.fileHead(id);
+        return reads.fileHead(id, undefined, 'signed-in-public');
       }
     },
 
