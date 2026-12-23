@@ -63,7 +63,7 @@ const SHAPED = /** @type {const} */ ([
 const OFFICER_SECTIONS = new Set(['approval-rules', 'approvals', 'events', 'figures', 'issues', 'member-records', 'news', 'sign-ups']);
 
 /**
- * The route class of a decoded, normalised path (siteServer.mjs normalisePath): `other` for none.
+ * The route class of a decoded, normalised path (path.mjs readPath): `other` for none.
  *
  * @param {string | undefined} path
  * @returns {string}

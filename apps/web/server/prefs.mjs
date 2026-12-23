@@ -12,6 +12,7 @@
 // __Host- cookie from anywhere but this exact host. A same-named cookie without
 // the prefix, which a sibling could set on the parent domain, is never read.
 import { readCookie } from './cookies.mjs';
+import { readPath } from './path.mjs';
 
 export const SIZE_COOKIE = '__Host-nwfl-size';
 export const THEME_COOKIE = '__Host-nwfl-theme';
@@ -175,7 +176,8 @@ export function stampHtml(html, prefs) {
 
 /**
  * Where a reader control sends the reader afterwards: a path on this site, in
- * printable ASCII, or Home. Never another origin, never a header-splitting character.
+ * printable ASCII, by its clean address, or Home. Never another origin, never a header-splitting
+ * character, never a path the site refuses (path.mjs).
  *
  * @param {string | null | undefined} back
  */
@@ -184,5 +186,7 @@ export function safeBack(back) {
   // percent-encoded, and anything else is not a legal Location value (a
   // control character or non-ASCII made the redirect throw).
   if (!back || back.length > 1024 || !/^\/(?![/\\])[!-[\]-~]*$/.test(back)) return '/';
-  return back.replace(/#.*$/, '');
+  const [, path = '', query = ''] = /^([^?#]*)(\?[^#]*)?/.exec(back) ?? [];
+  const address = readPath(path)?.address;
+  return address === undefined ? '/' : address + query;
 }
