@@ -4,6 +4,13 @@ import { setPrefs } from './prefs';
 
 const html = (page: Page) => page.locator('html');
 const panel = (page: Page) => page.locator('#reader-menu');
+/**
+ * /about with its Aa panel open, loaded anew each time: an address of its own, as the browser only scrolls when an
+ * address differs by its #fragment alone. Never by way of about:blank: from there WebKit moves the page to another
+ * process, and now and then it cancels that load and tells nobody, so page.goto waits for ever.
+ */
+let loads = 0;
+const openPanel = (page: Page) => page.goto(`/about?load=${(loads += 1)}#reader-menu`);
 const slider = (page: Page) => panel(page).getByRole('slider', { name: 'Text size' });
 /** The size the panel shows in large figures. */
 const readout = (page: Page) => panel(page).locator('.sz-now [data-for-size]:visible');
@@ -183,8 +190,7 @@ for (const width of [320, 360, 412, 1280]) {
     const seen: string[] = [];
     for (const size of SIZES) {
       await setPrefs(context, baseURL!, { size });
-      await page.goto('about:blank');
-      await page.goto('/about#reader-menu');
+      await openPanel(page);
       await page.evaluate(() => document.fonts.ready);
       const ticks = await notches(page);
       const shown = ticks.filter((t) => t.shown);
@@ -209,8 +215,7 @@ for (const width of [320, 360, 412, 1280]) {
     const sizes = [];
     for (const size of [SIZES[0], SIZES[6]]) {
       await setPrefs(context, baseURL!, { size });
-      await page.goto('about:blank');
-      await page.goto('/about#reader-menu');
+      await openPanel(page);
       sizes.push((await notches(page))[0]!.em);
     }
     expect(sizes[1]!, seen.join('; ')).toBeGreaterThan(sizes[0]!);
@@ -222,8 +227,7 @@ test('the size row stays one row at every size, A− and A+ at least 48 px, and 
   const readouts: number[] = [];
   for (const size of SIZES) {
     await setPrefs(context, baseURL!, { size });
-    await page.goto('about:blank');
-    await page.goto('/about#reader-menu');
+    await openPanel(page);
     const row = await panel(page)
       .locator('.sz-row > :visible')
       .evaluateAll((els) => els.map((el) => ({ top: el.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom, w: el.getBoundingClientRect().width, h: el.getBoundingClientRect().height, button: el.tagName === 'BUTTON' })));
@@ -356,9 +360,7 @@ test.describe('A+ and A− never silently do nothing', () => {
         for (const size of SIZES) {
           const label = `${where}, ${size} %`;
           await setPrefs(context, baseURL!, { size });
-          // From a blank page, so the same URL with a #fragment is loaded again, not just scrolled to.
-          await page.goto('about:blank');
-          await page.goto('/about#reader-menu');
+          await openPanel(page);
           const larger = controls().getByRole('button', { name: /A\+ Larger/ });
           const largest = controls().getByRole('button', { name: /Largest size for this screen/ });
           const before = await rootSize(page);
@@ -392,8 +394,7 @@ test.describe('A+ and A− never silently do nothing', () => {
     }
     await expect(panel(page).getByText('Largest size for this screen.')).toBeVisible();
     await setPrefs(context, baseURL!, { size: SIZES[0] });
-    await page.goto('about:blank');
-    await page.goto('/about#reader-menu');
+    await openPanel(page);
     for (const controls of [panel(page)]) {
       await expect(controls.getByRole('button', { name: /Smallest size/ })).toBeDisabled();
       await expect(controls.getByRole('button', { name: /A− Smaller/ })).toBeHidden();
@@ -410,8 +411,7 @@ test.describe('A+ and A− never silently do nothing', () => {
       await expect(panel(page).getByRole('button', { name: /Largest size for this screen/ })).toBeDisabled();
       await expect(panel(page).getByText('Largest size for this screen.')).toBeVisible();
       await setPrefs(context, baseURL!, { size: SIZES[4] });
-      await page.goto('about:blank');
-      await page.goto('/about#reader-menu');
+      await openPanel(page);
       await expect(panel(page).getByRole('button', { name: /A\+ Larger/ })).toBeEnabled();
       await expect(panel(page).getByText('Largest size for this screen.')).toBeHidden();
     });
