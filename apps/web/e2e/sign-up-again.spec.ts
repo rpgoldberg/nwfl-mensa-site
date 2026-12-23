@@ -9,7 +9,12 @@ import { signIn } from './signin';
 import { RECORDS } from './stand-in';
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'wcag2aaa', 'best-practice'];
+/**
+ * From the page's end, as the other files look: on a phone the bar at the foot of the screen keeps its own space there,
+ * and further up it covers half of whatever the page happens to stand at. That each button scrolls free of it: `settled`.
+ */
 async function sound(page: Page): Promise<void> {
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   expect((await new AxeBuilder({ page }).withTags(TAGS).analyze()).violations).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 }
@@ -63,7 +68,7 @@ for (const [at, view, big] of VIEWS) {
       await page.setViewportSize(view);
       await page.goto('/');
     });
-    /** Opens a page at this size of text; every button on it is whole and 48 px. */
+    /** Sets this size of text; every button on the page is whole, 48 px, and can be scrolled free of the bar. */
     const settled = async (page: Page): Promise<void> => {
       if (big) await doubled(page);
       await sound(page);
@@ -71,6 +76,13 @@ for (const [at, view, big] of VIEWS) {
         const box = (await button.boundingBox())!;
         expect(box.x + box.width).toBeLessThanOrEqual(view.width);
         expect(box.height).toBeGreaterThanOrEqual(48);
+        // It can be scrolled to where nothing lies over it, the bar at the foot least of all.
+        const covered = await button.evaluate((el) => {
+          el.scrollIntoView({ block: 'center', behavior: 'instant' });
+          const r = el.getBoundingClientRect();
+          return [r.top + 2, r.top + r.height / 2, r.bottom - 2].filter((y) => !el.contains(document.elementFromPoint(r.left + r.width / 2, y)));
+        });
+        expect(covered, (await button.textContent())!).toEqual([]);
       }
     };
 

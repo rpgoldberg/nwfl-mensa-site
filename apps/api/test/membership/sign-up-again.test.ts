@@ -107,6 +107,20 @@ describe.skipIf(!live).each([['on', true], ['off', false]] as const)('signing up
       expect(await mine(p)).toMatchObject({ account: { status: MemberStatus.MEMBER }, profile: { lastName: 'After', membershipNumber: p.number } });
     });
 
+    it('an account opened with no sign-up, then removed, is told apart from a sign-up that was not approved: it keeps the day it was verified', async () => {
+      const affiliate = await granted();
+      const invited = person();
+      await seedAccount(api.pool, { sub: invited.sub });
+      await m().removeMember({ subject: invited.sub }, APPROVER);
+      const refused = await signUp();
+      await m().rejectSignup({ requestId: refused.id }, APPROVER);
+      await m().eraseSignup({ requestId: refused.id }, ADMIN);
+      for (const [p, verified] of [[affiliate, true], [invited, true], [refused, false]] as const) {
+        const { account, maySignUpAgain } = await mine(p);
+        expect([account?.status, account?.verifiedOn !== undefined, maySignUpAgain]).toEqual([MemberStatus.REMOVED, verified, true]);
+      }
+    });
+
     it('nobody else: a member, one who waits, one not approved, one who has come back', async () => {
       const waits = await signUp();
       const refused = await signUp();
