@@ -2287,6 +2287,12 @@
         "number": 2,
         "type": "bool",
         "label": "optional"
+      },
+      {
+        "name": "seen",
+        "number": 3,
+        "type": "string",
+        "label": "optional"
       }
     ]
   },
@@ -2370,6 +2376,12 @@
         "number": 1,
         "type": "string",
         "label": "optional"
+      },
+      {
+        "name": "seen",
+        "number": 2,
+        "type": "string",
+        "label": "optional"
       }
     ]
   },
@@ -2409,12 +2421,29 @@
     "input": "nwfl.mensa.v1.ListSignupRequestsRequest",
     "fields": []
   },
+  "MembershipService.MarkLateCheckSeen": {
+    "input": "nwfl.mensa.v1.MarkLateCheckSeenRequest",
+    "fields": [
+      {
+        "name": "request_id",
+        "number": 1,
+        "type": "string",
+        "label": "optional"
+      }
+    ]
+  },
   "MembershipService.RejectSignup": {
     "input": "nwfl.mensa.v1.RejectSignupRequest",
     "fields": [
       {
         "name": "request_id",
         "number": 1,
+        "type": "string",
+        "label": "optional"
+      },
+      {
+        "name": "seen",
+        "number": 2,
         "type": "string",
         "label": "optional"
       }
