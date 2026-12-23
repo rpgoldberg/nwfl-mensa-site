@@ -32,7 +32,8 @@ import { EventOccurrenceSchema, EventSeriesSchema, EventService, OccurrenceStatu
 import { Audience } from '../../gen/nwfl/mensa/v1/common_pb.js';
 import { EditionKind, EditionSchema, EditionStatus } from '../../gen/nwfl/mensa/v1/edition_pb.js';
 import type { Tokens } from '../auth/oidc';
-import { ApiNotFound, ApiUnavailable } from './client';
+import { ApiBusy, ApiNotFound, ApiUnavailable } from './client';
+import { filePlaces } from './file-places';
 import {
   DraftChanged,
   Duplicate,
@@ -1075,6 +1076,39 @@ describe('grpcEditor: the proof (NEWS-RENDER R5a)', () => {
     await expect(api.readProof(OFFICER, 'e0000000-0000-4000-8000-000000000002', JOB_ID)).rejects.toBeInstanceOf(ApiUnavailable);
     await expect(api.readProof(OFFICER, 'e0000000-0000-4000-8000-000000000003', JOB_ID)).rejects.toBeInstanceOf(NotAllowed);
     await expect(api.readProof({ bearer: '' }, EDITION_ID, JOB_ID)).rejects.toBeInstanceOf(SignInAgain);
+  });
+
+  it('is busy when the API, or the site, has no room for another file, and asks for a few at once', async () => {
+    let open = 0;
+    let most = 0;
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        async *readProof(req) {
+          if (req.editionId !== EDITION_ID) throw new ConnectError('full', Code.ResourceExhausted);
+          most = Math.max(most, ++open);
+          try {
+            yield { part: { case: 'head', value: { filename: 'x.pdf', sizeBytes: 4n } } };
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            yield { part: { case: 'chunk', value: new Uint8Array(4) } };
+          } finally {
+            open--;
+          }
+        },
+      }),
+    );
+    const lines: string[] = [];
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, (line) => lines.push(line));
+    await expect(api.readProof(OFFICER, 'e0000000-0000-4000-8000-000000000002', JOB_ID)).rejects.toBeInstanceOf(ApiBusy);
+    const read = async () => {
+      const got = await api.readProof(OFFICER, EDITION_ID, JOB_ID);
+      return got.kind === 'pdf' ? (await new Response(got.body).arrayBuffer()).byteLength : 0;
+    };
+    expect(await Promise.all(Array.from({ length: 30 }, read))).toEqual(Array.from({ length: 30 }, () => 4));
+    expect(most).toBeLessThanOrEqual(8);
+    const take = vi.spyOn(filePlaces, 'take').mockResolvedValue(undefined);
+    await expect(read()).rejects.toBeInstanceOf(ApiBusy);
+    take.mockRestore();
+    expect(JSON.parse(lines.at(-1)!)).toEqual({ level: 'warn', msg: 'no place for the file', rpc: 'ReadProof' });
   });
 
   it('fails the body when the stream breaks off short of its head\'s size', async () => {

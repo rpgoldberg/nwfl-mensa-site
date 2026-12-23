@@ -1,0 +1,88 @@
+// The site's own places for calls to the API that carry a file (ReadFile, ReadProof). The API runs few of
+// them at once and refuses the rest outright, so the site asks for no more than it will take: a further
+// reader waits here a few seconds for a place, in turn, and past that is told to try again. Some places
+// are never given to signed-out readers. A place is held only while the file crosses from the API.
+
+export interface PlaceLimits {
+  /** Calls at once, and how many of them for signed-out readers. */
+  all: number;
+  signedOut: number;
+  /** Readers waiting at once, signed in and signed out each, and for how long at most. */
+  waiting: number;
+  waitMs: number;
+  /** A place is given back by then whatever happens: the call itself has ended (its own time limit). */
+  holdMs: number;
+}
+
+/** One under the API's own caps (8 at once, 5 with no reader): it may count a call a moment after it ended here. */
+export const FILE_PLACES: PlaceLimits = { all: 7, signedOut: 4, waiting: 100, waitMs: 8_000, holdMs: 60_000 };
+
+export type Leave = () => void;
+
+/**
+ * A call let go partway is over at the API only once it has heard so: its place is given back a moment later. With
+ * every place in use, that is under 30 such calls a second.
+ */
+export const LET_GO_MS = 250;
+export const leaveSoon = (leave: Leave): void => void setTimeout(leave, LET_GO_MS).unref();
+
+interface Waiter {
+  signedIn: boolean;
+  enter: (leave: Leave) => void;
+}
+
+export class FilePlaces {
+  #held = 0;
+  #heldSignedOut = 0;
+  readonly #queue: Waiter[] = [];
+
+  constructor(private readonly limits: PlaceLimits) {}
+
+  /** A place, now or in turn; undefined when none came free in time. Give it back with the function answered. */
+  take(signedIn: boolean): Promise<Leave | undefined> {
+    if (this.#free(signedIn)) return Promise.resolve(this.#enter(signedIn));
+    if (this.#queue.filter((w) => w.signedIn === signedIn).length >= this.limits.waiting) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      const waiter: Waiter = {
+        signedIn,
+        enter: (leave) => {
+          clearTimeout(timer);
+          resolve(leave);
+        },
+      };
+      const timer = setTimeout(() => {
+        this.#queue.splice(this.#queue.indexOf(waiter), 1);
+        resolve(undefined);
+      }, this.limits.waitMs);
+      this.#queue.push(waiter);
+    });
+  }
+
+  #free(signedIn: boolean): boolean {
+    return this.#held < this.limits.all && (signedIn || this.#heldSignedOut < this.limits.signedOut);
+  }
+
+  #enter(signedIn: boolean): Leave {
+    this.#held++;
+    if (!signedIn) this.#heldSignedOut++;
+    let left = false;
+    const leave = () => {
+      if (left) return;
+      left = true;
+      clearTimeout(timer);
+      this.#held--;
+      if (!signedIn) this.#heldSignedOut--;
+      // The first in line who may have it: a signed-in reader never waits behind signed-out ones.
+      const next = this.#queue.findIndex((w) => this.#free(w.signedIn));
+      if (next === -1) return;
+      const [waiter] = this.#queue.splice(next, 1) as [Waiter];
+      waiter.enter(this.#enter(waiter.signedIn));
+    };
+    const timer = setTimeout(leave, this.limits.holdMs);
+    timer.unref();
+    return leave;
+  }
+}
+
+/** The process's own: ReadFile and ReadProof share the API's caps. */
+export const filePlaces = new FilePlaces(FILE_PLACES);
