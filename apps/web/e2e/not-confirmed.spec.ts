@@ -1,5 +1,5 @@
 // A save whose answer is lost (e2e/new-id.mjs: a title that ends in "(answer lost)" is saved, and the answer lost): the
-// page says so, links to where to look, and keeps the form; the same form sent again adds nothing. Changed first, it
+// page says so, links to where to look, and keeps the form; the same form sent again, after Back too, adds nothing. Changed first, it
 // names what it already made and stands ready to add another. By plain form posts; axe; and a phone at 200 % text.
 import AxeBuilder from '@axe-core/playwright';
 import { type Page, expect, test } from '@playwright/test';
@@ -40,6 +40,25 @@ test('an event whose answer was lost: looked for, sent again, and there once', a
   await page.goto('/officer-area/events');
   await expect(page.getByRole('link', { name: `Change ${title}` })).toHaveCount(1);
 });
+
+for (const lost of [true, false]) {
+  test(`the browser's Back after ${lost ? 'a lost answer' : 'a save'}, and the button again: there once`, async ({ page }, info) => {
+    const title = `${lost ? 'Reef talk' : 'Dune talk'} ${info.project.name}${lost ? ' (answer lost)' : ''}`;
+    await page.goto('/');
+    await signIn(page, 'officer');
+    await fill(page, title, day(info.project.name));
+    await (lost ? expect(page.getByRole('alert')).toContainText(SAYS) : expect(page).toHaveURL(/\?saved=1$/));
+    await page.goBack();
+    await expect(page).toHaveURL(/\/events\/new\?form=[0-9a-f-]{36}$/);
+    // The browser gives the typed text back; where one does not, there is no second event to make.
+    if ((await page.getByLabel('Title').inputValue()) === title) {
+      await page.getByRole('button', { name: 'Add the event' }).click();
+      await expect(page).toHaveURL(/\?saved=already$/);
+    }
+    await page.goto('/officer-area/events');
+    await expect(page.getByRole('link', { name: `Change ${title}` })).toHaveCount(1);
+  });
+}
 
 test('changed before it is sent again: names the first, keeps what was typed, and adds another when asked', async ({ page }, info) => {
   const title = `Shell walk ${info.project.name} (answer lost)`;

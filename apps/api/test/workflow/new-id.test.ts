@@ -15,6 +15,8 @@ import { live, url, withClient } from '../helpers/pg.js';
 
 const PUB = as('pub-token');
 const ADMIN = as('admin-token');
+/** Holds no office. */
+const LONE_ADMIN = as('lone-admin-token');
 type Who = ReturnType<typeof as>;
 interface Made { id: string; title: string; already: boolean }
 interface Kind {
@@ -151,6 +153,32 @@ describe.skipIf(!live)('new_id', () => {
       await api.pool.query(`UPDATE ${kind.table} SET ${kind.table === 'event_occurrence' ? 'owner_office_id' : kind.table === 'event_series' ? 'host_office_id' : 'office_id'} = $2 WHERE id = $1`, [id, other]);
       expect(await refusal(kind.send(PUB, id)), kind.name).toBe(IN_USE);
     }
+  });
+
+  it('ONCE: the Admin too, for an office they do not hold; and a new date of a series, by its host office', async () => {
+    for (const kind of KINDS) {
+      const { id } = await kind.send(LONE_ADMIN, randomUUID());
+      expect((await kind.send(LONE_ADMIN, id)).already, kind.name).toBe(true);
+    }
+    const events = api.client(EventService);
+    const seriesId = (await events.saveSeries({ series: series('Hosted') }, PUB)).series?.id ?? '';
+    const date = { newId: randomUUID(), occurrence: create(EventOccurrenceSchema, { seriesId, startsAt: timestampFromDate(new Date('2027-01-22T18:00:00Z')), visibility: EventVisibility.PUBLIC }) };
+    expect((await events.saveOccurrence(date, PUB)).already).toBe(false);
+    expect((await events.saveOccurrence(date, PUB)).already).toBe(true);
+  });
+
+  it("REFUSED: made by somebody else, whatever else the audit says of the caller; and an id two kinds have", async () => {
+    const [event, recurring] = KINDS as [Kind, Kind, Kind];
+    const { id } = await event.send(ADMIN, randomUUID());
+    // The caller changed it; made another kind of thing of that id; and is named by a record that is no person's.
+    for (const [kind, action, subject] of [['user', 'save', 'event_occurrence'], ['user', 'create', 'venue'], ['system', 'create', 'event_occurrence']]) {
+      await api.pool.query(`INSERT INTO audit_event (actor_kind, actor_sub, action, subject_kind, subject_id) SELECT $1, actor_sub, $2, $3, $4 FROM audit_event WHERE subject_id = $5 AND action = 'create' LIMIT 1`, [kind, action, subject, id, (await event.send(PUB, randomUUID())).id]);
+      expect(await refusal(event.send(PUB, id)), `${kind} ${action} ${subject}`).toBe(IN_USE);
+    }
+    const both = (await event.send(PUB, randomUUID())).id;
+    await api.pool.query(`INSERT INTO event_series (id, slug, title, category, recurrence, starts_on, area, host_office_id, visibility) VALUES ($1, 'two-kinds', 'Two', 'lunch', 'FREQ=MONTHLY;BYDAY=2FR', '2027-01-08', 'bay', $2, 'public')`, [both, office]);
+    await api.pool.query(`INSERT INTO audit_event (actor_kind, actor_sub, action, subject_kind, subject_id) SELECT actor_kind, actor_sub, action, 'event_series', subject_id FROM audit_event WHERE subject_id = $1 AND action = 'create'`, [both]);
+    expect([await refusal(event.send(PUB, both)), await refusal(recurring.send(PUB, both))]).toEqual([IN_USE, IN_USE]);
   });
 
   it('FORM: never beside the id of a stored event', async () => {

@@ -26,7 +26,7 @@ import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { Area, EventCategory, EventOccurrenceSchema, EventSeriesSchema, EventVisibility, OccurrenceStatus } from '../../src/gen/nwfl/mensa/v1/event_pb.js';
 import { ApiUnavailable } from '../../src/lib/api/client';
-import { AlreadyMade } from '../../src/lib/api/editor';
+import { AlreadyMade, FormUsed } from '../../src/lib/api/editor';
 import { NotConfirmed } from '../../src/lib/api/saving';
 
 const ID = '6a1f0c8e-1b2c-4d3e-8f40-5a6b7c8d9e0f';
@@ -45,6 +45,8 @@ const signup = { requestId: ID, displayName: 'Wren Waiting', email: 'wren@exampl
 const queue = { signupQueue: { requests: [signup], lateChecks: [] }, listRejectedSignups: [] };
 const EVENT_FORM = { title: 'Picnic', date: '2027-01-09', time: '12:00', status: 'scheduled', statusNote: '', venue: '', detail: 'Bring a chair.', url: '', visibility: 'public', office: OFFICE.id };
 
+const SERIES_FORM = { step: 'save', title: 'Lunch', kind: 'lunch', repeat: 'weekly', 'day-WE': 'on', ends: 'never', startsOn: '2027-01-06', time: '11:30', length: '60', venue: '', area: 'okaloosa', description: '', visibility: 'public', office: OFFICE.id };
+
 interface Save {
   page: string;
   what?: string;
@@ -58,10 +60,10 @@ interface Save {
   kept?: string;
 }
 const SAVES: Save[] = [
-  { page: 'officer-area/events/new', form: { ...EVENT_FORM, new_id: ID }, reads: { offices, venues: [] }, call: 'saveOccurrence', href: `${AT}/events/${ID}`, kept: 'Bring a chair.' },
+  { page: 'officer-area/events/new', form: { ...EVENT_FORM }, reads: { offices, venues: [] }, call: 'saveOccurrence', href: `${AT}/events/${ID}`, kept: 'Bring a chair.' },
   { page: 'officer-area/events/[id]', form: EVENT_FORM, reads: { offices, venues: [], series: [], occurrence: event }, call: 'saveOccurrence', href: `${AT}/events/${ID}`, kept: 'Bring a chair.' },
   { page: 'officer-area/events/series/[id]', what: 'a stop', form: { step: 'stop-confirmed' }, reads: { offices, venues: [], series: [series], occurrences: [] }, call: 'saveSeries', href: `${AT}/events/series/${ID}` },
-  { page: 'officer-area/news/new', form: { kind: 'announcement', office: OFFICE.id, title: 'Lunch moves', new_id: ID }, reads: { offices }, call: 'createItem', href: `${AT}/news`, kept: 'Lunch moves' },
+  { page: 'officer-area/news/new', form: { kind: 'announcement', office: OFFICE.id, title: 'Lunch moves' }, reads: { offices }, call: 'createItem', href: `${AT}/news`, kept: 'Lunch moves' },
   { page: 'officer-area/news/[id]', form: { title: 'Lunch moves again', summary: '', visibility: 'public', markup: 'Typed just now.', base: '1' }, reads: { offices, getWorkingItem: item() }, call: 'saveDraft', href: `${AT}/news/${ID}`, kept: 'Typed just now.' },
   { page: 'officer-area/news/[id]/preview', form: { website: 'yes' }, reads: { offices, getWorkingItem: item(), previewWorkingItem: { title: 'Lunch moves', summary: '', problems: [] }, listOpenEditions: [] }, call: 'markReady', done: 'sent', href: `${AT}/news` },
   { page: 'officer-area/approvals/[id]', what: 'approve', form: { step: 'approve', hash: HASH, links_hash: '0'.repeat(64) }, reads: { offices, getWorkingItem: item({ status: 'ready' }), getItemLinks: links, listItemHistory: [], previewWorkingItem: { title: 'L', summary: '', problems: [] }, listOpenEditions: [] }, call: 'approve', done: 'approved', href: `${AT}/approvals/${ID}` },
@@ -81,6 +83,8 @@ const SAVES: Save[] = [
   { page: 'officer-area/sign-ups', what: 'approve', form: { decision: 'approve', request: ID, confirmed: 'yes' }, reads: queue, call: 'approveSignup', done: 'approved', href: `${AT}/sign-ups` },
   { page: 'officer-area/sign-ups', what: 'reject', form: { decision: 'reject', request: ID, confirmed: 'yes' }, reads: queue, call: 'rejectSignup', done: 'rejected', href: `${AT}/sign-ups` },
   { page: 'officer-area/member-records', what: 'erase', form: { action: 'erase', request: ID, confirmed: 'yes' }, reads: { listSignupRecords: [] }, call: 'eraseSignup', done: 'erased', href: `${AT}/member-records` },
+  { page: 'officer-area/member-records', what: 'the officer tools', form: { action: 'tools', request: ID, confirmed: 'yes' }, reads: { listSignupRecords: [] }, call: 'giveOfficerToolsBack', done: 'given back', href: `${AT}/member-records` },
+  { page: 'officer-area/member-records', what: 'a number', form: { action: 'correct', step: 'apply', request: ID, membershipNumber: '000033009', reason: 'typed_wrong' }, reads: { listSignupRecords: [] }, call: 'correctMembershipNumber', done: 'corrected', href: `${AT}/member-records` },
   { page: 'officer-area/approval-rules', form: { step: 'apply', scope: 'content', rule: 'one_approver', reason: 'Vacation', revision: '' }, reads: { getApprovalRules: [] }, call: 'setApprovalRule', href: `${AT}/approval-rules` },
   { page: 'account', what: 'the names', form: { form: 'profile', firstName: 'Wren', lastName: 'Newname' }, reads: { getMyStanding: { officerTools: 'none' } }, call: 'updateMyProfile', href: '/account' },
   { page: 'account', what: 'a sign-up', form: { firstName: 'Wren', lastName: 'Waiting', membershipNumber: '000033001' }, reads: { getMyStanding: { officerTools: 'none' } }, call: 'submitSignup', href: '/account' },
@@ -98,10 +102,13 @@ beforeEach(() => {
   return () => void vi.useRealTimers();
 });
 
-async function post(page: string, form: Record<string, string>, reads: Record<string, unknown> = {}, id = ID) {
+async function post(page: string, form: Record<string, string>, reads: Record<string, unknown> = {}, id = ID, query = /new$/.test(page) || id === 'new' ? `?form=${ID}` : '') {
+  return open(page, reads, id, query, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form) });
+}
+async function open(page: string, reads: Record<string, unknown>, id: string, query: string, init: RequestInit = {}) {
   fake.reads = reads;
   const { default: component } = (await PAGES[`../../src/pages/${page}.astro`]!()) as { default: Parameters<AstroContainer['renderToResponse']>[0] };
-  const request = new Request(`https://example.org/${page.replace('[id]', id)}`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form) });
+  const request = new Request(`https://example.org/${page.replace('[id]', id)}${query}`, init);
   const res = await container.renderToResponse(component, { request, params: { id: page.includes('[id]') ? id : undefined }, locals: { session } as never });
   const html = await res.text();
   const main = /<main[^>]*>([\s\S]*)<\/main>/.exec(html)?.[1] ?? html;
@@ -135,7 +142,9 @@ describe.each(SAVES.map((s) => [`${s.page}${s.what ? `, ${s.what}` : ''}`, s] as
 });
 
 describe('a form for something new', () => {
-  const V4 = /name="new_id" value="([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})"/;
+  const V4 = /<form method="post" action="[^"?]*\?form=([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})"/;
+  const NEW = [['events/new', 'new'], ['events/series/[id]', 'new'], ['news/new', 'new']] as const;
+  const READS = { offices, venues: [], series: [], occurrences: [] };
   const idOf = (main: string) => V4.exec(main)?.[1];
   const [EVENT, , , PIECE] = SAVES as [Save, Save, Save, Save];
 
@@ -143,10 +152,31 @@ describe('a form for something new', () => {
     fake.fail = (rpc: string) => new NotConfirmed(rpc);
     expect(idOf((await post(s.page, s.form, s.reads)).main)).toBe(ID);
     expect(fake.sent.at(-1)?.args.some((a) => (a as { newId?: string }).newId === ID)).toBe(true);
-    const other = idOf((await post(s.page, { ...s.form, new_id: 'x' }, s.reads)).main);
+    const other = idOf((await post(s.page, s.form, s.reads, ID, '?form=x')).main);
     expect(other).toMatch(/^[0-9a-f-]{36}$/);
     expect(other).not.toBe(ID);
     expect(idOf((await post(s.page, { ...s.form, title: '' }, s.reads)).main)).toBe(ID);
+  });
+
+  it.each(NEW)('%s: opened, it goes on to an address with an id of its own, which Back and a reload then hold', async (page, id) => {
+    const first = await open(`officer-area/${page}`, READS, id, '');
+    const at = `${AT}/${page.replace('[id]', id)}`;
+    expect(first.status).toBe(303);
+    expect(first.location).toMatch(new RegExp(`^${at}\\?form=[0-9a-f-]{36}$`));
+    const query = first.location!.slice(at.length);
+    for (let n = 0; n < 2; n += 1) expect(`?form=${idOf((await open(`officer-area/${page}`, READS, id, query)).main)}`).toBe(query);
+    expect((await open(`officer-area/${page}`, READS, id, '')).location).not.toBe(first.location);
+    for (const bad of ['?form=', '?form=x', `?form=${ID.toUpperCase()}`]) expect((await open(`officer-area/${page}`, READS, id, bad)).status, bad).toBe(303);
+  });
+
+  it.each([['an event', EVENT.page, ID, EVENT.form], ['a recurring event', 'officer-area/events/series/[id]', 'new', SERIES_FORM], ['a piece', PIECE.page, ID, PIECE.form]] as const)('%s whose id is in use for something else: the text stays, and the form holds a fresh id', async (_n, page, id, form) => {
+    fake.fail = (rpc: string) => new FormUsed(rpc);
+    const again = await post(page, form, READS, id);
+    expect(again.status).toBe(409);
+    expect(again.alerts).toEqual(['Nothing is saved yet: this form was used before. What you typed is still here. Press the button at the end of the form again to save it.']);
+    expect(again.main).toContain(form.title);
+    expect(idOf(again.main)).toBeDefined();
+    expect(idOf(again.main)).not.toBe(ID);
   });
 
   it('an event sent again as it was: on to the event, which is there once', async () => {
@@ -165,14 +195,13 @@ describe('a form for something new', () => {
   });
 
   describe('a recurring event', () => {
-    const FORM = { step: 'save', title: 'Lunch', kind: 'lunch', repeat: 'weekly', 'day-WE': 'on', ends: 'never', startsOn: '2027-01-06', time: '11:30', length: '60', venue: '', area: 'okaloosa', description: '', visibility: 'public', office: OFFICE.id, new_id: ID };
     const reads = { offices, venues: [], series: [], occurrences: [] };
-    const add = (form = {}) => post('officer-area/events/series/[id]', { ...FORM, ...form }, reads, 'new');
+    const add = (form = {}) => post('officer-area/events/series/[id]', { ...SERIES_FORM, ...form }, reads, 'new');
 
     it('its answer lost, then sent again: the id is the same, and it goes on to the list', async () => {
       fake.fail = (rpc: string) => new NotConfirmed(rpc);
       const page = await add();
-      expect(page.alerts).toEqual([`${sentence()} Look for this recurring event (opens a new tab) If that page is not found, it was not saved.`]);
+      expect(page.alerts).toEqual([`${sentence()} Look for this recurring event (opens a new tab) If that page is not found, press the button again: it will not be added twice.`]);
       expect(page.alertHtml).toContain(`href="${AT}/events/series/${ID}"`);
       expect(idOf(page.main)).toBe(ID);
       const { args } = fake.sent.at(-1)!;

@@ -355,7 +355,7 @@ test.describe('markup injection', () => {
     for (const url of ['javascript:window.__e7a=22', 'data:text/html,<script>window.__e7a=23</script>', 'JAVASCRIPT:window.__e7a=24', 'https://club.example/night?a="><script>window.__e7a=25</script>']) {
       await page.getByLabel(/web address/i).fill(url);
       await page.getByRole('button', { name: 'Add the event' }).click();
-      await expect(page).toHaveURL(/\/officer-area\/events\/new$/);
+      await expect(page).toHaveURL(/\/officer-area\/events\/new\?form=[0-9a-f-]{36}$/);
       await expect(page.getByRole('heading', { name: /There is a problem/ })).toBeVisible();
       expect(await injected(page)).toEqual([]);
     }

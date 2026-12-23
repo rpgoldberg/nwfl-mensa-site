@@ -159,6 +159,15 @@ export class AlreadyMade extends Error {
   }
 }
 
+/** The API's words for a form whose id is in use for something else (apps/api/src/db/new-id.ts). */
+export const ID_IN_USE = 'this form cannot be sent again: open the page again and start from there';
+export class FormUsed extends Error {
+  constructor(readonly rpc: string) {
+    super(`${rpc}: the form's id is in use`);
+    this.name = 'FormUsed';
+  }
+}
+
 /** The slug is someone else's already. */
 export class SlugTaken extends Error {
   constructor(readonly rpc: string) {
@@ -1102,6 +1111,7 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
           throw new VersionChanged(rpc);
         case Code.FailedPrecondition:
           if (failure.rawMessage === STALE_BASE) throw new DraftChanged(rpc);
+          if (failure.rawMessage === ID_IN_USE) throw new FormUsed(rpc);
           if (failure.rawMessage === LINKS_CHANGED) throw new LinksChanged(rpc);
           throw new EditorRefused(rpc, plainReason(failure.rawMessage));
         case Code.InvalidArgument:

@@ -1,14 +1,14 @@
 // A step whose answer was lost (NotConfirmed) says to look first, and where; the pages' own test
 // (test/components/not-confirmed.test.ts) covers the steps a page posts straight on.
 import { create } from '@bufbuild/protobuf';
-import { type ConnectRouter } from '@connectrpc/connect';
+import { Code, ConnectError, type ConnectRouter } from '@connectrpc/connect';
 import { connectNodeAdapter } from '@connectrpc/connect-node';
 import http2 from 'node:http2';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ContentKind, ContentService } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { EventOccurrenceSchema, EventSeriesSchema, EventService } from '../../gen/nwfl/mensa/v1/event_pb.js';
-import { AlreadyMade, type EditorApi, grpcEditor } from '../api/editor';
+import { AlreadyMade, type EditorApi, ID_IN_USE, grpcEditor } from '../api/editor';
 import { NotConfirmed } from '../api/saving';
 import { runTick, tickedLine } from './checks';
 import { runKeep } from './choices';
@@ -83,6 +83,22 @@ describe('a form that made it before', () => {
     };
   });
   afterAll(() => close());
+
+  it('and one whose id is in use for something else is told apart from any other refusal', async () => {
+    const refusing = async (words: string) => {
+      const adapter = connectNodeAdapter({ routes: (router) => void router.service(ContentService, { createItem: () => Promise.reject(new ConnectError(words, Code.FailedPrecondition)) }), grpc: true, grpcWeb: false, connect: false });
+      const sessions = new Set<http2.ServerHttp2Session>();
+      const server = http2.createServer((req, res) => void adapter(req, res));
+      server.on('session', (s) => sessions.add(s));
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const api = grpcEditor({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, timeoutMs: 2000 }, () => {});
+      const error = await api.createItem(ME, { kind: 'article', officeId: ID, slug: 'a', title: 'A', newId: ID }).catch((e: Error) => e.name);
+      for (const s of sessions) s.destroy();
+      server.close();
+      return error;
+    };
+    expect([await refusing(ID_IN_USE), await refusing('not allowed in this state')]).toEqual(['FormUsed', 'EditorRefused']);
+  });
 
   it('is told apart from one that makes it now, with what is stored', async () => {
     const api = grpcEditor({ baseUrl: url, timeoutMs: 2000 }, () => {});

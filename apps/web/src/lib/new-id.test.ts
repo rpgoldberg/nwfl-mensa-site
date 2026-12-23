@@ -1,19 +1,29 @@
+import { readFileSync } from 'node:fs';
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { describe, expect, it } from 'vitest';
 import { Area, EventCategory, EventOccurrenceSchema, EventSeriesSchema, EventVisibility, OccurrenceStatus } from '../gen/nwfl/mensa/v1/event_pb.js';
+import { ID_IN_USE } from './api/editor';
 import { sameOneOff } from './editor/events';
 import { sameSeries } from './editor/series';
-import { newIdOf, sameTexts } from './new-id';
+import { formAt, idIn, openForm, sameTexts } from './new-id';
 
 const ID = '6a1f0c8e-1b2c-4d3e-8f40-5a6b7c8d9e0f';
 
 describe("a new thing's id", () => {
-  it('is kept when the form holds one, and made when it holds none or something else', () => {
-    expect(newIdOf(() => ID)).toBe(ID);
-    const made = [newIdOf(), newIdOf(() => undefined), newIdOf(() => ID.toUpperCase()), newIdOf(() => `${ID.slice(0, 14)}1${ID.slice(15)}`), newIdOf(() => `${ID}\n`)];
-    for (const id of made) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(new Set([...made, ID]).size).toBe(6);
+  it('is read from its form\'s address, and made fresh for a page opened without one', () => {
+    const at = (query: string) => idIn(new URL(`https://club.example/new${query}`));
+    expect(at(`?form=${ID}`)).toBe(ID);
+    expect(new URL(formAt('/new', ID), 'https://club.example').search).toBe(`?form=${ID}`);
+    for (const none of ['', '?form=', '?form=x', `?form=${ID.toUpperCase()}`, `?form=${ID.slice(0, 14)}1${ID.slice(15)}`, `?form=${ID}%0A`]) expect(at(none), none).toBeUndefined();
+    const [one, two] = [openForm('/new'), openForm('/new')];
+    expect(one.status).toBe(303);
+    expect(one.headers.get('cache-control')).toBe('private, no-store');
+    expect(idIn(new URL(one.headers.get('location')!, 'https://club.example'))).toBeDefined();
+    expect(one.headers.get('location')).not.toBe(two.headers.get('location'));
+  });
+  it("a refused id is told by the API's own words", () => {
+    expect(readFileSync(new URL('../../../api/src/db/new-id.ts', import.meta.url), 'utf8')).toContain(`'${ID_IN_USE}'`);
   });
 });
 

@@ -64,6 +64,8 @@ const HERE = RECORDS_PATH;
 const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
 /** Five short fields fit many times over. */
 const MAX_FORM_BYTES = 16 * 1024;
+/** What each step does, when it could not be confirmed. */
+const STEP_DONE = { erase: 'erased', correct: 'corrected', tools: 'given back' } as const;
 const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const session = Astro.locals.session;
@@ -114,7 +116,7 @@ if (Astro.request.method === 'POST') {
       if (error instanceof DecisionRefused) refused = (form.action === 'tools' ? TOOLS_REFUSED : ERASE_REFUSED)[error.reason === 'own' ? 'own' : 'closed'];
       else if (error instanceof CorrectionRefused) refused = CORRECT_REFUSED[error.reason];
       else {
-        unsure = unconfirmed(error, { href: HERE, label: 'Look at the member records' }, form.action === 'erase' ? 'erased' : 'corrected');
+        unsure = unconfirmed(error, { href: HERE, label: 'Look at the member records' }, STEP_DONE[form.action]);
         if (unsure === undefined) problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
       }
       if (refused !== undefined) Astro.response.status = 409;

@@ -11,7 +11,7 @@ import LookFirst from '../../../components/LookFirst.astro';
 import PasswordNote from '../../../components/PasswordNote.astro';
 import Unavailable from '../../../components/Unavailable.astro';
 import Base from '../../../layouts/Base.astro';
-import { AlreadyMade, EditorRefused, type EditorItem, NotAllowed, SignInAgain, editorAdmits, editorApi, editorReader } from '../../../lib/api/editor';
+import { AlreadyMade, EditorRefused, FormUsed, type EditorItem, NotAllowed, SignInAgain, editorAdmits, editorApi, editorReader } from '../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
 import { DAY_ONE_KINDS, TITLE_MAX, parseNewItem } from '../../../lib/editor/form';
@@ -19,7 +19,7 @@ import { createWithSlug } from '../../../lib/editor/slug';
 import { KIND_WORDS } from '../../../lib/editor/status';
 import { EDIT_LINKS, type PostingOffice, officeName, postingOffices } from '../../../lib/editor/writer';
 import { readForm } from '../../../lib/form';
-import { NEW_ID, madeBefore, newIdOf, sameTexts } from '../../../lib/new-id';
+import { USED_BEFORE, formAt, freshId, idIn, madeBefore, openForm, sameTexts } from '../../../lib/new-id';
 import { type Look, unconfirmed } from '../../../lib/not-confirmed';
 import { page } from '../../../lib/site';
 
@@ -34,6 +34,7 @@ const FIELD_ORDER = ['kind', 'office', 'title'] as const;
 const session = Astro.locals.session;
 if (!session) return signInFirst(SIGN_IN);
 if (!editorAdmits(session)) return Astro.rewrite('/404');
+if (Astro.request.method !== 'POST' && idIn(Astro.url) === undefined) return openForm(HERE);
 const p = page(HERE);
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
@@ -43,8 +44,8 @@ let problem: 'sign-in' | 'unavailable' | 'not-allowed' | undefined;
 let refused: string | undefined;
 let notice: string | undefined;
 let look: Look | undefined;
-/** The new item's id, made here and sent with the form, so a form sent twice makes one draft. */
-let newId = newIdOf();
+/** The new item's id, in the form's address, so a form sent twice makes one draft. */
+let newId = idIn(Astro.url) ?? freshId();
 let offices: PostingOffice[] = [];
 if (api === undefined) problem = 'unavailable';
 else {
@@ -60,7 +61,6 @@ let values = { kind: '', office: '', title: '' };
 if (Astro.request.method === 'POST' && problem === undefined && offices.length > 0) {
   const read = await readForm(Astro.request, MAX_FORM_BYTES);
   if (!read.ok) return new Response(read.status === 413 ? 'Too large.' : 'Send the form.', { status: read.status, headers: read.status === 413 ? { Connection: 'close' } : {} });
-  newId = newIdOf(read.field);
   const parsed = parseNewItem(read.field, offices);
   if (!parsed.ok) {
     errors = parsed.errors;
@@ -76,7 +76,7 @@ if (Astro.request.method === 'POST' && problem === undefined && offices.length >
       return Astro.redirect(EDIT_LINKS.edit(item.id), 303);
     } catch (error) {
       values = { kind, office: officeId, title };
-      const unsure = unconfirmed(error, { href: EDIT_LINKS.list, label: 'Look at Our news' });
+      const unsure = unconfirmed(error, { href: EDIT_LINKS.list, label: 'Look at Our news', note: 'If it is not there, press the button again: it will not be made twice.' });
       if (error instanceof SignInAgain) problem = 'sign-in';
       else if (error instanceof AlreadyMade) {
         const made = error.made as EditorItem;
@@ -84,7 +84,10 @@ if (Astro.request.method === 'POST' && problem === undefined && offices.length >
         if (made.kind === kind && made.officeId === officeId && sameTexts([[title, madeTitle]])) return Astro.redirect(`${EDIT_LINKS.edit(made.id)}?made=already`, 303);
         notice = madeBefore(madeTitle, 'item');
         look = { href: EDIT_LINKS.edit(made.id), label: 'Open that item' };
-        newId = newIdOf();
+        newId = freshId();
+      } else if (error instanceof FormUsed) {
+        notice = USED_BEFORE;
+        newId = freshId();
       } else if (unsure !== undefined) ({ notice, look } = unsure);
       else if (error instanceof NotAllowed) problem = 'not-allowed';
       else if (error instanceof EditorRefused) refused = error.reason;
@@ -128,8 +131,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
     </>
   )}
   {offices.length > 0 && (
-    <form method="post" action={HERE} class="rule-form editor-form" novalidate>
-      <input type="hidden" name={NEW_ID} value={newId} />
+    <form method="post" action={formAt(HERE, newId)} class="rule-form editor-form" novalidate>
       <fieldset aria-describedby={describedBy(errors['kind'] && 'kind-error')}>
         <legend>What is it?</legend>
         {errors['kind'] && <p class="error" id="kind-error">Problem: {errors['kind']}</p>}
