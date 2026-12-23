@@ -355,4 +355,62 @@ describe.skipIf(!live)('replacing an older issue', () => {
       expect(await db.apply({ ...cut, notInPublic: { member_phone: 1 } })).toMatchObject({ status: 'replaced', notInPublic: { member_phone: 1 } });
     });
   });
+
+  describe('a live one with another members PDF, approved by its hash', () => {
+    let at: Loaded;
+    let next: V3Options & { membersPdf: Uint8Array };
+    let result: LoadResult;
+    let publicCopy: Buffer | string;
+
+    beforeAll(async () => {
+      at = await issue();
+      await db.work();
+      publicCopy = await db.bytesOf(at.first.publicFileId);
+      next = { ...at.options, reference: 'MEMBERS-2', membersPdf: await linesPdf([...SHARED, MEMBERS_ONLY, 'Page 7, read again: walrus.']), replaces: at.named };
+      result = await db.apply(next);
+      await db.work();
+    }, 60_000);
+
+    it('gives members the new one, and the public the very copy it had', async () => {
+      expect(result).toMatchObject({ status: 'replaced', replacedItemId: at.first.itemId, gone: {}, notInPublic: {} });
+      expect(await db.textOf(result.membersFileId, MEMBER)).toContain('walrus');
+      expect(await db.bytesOf(result.publicFileId)).toEqual(publicCopy);
+      expect(await db.answers(at.first.membersFileId)).toEqual([MISSING, MISSING, MISSING]);
+      expect([await found('walrus'), await found('walrus', MEMBER)]).toEqual([0, 1]);
+    });
+
+    it('names both members PDFs in its approval, by sha256', async () => {
+      const { approval_reason: reason } = await db.version(result.itemId);
+      expect(reason).toContain(`, members sha256 ${hex(next.membersPdf)}, replaces the live issue: `);
+      expect(reason).toContain(`public sha256 ${at.named.public}, members sha256 ${at.named.members}, marks gone`);
+    });
+
+    it('is unchanged when run again, and never goes back by an earlier bundle, even once the first files are live again', async () => {
+      expect((await db.apply(next)).status).toBe('unchanged');
+      await db.refused(at.options, /already loaded, and its files, marks or state differ/);
+      const back = await db.apply({ ...at.options, reference: 'BACK', replaces: { ...at.named, members: hex(next.membersPdf) } });
+      expect(back.status).toBe('replaced');
+      // The live files are the ones `next` names, but it was loaded once.
+      await db.refused(next, /this bundle was loaded before/);
+    });
+
+    it('takes one for members only the same way', async () => {
+      const only = await issue({ audience: 'members' });
+      const membersPdf = await linesPdf([...SHARED, 'Second reading.']);
+      expect(await db.apply({ ...only.options, membersPdf, replaces: only.named })).toMatchObject({ status: 'replaced', publicFileId: '', replacedItemId: only.first.itemId });
+    });
+
+    it('is refused with a hash that is not its own, before the database', async () => {
+      const one = await issue();
+      await db.refused({ ...one.options, membersPdf: await MEMBERS('other'), membersSha256: one.named.members, replaces: one.named }, /the members PDF is not the approved one/);
+    });
+
+    it('is refused when it names another members PDF than the live one, loses a marked passage, or changes nothing', async () => {
+      const one = await issue();
+      const membersPdf = await MEMBERS('other');
+      await db.refused({ ...one.options, membersPdf, replaces: { ...one.named, members: hex(membersPdf) } }, /approval\.replaces\.members is not the sha256/);
+      await db.refused({ ...one.options, membersPdf: await linesPdf(SHARED.slice(1)), replaces: one.named }, /marks\[0\]: the quote is not in the text layer of the members PDF/);
+      await db.refused({ ...one.options, reference: 'AGAIN', replaces: one.named }, /the bundle changes nothing of /);
+    });
+  });
 });
