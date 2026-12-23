@@ -190,8 +190,8 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
   const ready = (version: string, db: pg.Pool | pg.Client | pg.PoolClient = pool): Promise<Outcome> => run(db, `UPDATE content_version SET status = 'ready', content_hash = $2, ready_at = now() WHERE id = $1`, [version, randomBytes(32)]);
   const clear = (version: string): Promise<Outcome> =>
     run(pool, `UPDATE content_version SET status = 'cleared', approved_at = now(), approved_by_sub = 'sub-treasurer', approval_kind = 'normal', public_ast = '{"blocks":[]}' WHERE id = $1`, [version]);
-  const publish = async (made: Set): Promise<void> => {
-    for (const step of [await ready(made.version), await clear(made.version)]) if (step.code !== 'ok') throw new Error(`${step.code}: ${step.message}`);
+  const publish = async (made: Set, steps = true): Promise<void> => {
+    for (const step of steps ? [await ready(made.version), await clear(made.version)] : []) if (step.code !== 'ok') throw new Error(`${step.code}: ${step.message}`);
     // One transaction, the live version repointed before the old one is superseded, as Publish does it.
     const client = await pool.connect();
     try {
@@ -512,6 +512,27 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
       await rule('not_needed', 'none');
       await rule('agreed_only', 'none');
       expect(await one(`SELECT sets_open, picture_sets_are_open() AS said FROM picture_rule`)).toEqual({ sets_open: false, said: false });
+    });
+
+    it('stays closed while the app role may not take a picture down, and can always be closed', async () => {
+      const refused = { code: STATE, message: 'sets stay closed until the api can take a picture down' };
+      const open = (value: boolean) => run(owner, `SELECT picture_sets_open($1, 'system:made-up-release', NULL)`, [value]);
+      const TAKE = 'FUNCTION picture_take_down(uuid, boolean, uuid, text, text[], text)';
+      await setsOpen(false);
+      await owner.query(`REVOKE EXECUTE ON ${TAKE} FROM nwfl`);
+      try {
+        expect(await open(true)).toMatchObject(refused);
+        expect((await owner.query(`SELECT picture_sets_are_open() AS open`)).rows).toEqual([{ open: false }]);
+        expect((await open(false)).code).toBe('ok');
+        await owner.query(`GRANT EXECUTE ON ${TAKE} TO nwfl`);
+        expect((await open(true)).code).toBe('ok');
+        // Taken back while open: closing still works, and opening again does not.
+        await owner.query(`REVOKE EXECUTE ON ${TAKE} FROM nwfl`);
+        expect((await open(false)).code).toBe('ok');
+        expect(await open(true)).toMatchObject(refused);
+      } finally {
+        await owner.query(`GRANT EXECUTE ON ${TAKE} TO nwfl`);
+      }
     });
 
     it('is audited each time it changes, as the system, and changes no answer to the two questions', async () => {
@@ -1075,7 +1096,7 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
       for (const nobody of [null, '', ' ', '\t', '\u00a0', '\u200b', '-']) {
         expect(await code(pool, TAKE_DOWN, [id, false, null, nobody, OFFICER]), JSON.stringify(nobody)).toBe(DENIED);
         expect(await code(pool, RULE, ['not_needed', 'none', nobody, ['nwfl-admin']])).toBe(DENIED);
-        expect(await code(pool, `SELECT picture_set_clear($1, $2, NULL)`, [randomUUID(), nobody])).toBe(DENIED);
+        expect(await code(pool, `SELECT picture_set_clear($1, $2, $3, NULL)`, [randomUUID(), nobody, ['nwfl-admin']])).toBe(DENIED);
         expect(await code(pool, CARRY, [randomUUID(), randomUUID(), nobody, PUB])).toBe(DENIED);
         expect(await code(owner, `SELECT picture_sets_open(false, $1, NULL)`, [nobody === null ? null : `system:${nobody}`])).toBe(BAD_VALUE);
       }
@@ -1170,9 +1191,65 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
       }
     });
 
+    it("is cleared by the set's office, the Admin or the system, and by nobody else", async () => {
+      const CLEAR = `SELECT picture_id AS id FROM picture_set_clear($1, $2, $3, NULL)`;
+      const made = await emptySet();
+      for (const [sub, groups] of [
+        ['sub-member', ['nwfl-members']],
+        ['sub-treasurer', [...OFFICER, 'nwfl-office-treasurer']],
+        ['sub-webmaster', [...OFFICER, 'nwfl-webmaster']],
+        ['sub-x', []],
+        ['sub-x', null],
+        ['system', null],
+        ['system:', null],
+        ['system: ', null],
+        ['not system:pictures', null],
+      ] as const) {
+        expect(await code(pool, CLEAR, [made.item, sub, groups]), JSON.stringify([sub, groups])).toBe(DENIED);
+      }
+      const cleared = async (sub: string, groups: string[] | null) => {
+        const id = await reserve(made.item);
+        await pastTheGuards(`UPDATE picture SET created_at = now() - interval '25 hours' WHERE id = $1`, [id]);
+        expect((await pool.query(CLEAR, [made.item, sub, groups])).rows).toEqual([{ id }]);
+        return one(`SELECT actor_kind, actor_sub, actor_groups FROM audit_event WHERE subject_id = $1`, [id]);
+      };
+      expect(await cleared('sub-pub', PUB)).toEqual({ actor_kind: 'user', actor_sub: 'sub-pub', actor_groups: PUB });
+      expect(await cleared('sub-admin', ['nwfl-admin'])).toEqual({ actor_kind: 'user', actor_sub: 'sub-admin', actor_groups: ['nwfl-admin'] });
+      expect(await cleared('system:nightly', null)).toEqual({ actor_kind: 'system', actor_sub: 'system:nightly', actor_groups: [] });
+    });
+
+    it('keeps what any version still under way shows, wherever the item points, and not what a discarded one did', async () => {
+      const clearSet = async (item: string): Promise<string[]> => (await pool.query<{ id: string }>(`SELECT picture_id AS id FROM picture_set_clear($1, 'system:pictures', NULL, NULL)`, [item])).rows.map((r) => r.id);
+      const age = (item: string) => pastTheGuards(`UPDATE picture SET created_at = now() - interval '3 days' WHERE item_id = $1`, [item]);
+      const made = await published(1);
+      const next = await nextVersion(made);
+      await pool.query(CARRY, [made.version, next, 'sub-pub', PUB]);
+      const added = await picture(made.item);
+      await enter(pool, made.item, next, added, 2);
+      await age(made.item);
+      for (const step of [() => Promise.resolve({ code: 'ok' }), () => ready(next), () => clear(next)]) {
+        expect((await step()).code).toBe('ok');
+        // Approved and waiting, or not even that: the item no longer names it as the one in work.
+        await pool.query(`UPDATE content_item SET working_version_id = NULL WHERE id = $1`, [made.item]);
+        expect(await clearSet(made.item)).toEqual([]);
+        await pool.query(`UPDATE content_item SET working_version_id = $2 WHERE id = $1`, [made.item, next]);
+      }
+      await publish({ item: made.item, version: next, pictures: [] }, false);
+      expect(await served(added, 'public')).toBe(true);
+      expect(await clearSet(made.item)).toEqual([]);
+
+      const third = await nextVersion({ ...made, version: next });
+      const dropped = await picture(made.item);
+      await enter(pool, made.item, third, dropped, 1);
+      await age(made.item);
+      expect(await clearSet(made.item)).toEqual([]);
+      expect(await code(pool, `UPDATE content_version SET status = 'discarded' WHERE id = $1`, [third])).toBe('ok');
+      expect(await clearSet(made.item)).toEqual([dropped]);
+    });
+
     it('clears what nothing shows any more: replaced at once, unused after a day; never one that is live or in work', async () => {
       const clearSet = async (item: string): Promise<string[]> =>
-        (await pool.query<{ id: string }>(`SELECT picture_id AS id FROM picture_set_clear($1, 'system:pictures', NULL) ORDER BY 1`, [item])).rows.map((r) => r.id);
+        (await pool.query<{ id: string }>(`SELECT picture_id AS id FROM picture_set_clear($1, 'system:pictures', NULL, NULL) ORDER BY 1`, [item])).rows.map((r) => r.id);
       const age = (id: string) => pastTheGuards(`UPDATE picture SET created_at = now() - interval '25 hours' WHERE id = $1`, [id]);
       const made = await published(2);
       const [a, b] = made.pictures as [string, string];
@@ -1198,8 +1275,7 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
       // A set that was taken down can be restored, so its pictures stay.
       await pool.query(`UPDATE content_item SET state = 'withdrawn', withdrawn_at = now() WHERE id = $1`, [made.item]);
       expect(await clearSet(made.item)).toEqual([]);
-      expect(await code(pool, `SELECT picture_set_clear($1, '', NULL)`, [made.item])).toBe(DENIED);
-      expect(await code(pool, `SELECT picture_set_clear($1, 'system:pictures', NULL)`, [randomUUID()])).toBe(BAD_VALUE);
+      expect(await code(pool, `SELECT picture_set_clear($1, 'system:pictures', NULL, NULL)`, [randomUUID()])).toBe(BAD_VALUE);
     });
   });
 
@@ -1348,7 +1424,7 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
       await pool.query(`DELETE FROM picture_entry WHERE version_id = $1 AND picture_id = $2`, [next, back]);
       await publish({ item: made.item, version: next, pictures: [] });
       const third = await nextVersion({ ...made, version: next });
-      const { waited, outcome } = await during((a) => enter(a, made.item, third, back, 5), (b) => run(b, `SELECT picture_set_clear($1, 'system:pictures', NULL)`, [made.item]));
+      const { waited, outcome } = await during((a) => enter(a, made.item, third, back, 5), (b) => run(b, `SELECT picture_set_clear($1, 'system:pictures', NULL, NULL)`, [made.item]));
       expect([waited, outcome.code]).toEqual([true, 'ok']);
       expect((await one<{ removed_at: Date | null }>(`SELECT removed_at FROM picture WHERE id = $1`, [back])).removed_at).toBeNull();
     });
@@ -1410,7 +1486,7 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
         const made = await set(1, { caption: null, alt_text: null });
         const late = () => pool.query(`UPDATE picture_entry SET caption = 'A late caption' WHERE version_id = $1`, [made.version]);
         expect(await after(late, (c) => run(c, TAKE_DOWN, [made.pictures[0], true, null, 'sub-officer', OFFICER]))).toMatchObject(REFUSED);
-        expect(await after(nothing, (c) => run(c, `SELECT picture_set_clear($1, 'system:pictures', NULL)`, [made.item]))).toMatchObject(REFUSED);
+        expect(await after(nothing, (c) => run(c, `SELECT picture_set_clear($1, 'system:pictures', NULL, NULL)`, [made.item]))).toMatchObject(REFUSED);
         const live = await published(1);
         const next = await nextVersion(live);
         expect(await after(nothing, (c) => run(c, CARRY, [live.version, next, 'sub-pub', PUB]))).toMatchObject(REFUSED);

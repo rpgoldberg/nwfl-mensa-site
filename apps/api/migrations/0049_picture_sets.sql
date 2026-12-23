@@ -15,7 +15,9 @@
 -- What the database holds, whatever the api does:
 --   * CLOSED     sets start closed: while they are, no version of one becomes ready, approved or published, and
 --                picture_servable gives nothing to anyone. Only the schema's owner opens them, with picture_sets_open,
---                as a step of the release after the api that shows them is live. The app role cannot, for any caller.
+--                as a step of the release after the api that shows them is live, and not before the app role may call
+--                picture_take_down: no set is public that nobody can take a picture out of. The app role cannot, for any
+--                caller.
 --   * READY      a set becomes ready, is approved and is published (again) only while picture_set_problems says nothing:
 --                1 to 20 pictures, all stored, every question answered, none "not sure", every text one that a reader
 --                can see (picture_text_letters). (At publishing a picture taken down since the approval is let through,
@@ -31,7 +33,7 @@
 --                its layout or printed in every issue. A piece that is not there yet, being made in the same statement, is
 --                refused too: its kind is not known.
 --   * REMOVED    for good: picture_take_down (any officer, the Admin or the Webmaster) and picture_set_clear (pictures
---                no version in use shows) are the only ways, and nothing brings a picture back.
+--                no version under way shows; the set's office, the Admin or the system) are the only ways, and nothing brings a picture back.
 --   * CARRY      picture_set_carry gives a version made from the live one the same pictures, facts and places, but no
 --                removed picture. A draft whose carry was forgotten has no pictures, so it cannot become ready.
 --   * SERVED     picture_servable says whether an audience may be given a picture now. It fails closed. It is asked for each
@@ -289,9 +291,9 @@ BEGIN
 END
 $fn$;
 
---    What a reader can read of a text: its letters and digits, of any script, in lower case; '' for none. The collation
+--    What a reader can read of a text: its letters, of any script, and the digits 0 to 9, in lower case; '' for none. The collation
 --    is named, so the answer does not depend on the server's locale. PostgreSQL counts marks (accents, vowel signs) and
---    four fillers as letters; alone they are nothing to read, so they are taken out by name. A character the api calls
+--    six blanks as letters; alone they are nothing to read, so they are taken out by name. A character the api calls
 --    unseen (src/platform/seen.ts) therefore never counts here; a symbol is seen there and does not count here: an emoji
 --    is no description. The tests ask both about every character, and about one list of texts (test/helpers/seen-texts.ts).
 CREATE FUNCTION picture_text_letters(p_text text) RETURNS text
@@ -317,7 +319,7 @@ CREATE FUNCTION picture_text_letters(p_text text) RETURNS text
     '\U0001182C-\U00011838\U00011930-\U0001193C\U00011940\U00011942\U000119D1-\U000119DF\U000119E4\U00011A01-\U00011A0A'
     '\U00011A35-\U00011A39\U00011A3B-\U00011A3E\U00011A51-\U00011A5B\U00011A8A-\U00011A97\U00011C2F-\U00011C3E'
     '\U00011C92-\U00011CB6\U00011D31-\U00011D43\U00011D47\U00011D8A-\U00011D96\U00011EF3-\U00011F01\U00011F03'
-    '\U00011F34-\U00011F40\U0001611E-\U0001612E\U00016F4F\U00016F51-\U00016F92\U00016FF0-\U00016FF1\U0001BC9E'
+    '\U00011F34-\U00011F40\U00013441-\U00013442\U0001611E-\U0001612E\U00016F4F\U00016F51-\U00016F92\U00016FF0-\U00016FF1\U0001BC9E'
     '\U0001E000-\U0001E02A\U0001E08F\U0001E947'
     ']', '', 'g'))
 $fn$;
@@ -331,6 +333,9 @@ DECLARE
 BEGIN
   IF p_open IS NULL OR coalesce(p_by, '') !~ '^system:.*[A-Za-z0-9]' THEN
     RAISE EXCEPTION 'say whether sets are open, and which system step says so' USING ERRCODE = '22023';
+  END IF;
+  IF p_open AND NOT has_function_privilege('nwfl', 'picture_take_down(uuid, boolean, uuid, text, text[], text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'sets stay closed until the api can take a picture down' USING ERRCODE = '55000';
   END IF;
   SELECT r.sets_open INTO v_was FROM picture_rule r FOR UPDATE;
   IF NOT FOUND THEN
@@ -698,20 +703,28 @@ BEGIN
 END
 $fn$;
 
--- Removes the set's pictures that neither its live version nor its working one shows: at once those a replaced version
--- showed, and after a day those that never went out (an officer may still be adding them). A set that was taken down
--- keeps its live version, so its pictures stay for a restore.
-CREATE FUNCTION picture_set_clear(p_item uuid, p_sub text, p_trace text) RETURNS TABLE (picture_id uuid, removal text)
+-- Removes the set's pictures that no version under way shows, whatever the item points to: those in a version that is
+-- neither superseded nor discarded are kept. At once those a replaced version showed, and after a day those that never
+-- went out (an officer may still be adding them). A set that was taken down keeps its live version, so its pictures stay
+-- for a restore. For the set's office or the Admin, or 'system:<the job>', a name no token can carry.
+CREATE FUNCTION picture_set_clear(p_item uuid, p_sub text, p_groups text[], p_trace text) RETURNS TABLE (picture_id uuid, removal text)
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $fn$
 #variable_conflict use_column
+DECLARE
+  v_office uuid;
+  v_system boolean := coalesce(p_sub, '') ~ '^system:.*[A-Za-z0-9]';
 BEGIN
   IF coalesce(p_sub, '') !~ '[A-Za-z0-9]' THEN
     RAISE EXCEPTION 'clearing pictures needs who does it' USING ERRCODE = '42501';
   END IF;
   PERFORM picture_read_committed();
-  PERFORM 1 FROM content_item i WHERE i.id = p_item AND i.kind = 'picture_set' FOR UPDATE;
+  SELECT i.office_id INTO v_office FROM content_item i WHERE i.id = p_item AND i.kind = 'picture_set' FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'no such picture set' USING ERRCODE = '22023';
+  END IF;
+  IF NOT v_system AND NOT coalesce('nwfl-admin' = ANY (p_groups)
+       OR EXISTS (SELECT 1 FROM office o WHERE o.id = v_office AND 'nwfl-office-' || o.slug = ANY (p_groups)), false) THEN
+    RAISE EXCEPTION 'only the set''s office, the Admin or the system clears its pictures' USING ERRCODE = '42501';
   END IF;
   -- Locked first, looked at after: a picture being put into a draft meanwhile is seen there.
   PERFORM 1 FROM picture p WHERE p.item_id = p_item AND p.removed_at IS NULL ORDER BY p.id FOR UPDATE;
@@ -722,13 +735,13 @@ BEGIN
                                               WHERE e.picture_id = q.id AND v.status = 'superseded') THEN 'replaced' ELSE 'unused' END AS removal
                 FROM picture q
                WHERE q.item_id = p_item AND q.removed_at IS NULL
-                 AND NOT EXISTS (SELECT 1 FROM picture_entry e JOIN content_item i ON e.version_id IN (i.live_version_id, i.working_version_id)
-                                  WHERE e.picture_id = q.id AND i.id = p_item)) c
+                 AND NOT EXISTS (SELECT 1 FROM picture_entry e JOIN content_version v ON v.id = e.version_id
+                                  WHERE e.picture_id = q.id AND v.status NOT IN ('superseded', 'discarded'))) c
        WHERE p.id = c.id AND (c.removal = 'replaced' OR p.created_at < now() - interval '1 day')
       RETURNING p.id, p.removal, p.stored_at
     ), said AS (
-      INSERT INTO audit_event (trace_id, actor_kind, actor_sub, action, subject_kind, subject_id, item_id, from_state, to_state, payload)
-        SELECT p_trace, CASE WHEN p_sub LIKE 'system:%' THEN 'system' ELSE 'user' END, p_sub, 'picture_cleared', 'picture', c.id::text, p_item,
+      INSERT INTO audit_event (trace_id, actor_kind, actor_sub, actor_groups, action, subject_kind, subject_id, item_id, from_state, to_state, payload)
+        SELECT p_trace, CASE WHEN v_system THEN 'system' ELSE 'user' END, p_sub, coalesce(p_groups, '{}'), 'picture_cleared', 'picture', c.id::text, p_item,
                CASE WHEN c.stored_at IS NULL THEN 'reserved' ELSE 'stored' END, 'removed', jsonb_build_object('removal', c.removal) FROM cleared c
     )
     SELECT c.id, c.removal FROM cleared c;
@@ -820,7 +833,7 @@ REVOKE EXECUTE ON FUNCTION picture_sets_are_open(), picture_sets_hold(), picture
   content_item_picture_set_published(), picture_sets_open(boolean, text, text), picture_set_in_no_issue(), picture_rule_refuses(text, text, text), picture_set_problems(uuid, text), content_item_picture_set_kind(),
   content_version_picture_set(), picture_never_emptied(), picture_guard(), picture_rendition_guard(), picture_draft_only(uuid),
   picture_entry_guard(), picture_place_guard(), picture_rule_set(text, text, text, text[], text),
-  picture_take_down(uuid, boolean, uuid, text, text[], text), picture_set_clear(uuid, text, text),
+  picture_take_down(uuid, boolean, uuid, text, text[], text), picture_set_clear(uuid, text, text[], text),
   picture_set_carry(uuid, uuid, text, text[], text), picture_servable(uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION picture_sets_are_open(), picture_sets_hold(), picture_read_committed(), picture_text_letters(text), picture_set_step(uuid, text, boolean),
   picture_rule_refuses(text, text, text), picture_set_problems(uuid, text), picture_draft_only(uuid),
