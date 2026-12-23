@@ -154,7 +154,7 @@ describe('parseBundle', () => {
     expect(bundle.office).toBe('editor');
     expect(bundle.approval.reference).toBe('PUBCOPY');
     expect(bundle.approval.membersSha256).toBe(sha256(bundle.pdfs.members).toString('hex'));
-    expect(Buffer.from(bundle.pdfs.public).subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    expect(Buffer.from(bundle.pdfs.public as Uint8Array).subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(Buffer.from(bundle.pdfs.members).subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(bundle.marks).toEqual(MARKS);
   });

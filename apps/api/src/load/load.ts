@@ -127,6 +127,8 @@ export const FORMAT_V2 = 'nwfl-issue/2';
 export const FORMAT_V3 = 'nwfl-issue/3';
 /** What approval.nothingToMark says, word for word, when a bundle has no marks (nwfl-issue/3): never an empty list by accident. */
 export const NOTHING_TO_MARK = 'every page was read and nothing needs a mark';
+/** What approval.nothingCut says, word for word, when one PDF is both files (nwfl-issue/3): never the members PDF by accident. */
+export const NOTHING_CUT = 'the public PDF is the whole issue: nothing was cut from it';
 
 /** How many marks, by category; a category with none is left out. */
 export type MarkCounts = Partial<Record<MarkCategory, number>>;
@@ -139,14 +141,16 @@ export interface Mark {
 export interface Bundle {
   format: typeof FORMAT | typeof FORMAT_V2 | typeof FORMAT_V3;
   issue: Issue;
+  /** Who the issue is for: everyone (nwfl-issue/1 and /2 always), or members only, with no public file and nothing said to the public. */
+  audience: 'everyone' | 'members';
   /** The slug of the office the issue is posted as. */
   office: string;
   /**
-   * linksSha256: only with links. revises: the sha256 of the live public original this bundle replaces; with it,
+   * publicInputHash: with a public PDF. linksSha256: only with links. revises: the sha256 of the live public original this bundle replaces; with it,
    * and only then, how many live marks are gone from the public file and how many added ones are not in it, by category.
    */
-  approval: { reference: string; marksSha256: string; publicInputHash: string; membersSha256: string; linksSha256?: string; revises?: string; goneMarks?: MarkCounts; notInPublic?: MarkCounts };
-  pdfs: { public: Uint8Array; members: Uint8Array };
+  approval: { reference: string; marksSha256: string; publicInputHash?: string; membersSha256: string; linksSha256?: string; revises?: string; goneMarks?: MarkCounts; notInPublic?: MarkCounts };
+  pdfs: { public?: Uint8Array; members: Uint8Array };
   marks: Mark[];
   /** Always in nwfl-issue/2, never in /1. */
   links?: IssueLinks;
@@ -155,6 +159,7 @@ export interface Bundle {
 export interface LoadResult {
   status: 'loaded' | 'unchanged' | 'replaced';
   itemId: string;
+  /** '' for an issue loaded for members only: it has no public file. */
   publicFileId: string;
   membersFileId: string;
   marks: number;
@@ -229,13 +234,19 @@ const inWords = (counts: MarkCounts = {}): string =>
     .sort()
     .join(', ') || 'none';
 
+const FILE_AUDIENCES = ['public', 'members'] as const;
+
 /** A bundle, checked whole before anything touches the database. */
 export function parseBundle(input: unknown): Bundle {
   const json = object(input, 'the bundle');
   const format = own(json, 'format');
   if (format !== FORMAT && format !== FORMAT_V2 && format !== FORMAT_V3) throw new LoadError(`the bundle's format must be ${FORMAT}, ${FORMAT_V2} or ${FORMAT_V3}`);
   const v3 = format === FORMAT_V3;
-  known(json, 'the bundle', ['format', 'issue', 'office', 'approval', 'pdfs', 'marks', ...(format === FORMAT ? [] : ['links'])]);
+  const audience = v3 ? own(json, 'audience') : 'everyone';
+  const forMembers = audience === 'members';
+  // Links are approved for two files (links.ts), so an issue for members only has none.
+  known(json, 'the bundle', ['format', ...(v3 ? ['audience'] : []), 'issue', 'office', 'approval', 'pdfs', 'marks', ...(format === FORMAT || forMembers ? [] : ['links'])]);
+  if (audience !== 'everyone' && audience !== 'members') throw new LoadError('audience must be everyone or members');
   const linked = format === FORMAT_V2 || (v3 && Object.hasOwn(json, 'links'));
 
   const issue = v3 ? parseOlderIssue(own(json, 'issue')) : parseIssue(own(json, 'issue'));
@@ -244,12 +255,12 @@ export function parseBundle(input: unknown): Bundle {
 
   const approvalJson = object(own(json, 'approval'), 'approval');
   const replaces = !v3 && Object.hasOwn(approvalJson, 'revises');
-  known(approvalJson, 'approval', ['reference', 'marksSha256', 'publicInputHash', 'membersSha256', ...(v3 ? ['nothingToMark'] : ['revises']), ...(replaces ? ['goneMarks', 'notInPublic'] : []), ...(linked ? ['linksSha256'] : [])]);
+  known(approvalJson, 'approval', ['reference', 'marksSha256', ...(forMembers ? [] : ['publicInputHash']), 'membersSha256', ...(v3 ? ['nothingToMark', ...(forMembers ? [] : ['nothingCut'])] : ['revises']), ...(replaces ? ['goneMarks', 'notInPublic'] : []), ...(linked ? ['linksSha256'] : [])]);
   const approval: Bundle['approval'] = {
     // A reply tag (PUBCOPY, ML-H7): no free text, so no name.
     reference: matching(own(approvalJson, 'reference'), REFERENCE, 'approval.reference', 'a reply tag: capital letters, digits and hyphens'),
     marksSha256: matching(own(approvalJson, 'marksSha256'), HEX64, 'approval.marksSha256', '64 lower-case hex digits'),
-    publicInputHash: matching(own(approvalJson, 'publicInputHash'), HEX64, 'approval.publicInputHash', '64 lower-case hex digits'),
+    ...(forMembers ? {} : { publicInputHash: matching(own(approvalJson, 'publicInputHash'), HEX64, 'approval.publicInputHash', '64 lower-case hex digits') }),
     // The members PDF has no copy hash to approve: its own sha256 binds it.
     membersSha256: matching(own(approvalJson, 'membersSha256'), HEX64, 'approval.membersSha256', '64 lower-case hex digits'),
     ...(linked ? { linksSha256: matching(own(approvalJson, 'linksSha256'), HEX64, 'approval.linksSha256', '64 lower-case hex digits') } : {}),
@@ -263,12 +274,15 @@ export function parseBundle(input: unknown): Bundle {
   };
 
   const pdfsJson = object(own(json, 'pdfs'), 'pdfs');
-  known(pdfsJson, 'pdfs', ['public', 'members']);
-  const pdfs = { public: pdf(own(pdfsJson, 'public'), 'pdfs.public'), members: pdf(own(pdfsJson, 'members'), 'pdfs.members') };
-  const members = sha256(pdfs.members).toString('hex');
+  known(pdfsJson, 'pdfs', forMembers ? ['members'] : FILE_AUDIENCES);
+  const pdfs: Bundle['pdfs'] = { ...(forMembers ? {} : { public: pdf(own(pdfsJson, 'public'), 'pdfs.public') }), members: pdf(own(pdfsJson, 'members'), 'pdfs.members') };
+  const members = hexSha256(pdfs.members);
   if (members !== approval.membersSha256) throw new LoadError(`the members PDF is not the approved one: its sha256 is ${members}`);
-  if (replaces && members === sha256(pdfs.public).toString('hex')) throw new LoadError("the bundle's public PDF is the members PDF: the public is never given the members file");
-  if (approval.revises === sha256(pdfs.public).toString('hex')) throw new LoadError('approval.revises names the bundle\'s own public PDF: it names the live one it replaces');
+  const publicSha256 = pdfs.public === undefined ? undefined : hexSha256(pdfs.public);
+  if (replaces && members === publicSha256) throw new LoadError("the bundle's public PDF is the members PDF: the public is never given the members file");
+  if (v3 && members === publicSha256 && approvalJson['nothingCut'] !== NOTHING_CUT) throw new LoadError(`the bundle's public PDF is the members PDF: approval.nothingCut must say "${NOTHING_CUT}"`);
+  if (Object.hasOwn(approvalJson, 'nothingCut') && members !== publicSha256) throw new LoadError('approval.nothingCut says nothing was cut from the public PDF, and it is not the members PDF');
+  if (replaces && approval.revises === publicSha256) throw new LoadError('approval.revises names the bundle\'s own public PDF: it names the live one it replaces');
 
   const marks = marksOf(own(json, 'marks'));
   if (v3) {
@@ -278,28 +292,36 @@ export function parseBundle(input: unknown): Bundle {
   } else if (marks.length === 0) throw new LoadError('the bundle has no marks: a public file is never loaded without them');
   const computed = marksSha256(marks);
   if (computed !== approval.marksSha256) throw new LoadError(`the marks are not the approved ones: their sha256 is ${computed}`);
-  if (!linked) return { format, issue, office, approval, pdfs, marks };
+  if (!linked) return { format, issue, audience, office, approval, pdfs, marks };
   const links = parseLinks(own(json, 'links'));
   // The links are approved for these two files (CONTRACT item 4): the public PDF's sha256 and the approved members one.
-  const linksHash = linksSha256({ public: sha256(pdfs.public).toString('hex'), members }, links);
+  const linksHash = linksSha256({ public: publicSha256 as string, members }, links);
   if (linksHash !== approval.linksSha256) throw new LoadError(`the links are not the approved ones: their sha256 is ${linksHash}`);
-  return { format, issue, office, approval, pdfs, marks, links };
+  return { format, issue, audience, office, approval, pdfs, marks, links };
 }
 
 /** The loader as the audit log's actor: audit.ts records a caller that holds no token as the system. */
 const LOADER_CALLER: Caller = Object.freeze({ kind: 'anonymous', subject: LOADER, groups: Object.freeze([]), scopes: Object.freeze([]), audience: 'public' });
-const FILE_AUDIENCES = ['public', 'members'] as const;
 const sha256 = (bytes: Uint8Array): Buffer => createHash('sha256').update(bytes).digest();
+const hexSha256 = (bytes: Uint8Array): string => sha256(bytes).toString('hex');
+/** The bundle's files, by audience: one for an issue for members only, else both. */
+const filesOf = (bundle: Bundle): Array<{ audience: (typeof FILE_AUDIENCES)[number]; bytes: Uint8Array }> =>
+  FILE_AUDIENCES.flatMap((audience) => {
+    const bytes = bundle.pdfs[audience];
+    return bytes === undefined ? [] : [{ audience, bytes }];
+  });
 
 /** An issue's title and number in words. */
 const titled = ({ title, summary }: Contract): string => `${title} (${summary === '' ? 'no volume or number' : summary})`;
 
 /** The self_breakglass reason: the operator's approval reference and the hashes approved with it; in nwfl-issue/3 also what the issue is called and who posts it. */
-const approvalReason = ({ format, issue, office, approval, marks }: Bundle): string =>
+const approvalReason = ({ format, issue, audience, office, approval, pdfs, marks }: Bundle): string =>
   `Issue loader, approved as ${approval.reference}` +
-  (format === FORMAT_V3 ? ` for everyone: ${titled(issueContract(issue))}, posted as ${office}` : '') +
+  (format === FORMAT_V3 ? ` for ${audience === 'members' ? 'members only' : 'everyone'}: ${titled(issueContract(issue))}, posted as ${office}` : '') +
   (marks.length === 0 ? `: ${NOTHING_TO_MARK} (marks sha256 ${approval.marksSha256})` : `: marks sha256 ${approval.marksSha256}`) +
-  `, public inputHash ${approval.publicInputHash}, members sha256 ${approval.membersSha256}` +
+  (approval.publicInputHash === undefined ? '' : `, public inputHash ${approval.publicInputHash}`) +
+  `, members sha256 ${approval.membersSha256}` +
+  (format === FORMAT_V3 && pdfs.public !== undefined && hexSha256(pdfs.public) === approval.membersSha256 ? `, ${NOTHING_CUT}` : '') +
   (approval.linksSha256 === undefined ? '' : `, links sha256 ${approval.linksSha256}`) +
   (approval.revises === undefined ? '' : `, revises public sha256 ${approval.revises}, marks gone from public: ${inWords(approval.goneMarks)}, added marks not in public: ${inWords(approval.notInPublic)}`);
 
@@ -323,27 +345,28 @@ async function unchanged(client: TxClient, bundle: Bundle, slug: string, existin
     throw new LoadError(`${slug} was edited after loading: the loader never revises an issue`);
   }
   const files = await loadedFiles(client, existing.live_version_id as string);
-  const publicFile = fileOf(files, 'public', sha256(bundle.pdfs.public));
-  const membersFile = fileOf(files, 'members', sha256(bundle.pdfs.members));
+  const held = filesOf(bundle).map(({ audience, bytes }) => fileOf(files, audience, sha256(bytes)));
+  const publicFile = bundle.pdfs.public === undefined ? undefined : held[0];
+  const membersFile = held.at(-1);
   const marks = (await client.query<Mark>(`SELECT quote, category FROM redaction_mark WHERE content_item_id = $1 AND status = 'active'`, [existing.id])).rows;
   if (
     existing.state !== 'published' ||
     // Defence only: an approved version's files are frozen (0011), so a loaded issue cannot gain or lose one.
-    files.length !== 2 ||
-    publicFile === undefined ||
+    files.length !== held.length ||
+    held.includes(undefined) ||
     membersFile === undefined ||
     marksSha256(marks) !== marksSha256(bundle.marks)
   ) {
     throw new LoadError(`${slug} is already loaded, and its files, marks or state differ from the bundle's: the loader never revises an issue`);
   }
   // nwfl-issue/1 knows no links: links attached since (attach.ts) are the links command's to compare.
-  if (bundle.links !== undefined) {
+  if (bundle.links !== undefined && publicFile !== undefined) {
     const stored = await storedLinks(client, { public: publicFile.id, members: membersFile.id });
     const files = { public: publicFile.sha256.toString('hex'), members: membersFile.sha256.toString('hex') };
     if (linksSha256(files, stored.links) !== linksSha256(files, bundle.links)) throw new LoadError(`${slug} is already loaded with other links: the loader never revises an issue`);
   }
   if (existing.approval_reason !== approvalReason(bundle)) throw new LoadError(`${slug} is already loaded under another approval: the loader never revises an issue`);
-  return { status: 'unchanged', itemId: existing.id, publicFileId: publicFile.id, membersFileId: membersFile.id, marks: marks.length };
+  return { status: 'unchanged', itemId: existing.id, publicFileId: publicFile?.id ?? '', membersFileId: membersFile.id, marks: marks.length };
 }
 
 /** What a replacement does once the new item's marks are anchored: its checks, then the old item set aside and the slug handed over. */
@@ -357,12 +380,12 @@ async function loadIssue(client: TxClient, bundle: Bundle, contract: Contract, r
   // The live issue holds the slug until `replacing` has set it aside.
   const slug = replacing === undefined ? contract.slug : `${contract.slug}-new-${itemId}`;
   await client.query(`INSERT INTO content_item (id, slug, kind, office_id) VALUES ($1, $2, 'document', $3)`, [itemId, slug, office.id]);
-  // Public visibility, on the website only: never the newsletter or email, so ExportEdition never picks it up.
+  // Public visibility (members, for an issue for members only: readable.ts then names it to no one else), on the website only: never the newsletter or email, so ExportEdition never picks it up.
   let version = (
     await client.query<VersionRow>(
       `INSERT INTO content_version (item_id, n, title, summary, visibility, created_by_sub, acting_office_id, target_website, target_newsletter, target_email)
-       VALUES ($1, 1, $2, $3, 'public', $4, $5, true, false, false) RETURNING *`,
-      [itemId, contract.title, contract.summary, LOADER, office.id],
+       VALUES ($1, 1, $2, $3, $6, $4, $5, true, false, false) RETURNING *`,
+      [itemId, contract.title, contract.summary, LOADER, office.id, bundle.audience === 'members' ? 'members' : 'public'],
     )
   ).rows[0] as VersionRow;
   await addEditor(client, version.id, LOADER);
@@ -371,9 +394,8 @@ async function loadIssue(client: TxClient, bundle: Bundle, contract: Contract, r
   await recordAudit(client, LOADER_CALLER, { ...common, action: 'create', subjectKind: 'content_item', subjectId: itemId, toState: 'draft', actingOfficeId: office.id });
 
   // Both files before approval (an approved version's files are frozen, 0011). Random ids, never derived.
-  const ids = { public: randomUUID(), members: randomUUID() };
-  for (const audience of FILE_AUDIENCES) {
-    const bytes = bundle.pdfs[audience];
+  const ids = { public: bundle.pdfs.public === undefined ? '' : randomUUID(), members: randomUUID() };
+  for (const { audience, bytes } of filesOf(bundle)) {
     await client.query(
       `INSERT INTO stored_file (id, version_id, object_key, filename, mime_type, size_bytes, sha256, audience) VALUES ($1, $2, $3, $4, 'application/pdf', $5, $6, $7)`,
       [ids[audience], version.id, `pdf_original/${ids[audience]}`, audience === 'public' ? `${contract.slug}.pdf` : `${contract.slug}-members.pdf`, bytes.length, sha256(bytes), audience],
@@ -381,13 +403,13 @@ async function loadIssue(client: TxClient, bundle: Bundle, contract: Contract, r
     await recordAudit(client, LOADER_CALLER, { ...common, action: 'file_added', subjectKind: 'stored_file', subjectId: ids[audience], payload: { audience } });
   }
   // As the version's writer, with no groups (0015 pdf_original_put, 0020 redaction_mark_add_file).
-  for (const audience of FILE_AUDIENCES) await storeOriginal(client, { fileId: ids[audience], bytes: bundle.pdfs[audience], sub: LOADER, groups: [] });
+  for (const { audience, bytes } of filesOf(bundle)) await storeOriginal(client, { fileId: ids[audience], bytes, sub: LOADER, groups: [] });
   await addFileMarks(client, { itemId, marks: bundle.marks, sub: LOADER, groups: [] }).catch((error: unknown) => {
     throw error instanceof FileMarkError ? new LoadError(error.message) : error;
   });
   // The links before the input hash, which will name them (L3); a file with none attaches nothing.
   const links = bundle.links;
-  if (links !== undefined) {
+  if (links !== undefined && bundle.pdfs.public !== undefined) {
     // The files the links hash names are the originals just stored (CONTRACT item 4), and no target holds a withheld quote (item 5).
     await approvedFiles(client, version.id, { public: sha256(bundle.pdfs.public).toString('hex'), members: bundle.approval.membersSha256 }, `${contract.slug}'s files are not the bundle's`);
     refuseWithheldTargets(links, await withheldQuotes(client, itemId));
@@ -400,7 +422,7 @@ async function loadIssue(client: TxClient, bundle: Bundle, contract: Contract, r
 
   await replacing?.(itemId, ids);
   // What the public will be given, from the policy, the marks and the links as they now stand in this transaction.
-  await checkPublicInputs(client, ids.public, bundle.approval.publicInputHash);
+  if (bundle.approval.publicInputHash !== undefined) await checkPublicInputs(client, ids.public, bundle.approval.publicInputHash);
 
   version = await readyVersion(client, { id: itemId, state: 'draft' }, version, { targets: { website: true, newsletter: false, email: false }, editionId: null, printAsIs: false });
   await recordAudit(client, LOADER_CALLER, {
@@ -460,7 +482,7 @@ async function replaceIssue(client: TxClient, bundle: Bundle, contract: Contract
   if (existing.created_by_sub !== LOADER || existing.working_version_id !== null) throw new LoadError(`${slug} was edited after loading: its files are not replaced`);
   const files = await loadedFiles(client, existing.live_version_id as string);
   // This very bundle, already applied (or refused as any repeat that differs in its marks, links or approval is).
-  if (fileOf(files, 'public', sha256(bundle.pdfs.public)) !== undefined) return unchanged(client, bundle, slug, existing);
+  if (fileOf(files, 'public', sha256(bundle.pdfs.public as Uint8Array)) !== undefined) return unchanged(client, bundle, slug, existing);
   const publicFile = fileOf(files, 'public', Buffer.from(bundle.approval.revises as string, 'hex'));
   if (publicFile === undefined) throw new LoadError(`approval.revises is not the sha256 of ${slug}'s live public original: nothing is replaced`);
   const membersFile = fileOf(files, 'members', sha256(bundle.pdfs.members));
@@ -605,7 +627,7 @@ export async function runLoad(argv: string[], env: Env, stdin: Stdin, say: (line
     // Inside the try: refused connection settings (PGSSLMODE) end the run like any failure, never as a crash.
     pool = createPool(env);
     const result = await applyBundle(pool, bundle);
-    say(`${result.status}: item ${result.itemId}, public file ${result.publicFileId}, members file ${result.membersFileId}, ${result.marks} marks${replacement(result)}`);
+    say(`${result.status}: item ${result.itemId}, ${result.publicFileId === '' ? 'no public file' : `public file ${result.publicFileId}`}, members file ${result.membersFileId}, ${result.marks} marks${replacement(result)}`);
     return 0;
   } catch (error) {
     if (error instanceof LoadError) {

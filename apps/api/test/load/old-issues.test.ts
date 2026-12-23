@@ -1,12 +1,15 @@
 // LOAD-OLD: the older issues (nwfl-issue/3) on a migrated database, with the real API, PDF engine and
 // search index. Every person here is made up.
+import { randomUUID } from 'node:crypto';
+import { Code, ConnectError } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { NOTHING_TO_MARK, marksSha256 } from '../../src/load/load.js';
-import { MEMBER } from '../helpers/api.js';
-import { live } from '../helpers/pg.js';
+import { applyLinksBundle, parseLinksBundle } from '../../src/load/attach.js';
+import { type LoadResult, NOTHING_TO_MARK, marksSha256, runLoad } from '../../src/load/load.js';
+import { MEMBER, as } from '../helpers/api.js';
+import { APP, APP_PW, live, urlFor } from '../helpers/pg.js';
 import { linesPdf } from '../pdf/fixtures.js';
 import { type IssueDb, issueDb } from './issue-db.js';
-import { KEPT, MARKS, MEMBERS_ONLY, type V3Options, bundleJson, membersPdf, publicInputHash, publicPdf, sha256 } from './bundle.js';
+import { ADDRESS, EMAIL, KEPT, MARKS, MEMBERS_ONLY, NAME, PHONE, type V3Options, bundleJson, linksBundleJson, membersPdf, publicInputHash, publicPdf, sha256, stdinOf, v3Json } from './bundle.js';
 
 const hex = (bytes: Uint8Array): string => sha256(bytes).toString('hex');
 
@@ -86,4 +89,123 @@ describe.skipIf(!live)('an older issue', () => {
     // The same files with something marked is another approval.
     await db.refused({ ...options, marks: [{ quote: KEPT, category: 'member_name' }], nothingToMark: undefined }, /already loaded, and its files, marks or state differ/);
   }, 60_000);
+
+  describe('for members only', () => {
+    let options: V3Options;
+    let loaded: LoadResult;
+    /** What the public is told when it asks for an address, whole: the code, the words and the headers. */
+    const asked = async (call: Promise<unknown>) => {
+      const error = await call.then(
+        () => new Error('it answered'),
+        (caught: unknown) => caught,
+      );
+      const { code, message, metadata, details } = ConnectError.from(error);
+      return { code, message, details, headers: [...metadata.keys()].filter((name) => name !== 'date').sort() };
+    };
+    const read = async (fileId: string) => {
+      for await (const _part of db.content.readFile({ fileId }, {})) void _part;
+    };
+    /** Every published item the reader is listed, of every kind, page by page. */
+    const listed = async (who: { headers?: Record<string, string> }) => {
+      const items = [];
+      let pageToken = '';
+      do {
+        const page = await db.content.listPublishedItems({ pageSize: 2, pageToken }, who);
+        items.push(...page.items);
+        ({ nextPageToken: pageToken } = page);
+      } while (pageToken !== '');
+      return items;
+    };
+
+    beforeAll(async () => {
+      options = { period: '1989-05', audience: 'members', volume: 77, number: 5, membersPdf: await linesPdf(['Pensa Mensa', `Host: ${NAME}`, `Call ${PHONE}`, `At ${ADDRESS}`, `Write ${EMAIL}`, 'Zanzibar puzzle night.']) };
+      const before = { list: (await listed({})).map((item) => item.id), search: (await db.search('Pensa Mensa')).hits.length };
+      loaded = await db.apply(options);
+      await db.work();
+      expect({ list: (await listed({})).map((item) => item.id), search: (await db.search('Pensa Mensa')).hits.length }).toEqual(before);
+    }, 60_000);
+
+    it('is one members item with one file, published by the loader, under an approval that says so', async () => {
+      expect(loaded).toMatchObject({ status: 'loaded', publicFileId: '', marks: MARKS.length });
+      expect(await db.item(loaded.itemId)).toEqual({ slug: 'pensa-mensa-1989-05', state: 'published' });
+      expect(await db.version(loaded.itemId)).toMatchObject({
+        title: 'Pensa Mensa, May 1989',
+        visibility: 'members',
+        approval_reason:
+          `Issue loader, approved as ARCHIVE for members only: Pensa Mensa, May 1989 (Volume 77, Number 5), posted as editor: marks sha256 ${marksSha256(MARKS)}, members sha256 ${hex(options.membersPdf as Uint8Array)}`,
+      });
+      const { rows } = await db.api.pool.query(`SELECT id, audience FROM stored_file WHERE version_id = $1`, [(await db.version(loaded.itemId)).id]);
+      expect(rows).toEqual([{ id: loaded.membersFileId, audience: 'members' }]);
+    });
+
+    it('is not there for the public: its address, its id and its file answer as ones that never existed', async () => {
+      const nobody = randomUUID();
+      const noItem = await asked(db.content.getPublishedItem({ slug: 'pensa-mensa-1989-06' }, {}));
+      expect(noItem).toMatchObject({ code: Code.NotFound });
+      expect(await asked(db.content.getPublishedItem({ slug: 'pensa-mensa-1989-05' }, {}))).toEqual(noItem);
+      expect(await asked(db.content.getPublishedItem({ slug: loaded.itemId }, {}))).toEqual(await asked(db.content.getPublishedItem({ slug: nobody }, {})));
+      const noFile = await asked(read(nobody));
+      expect(noFile).toMatchObject({ code: Code.NotFound });
+      expect(await asked(read(loaded.membersFileId))).toEqual(noFile);
+    });
+
+    it('gives the public no title, no summary, no hit and no count, in any list or search', async () => {
+      const all = await listed({});
+      expect(all.map((item) => item.id)).not.toContain(loaded.itemId);
+      for (const query of ['May 1989', 'Volume 77', 'Zanzibar puzzle', NAME]) {
+        const { hits, hasMore } = await db.search(query);
+        expect({ query, hits: hits.filter((hit) => JSON.stringify(hit.hit.value, (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v)).includes('1989')), hasMore }).toEqual({ query, hits: [], hasMore: false });
+      }
+      expect((await db.search('Zanzibar puzzle')).hits).toEqual([]);
+      const [publicPages, membersPages, publicItem, membersItem] = await db.indexed(loaded.itemId);
+      expect({ publicPages, publicItem, membersItem }).toEqual({ publicPages: 0, publicItem: 0, membersItem: 1 });
+      expect(membersPages).toBeGreaterThan(0);
+      // Nor does the record of what was given say the public was given anything.
+      const { rows } = await db.api.pool.query(`SELECT 1 FROM publication_ledger WHERE audience = 'public' AND subject_id = ANY($1::uuid[])`, [[(await db.version(loaded.itemId)).id, loaded.membersFileId]]);
+      expect(rows).toEqual([]);
+    });
+
+    it('is there for a member: listed, found and read', async () => {
+      expect((await listed(MEMBER)).find((item) => item.id === loaded.itemId)?.live).toMatchObject({ title: 'Pensa Mensa, May 1989', summary: 'Volume 77, Number 5' });
+      expect((await db.search('Zanzibar puzzle', MEMBER)).hits).toHaveLength(1);
+      expect(await db.answers(loaded.membersFileId)).toEqual(['[not_found] file not found', 'a PDF', 'a PDF']);
+      const text = await db.textOf(loaded.membersFileId, MEMBER);
+      for (const shown of [NAME, PHONE, EMAIL, 'Zanzibar']) expect(text).toContain(shown);
+    });
+
+    it('is unchanged when run again; the full issue is refused unless it names what it replaces', async () => {
+      const before = await db.snapshot();
+      expect(await db.apply(options)).toEqual({ ...loaded, status: 'unchanged' });
+      expect(await db.snapshot()).toEqual(before);
+      await db.refused({ ...options, audience: 'everyone' }, /already loaded, and its files, marks or state differ/);
+      const full = await db.apply({ period: '1989-07' });
+      expect(full.status).toBe('loaded');
+      await db.refused({ period: '1989-07', audience: 'members' }, /already loaded, and its files, marks or state differ/);
+    });
+
+    it('is refused by the links command, and by a bundle of the earlier formats that names it', async () => {
+      const members = hex(options.membersPdf as Uint8Array);
+      const links = linksBundleJson({ slug: 'pensa-mensa-1989-05', publicSha256: members, membersSha256: members, publicInputHash: 'a'.repeat(64) });
+      await expect(applyLinksBundle(db.api.pool, parseLinksBundle(links))).rejects.toThrow(/files are not the bundle's/);
+      for (const revises of [members, 'a'.repeat(64)]) {
+        await db.refused({ json: await bundleJson({ period: '1989-05', membersPdf: options.membersPdf as Uint8Array, revises, goneMarks: {} }) }, /not the sha256 of .*live public original/);
+      }
+    });
+
+    it('stays unseen by the public once an officer takes it down', async () => {
+      await db.content.withdraw({ itemId: loaded.itemId }, as('webmaster-token'));
+      expect(await asked(db.content.getPublishedItem({ slug: 'pensa-mensa-1989-05' }, {}))).toEqual(await asked(db.content.getPublishedItem({ slug: 'pensa-mensa-1989-06' }, {})));
+      expect(await asked(db.content.getPublishedItem({ slug: loaded.itemId }, {}))).toEqual(await asked(db.content.getPublishedItem({ slug: randomUUID() }, {})));
+      expect(await db.answers(loaded.membersFileId)).toEqual(Array(3).fill('[not_found] file not found'));
+      expect((await db.content.getPublishedItem({ slug: 'pensa-mensa-1989-05' }, MEMBER)).item?.withdrawnAt).toBeDefined();
+    });
+
+    it('says in the output that there is no public file', async () => {
+      const lines: string[] = [];
+      const env = { NODE_ENV: 'production', DATABASE_URL: urlFor(APP, APP_PW, db.api.db) };
+      const json = JSON.stringify(await v3Json({ period: '1989-08', audience: 'members' }));
+      expect(await runLoad(['-'], env, stdinOf(json), (line) => lines.push(line))).toBe(0);
+      expect(lines[0]).toMatch(/^loaded: item [0-9a-f-]{36}, no public file, members file [0-9a-f-]{36}, 4 marks$/);
+    });
+  });
 });

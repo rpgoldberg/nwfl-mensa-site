@@ -2,8 +2,8 @@
 // Every rule here needs no database. Every person here is made up.
 import { describe, expect, it } from 'vitest';
 import { EXTRAS, issueContract } from '../../src/load/issue.js';
-import { LoadError, NOTHING_TO_MARK, parseBundle } from '../../src/load/load.js';
-import { LINKS, type V3Options, bundleJson, v3Json } from './bundle.js';
+import { LoadError, NOTHING_CUT, NOTHING_TO_MARK, parseBundle } from '../../src/load/load.js';
+import { LINKS, type V3Options, bundleJson, membersPdf, v3Json } from './bundle.js';
 
 type Json = Record<string, unknown>;
 
@@ -128,5 +128,41 @@ describe('a bundle with nothing to mark', () => {
     const json = await bundleJson({ marks: [] });
     expect(refusal(json)).toBe('the bundle has no marks: a public file is never loaded without them');
     expect(refusal(withIn(json, 'approval', { nothingToMark: NOTHING_TO_MARK }))).toBe('approval: unknown field nothingToMark');
+  });
+});
+
+describe('an issue for members only', () => {
+  it('has the members PDF alone, and says who it is for', async () => {
+    const json = await v3Json({ audience: 'members' });
+    const bundle = parseBundle(json);
+    expect(bundle.audience).toBe('members');
+    expect(bundle.pdfs.public).toBeUndefined();
+    expect(Object.keys(bundle.pdfs)).toEqual(['members']);
+    expect(parseBundle(await v3Json()).audience).toBe('everyone');
+    expect(parseBundle(await bundleJson()).audience).toBe('everyone');
+  });
+
+  it('is refused with anything for the public in it, so neither kind is loaded as the other', async () => {
+    const full = await v3Json();
+    const members = await v3Json({ audience: 'members' });
+    expect(refusal(withIn(full, '', { audience: undefined }))).toBe('audience must be everyone or members');
+    expect(refusal(withIn(full, '', { audience: 'public' }))).toBe('audience must be everyone or members');
+    expect(refusal(withIn(full, '', { audience: 'members' }))).toBe('approval: unknown field publicInputHash');
+    expect(refusal(withIn(members, 'pdfs', { public: (full['pdfs'] as Json)['public'] }))).toBe('pdfs: unknown field public');
+    expect(refusal(withIn(members, '', { audience: 'everyone' }))).toMatch(/^approval\.publicInputHash must be/);
+    expect(refusal(withIn(full, 'pdfs', { public: undefined }))).toBe('pdfs.public must be a PDF in base64');
+    // Links are approved for two files, and come with the full issue.
+    expect(refusal(withIn(members, '', { links: { public: [], members: [] } }))).toBe('the bundle: unknown field links');
+  });
+
+  it('takes one PDF as both files only when the approval says that nothing was cut', async () => {
+    const same = await membersPdf('same');
+    const both = { publicPdf: same, membersPdf: same };
+    expect(NOTHING_CUT).toBe('the public PDF is the whole issue: nothing was cut from it');
+    expect(refusal(await v3Json(both))).toBe(`the bundle's public PDF is the members PDF: approval.nothingCut must say "${NOTHING_CUT}"`);
+    expect(refusal(await v3Json({ ...both, nothingCut: true }))).toMatch(/^the bundle's public PDF is the members PDF/);
+    expect(parseBundle(await v3Json({ ...both, nothingCut: NOTHING_CUT })).audience).toBe('everyone');
+    expect(refusal(await v3Json({ nothingCut: NOTHING_CUT }))).toBe('approval.nothingCut says nothing was cut from the public PDF, and it is not the members PDF');
+    expect(refusal(await v3Json({ audience: 'members', nothingCut: NOTHING_CUT }))).toBe('approval: unknown field nothingCut');
   });
 });

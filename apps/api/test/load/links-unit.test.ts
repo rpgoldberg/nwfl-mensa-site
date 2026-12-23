@@ -502,7 +502,7 @@ describe('parseBundle, nwfl-issue/2', () => {
     const bundle = parseBundle(await bundleJson({ format: 'nwfl-issue/2' }));
     expect(bundle.format).toBe('nwfl-issue/2');
     expect(bundle.links).toEqual(LINKS);
-    expect(bundle.approval.linksSha256).toBe(linksSha256({ public: sha256(bundle.pdfs.public).toString('hex'), members: sha256(bundle.pdfs.members).toString('hex') }, LINKS));
+    expect(bundle.approval.linksSha256).toBe(linksSha256({ public: sha256(bundle.pdfs.public as Uint8Array).toString('hex'), members: sha256(bundle.pdfs.members).toString('hex') }, LINKS));
   });
 
   it('still reads nwfl-issue/1, with no links', async () => {
