@@ -6,7 +6,8 @@
 //
 //   reads     MAX_PICTURE_READS at once, and at most MAX_ANONYMOUS_PICTURE_READS
 //             of them with no token, so visitors cannot keep a signed-in reader
-//             out. Each holds one copy of at most MAX_COPY_BYTES
+//             out; and at most MAX_READS_EACH for one signed-in person, asked as soon
+//             as the caller is known (pictureReaderInterceptor). Each holds one copy of at most MAX_COPY_BYTES
 //             (pictures/reader.ts). A reader who takes nothing of what was sent for
 //             PICTURE_IDLE_MS has the call ended; the API's own time never counts.
 //             Each read also has a whole time, from its admission on: PICTURE_WHOLE_MS
@@ -27,6 +28,7 @@
 // before that fetch is over.
 // ============================================================================
 import { Code, ConnectError, type ContextValues, type Interceptor } from '@connectrpc/connect';
+import { callerOf } from '../auth/caller.js';
 import { requestInfoOf } from './request.js';
 
 const SERVICE = 'nwfl.mensa.v1.PictureService';
@@ -35,6 +37,7 @@ const UPLOAD = `${SERVICE}/AddPicture`;
 
 export const MAX_PICTURE_READS = 12;
 export const MAX_ANONYMOUS_PICTURE_READS = 9;
+export const MAX_READS_EACH = 4;
 export const MAX_UPLOADS = 2;
 export const MAX_UPLOAD_LOOKS = 4;
 export const PICTURE_IDLE_MS = 10_000;
@@ -48,6 +51,7 @@ export const pictureCallKind = (rpc: string): PictureCallKind | undefined => (RE
 export interface PictureCallLimits {
   reads: number;
   anonymousReads: number;
+  readsEach: number;
   uploads: number;
   looks: number;
   idleMs: number;
@@ -56,7 +60,7 @@ export interface PictureCallLimits {
   bytesPerSecond: number;
   uploadMs: number;
 }
-export const PICTURE_CALL_LIMITS: PictureCallLimits = { reads: MAX_PICTURE_READS, anonymousReads: MAX_ANONYMOUS_PICTURE_READS, uploads: MAX_UPLOADS, looks: MAX_UPLOAD_LOOKS, idleMs: PICTURE_IDLE_MS, wholeMs: PICTURE_WHOLE_MS, bytesPerSecond: PICTURE_BYTES_PER_SECOND, uploadMs: UPLOAD_MS };
+export const PICTURE_CALL_LIMITS: PictureCallLimits = { reads: MAX_PICTURE_READS, anonymousReads: MAX_ANONYMOUS_PICTURE_READS, readsEach: MAX_READS_EACH, uploads: MAX_UPLOADS, looks: MAX_UPLOAD_LOOKS, idleMs: PICTURE_IDLE_MS, wholeMs: PICTURE_WHOLE_MS, bytesPerSecond: PICTURE_BYTES_PER_SECOND, uploadMs: UPLOAD_MS };
 
 /** One call's place, from its admission until its stream is closed and its work has stopped. */
 export class PicturePlace {
@@ -71,8 +75,8 @@ export class PicturePlace {
     private readonly limits: Pick<PictureCallLimits, 'idleMs' | 'wholeMs' | 'bytesPerSecond'>,
     private readonly end: ((why: 'reader_idle' | 'reader_slow') => void) | undefined,
     private readonly release: () => void,
-    /** An upload's: takes a place for this person, or throws. */
-    readonly enter?: (subject: string) => void,
+    /** Counts the place for this person, or throws: an upload's takes the place, a read's has it already. */
+    readonly enter: (subject: string) => void,
   ) {
     this.carries(0);
   }
@@ -112,8 +116,9 @@ export class PicturePlace {
 /** Who holds a place now. */
 export class PicturePlaces {
   readonly #held = { reads: 0, anonymousReads: 0, looks: 0 };
-  /** Who is sending now. */
+  /** Who is sending now, and who reads how many. */
   readonly #senders = new Set<string>();
+  readonly #readers = new Map<string, number>();
   constructor(private readonly limits: PictureCallLimits) {}
 
   /** A place for the call, or undefined when there is none for it. */
@@ -142,10 +147,25 @@ export class PicturePlaces {
     if (held.reads >= this.limits.reads || (anonymous && held.anonymousReads >= this.limits.anonymousReads)) return undefined;
     held.reads += 1;
     if (anonymous) held.anonymousReads += 1;
-    return new PicturePlace(this.limits, end, () => {
-      held.reads -= 1;
-      if (anonymous) held.anonymousReads -= 1;
-    });
+    let reader: string | undefined;
+    return new PicturePlace(
+      this.limits,
+      end,
+      () => {
+        held.reads -= 1;
+        if (anonymous) held.anonymousReads -= 1;
+        if (reader === undefined) return;
+        const left = (this.#readers.get(reader) as number) - 1;
+        if (left === 0) this.#readers.delete(reader);
+        else this.#readers.set(reader, left);
+      },
+      (subject) => {
+        const has = this.#readers.get(subject) ?? 0;
+        if (has >= this.limits.readsEach) throw new ConnectError('You are loading several pictures already. Try again in a moment.', Code.ResourceExhausted);
+        this.#readers.set(subject, has + 1);
+        reader = subject;
+      },
+    );
   }
 }
 
@@ -163,6 +183,15 @@ export function pictureCallInterceptor(): Interceptor {
     if (place === undefined) return next(req);
     const response = await place.work(() => next(req));
     return response.stream ? { ...response, message: steps(response.message, place) } : response;
+  };
+}
+
+/** Counts a read for the person who asks, before the request itself is waited for. After the caller gate (interceptors.ts). */
+export function pictureReaderInterceptor(): Interceptor {
+  return (next) => (req) => {
+    const { subject } = callerOf(req.contextValues);
+    if (subject !== null && pictureCallKind(`${req.service.typeName}/${req.method.name}`) === 'read') requestInfoOf(req.contextValues)?.picture?.enter(subject);
+    return next(req);
   };
 }
 

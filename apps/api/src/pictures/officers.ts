@@ -183,6 +183,10 @@ export function officerHandlers(deps: ReaderDeps) {
         const left = ctx.signal.aborted || ours?.code === Code.Canceled;
         const reason = left ? 'SENDER_LEFT' : ours === undefined ? refused.reason : 'SENDER_WRONG';
         logger.info({ picture_id: id, size_bytes: Number(head.sizeBytes), reason }, 'a picture was not stored');
+        // The store took it, and no reader could be given it: it goes again. Its record stays, as that of every picture not stored.
+        if (refused.reason === 'COPY_TOO_LARGE') {
+          await store.delete(id).catch((failed: unknown) => logger.warn({ picture_id: id, reason: StoreError.from(failed).reason }, 'a refused picture is still in the store'));
+        }
         throw left ? uploadError(new StoreError('LEFT', true)) : (ours ?? uploadError(refused));
       }
       return { pictureId: id, working: await enter(caller, head.itemId, id, head.sha256, stored) };

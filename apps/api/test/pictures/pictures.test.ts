@@ -137,7 +137,7 @@ describe.skipIf(!live)('PictureService: pictures', () => {
   const store: PictureStore = {
     put: (...args) => ((asked.puts += 1), (instead.put ?? real.put)(...args)),
     read: (...args) => ((asked.reads += 1), (instead.read ?? real.read)(...args)),
-    delete: (...args) => real.delete(...args),
+    delete: (...args) => (instead.delete ?? real.delete)(...args),
     list: (...args) => real.list(...args),
   };
   let api: Api;
@@ -334,12 +334,19 @@ describe.skipIf(!live)('PictureService: pictures', () => {
       expect(api.logs.slice(from).filter((line) => line['code'] === 'internal')).toEqual([]);
     });
 
-    it('is refused when the store made a copy too large to be read, and says what to do', async () => {
+    it('is refused when the store made a copy too large to be read, says what to do, and leaves nothing of it in the store', async () => {
       const item = await newSet();
+      const before = fake.objects.size;
       instead = { put: async (...args) => real.put(...args).then(() => Promise.reject(new StoreError('COPY_TOO_LARGE', true))) };
       const error = await refusal(add(item));
-      expect([error.code, error.rawMessage]).toEqual([Code.InvalidArgument, 'This picture cannot be made small enough for the site. Send a smaller copy of it.']);
+      expect([error.code, error.rawMessage]).toEqual([Code.InvalidArgument, 'This picture is too large after preparing. Please send a smaller one.']);
       expect((await working(item)).pictures).toEqual([]);
+      expect(fake.objects.size).toBe(before);
+      // The answer is the same when the store cannot take it away just now; the log says that it is still there.
+      const from = api.logs.length;
+      instead = { ...instead, delete: () => Promise.reject(new StoreError('UNAVAILABLE', false)) };
+      expect((await refusal(add(item))).rawMessage).toBe('This picture is too large after preparing. Please send a smaller one.');
+      expect(api.logs.slice(from).some((line) => line['msg'] === 'a refused picture is still in the store' && line['reason'] === 'UNAVAILABLE')).toBe(true);
     });
 
     it('is not asked of the store twice when it fails', async () => {
@@ -635,6 +642,53 @@ describe.skipIf(!live)('PictureService: pictures', () => {
       expect(asked.reads).toBe(0);
     });
 
+    it('asks again once the store has answered: what was taken down, closed or withheld meanwhile does not go out', async () => {
+      const meanwhile = async (id: string, change: () => Promise<unknown>, who = NOBODY) => {
+        instead = { read: async (...args) => { const bytes = await real.read(...args); await change(); return bytes; } };
+        const error = await refusal(read(id, who));
+        expect([error.code, error.rawMessage]).toEqual([Code.NotFound, 'picture not found']);
+        instead = {};
+      };
+      const { id } = await shown();
+      await meanwhile(id, () => openSets(api.db, false));
+      await openSets(api.db);
+      await meanwhile(id, () => takeDown(id));
+      const draft = (await add(await newSet())).pictureId;
+      instead = { read: async (...args) => { const bytes = await real.read(...args); await takeDown(draft); return bytes; } };
+      expect((await refusal(preview(draft))).code).toBe(Code.NotFound);
+    });
+
+    it('says members only if it became that while the copy was fetched', async () => {
+      const { id } = await shown({ people: PicturePeople.NOT_ALL_AGREED }).catch(() => ({ id: '' }));
+      expect(id).toBe('');
+      await pictures.setPictureRule({ people: PicturePeopleRule.NOT_NEEDED, names: PictureNamesRule.NONE }, ADMIN);
+      try {
+        const now = await shown({ people: PicturePeople.NOT_ALL_AGREED });
+        expect((await read(now.id, MEMBER)).info.membersOnly).toBe(false);
+        instead = { read: async (...args) => { const bytes = await real.read(...args); await pictures.setPictureRule({ people: PicturePeopleRule.MEMBERS_UNTIL_AGREED, names: PictureNamesRule.NONE }, ADMIN); return bytes; } };
+        expect((await read(now.id, MEMBER)).info.membersOnly).toBe(true);
+      } finally {
+        await pictures.setPictureRule({ people: PicturePeopleRule.AGREED_ONLY, names: PictureNamesRule.NONE }, ADMIN);
+      }
+    });
+
+    it('lets one signed-in person hold four places, and leaves the others to everyone else', async () => {
+      const { id } = await shown();
+      let open = (): void => {};
+      const gate = new Promise<void>((resolve) => (open = resolve));
+      instead = { read: async (...args) => { await gate; return real.read(...args); } };
+      const four = [1, 2, 3, 4].map(() => read(id, MEMBER));
+      await vi.waitFor(() => expect(asked.reads).toBe(4), 10_000);
+      const fifth = await refusal(read(id, MEMBER));
+      expect([fifth.code, fifth.rawMessage]).toEqual([Code.ResourceExhausted, 'You are loading several pictures already. Try again in a moment.']);
+      expect((await refusal(preview(id, MEMBER))).code).toBe(Code.ResourceExhausted);
+      const others = [read(id, OFFICER), read(id, NOBODY), read(id, NOBODY), read(id, NOBODY), read(id, NOBODY), read(id, NOBODY)];
+      await vi.waitFor(() => expect(asked.reads).toBe(10), 10_000);
+      open();
+      for (const one of await Promise.all([...four, ...others])) expect(one.bytes.length).toBeGreaterThan(0);
+      expect((await read(id, MEMBER)).bytes.length).toBeGreaterThan(0);
+    });
+
     it('stops asking the store when the reader has gone', async () => {
       const { id } = await shown();
       const seen: AbortSignal[] = [];
@@ -685,6 +739,24 @@ describe.skipIf(!live)('PictureService: pictures', () => {
       expect((await placed(PicturePlace.HOME, MEMBER))!.pictureId).toBe(older.id);
       await openSets(api.db, false);
       expect(await placed(PicturePlace.HOME, MEMBER)).toBeUndefined();
+    });
+
+    it('goes by the first time a set was published: a correction of an older one moves nothing', async () => {
+      const PLACE = [{ place: PicturePlace.ABOUT_FIRST }];
+      const older = await shown({}, PLACE);
+      const newer = await shown({}, PLACE);
+      expect((await placed(PicturePlace.ABOUT_FIRST))!.pictureId).toBe(newer.id);
+      await save(older.item, [entry(older.id, { caption: 'One word put right' }, PLACE)]);
+      await publish(older.item);
+      expect((await placed(PicturePlace.ABOUT_FIRST))!.pictureId).toBe(newer.id);
+      // Corrected itself, it stays in front, with its new words.
+      await save(newer.item, [entry(newer.id, { caption: 'The newer one, put right' }, PLACE)]);
+      await publish(newer.item);
+      expect((await placed(PicturePlace.ABOUT_FIRST))!.caption).toBe('The newer one, put right');
+      // On purpose: the place is taken from the newer one.
+      await save(newer.item, [entry(newer.id)]);
+      await publish(newer.item);
+      expect(await placed(PicturePlace.ABOUT_FIRST)).toMatchObject({ pictureId: older.id, caption: 'One word put right' });
     });
 
     it("keeps an event's own picture apart from another's", async () => {

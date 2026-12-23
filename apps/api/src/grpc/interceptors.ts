@@ -13,6 +13,8 @@
 //   authInterceptor         the verified caller, and from it the audience
 //                           (auth/caller.ts). Inside the access log, so a
 //                           refused token is logged as unauthenticated.
+//   pictureReaderInterceptor  (picture-calls.ts) one person holds a few of the
+//                           places of picture reads, never all.
 //
 // THE ACCESS LOG NEVER READS THE REQUEST MESSAGE (R15). Officer reports,
 // minutes and member-typed text all arrive as request messages; the only safe
@@ -35,7 +37,7 @@ import { Code, ConnectError, type Interceptor } from '@connectrpc/connect';
 import { connectionError } from '../db/errors.js';
 import { type AuthOptions, authInterceptor } from '../auth/caller.js';
 import type { StructuredLogger } from '../platform/logger.js';
-import { pictureCallInterceptor } from './picture-calls.js';
+import { pictureCallInterceptor, pictureReaderInterceptor } from './picture-calls.js';
 import { requestInfoOf } from './request.js';
 
 export const TRACER_NAME = 'nwfl-mensa-api/grpc';
@@ -140,5 +142,5 @@ export function accessLogInterceptor(logger: StructuredLogger): Interceptor {
 /** The production chain, outermost first. */
 export function apiInterceptors(options: { logger: StructuredLogger } & AuthOptions): Interceptor[] {
   const { logger, ...auth } = options;
-  return [pictureCallInterceptor(), traceServerInterceptor(), accessLogInterceptor(logger.child({ component: 'grpc' })), authInterceptor(auth)];
+  return [pictureCallInterceptor(), traceServerInterceptor(), accessLogInterceptor(logger.child({ component: 'grpc' })), authInterceptor(auth), pictureReaderInterceptor()];
 }

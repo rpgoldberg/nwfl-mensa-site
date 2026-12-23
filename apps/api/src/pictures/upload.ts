@@ -73,7 +73,7 @@ const REFUSED: Partial<Record<StoreReason, string>> = {
   UNDECODABLE: 'This file could not be read as a picture. It may be damaged. Try another copy.',
   ANIMATED: 'Moving pictures cannot be used. Send a still picture.',
   HASH_MISMATCH: 'The file did not arrive whole. Send it again.',
-  COPY_TOO_LARGE: 'This picture cannot be made small enough for the site. Send a smaller copy of it.',
+  COPY_TOO_LARGE: 'This picture is too large after preparing. Please send a smaller one.',
 };
 
 export function uploadError(error: StoreError): ConnectError {

@@ -18,6 +18,7 @@ import { traceId } from '../audit/audit.js';
 import { callerOf } from '../auth/caller.js';
 import { requireAdmin, requireEditorReader } from '../auth/roles.js';
 import { dbError } from '../db/errors.js';
+import { inTransaction } from '../db/tx.js';
 import type { Db } from '../db/pool.js';
 import { PictureNamesRule, PicturePeopleRule, type PictureRule, PictureRuleSchema, type PictureService } from '../gen/nwfl/mensa/v1/pictures_pb.js';
 
@@ -57,7 +58,7 @@ export function ruleHandlers({ db }: { db: Db }) {
         const [people, names] = [PEOPLE.get(request.people), NAMES.get(request.names)];
         if (people === undefined || names === undefined) throw new ConnectError('answer both: people in pictures, and names under them', Code.InvalidArgument);
         try {
-          await db.query(`SELECT picture_rule_set($1, $2, $3, $4, $5)`, [people, names, caller.subject, [...caller.groups], traceId()]);
+          await inTransaction(db, (client) => client.query(`SELECT picture_rule_set($1, $2, $3, $4, $5)`, [people, names, caller.subject, [...caller.groups], traceId()]));
         } catch (error) {
           throw dbError(error);
         }

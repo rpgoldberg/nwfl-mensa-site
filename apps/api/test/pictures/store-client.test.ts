@@ -13,7 +13,7 @@ import http2 from 'node:http2';
 import { describe, expect, it } from 'vitest';
 import { PictureStoreService, type PutPictureResponse, PutPictureResponseSchema, Rendition, type RenditionInfo, RenditionInfoSchema } from '../../src/gen/media/pictures/v1/picture_store_pb.js';
 import { createConnectHandler } from '../../src/grpc/server.js';
-import { MAX_COPY_BYTES, NO_STORE, type PictureStore, StoreError, pictureStore, pictureStoreAt } from '../../src/pictures/store.js';
+import { MAX_COPY_BYTES, MAX_PIECES, NO_STORE, type PictureStore, StoreError, pictureStore, pictureStoreAt } from '../../src/pictures/store.js';
 import { png } from '../helpers/made-up-pictures.js';
 import { FakePictureStore } from '../helpers/picture-store.js';
 import { closeHard, listen } from '../helpers/servers.js';
@@ -51,7 +51,7 @@ const refusal = async (run: Promise<unknown>): Promise<string> => {
   }
 };
 /** A store that answers a put, or a read's info, as `change` makes it. */
-const lying = (change: { put?: (answer: PutPictureResponse) => PutPictureResponse; info?: (info: RenditionInfo) => RenditionInfo; body?: (body: Uint8Array) => Uint8Array; empties?: number }): PictureStore => {
+const lying = (change: { put?: (answer: PutPictureResponse) => PutPictureResponse; info?: (info: RenditionInfo) => RenditionInfo; body?: (body: Uint8Array) => Uint8Array; empties?: number; bytes?: number }): PictureStore => {
   const fake = new FakePictureStore();
   const inner = createRouterTransport(fake.routes('nwfl'));
   const routes = (router: ConnectRouter): void => {
@@ -68,6 +68,10 @@ const lying = (change: { put?: (answer: PutPictureResponse) => PutPictureRespons
           if (message.part.case === 'info') yield { part: { case: 'info' as const, value: change.info?.(message.part.value) ?? message.part.value } };
           else if (message.part.case === 'chunk') {
             for (let n = 0; n < (change.empties ?? 0); n += 1) yield { part: { case: 'chunk' as const, value: new Uint8Array() } };
+            if (change.bytes !== undefined) {
+              for (let at = 0; at < message.part.value.length; at += change.bytes) yield { part: { case: 'chunk' as const, value: message.part.value.subarray(at, at + change.bytes) } };
+              continue;
+            }
             yield { part: { case: 'chunk' as const, value: change.body?.(message.part.value) ?? message.part.value } };
           }
         }
@@ -121,6 +125,18 @@ describe('the picture store client: put', () => {
     expect((await store.read(id, copies[0]!)).length).toBe(copies[0]!.sizeBytes);
     change.empties = 1;
     expect(await refusal(store.read(id, copies[0]!))).toBe('WRONG_ANSWER final');
+  });
+
+  it('ends a read that comes in more pieces than a copy can need, however small they are', async () => {
+    const id = randomUUID();
+    const change: { bytes?: number } = {};
+    const store = lying(change);
+    const { copies } = await put(store, id);
+    const copy = copies.find((one) => one.rendition === 'webp_1600')!;
+    change.bytes = Math.ceil(copy.sizeBytes / (MAX_PIECES - 10));
+    expect((await store.read(id, copy)).length).toBe(copy.sizeBytes);
+    change.bytes = Math.floor(copy.sizeBytes / (MAX_PIECES + 10));
+    expect(await refusal(store.read(id, copy))).toBe('WRONG_ANSWER final');
   });
 
   it('never sends a put again: "try again" is for the person, with a new id', async () => {
