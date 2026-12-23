@@ -191,12 +191,12 @@ describe('a bundle that replaces an issue (approval.replaces)', () => {
 describe('the cuts of a public PDF', () => {
   const CUTS: CutJson[] = [
     { page: 9, noWords: true },
-    { page: 5, picture: true },
+    { page: 5, picture: 0 },
     { page: 3, start: 57, words: 120 },
     { page: 3, start: 0, words: 4 },
   ];
   /** The value the README gives, for whoever writes a bundle. */
-  const HASH = 'a3954378abbb5db9ed9cae73025ba082cf78e04781dacd8d2a586ac931e72e0a';
+  const HASH = '49d718f8b5f19c3d76e19cc8644c8dd465bafd47ec772216d3f51cb2b37b8c05';
 
   it('are read by page and place, with the hash the README shows, in any order', async () => {
     const { cuts, approval } = parseBundle(await v3Json({ cuts: CUTS, cutsSha256: HASH, captions: 2 }));
@@ -213,11 +213,19 @@ describe('the cuts of a public PDF', () => {
     ['no start', [{ page: 3, words: 4 }], 'cuts[0].start must be a whole number from 0 to 1000000'],
     ['no word', [{ page: 3, start: 4, words: 0 }], 'cuts[0].words must be a whole number from 1 to 1000000'],
     ['the words themselves', [{ page: 3, start: 0, words: 4, quote: 'Zelda Plum' }], 'cuts[0]: unknown field quote'],
-    ['a picture that is not true', [{ page: 3, picture: 'yes' }], 'cuts[0].picture must be true'],
+    ['a picture with no number', [{ page: 3, picture: true }], 'cuts[0].picture must be a whole number from 0 to 1000000'],
+    ['painted areas that are no list', [{ page: 3, picture: 0, painted: true }], 'cuts[0].painted must be a list of 1 to 1000 areas'],
+    ['no painted area', [{ page: 3, picture: 0, painted: [] }], 'cuts[0].painted must be a list of 1 to 1000 areas'],
+    ['an area of three numbers', [{ page: 3, picture: 0, painted: [[0, 0, 5]] }], 'cuts[0].painted[0] must be four numbers: x0, y0, x1, y1'],
+    ['an area in parts of a pixel', [{ page: 3, picture: 0, painted: [[0, 0, 5.5, 5]] }], 'cuts[0].painted[0] must be a whole number from 0 to 1000000'],
+    ['an empty area', [{ page: 3, picture: 0, painted: [[0, 0, 5, 5], [5, 0, 5, 5]] }], 'cuts[0].painted[1] is empty'],
+    ['a picture both cut and painted over', [{ page: 3, picture: 0 }, { page: 3, picture: 0, painted: [[0, 0, 5, 5]] }], 'cuts[1]: it overlaps another cut of page 3'],
+    ['a page with no word that is not true', [{ page: 3, noWords: 1 }], 'cuts[0].noWords must be true'],
     ['a page with no word and a range', [{ page: 3, noWords: true, start: 0 }], 'cuts[0]: unknown field start'],
     ['ranges that overlap', [{ page: 3, start: 3, words: 2 }, { page: 3, start: 0, words: 4 }], 'cuts[0]: it overlaps another cut of page 3'],
     ['one range twice', [CUTS[3], CUTS[3]], 'cuts[1]: it overlaps another cut of page 3'],
     ['one picture twice', [CUTS[1], CUTS[1]], 'cuts[1]: it overlaps another cut of page 5'],
+    ['noWords twice', [CUTS[0], CUTS[0]], 'cuts[1]: it overlaps another cut of page 9'],
     ['1001 cuts', Array.from({ length: 1001 }, (_v, n) => ({ page: 1, start: n, words: 1 })), 'a bundle holds at most 1000 cuts'],
   ])('refuses %s', async (_label, cuts, message) => {
     expect(refusal(withIn(await v3Json({ cuts: CUTS }), '', { cuts }))).toBe(message);
@@ -226,6 +234,13 @@ describe('the cuts of a public PDF', () => {
   it('takes ranges side by side, and the same places on two pages', async () => {
     const cuts = [{ page: 3, start: 4, words: 2 }, { page: 3, start: 0, words: 4 }, { page: 4, start: 0, words: 4 }];
     expect(parseBundle(await v3Json({ cuts })).cuts).toEqual(cuts);
+  });
+
+  it('binds the painted areas in the hash too', async () => {
+    const cuts = [{ page: 5, picture: 1, painted: [[40, 140, 540, 260]] }];
+    const { approval } = parseBundle(await v3Json({ cuts }));
+    expect(approval.cutsSha256).toBe(cutsHash(cuts));
+    expect(cutsHash([{ page: 5, picture: 1, painted: [[40, 140, 540, 261]] }])).not.toBe(approval.cutsSha256);
   });
 
   it('refuses cuts other than the approved ones, naming their hash', async () => {

@@ -17,27 +17,43 @@
 //     range fixes its words, and a refusal or an approval never holds one.
 //   - The lines the cutting tool writes itself (CAPTIONS) are the one thing the
 //     public page may have more; the approval has their number.
+//   - Pictures the same way: the public page has the members page's pictures
+//     without exactly the claimed ones ({ picture }, by its place in the order
+//     the page draws them), compared by their content. A picture claimed as cut
+//     is nowhere on the public page. A picture painted over in part ({ picture,
+//     painted }) is gone too, and one new picture stands for it: as large, one
+//     colour in every claimed area, and the same everywhere else.
 //   - A page with no word in one of the files is claimed as such (noWords): a
-//     person has looked at it. { picture } says something was cut in a picture,
-//     on a members page that has one. Neither changes the comparison.
+//     person has looked at it. Only there, and only when each page is one
+//     picture and no more, may that picture be another one: a scan that had to
+//     be painted over.
 //   - A marked passage that is not claimed is still read as that passage in the
 //     public file, not only its words.
 //
-// What it cannot see: words kept in a picture, and a passage nobody claimed and
-// nobody cut. Those rest on the pages being looked at before the bundle is made.
+// What it cannot see: whether a painted area covers all it should, what a scan
+// painted over shows, words drawn as lines and
+// shapes, and a passage nobody claimed and nobody cut. Those rest on the pages
+// being looked at before the bundle is made.
 // ============================================================================
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../content/hash.js';
 import { type Box, type PageChar, hull, matchedChars } from '../pdf/match.js';
-import { Document, pdfium } from '../pdf/pdfium.js';
+import { Document, type Page, pdfium } from '../pdf/pdfium.js';
+import { isUnreadable } from '../pdf/unreadable.js';
 import { LoadError, known, object, own, wholeNumber } from './input.js';
 
 export const MAX_CUTS = 1000;
 const MAX_PAGE = 10_000;
 const MAX_WORDS = 1_000_000;
+const MAX_AREAS = 1000;
+/** How far apart two colours may be, in steps of each channel, to be one: decoders of the same picture differ by as much. */
+const SAME_COLOUR = 2;
 
-/** What a bundle claims of a page (from 1): words cut out of the members page, `words` of them from number `start` (from 0); a cut in a picture; or a page with no word. */
-export type Cut = { page: number; start: number; words: number } | { page: number; picture: true } | { page: number; noWords: true };
+/** An area of a picture in its own pixels, from its top left corner: [x0, y0, x1, y1], the last two not in it. */
+export type Area = readonly [number, number, number, number];
+
+/** What a bundle claims of a page (from 1): words cut out of the members page, `words` of them from number `start` (from 0); the picture with that number (from 0) taken out, or painted over in these areas; or a page with no word. */
+export type Cut = { page: number; start: number; words: number } | { page: number; picture: number; painted?: Area[] } | { page: number; noWords: true };
 
 /** The lines the archive's cutting tool writes on a page, letter for letter; the longer ones first. */
 const CAPTIONS = [
@@ -50,8 +66,8 @@ const CAPTIONS = [
   'For members only.',
 ].map((line) => line.toLowerCase().match(/[a-z]+/g) as string[]);
 
-/** Ranges first, by their start, then the picture, then noWords: the order the hash is taken in. */
-const order = (cut: Cut): number => ('words' in cut ? cut.start : 'picture' in cut ? MAX_WORDS + 1 : MAX_WORDS + 2);
+/** Ranges first, by their start, then pictures by their number, then noWords: the order the hash is taken in. */
+const order = (cut: Cut): number => ('words' in cut ? cut.start : 'picture' in cut ? MAX_WORDS + 1 + cut.picture : Infinity);
 
 export function parseCuts(value: unknown): Cut[] {
   if (!Array.isArray(value)) throw new LoadError('cuts must be a list');
@@ -60,11 +76,15 @@ export function parseCuts(value: unknown): Cut[] {
     const where = `cuts[${n}]`;
     const json = object(entry, where);
     const said = (['picture', 'noWords'] as const).find((key) => Object.hasOwn(json, key));
-    known(json, where, said === undefined ? ['page', 'start', 'words'] : ['page', said]);
+    known(json, where, said === undefined ? ['page', 'start', 'words'] : ['page', said, ...(said === 'picture' ? ['painted'] : [])]);
     const page = wholeNumber(own(json, 'page'), `${where}.page`, MAX_PAGE);
     if (said === undefined) return { page, start: wholeNumber(own(json, 'start'), `${where}.start`, MAX_WORDS, 0), words: wholeNumber(own(json, 'words'), `${where}.words`, MAX_WORDS) };
-    if (json[said] !== true) throw new LoadError(`${where}.${said} must be true`);
-    return said === 'picture' ? { page, picture: true } : { page, noWords: true };
+    if (said === 'picture') {
+      const picture = wholeNumber(json[said], `${where}.picture`, MAX_WORDS, 0);
+      return Object.hasOwn(json, 'painted') ? { page, picture, painted: areasOf(json['painted'], `${where}.painted`) } : { page, picture };
+    }
+    if (json[said] !== true) throw new LoadError(`${where}.noWords must be true`);
+    return { page, noWords: true };
   });
   // Each entry against the one before it on its page: ranges do not overlap, and the other two are said once.
   const sorted = sortedCuts(cuts);
@@ -76,37 +96,51 @@ export function parseCuts(value: unknown): Cut[] {
   return cuts;
 }
 
-const sortedCuts = (cuts: readonly Cut[]): Cut[] => [...cuts].sort((a, b) => a.page - b.page || order(a) - order(b));
+function areasOf(value: unknown, where: string): Area[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_AREAS) throw new LoadError(`${where} must be a list of 1 to ${MAX_AREAS} areas`);
+  return value.map((area: unknown, n) => {
+    if (!Array.isArray(area) || area.length !== 4) throw new LoadError(`${where}[${n}] must be four numbers: x0, y0, x1, y1`);
+    const [x0, y0, x1, y1] = area.map((at: unknown) => wholeNumber(at, `${where}[${n}]`, MAX_WORDS, 0)) as [number, number, number, number];
+    if (x0 >= x1 || y0 >= y1) throw new LoadError(`${where}[${n}] is empty`);
+    return [x0, y0, x1, y1];
+  });
+}
+
+const sortedCuts = (cuts: readonly Cut[]): Cut[] => [...cuts].sort((a, b) => a.page - b.page || (order(a) < order(b) ? -1 : 1));
 
 /** The cuts' hash, as they are approved: SHA-256 of the canonical JSON of the cuts, by page, then ranges by start, picture, noWords. */
 export const cutsSha256 = (cuts: readonly Cut[]): string => createHash('sha256').update(canonicalJson({ v: 1, cuts: sortedCuts(cuts) })).digest('hex');
 
 /** How many cuts there are of each kind. */
-export function countCuts(cuts: readonly Cut[]): { ranges: number; pictures: number; noWords: number } {
-  const pictures = cuts.filter((cut) => 'picture' in cut).length;
+export function countCuts(cuts: readonly Cut[]): { ranges: number; pictures: number; painted: number; noWords: number } {
+  const painted = cuts.filter((cut) => 'picture' in cut && cut.painted !== undefined).length;
+  const pictures = cuts.filter((cut) => 'picture' in cut).length - painted;
   const noWords = cuts.filter((cut) => 'noWords' in cut).length;
-  return { ranges: cuts.length - pictures - noWords, pictures, noWords };
+  return { ranges: cuts.length - pictures - painted - noWords, pictures, painted, noWords };
 }
 
-/** A letter, digit or mark, or a glyph with no text of its own: that one is never passed over. */
-const IN_WORD = /[\p{L}\p{M}\p{N}\p{Co}\uFFFD]/u;
+/** A letter, digit or mark, or a glyph with no text of its own (unreadable.ts): that one is never passed over. */
+const inWord = (c: PageChar): boolean => c.unmapped === true || isUnreadable(c.text) || /[\p{L}\p{M}\p{N}]/u.test(c.text.normalize('NFKC'));
 
 interface PageWords {
   chars: readonly PageChar[];
   /** Each word's characters, by their places in `chars`. */
   words: number[][];
+  pictures: Array<{ box: Box; sha256: string }>;
+  /** A picture's pixels, by its place in `pictures`; null when they cannot be read. */
+  pixels: (n: number) => ReturnType<Page['picturePixels']>;
 }
 
-function wordsIn(chars: readonly PageChar[]): PageWords {
+function wordsIn(chars: readonly PageChar[]): number[][] {
   const words: number[][] = [];
   let last = -2;
   chars.forEach((c, i) => {
-    if (!IN_WORD.test(c.text.normalize('NFKC'))) return;
+    if (!inWord(c)) return;
     if (last === i - 1) words.at(-1)?.push(i);
     else words.push([i]);
     last = i;
   });
-  return { chars, words };
+  return words;
 }
 
 const textOf = ({ chars }: PageWords, word: readonly number[]): string => word.map((i) => chars[i]?.text).join('').normalize('NFKC').toLowerCase();
@@ -132,14 +166,13 @@ class Pages {
     return this.doc.pageCount;
   }
 
-  /** The page's words (from 0), annotations and form fields drawn in, as the marks and the redaction read it. */
+  /** The page (from 0), annotations and form fields drawn in, as the marks and the redaction read it. */
   read(index: number): PageWords {
     this.doc.flatten(index);
-    return wordsIn(this.doc.page(index, (page) => page.chars().chars));
-  }
-
-  hasPicture(index: number): boolean {
-    return this.doc.page(index, (page) => page.allPictures().length > 0);
+    return this.doc.page(index, (page) => {
+      const { chars } = page.chars();
+      return { chars, words: wordsIn(chars), pictures: page.pictureContents(), pixels: (n) => this.doc.page(index, (again) => again.picturePixels(n)) };
+    });
   }
 
   close(): void {
@@ -153,17 +186,39 @@ export interface PlacedWord {
   box: Box | null;
 }
 
-/** Every page's words in the server's order: for whoever makes a bundle, so that its ranges count as the loader does. */
-export async function readPages(pdf: Uint8Array): Promise<PlacedWord[][]> {
+/** A page as a cut counts it: the place of a word or a picture in its list is its number. */
+export interface PlacedPage {
+  words: PlacedWord[];
+  pictures: Array<{ box: Box }>;
+}
+
+/** Every page's words and pictures in the server's order: for whoever makes a bundle, so that its cuts count as the loader does. */
+export async function readPages(pdf: Uint8Array): Promise<PlacedPage[]> {
   const pages = await Pages.open(pdf, 'given');
   try {
     return Array.from({ length: pages.count }, (_, index) => {
       const page = pages.read(index);
-      return page.words.map((word) => ({ text: textOf(page, word), box: hull(word.flatMap((i) => page.chars[i]?.box ?? [])) }));
+      return {
+        words: page.words.map((word) => ({ text: textOf(page, word), box: hull(word.flatMap((i) => page.chars[i]?.box ?? [])) })),
+        pictures: page.pictures.map(({ box }) => ({ box })),
+      };
     });
   } finally {
     pages.close();
   }
+}
+
+export const NO_WORDS = 'none';
+
+/** A SHA-256 of the words of every page, whatever their order on it: the same for two PDFs with the same words. NO_WORDS for a PDF with none, which says nothing of what it is. */
+function wordsSha256(pages: ReadonlyArray<readonly string[]>): string {
+  return pages.some((words) => words.length > 0) ? createHash('sha256').update(canonicalJson({ v: 1, pages: pages.map((words) => [...words].sort()) })).digest('hex') : NO_WORDS;
+}
+
+/** wordsSha256 of a stored original; NO_WORDS when it does not open. */
+export async function wordsOfOriginal(pdf: Uint8Array): Promise<string> {
+  const pages = await readPages(pdf).catch(() => []);
+  return wordsSha256(pages.map(({ words }) => words.map((word) => word.text)));
 }
 
 export interface Files {
@@ -203,8 +258,9 @@ function markedWords({ chars, words }: PageWords, quotes: readonly string[]): nu
   return words.flatMap((word, n) => (word.some((i) => marked.has(i)) ? [n] : []));
 }
 
-/** One page of both files: the public one is the members one without the claimed words. Returns how many of the cutting tool's lines it has. */
-function comparePage(page: number, full: PageWords, shown: PageWords, claimed: ReadonlySet<number>, quotes: readonly string[]): number {
+/** One page of both files: the public one is the members one without what was claimed. Returns how many of the cutting tool's lines it has. */
+function comparePage(page: number, full: PageWords, shown: PageWords, claims: Claimed, quotes: readonly string[]): number {
+  const { words: claimed } = claims;
   const text = (of: PageWords) => (n: number): string => textOf(of, of.words[n] as number[]);
   const publicWords = shown.words.map((word) => textOf(shown, word));
   const rest = full.words.map((word) => textOf(full, word)).filter((_word, n) => !claimed.has(n));
@@ -219,48 +275,122 @@ function comparePage(page: number, full: PageWords, shown: PageWords, claimed: R
   const passages = markedWords(full, quotes).filter((n) => !claimed.has(n));
   const torn = above0(difference(passages.map(text(full)), markedWords(shown, quotes).map(text(shown))).values());
   if (torn > 0) throw new LoadError(`page ${page} of the public PDF has ${some(torn, 'word')} of a marked passage, and not as that passage`);
+  comparePictures(page, full, shown, claims);
   return captions.length;
 }
 
-/** The places of the words claimed on this page. A claim that is not true of the page is refused. */
-function claimedOn(page: number, cuts: readonly Cut[], full: PageWords, shown: PageWords, hasPicture: () => boolean): Set<number> {
-  const claimed = new Set<number>();
-  let noWords = false;
+/** The public page's pictures are the members page's without the claimed ones, each painted one with its new picture in its place. */
+function comparePictures(page: number, full: PageWords, shown: PageWords, { pictures, painted, noWords }: Claimed): void {
+  const digests = (of: PageWords): string[] => of.pictures.map((picture) => picture.sha256);
+  const gone = new Set(digests(full).filter((_digest, n) => pictures.has(n) || painted.has(n)));
+  const kept = digests(shown).filter((digest) => gone.has(digest)).length;
+  if (kept > 0) throw new LoadError(`page ${page} of the public PDF still has ${some(kept, 'picture')} claimed as cut`);
+  // One scan for another: only where the pages are nothing else, and a person has looked at them (noWords).
+  if (noWords && full.pictures.length === 1 && shown.pictures.length === 1 && gone.size === 0) return;
+  // Each picture that stays takes one like it off the public page's list; what is left there is new.
+  const fresh = digests(shown).map((digest, n) => ({ digest, n }));
+  let lost = 0;
+  for (const digest of digests(full).filter((_digest, n) => !pictures.has(n) && !painted.has(n))) {
+    const at = fresh.findIndex((picture) => picture.digest === digest);
+    if (at < 0) lost++;
+    else fresh.splice(at, 1);
+  }
+  for (const [n, { cut, areas }] of painted) {
+    const said = fresh.map((picture) => paintedOver(full.pixels(n), shown.pixels(picture.n), areas));
+    const at = said.indexOf('');
+    if (at < 0) throw new LoadError(`cuts[${cut}]: page ${page} of the public PDF has no picture painted so: ${said[0] ?? 'it has no new picture'}`);
+    fresh.splice(at, 1);
+  }
+  if (fresh.length > 0) throw new LoadError(`page ${page} of the public PDF has ${some(fresh.length, 'picture')} that the members page does not have`);
+  if (lost > 0) throw new LoadError(`page ${page} of the public PDF lacks ${some(lost, 'picture')} of the members page that no cut claims`);
+}
+
+type Pixels = ReturnType<Page['picturePixels']>;
+
+/** Whether `after` is `before` painted over in exactly these areas, each in one colour: '' when it is, else what is wrong. */
+function paintedOver(before: Pixels, after: Pixels, areas: readonly Area[]): string {
+  if (before === null || after === null) return 'a picture cannot be decoded';
+  const { width, height } = before;
+  if (after.width !== width || after.height !== height) return `the new picture is ${after.width} by ${after.height} pixels, not ${width} by ${height}`;
+  const covered = new Uint8Array(width * height);
+  for (const [k, [x0, y0, x1, y1]] of areas.entries()) {
+    if (x1 > width || y1 > height) return `area ${k} goes past its ${width} by ${height} pixels`;
+    const [least, most] = [[255, 255, 255, 255], [0, 0, 0, 0]];
+    for (let y = y0; y < y1; y++) {
+      covered.fill(1, y * width + x0, y * width + x1);
+      for (let at = (y * width + x0) * 4; at < (y * width + x1) * 4; at++) {
+        const value = after.rgba[at] as number;
+        least[at % 4] = Math.min(least[at % 4] as number, value);
+        most[at % 4] = Math.max(most[at % 4] as number, value);
+      }
+    }
+    if (most.some((value, channel) => value - (least[channel] as number) > SAME_COLOUR)) return `area ${k} is not one colour`;
+  }
+  for (let at = 0; at < before.rgba.length; at++) {
+    if (covered[at >> 2] === 0 && Math.abs((before.rgba[at] as number) - (after.rgba[at] as number)) > SAME_COLOUR) return 'it differs outside the claimed areas';
+  }
+  return '';
+}
+
+/** What the bundle claims of one page: the numbers of the words and pictures cut, the pictures painted over with the place of that cut in the list, and whether it says that the page has no word. */
+interface Claimed {
+  words: Set<number>;
+  pictures: Set<number>;
+  painted: Map<number, { cut: number; areas: readonly Area[] }>;
+  noWords: boolean;
+}
+
+/** What is claimed on this page. A claim that is not true of the page is refused. */
+function claimedOn(page: number, cuts: readonly Cut[], full: PageWords, shown: PageWords): Claimed {
+  const claimed: Claimed = { words: new Set(), pictures: new Set(), painted: new Map(), noWords: false };
   for (const [n, cut] of cuts.entries()) {
     if (cut.page !== page) continue;
     if ('words' in cut) {
       const end = cut.start + cut.words;
       if (end > full.words.length) throw new LoadError(`cuts[${n}]: page ${page} of the members PDF has ${some(full.words.length, 'word')}, and the cut goes to word ${end}`);
-      for (let word = cut.start; word < end; word++) claimed.add(word);
+      for (let word = cut.start; word < end; word++) claimed.words.add(word);
     } else if ('picture' in cut) {
-      if (!hasPicture()) throw new LoadError(`cuts[${n}]: page ${page} of the members PDF has no picture`);
+      if (cut.picture >= full.pictures.length) throw new LoadError(`cuts[${n}]: page ${page} of the members PDF has ${some(full.pictures.length, 'picture')}, and none with number ${cut.picture}`);
+      if (cut.painted === undefined) claimed.pictures.add(cut.picture);
+      else claimed.painted.set(cut.picture, { cut: n, areas: cut.painted });
     } else {
       if (full.words.length > 0 && shown.words.length > 0) throw new LoadError(`cuts[${n}]: page ${page} has words in both PDFs`);
-      noWords = true;
+      claimed.noWords = true;
     }
   }
-  if (!noWords && (full.words.length === 0 || shown.words.length === 0)) throw new LoadError(`page ${page} has no word in one of the PDFs, and no cut says so (noWords)`);
+  if (!claimed.noWords && (full.words.length === 0 || shown.words.length === 0)) throw new LoadError(`page ${page} has no word in one of the PDFs, and no cut says so (noWords)`);
   return claimed;
 }
 
-/** Refuses a bundle whose PDFs are not what it says of them (see the header). Nothing here touches the database. */
-export async function checkFiles({ pdfs, cuts = [], marks, approval }: Files): Promise<void> {
+/** Each file's wordsSha256, by which it is known again under another address however it was saved. */
+export interface WordsRead {
+  public?: string;
+  members?: string;
+}
+
+/** Refuses a bundle whose PDFs are not what it says of them (see the header), and gives what was read. Nothing here touches the database. */
+export async function checkFiles({ pdfs, cuts = [], marks, approval }: Files): Promise<WordsRead> {
   const members = await Pages.open(pdfs.members, 'members');
   let shown: Pages | undefined;
   try {
-    if (pdfs.public === undefined) return;
+    const texts = (page: PageWords): string[] => page.words.map((word) => textOf(page, word));
+    if (pdfs.public === undefined) return { members: wordsSha256(Array.from({ length: members.count }, (_, index) => texts(members.read(index)))) };
     shown = await Pages.open(pdfs.public, 'public');
     if (shown.count !== members.count) throw new LoadError(`the public PDF has ${some(shown.count, 'page')} and the members PDF ${members.count}`);
     const beyond = cuts.findIndex((cut) => cut.page > members.count);
     if (beyond >= 0) throw new LoadError(`cuts[${beyond}]: the members PDF has no page ${cuts[beyond]?.page}`);
     const quotes = marks.map((mark) => mark.quote);
     let captions = 0;
+    const read: { public: string[][]; members: string[][] } = { public: [], members: [] };
     for (let index = 0; index < members.count; index++) {
       const full = members.read(index);
       const publicPage = shown.read(index);
-      captions += comparePage(index + 1, full, publicPage, claimedOn(index + 1, cuts, full, publicPage, () => members.hasPicture(index)), quotes);
+      captions += comparePage(index + 1, full, publicPage, claimedOn(index + 1, cuts, full, publicPage), quotes);
+      read.members.push(texts(full));
+      read.public.push(texts(publicPage));
     }
     if (captions !== (approval.captions ?? 0)) throw new LoadError(`lines of the cutting tool in the public PDF: approved ${approval.captions ?? 0}, found ${captions}`);
+    return { public: wordsSha256(read.public), members: wordsSha256(read.members) };
   } finally {
     members.close();
     shown?.close();

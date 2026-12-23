@@ -40,7 +40,7 @@ describe.skipIf(!live)('an older issue', () => {
         visibility: 'public',
         approval_reason:
           `Issue loader, approved as ARCHIVE for everyone: Pensa Mensa, January 1990 (no volume or number), posted as editor: marks sha256 ${marksSha256(MARKS)}, ` +
-          `public inputHash ${publicInputHash(await publicPdf(period), MARKS)}, members sha256 ${hex(await membersPdf(period))}, cuts sha256 ${cutsHash(await linesCut(await membersPdf(period)))} (ranges of words 1, in pictures 0, pages with no word 0), captions 0`,
+          `public inputHash ${publicInputHash(await publicPdf(period), MARKS)}, members sha256 ${hex(await membersPdf(period))}, cuts sha256 ${cutsHash(await linesCut(await membersPdf(period)))} (ranges of words 1, pictures 0, pictures painted over 0, pages with no word 0), captions 0`,
       });
       const { item } = await db.content.getPublishedItem({ slug: `pensa-mensa-${period}` }, MEMBER);
       expect(item?.live).toMatchObject({ title: 'Pensa Mensa, January 1990', summary: '' });

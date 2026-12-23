@@ -412,7 +412,8 @@ It is refused, with nothing applied, when:
   in the list, never its text);
 - a PDF does not open, the two have different numbers of pages, or a page breaks
   the rule of the next section;
-- an item at another address already holds one of the PDFs, live or taken down;
+- an item at another address already holds one of the PDFs, live or taken down,
+  or the loader stored one there with the same words;
 - the public copy's input hash, computed in the database, is not
   `approval.publicInputHash`. The refusal prints the computed hash.
 
@@ -431,22 +432,31 @@ this section does not.
 
 On every page, the public words must be the members words without exactly the
 claimed cuts: nothing else missing, nothing new. The loader reads both PDFs and
-compares each page's words by how often they occur, in any order. `cuts` holds:
+compares each page's words by how often they occur, in any order, and its
+pictures by their content in the same way. `cuts` holds:
 
 - `{"page": 3, "start": 57, "words": 120}`: that many words of the members page,
   from that word on. Pages count from 1, words from 0. A word is a run of letters
-  and digits. `readPages` in `src/load/files.ts` gives each page's words in the
-  order they count in, with their places on the page. Ranges do not overlap.
-- `{"page": 5, "picture": true}`: something was cut in a picture on that page.
+  and digits. `readPages` in `src/load/files.ts` gives each page's words and
+  pictures in the order they count in, with their places on the page. Ranges do
+  not overlap.
+- `{"page": 5, "picture": 0}`: that picture of the members page, from 0. With
+  `"painted": [[40, 140, 540, 260]]` it was not taken out but painted over in
+  these areas, in its own pixels (left, top, right, bottom, the last two not in
+  it). One new picture then stands for it: as large, one colour in every area,
+  and the same everywhere else. Both allow 2 steps a channel, because decoders of
+  one picture differ; so a painted picture is stored without loss, not as a JPEG.
 - `{"page": 9, "noWords": true}`: that page has no word in one of the PDFs, or in
-  both, and a person has looked at it. Every such page needs this.
+  both, and a person has looked at it. Every such page needs this. Where both
+  pages are one picture and no more, it may be another one: a scan that had to be
+  painted over.
 
 The claims come from the cutting tool's own list, never from comparing the two
 files: a claim made from the difference proves nothing.
 
 `approval.cutsSha256` is the SHA-256 of `{"cuts":[...],"v":1}` with sorted keys
-and no spaces, the cuts sorted by page, then ranges by `start`, then `picture`,
-then `noWords`. `approval.captions` is how many of the cutting tool's own lines
+and no spaces, the cuts sorted by page, then ranges by `start`, then pictures
+by number, then `noWords`. `approval.captions` is how many of the cutting tool's own lines
 ("For members only." and the others in `src/load/files.ts`) the public PDF has.
 With nothing cut, in one PDF for both or in two, `approval.nothingCut` must be
 `the public PDF is the whole issue: nothing was cut from it`.
@@ -454,8 +464,10 @@ With nothing cut, in one PDF for both or in two, `approval.nothingCut` must be
 A marked passage that is not claimed must still be readable as that passage in
 the public PDF, not only as the same words.
 
-Two things the loader cannot see, so people look at the pages before a bundle is
-made: words kept in a picture, and a passage nobody claimed and nobody cut.
+The loader cannot see whether a painted area covers all it should, what a scan
+painted over shows, words drawn as lines and shapes,
+or a passage nobody claimed and nobody cut. So people look at the pages before a
+bundle is made.
 
 ### Replacing an issue
 
@@ -498,7 +510,7 @@ Limits, all on purpose:
 - An issue that had approved links cannot be loaded for members only after it
   was taken down: links are approved for two files. Correct it as a full issue.
 - PDFs loaded under a wrong month stay tied to that address. Make the files
-  again to load them under the right one.
+  again to load them under the right one; the same words saved anew are refused too.
 
 The marks are file marks (`0020_file_marks.sql`): each is anchored in the
 PDFs whose text layer holds its quote, so the issue is listed for everyone

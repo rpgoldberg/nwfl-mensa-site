@@ -117,7 +117,7 @@ describe.skipIf(!live)('approved links, through the loader and the links command
     it('names the links hash in the approval reason, after the other hashes', async () => {
       const loaded = await loading;
       expect(await reasonOf(loaded.itemId)).toBe(
-        `Issue loader, approved as PUBCOPY for everyone: Pensa Mensa, October-November 2026 (Volume 30, Number 5), posted as editor: marks sha256 ${parseBundle(await issueJson(first)).approval.marksSha256}, public inputHash ${publicInputHash(first.publicPdf, MARKS, LINKS.public)}, members sha256 ${sha256(first.membersPdf).toString('hex')}, cuts sha256 ${cutsHash(await linesCut(first.membersPdf))} (ranges of words 1, in pictures 0, pages with no word 0), captions 0, links sha256 ${linksSha256(filesOf(first), LINKS)}`,
+        `Issue loader, approved as PUBCOPY for everyone: Pensa Mensa, October-November 2026 (Volume 30, Number 5), posted as editor: marks sha256 ${parseBundle(await issueJson(first)).approval.marksSha256}, public inputHash ${publicInputHash(first.publicPdf, MARKS, LINKS.public)}, members sha256 ${sha256(first.membersPdf).toString('hex')}, cuts sha256 ${cutsHash(await linesCut(first.membersPdf))} (ranges of words 1, pictures 0, pictures painted over 0, pages with no word 0), captions 0, links sha256 ${linksSha256(filesOf(first), LINKS)}`,
       );
     });
 

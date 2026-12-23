@@ -196,7 +196,7 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
           approval_kind: 'self_breakglass',
           approval_reason:
             `Issue loader, approved as REDO for everyone: Pensa Mensa, January-February 2000 (Volume 30, Number 5), posted as editor: marks sha256 ${marksSha256(ALL)}, public inputHash ${publicInputHash(pub, ALL)}, members sha256 ${hex(it1.after.membersPdf as Uint8Array)}` +
-            `, cuts sha256 ${cutsHash(await linesCut(it1.after.membersPdf as Uint8Array, CUT))} (ranges of words 2, in pictures 0, pages with no word 0), captions 0, replaces the live issue: public sha256 ${hex(it1.before.publicPdf as Uint8Array)}, ` +
+            `, cuts sha256 ${cutsHash(await linesCut(it1.after.membersPdf as Uint8Array, CUT))} (ranges of words 2, pictures 0, pictures painted over 0, pages with no word 0), captions 0, replaces the live issue: public sha256 ${hex(it1.before.publicPdf as Uint8Array)}, ` +
             `members sha256 ${hex(it1.before.membersPdf as Uint8Array)}, marks gone from public: member_name 1, marks not in public: none`,
         },
       ]);
@@ -601,7 +601,7 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
     expect(await runLoad(['-'], env, stdinOf(json), (line) => lines.push(line))).toBe(0);
     expect(await runLoad(['-'], env, stdinOf(json), (line) => lines.push(line))).toBe(0);
     const id = '[0-9a-f-]{36}';
-    expect(lines[0]).toMatch(new RegExp(`^replaced: item ${id}, public file ${id}, members file ${id}, 6 marks, in place of item ${at.first.itemId}, marks gone from the public file: member_name 1, marks not in it: none, cuts: ranges of words 2, in pictures 0, pages with no word 0$`));
+    expect(lines[0]).toMatch(new RegExp(`^replaced: item ${id}, public file ${id}, members file ${id}, 6 marks, in place of item ${at.first.itemId}, marks gone from the public file: member_name 1, marks not in it: none, cuts: ranges of words 2, pictures 0, pictures painted over 0, pages with no word 0$`));
     expect(lines[1]).toMatch(new RegExp(`^unchanged: item ${id}, public file ${id}, members file ${id}, 6 marks$`));
   });
 

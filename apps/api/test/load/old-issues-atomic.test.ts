@@ -188,7 +188,7 @@ describe.skipIf(!live)('an older issue, all or nothing', () => {
     expect(await send(bundle)).toBe(0);
     expect(await send({ ...bundle, reference: 'OTHER' })).toBe(1);
     const id = '[0-9a-f-]{36}';
-    expect(lines[0]).toMatch(new RegExp(`^replaced: item ${id}, public file ${id}, members file ${id}, 4 marks, in place of item ${first!.itemId}, marks gone from the public file: none, marks not in it: none, cuts: ranges of words 1, in pictures 0, pages with no word 0$`));
+    expect(lines[0]).toMatch(new RegExp(`^replaced: item ${id}, public file ${id}, members file ${id}, 4 marks, in place of item ${first!.itemId}, marks gone from the public file: none, marks not in it: none, cuts: ranges of words 1, pictures 0, pictures painted over 0, pages with no word 0$`));
     expect(lines[1]).toMatch(new RegExp(`^unchanged: item ${id}, public file ${id}, members file ${id}, 4 marks$`));
     expect(lines[2]).toMatch(/^load refused, nothing applied: pensa-mensa-[0-9-]{7} has a public original, and approval\.replaces\.public does not name it: nothing is replaced$/);
   });

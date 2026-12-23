@@ -25,7 +25,7 @@ const TABLES = ['content_item', 'content_version', 'content_version_editor', 'st
 /** An issue as the loader left it while it still wrote the first two formats. */
 export const loadOld = (db: Db, json: Record<string, unknown>): Promise<LoadResult> => {
   const bundle = parseBundle(json);
-  return inTransaction(db, (client) => loadIssue(client, bundle, issueContract(bundle.issue)));
+  return inTransaction(db, (client) => loadIssue(client, bundle, issueContract(bundle.issue), {}));
 };
 
 export async function issueDb(prefix: string) {

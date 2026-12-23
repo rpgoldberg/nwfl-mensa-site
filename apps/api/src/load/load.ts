@@ -130,7 +130,7 @@ import { MAX_ORIGINAL_BYTES, inputsFor, storeOriginal } from '../pdf/store.js';
 import { FileMarkError, addFileMarks } from '../redaction/file-marks.js';
 import { policyCells } from '../redaction/lens.js';
 import { cellKey, resolveAction } from '../redaction/policy.js';
-import { type Cut, checkFiles, countCuts, cutsSha256, parseCuts } from './files.js';
+import { type Cut, NO_WORDS, type WordsRead, checkFiles, countCuts, cutsSha256, parseCuts, wordsOfOriginal } from './files.js';
 import { HEX64, LoadError, REFERENCE, type Stdin, known, matching, object, own, readBundleJson, wholeNumber } from './input.js';
 import { type Contract, type Issue, issueContract, parseIssue, parseOlderIssue } from './issue.js';
 import { type FileHashes, type IssueLinks, LINK_FILES, attachLinks, linksSha256, parseLinks, refuseWithheldTargets, storedLinks, withheldQuotes } from './links.js';
@@ -208,7 +208,7 @@ export interface LoadResult {
   gone?: MarkCounts;
   /** How many marks the public policy withholds the public file does not hold. */
   notInPublic?: MarkCounts;
-  /** How many cuts the bundle claims, by kind: ranges of words, compared; cuts in pictures and pages with no word, which nothing can compare. */
+  /** How many cuts the bundle claims, by kind: ranges of words and pictures, both compared; and pages with no word, which a person has looked at. */
   cuts?: ReturnType<typeof countCuts>;
 }
 
@@ -345,12 +345,12 @@ export function parseBundle(input: unknown): Bundle {
   let cuts: Cut[] | undefined;
   if (v3 && !forMembers) {
     cuts = Object.hasOwn(json, 'cuts') ? parseCuts(json['cuts']) : [];
-    const { ranges, pictures } = countCuts(cuts);
+    const { ranges, pictures, painted } = countCuts(cuts);
     if (Object.hasOwn(approvalJson, 'nothingCut')) {
       if (approvalJson['nothingCut'] !== NOTHING_CUT) throw new LoadError(`approval.nothingCut must say "${NOTHING_CUT}"`);
-      if (ranges + pictures > 0) throw new LoadError('approval.nothingCut says nothing was cut from the public PDF, and the bundle has cuts');
+      if (ranges + pictures + painted > 0) throw new LoadError('approval.nothingCut says nothing was cut from the public PDF, and the bundle has cuts');
       approval.nothingCut = true;
-    } else if (ranges + pictures === 0) throw new LoadError(`the bundle says of nothing that it was cut: name the cuts, or approval.nothingCut must say "${NOTHING_CUT}"`);
+    } else if (ranges + pictures + painted === 0) throw new LoadError(`the bundle says of nothing that it was cut: name the cuts, or approval.nothingCut must say "${NOTHING_CUT}"`);
     const cutsHash = cutsSha256(cuts);
     if (cutsHash !== matching(own(approvalJson, 'cutsSha256') ?? (cuts.length === 0 ? cutsHash : undefined), HEX64, 'approval.cutsSha256', '64 lower-case hex digits')) throw new LoadError(`the cuts are not the approved ones: their sha256 is ${cutsHash}`);
     approval.cutsSha256 = cutsHash;
@@ -387,10 +387,10 @@ const filesOf = (bundle: Bundle): Array<{ audience: (typeof FILE_AUDIENCES)[numb
 /** An issue's title and number in words. */
 const titled = ({ title, summary }: Contract): string => `${title} (${summary === '' ? 'no volume or number' : summary})`;
 
-/** The cuts by kind: what was compared, and what a person has to have looked at. */
+/** The cuts by kind: what was compared, and the pages a person has looked at. */
 function cutsInWords(cuts: readonly Cut[]): string {
-  const { ranges, pictures, noWords } = countCuts(cuts);
-  return `ranges of words ${ranges}, in pictures ${pictures}, pages with no word ${noWords}`;
+  const { ranges, pictures, painted, noWords } = countCuts(cuts);
+  return `ranges of words ${ranges}, pictures ${pictures}, pictures painted over ${painted}, pages with no word ${noWords}`;
 }
 
 /** The self_breakglass reason: the operator's approval reference and the hashes approved with it; in nwfl-issue/3 also what the issue is called and who posts it. */
@@ -493,11 +493,11 @@ async function marksInFiles(client: TxClient, bundle: Bundle, itemId: string, id
 
 /**
  * Refuses a PDF that an item at another address holds, live or withdrawn, as either of its files: an issue taken down does not come
- * back under another month. The items this address set aside do not count. One run at a time for one PDF, so of two at once the second is refused.
+ * back under another month. The loader's own files are also compared by their words, so saving one again makes no other PDF of it. The items this address set aside do not count. One run at a time for one PDF, so of two at once the second is refused.
  */
-async function refuseHeldElsewhere(client: TxClient, bundle: Bundle, slug: string): Promise<void> {
+async function refuseHeldElsewhere(client: TxClient, bundle: Bundle, slug: string, words: WordsRead): Promise<void> {
   const files = filesOf(bundle).map(({ audience, bytes }) => ({ audience, digest: sha256(bytes) }));
-  for (const digest of [...new Set(files.map((file) => file.digest.toString('hex')))].sort()) await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`issue-loader:pdf:${digest}`]);
+  for (const digest of [...new Set([...files.map((file) => file.digest.toString('hex')), words.public ?? NO_WORDS, words.members ?? NO_WORDS])].filter((digest) => digest !== NO_WORDS).sort()) await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`issue-loader:pdf:${digest}`]);
   for (const { audience, digest } of files) {
     const { rows } = await client.query<{ slug: string }>(
       `SELECT i.slug FROM stored_file f JOIN content_version v ON v.id = f.version_id JOIN content_item i ON i.id = v.item_id
@@ -506,13 +506,25 @@ async function refuseHeldElsewhere(client: TxClient, bundle: Bundle, slug: strin
     );
     if (rows[0] !== undefined) throw new LoadError(`the ${audience} PDF is already stored at another address: ${rows[0].slug}`);
   }
+  // What the loader read of its own files when it stored them; one stored before it kept that is read now.
+  const { rows: stored } = await client.query<{ id: string; slug: string; words: string | null }>(
+    `SELECT f.id, i.slug, a.payload ->> 'words_sha256' AS words FROM content_item i JOIN content_version v ON v.item_id = i.id JOIN stored_file f ON f.version_id = v.id
+       LEFT JOIN audit_event a ON a.item_id = i.id AND a.subject_id = f.id::text AND a.action = 'file_added' AND a.actor_sub = $2
+      WHERE v.created_by_sub = $2 AND i.slug <> $1 AND NOT starts_with(i.slug, $1 || '-replaced-') ORDER BY i.slug, f.id`,
+    [slug, LOADER],
+  );
+  for (const { id, slug: other, words: kept } of stored) {
+    const known = kept ?? (await wordsOfOriginal((await client.query<{ bytes: Buffer }>(`SELECT pdf_original_read($1, 'officers') AS bytes`, [id])).rows[0]?.bytes ?? Buffer.alloc(0)));
+    const audience = known === NO_WORDS ? undefined : FILE_AUDIENCES.find((file) => words[file] === known);
+    if (audience !== undefined) throw new LoadError(`the ${audience} PDF has the same words as one already stored at another address: ${other}`);
+  }
 }
 
 /** A first run (or, with `replacing`, a replacement): the item, its version, both files and their originals, the marks, the check against the approval, ready, approved, published. */
-export async function loadIssue(client: TxClient, bundle: Bundle, contract: Contract, replacing?: Replacing): Promise<LoadResult> {
+export async function loadIssue(client: TxClient, bundle: Bundle, contract: Contract, words: WordsRead, replacing?: Replacing): Promise<LoadResult> {
   const office = (await client.query<{ id: string }>(`SELECT id FROM office WHERE slug = $1`, [bundle.office])).rows[0];
   if (office === undefined) throw new LoadError(`unknown office '${bundle.office}'`);
-  await refuseHeldElsewhere(client, bundle, contract.slug);
+  await refuseHeldElsewhere(client, bundle, contract.slug, words);
   const itemId = randomUUID();
   // The live issue holds the slug until `replacing` has set it aside.
   const slug = replacing === undefined ? contract.slug : `${contract.slug}-new-${itemId}`;
@@ -537,7 +549,7 @@ export async function loadIssue(client: TxClient, bundle: Bundle, contract: Cont
       `INSERT INTO stored_file (id, version_id, object_key, filename, mime_type, size_bytes, sha256, audience) VALUES ($1, $2, $3, $4, 'application/pdf', $5, $6, $7)`,
       [ids[audience], version.id, `pdf_original/${ids[audience]}`, audience === 'public' ? `${contract.slug}.pdf` : `${contract.slug}-members.pdf`, bytes.length, sha256(bytes), audience],
     );
-    await recordAudit(client, LOADER_CALLER, { ...common, action: 'file_added', subjectKind: 'stored_file', subjectId: ids[audience], payload: { audience } });
+    await recordAudit(client, LOADER_CALLER, { ...common, action: 'file_added', subjectKind: 'stored_file', subjectId: ids[audience], payload: { audience, ...(words[audience] === undefined ? {} : { words_sha256: words[audience] }) } });
   }
   // As the issue loader, with no groups (pdf_original_put and redaction_mark_add_file, 0046): each file the bundle has.
   for (const { audience, bytes } of filesOf(bundle)) await storeOriginal(client, { fileId: ids[audience], bytes, sub: LOADER, groups: [] });
@@ -626,7 +638,7 @@ function namedFiles(files: readonly LoadedFile[], named: Replaced, slug: string)
 }
 
 /** A bundle that names what it replaces: the issue there is checked whole, set aside, and the issue loaded as a new item (see the header). */
-async function replaceIssue(client: TxClient, bundle: Bundle, named: Replaced, contract: Contract, existing: Existing): Promise<LoadResult> {
+async function replaceIssue(client: TxClient, bundle: Bundle, named: Replaced, contract: Contract, words: WordsRead, existing: Existing): Promise<LoadResult> {
   const { slug } = contract;
   if (existing.kind !== 'document' || !existing.loaded) throw new LoadError(`${slug} already exists and was not written by the loader: it is never touched`);
   if (existing.state === 'published' && existing.approval_reason === approvalReason(bundle)) return unchanged(client, bundle, slug, existing);
@@ -655,7 +667,7 @@ async function replaceIssue(client: TxClient, bundle: Bundle, named: Replaced, c
   // An issue for members only has no links: they are approved for two files (links.ts).
   if (old.public !== undefined) await refuseLostLinks(client, slug, { public: old.public.id, members: old.members.id }, bundle.links);
 
-  const result = await loadIssue(client, bundle, contract, {
+  const result = await loadIssue(client, bundle, contract, words, {
     before: old.public === undefined ? new Set() : await anchoredIn(client, item.id, old.public.id),
     setAside: async (itemId) => {
       // The slug first, so the withdrawal's ledger row is of the item as it stays. Its own id: never taken, however often an issue is replaced.
@@ -734,7 +746,7 @@ async function asLoaded(client: TxClient, bundle: Bundle, { slug, title, summary
 export async function applyBundle(db: Db, bundle: Bundle): Promise<LoadResult> {
   const contract = issueContract(bundle.issue);
   // Before the transaction: reading both PDFs takes the longest, and needs nothing of the database.
-  if (bundle.format === FORMAT_V3) await checkFiles(bundle);
+  const words = bundle.format === FORMAT_V3 ? await checkFiles(bundle) : {};
   return inTransaction(db, async (client) => {
     // Reading both PDFs to anchor the marks keeps this transaction idle for seconds on a large
     // issue; the server's idle-in-transaction timeout (30 s on pg-nwfl) must not end it midway.
@@ -748,10 +760,10 @@ export async function applyBundle(db: Db, bundle: Bundle): Promise<LoadResult> {
       await client.query(`SELECT 1 FROM content_item WHERE slug = $1 FOR UPDATE`, [contract.slug]);
       const live = await findIssue(client, contract.slug);
       if (live === undefined) throw new LoadError(`${contract.slug} is not loaded: there is nothing to replace`);
-      return replaceIssue(client, bundle, replaces, contract, live);
+      return replaceIssue(client, bundle, replaces, contract, words, live);
     }
     const existing = await findIssue(client, contract.slug);
-    return existing === undefined ? loadIssue(client, bundle, contract) : unchanged(client, bundle, contract.slug, existing);
+    return existing === undefined ? loadIssue(client, bundle, contract, words) : unchanged(client, bundle, contract.slug, existing);
   });
 }
 

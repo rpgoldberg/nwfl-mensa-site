@@ -132,7 +132,7 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
       expect(row.approval_reason).toContain(marksSha256(MARKS));
       expect(row.approval_reason).toBe(
         `Issue loader, approved as PUBCOPY for everyone: Pensa Mensa, October-November 2026 (Volume 30, Number 5), posted as editor: marks sha256 ${marksSha256(MARKS)}, ` +
-          `public inputHash ${publicInputHash(pub, MARKS)}, members sha256 ${sha256(members).toString('hex')}, cuts sha256 ${cutsHash(await linesCut(members))} (ranges of words 1, in pictures 0, pages with no word 0), captions 0`,
+          `public inputHash ${publicInputHash(pub, MARKS)}, members sha256 ${sha256(members).toString('hex')}, cuts sha256 ${cutsHash(await linesCut(members))} (ranges of words 1, pictures 0, pictures painted over 0, pages with no word 0), captions 0`,
       );
       expect(row.public_ast).toEqual({ blocks: [] });
       expect(row.content_hash?.length).toBe(32);
@@ -418,7 +418,7 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
       expect(await runLoad(['-'], env, stdinOf(json, 'pipe'), (line) => lines.push(line))).toBe(0);
       expect(await runLoad(['-'], env, stdinOf(json, 'socket'), (line) => lines.push(line))).toBe(0);
       expect(lines).toHaveLength(2);
-      expect(lines[0]).toMatch(/^loaded: item [0-9a-f-]{36}, public file [0-9a-f-]{36}, members file [0-9a-f-]{36}, 4 marks, cuts: ranges of words 1, in pictures 0, pages with no word 0$/);
+      expect(lines[0]).toMatch(/^loaded: item [0-9a-f-]{36}, public file [0-9a-f-]{36}, members file [0-9a-f-]{36}, 4 marks, cuts: ranges of words 1, pictures 0, pictures painted over 0, pages with no word 0$/);
       expect(lines[1]).toBe(lines[0]!.replace(/^loaded/, 'unchanged').replace(/, cuts: .*$/, ''));
       for (const quote of [NAME, PHONE, ADDRESS, EMAIL]) expect(lines.join('\n')).not.toContain(quote);
     });

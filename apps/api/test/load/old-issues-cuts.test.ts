@@ -3,10 +3,11 @@
 // On a migrated database, each refusal with nothing written. Every person and number here is made up.
 import { PDFDocument, PDFName } from '@cantoo/pdf-lib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { NOTHING_CUT } from '../../src/load/load.js';
+import { readPages } from '../../src/load/files.js';
+import { NOTHING_CUT, NOTHING_TO_MARK } from '../../src/load/load.js';
 import { as } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
-import { linesPdf } from '../pdf/fixtures.js';
+import { linesPdf, unmappedFixture } from '../pdf/fixtures.js';
 import { ADDRESS, EMAIL, KEPT, MARKS, MEMBERS_ONLY, NAME, PHONE, type V3Options, bundleJson, claimOf, membersPdf, publicPdf, resaved, sha256 } from './bundle.js';
 import { type IssueDb, issueDb } from './issue-db.js';
 
@@ -26,13 +27,15 @@ const pages = async (...all: string[][]): Promise<Uint8Array> => {
   return doc.save({ useObjectStreams: false });
 };
 
-/** The PDF with a small picture drawn on this page (from 0). */
-const pictured = async (pdf: Uint8Array, index: number): Promise<Uint8Array> => {
+/** The PDF with a picture of 64 by 64 gray pixels drawn on this page (from 0), painted over in these areas, each in one gray. */
+const pictured = async (pdf: Uint8Array, index: number, seed = 37, painted: number[][] = [], edit: (samples: Uint8Array) => void = () => undefined): Promise<Uint8Array> => {
   const doc = await PDFDocument.load(pdf);
-  const samples = Uint8Array.from({ length: 4096 }, (_v, i) => (i * 37) % 251);
+  const samples = Uint8Array.from({ length: 4096 }, (_v, i) => (i * seed) % 251);
+  for (const [x0, y0, x1, y1] of painted as Array<[number, number, number, number]>) for (let y = y0; y < y1; y++) samples.fill(255, y * 64 + x0, y * 64 + x1);
+  edit(samples);
   const page = doc.getPage(index);
-  page.node.setXObject(PDFName.of('Im1'), doc.context.register(doc.context.flateStream(samples, { Type: 'XObject', Subtype: 'Image', Width: 64, Height: 64, ColorSpace: 'DeviceGray', BitsPerComponent: 8 })));
-  page.node.addContentStream(doc.context.register(doc.context.stream('q 200 0 0 40 60 300 cm /Im1 Do Q')));
+  page.node.setXObject(PDFName.of(`Im${seed}`), doc.context.register(doc.context.flateStream(samples, { Type: 'XObject', Subtype: 'Image', Width: 64, Height: 64, ColorSpace: 'DeviceGray', BitsPerComponent: 8 })));
+  page.node.addContentStream(doc.context.register(doc.context.stream(`q 200 0 0 40 60 300 cm /Im${seed} Do Q`)));
   return doc.save({ useObjectStreams: false });
 };
 
@@ -65,7 +68,7 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
     const good = await issue();
     const result = await db.apply(good);
     expect(result).toMatchObject({ status: 'loaded', cuts: { ranges: 1, pictures: 0, noWords: 0 }, notInPublic: {} });
-    expect((await db.version(result.itemId)).approval_reason).toMatch(/, cuts sha256 [0-9a-f]{64} \(ranges of words 1, in pictures 0, pages with no word 0\), captions 1$/);
+    expect((await db.version(result.itemId)).approval_reason).toMatch(/, cuts sha256 [0-9a-f]{64} \(ranges of words 1, pictures 0, pictures painted over 0, pages with no word 0\), captions 1$/);
     expect((await db.apply(good)).status).toBe('unchanged');
   });
 
@@ -139,7 +142,7 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
     it('a claim that goes past the end of its page, or names a page that is not there', async () => {
       const good = await issue();
       await db.refused({ ...good, cuts: [...good.cuts, { page: 3, start: 5, words: 2 }] }, /^cuts\[1\]: page 3 of the members PDF has 6 words, and the cut goes to word 7$/);
-      await db.refused({ ...good, cuts: [...good.cuts, { page: 4, picture: true }] }, /^cuts\[1\]: the members PDF has no page 4$/);
+      await db.refused({ ...good, cuts: [...good.cuts, { page: 4, picture: 0 }] }, /^cuts\[1\]: the members PDF has no page 4$/);
     });
     it("lines of the cutting tool that the approval does not count, and the tool's words in other lines", async () => {
       const good = await issue();
@@ -161,44 +164,105 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
       await db.refused({ ...(await withPicture(good, 3, [])), cuts: [...good.cuts, { page: 3, noWords: true }] }, fewer(3, 6));
       await db.refused({ ...good, cuts: [...good.cuts, { page: 3, noWords: true }] }, /^cuts\[1\]: page 3 has words in both PDFs$/);
     });
-    it('a cut in a picture on a page that has none', async () => {
+    it('a picture that is cut and claimed by nobody, claimed and still there, or new', async () => {
       const good = await issue();
-      await db.refused({ ...good, cuts: [...good.cuts, { page: 3, picture: true }] }, /^cuts\[1\]: page 3 of the members PDF has no picture$/);
+      const [one, two] = [await withPicture(good, 3, LAST), await withPicture(good, 3, LAST, LAST, 38)];
+      await db.refused({ ...one, publicPdf: good.publicPdf }, /^page 3 of the public PDF lacks 1 picture of the members page that no cut claims$/);
+      await db.refused({ ...one, cuts: [...good.cuts, { page: 3, picture: 0 }] }, /^page 3 of the public PDF still has 1 picture claimed as cut$/);
+      await db.refused({ ...one, publicPdf: two.publicPdf }, /^page 3 of the public PDF has 1 picture that the members page does not have$/);
+      await db.refused({ ...one, publicPdf: two.publicPdf, cuts: [...good.cuts, { page: 3, picture: 0 }] }, /^page 3 of the public PDF has 1 picture that the members page does not have$/);
+      await db.refused({ ...one, cuts: [...good.cuts, { page: 3, picture: 1 }] }, /^cuts\[1\]: page 3 of the members PDF has 1 picture, and none with number 1$/);
+    });
+    it('the cut words kept as a small picture beside the text', async () => {
+      const good = await issue();
+      await db.refused({ ...good, publicPdf: await pictured(good.publicPdf, 1) }, /^page 2 of the public PDF has 1 picture that the members page does not have$/);
     });
   });
 
   /** The bundle with a picture on this page of both files, over these lines. */
-  const withPicture = async (good: Awaited<ReturnType<typeof issue>>, page: 1 | 2 | 3, publicLines: string[], membersLines = LAST) => {
+  const withPicture = async (good: Awaited<ReturnType<typeof issue>>, page: 1 | 2 | 3, publicLines: string[], membersLines = LAST, seed = 37) => {
     const first = [`Pensa Mensa ${good.period}`, ...SHARED];
     return {
       ...good,
-      publicPdf: await pictured(await pages(first, ['Letters', NOTE], publicLines), page - 1),
-      membersPdf: await pictured(await pages(first, ['Letters', ...SECTION], membersLines), page - 1),
+      publicPdf: await pictured(await pages(first, ['Letters', NOTE], publicLines), page - 1, seed),
+      membersPdf: await pictured(await pages(first, ['Letters', ...SECTION], membersLines), page - 1, seed),
     };
   };
 
-  it('loads a cut in a picture and a page with no word, counts each, and says so', async () => {
+  it('loads an issue with a picture that stays, and one with a picture that was cut and claimed', async () => {
     const good = await issue();
-    const cuts = [...good.cuts, { page: 3, picture: true as const }];
-    expect(await db.apply({ ...(await withPicture(good, 3, LAST)), cuts })).toMatchObject({ status: 'loaded', cuts: { ranges: 1, pictures: 1, noWords: 0 } });
+    expect((await db.apply(await withPicture(good, 3, LAST))).status).toBe('loaded');
     const other = await issue();
-    const scan = await db.apply({ ...(await withPicture(other, 3, [], [])), cuts: [...other.cuts, { page: 3, noWords: true }] });
-    expect(scan).toMatchObject({ status: 'loaded', cuts: { ranges: 1, pictures: 0, noWords: 1 } });
-    expect((await db.version(scan.itemId)).approval_reason).toContain('(ranges of words 1, in pictures 0, pages with no word 1)');
+    const cut = await db.apply({ ...(await withPicture(other, 3, LAST)), publicPdf: other.publicPdf, cuts: [...other.cuts, { page: 3, picture: 0 }] });
+    expect(cut).toMatchObject({ status: 'loaded', cuts: { ranges: 1, pictures: 1, noWords: 0 } });
   });
 
-  describe('what it cannot see, and does not claim to', () => {
-    it('cut words that are kept as a picture beside the text', async () => {
+  describe('a picture painted over in part', () => {
+    const AREAS = [[4, 8, 60, 20], [0, 40, 10, 64]];
+    /** Page 3 has the picture; the public one is painted over, and more is done to it. */
+    const painted = async (claimed: number[][] = AREAS, edit?: (samples: Uint8Array) => void, done = AREAS) => {
       const good = await issue();
-      expect((await db.apply({ ...good, publicPdf: await pictured(good.publicPdf, 1) })).status).toBe('loaded');
+      return { ...good, membersPdf: await pictured(good.membersPdf, 2), publicPdf: await pictured(good.publicPdf, 2, 37, done, edit), cuts: [...good.cuts, { page: 3, picture: 0, painted: claimed }] };
+    };
+    const says = (what: string) => new RegExp(`^cuts\\[1\\]: page 3 of the public PDF has no picture painted so: ${what}$`);
+
+    it('is loaded where the claimed areas are one colour and the rest is as it was, and is counted by itself', async () => {
+      const result = await db.apply(await painted());
+      expect(result).toMatchObject({ status: 'loaded', cuts: { ranges: 1, pictures: 0, painted: 1, noWords: 0 } });
+      expect((await db.version(result.itemId)).approval_reason).toContain('(ranges of words 1, pictures 0, pictures painted over 1, pages with no word 0)');
+      // As much as two decoders of one picture may differ.
+      const near = (samples: Uint8Array) => samples.forEach((value, i) => (samples[i] = i % 7 === 0 ? value : value > 2 ? value - 2 : value));
+      expect((await db.apply(await painted(AREAS, near))).status).toBe('loaded');
     });
-    it('a passage nobody claimed and nobody cut', async () => {
-      const { period } = await issue();
-      const last = [...LAST, 'Call Corwin at 850-555-0188'];
-      const membersPdf = await pages([`Pensa Mensa ${period}`, ...SHARED], ['Letters', ...SECTION], last);
-      const publicPdf = await pages([`Pensa Mensa ${period}`, ...SHARED], ['Letters', NOTE], last);
-      expect((await db.apply({ period, membersPdf, publicPdf, cuts: [(await claimOf(membersPdf, SECTION.join(' ')))!], captions: 1 })).status).toBe('loaded');
+    it('is refused when it was not painted, not all of it, or the claim is larger than the paint', async () => {
+      await db.refused(await painted(AREAS, undefined, []), /^page 3 of the public PDF still has 1 picture claimed as cut$/);
+      await db.refused(await painted(AREAS, undefined, AREAS.slice(0, 1)), says('area 1 is not one colour'));
+      await db.refused(await painted([[4, 8, 61, 20]]), says('area 0 is not one colour'));
+      await db.refused(await painted(AREAS, (samples) => (samples[10 * 64 + 30] = 252)), says('area 0 is not one colour'));
+      await db.refused(await painted([[4, 8, 65, 20]]), says('area 0 goes past its 64 by 64 pixels'));
     });
+    it('is refused when anything else of it changed, or paint is there that nobody claimed', async () => {
+      await db.refused(await painted(AREAS, (samples) => (samples[63 * 64 + 63] = (samples[63 * 64 + 63]! + 3) % 256)), says('it differs outside the claimed areas'));
+      await db.refused(await painted(AREAS.slice(0, 1)), says('it differs outside the claimed areas'));
+    });
+    it('is refused with no new picture, with another one beside it, or with one of another size', async () => {
+      const good = await painted();
+      const bare = await issue(good.period);
+      await db.refused({ ...good, publicPdf: bare.publicPdf }, says('it has no new picture'));
+      await db.refused({ ...good, publicPdf: await pictured(good.publicPdf, 2, 41) }, /^page 3 of the public PDF has 1 picture that the members page does not have$/);
+      const scan = await PDFDocument.load(bare.publicPdf);
+      const png = await scan.embedPng(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+      scan.getPage(2).drawImage(png, { x: 60, y: 300, width: 200, height: 40 });
+      await db.refused({ ...good, publicPdf: await scan.save({ useObjectStreams: false }) }, says('the new picture is 1 by 1 pixels, not 64 by 64'));
+    });
+  });
+
+  it('never passes over a glyph that has no text of its own: it counts as a word', async () => {
+    // Four glyphs of a font that says nothing of what they are.
+    const [page] = await readPages(await unmappedFixture());
+    expect(page?.words).toHaveLength(1);
+  });
+
+  it('loads a page that is one scan and no word, the same or painted over, only when the bundle says so', async () => {
+    const good = await issue();
+    const scan = await withPicture(good, 3, [], []);
+    const painted = { ...scan, publicPdf: (await withPicture(good, 3, [], [], 38)).publicPdf };
+    await db.refused(painted, /^page 3 has no word in one of the PDFs, and no cut says so \(noWords\)$/);
+    const cuts = [...good.cuts, { page: 3, noWords: true as const }];
+    await db.refused({ ...painted, publicPdf: await pictured(painted.publicPdf, 2, 39), cuts }, /^page 3 of the public PDF has 2 pictures that the members page does not have$/);
+    const result = await db.apply({ ...painted, cuts });
+    expect(result).toMatchObject({ status: 'loaded', cuts: { ranges: 1, pictures: 0, noWords: 1 } });
+    expect((await db.version(result.itemId)).approval_reason).toContain('(ranges of words 1, pictures 0, pictures painted over 0, pages with no word 1)');
+    const other = await issue();
+    expect((await db.apply({ ...(await withPicture(other, 3, [], [])), cuts: [...other.cuts, { page: 3, noWords: true }] })).status).toBe('loaded');
+  });
+
+  it('does not see a passage that nobody claimed and nobody cut, and does not claim to', async () => {
+    const { period } = await issue();
+    const last = [...LAST, 'Call Corwin at 850-555-0188'];
+    const membersPdf = await pages([`Pensa Mensa ${period}`, ...SHARED], ['Letters', ...SECTION], last);
+    const publicPdf = await pages([`Pensa Mensa ${period}`, ...SHARED], ['Letters', NOTE], last);
+    expect((await db.apply({ period, membersPdf, publicPdf, cuts: [(await claimOf(membersPdf, SECTION.join(' ')))!], captions: 1 })).status).toBe('loaded');
   });
 
   describe('two files with nothing cut', () => {
@@ -249,6 +313,29 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
       const second = await db.apply({ ...good, marks, replaces });
       expect(second).toMatchObject({ status: 'replaced', replacedItemId: first.itemId });
       expect(await db.apply({ ...good, marks, reference: 'BACK', publicPdf: resaved(good.publicPdf), replaces: { ...replaces, state: 'live' } })).toMatchObject({ status: 'replaced' });
+    });
+    it('is refused saved again too, by its words: loaded, taken down, or loaded in an earlier format', async () => {
+      const good = await issue();
+      const again = { ...good, publicPdf: resaved(good.publicPdf), membersPdf: resaved(good.membersPdf) };
+      const words = /^the (public|members) PDF has the same words as one already stored at another address: pensa-mensa-[0-9-]{7}$/;
+      const first = await db.apply(good);
+      await db.refused({ ...again, period: month() }, words);
+      await db.content.withdraw({ itemId: first.itemId }, WEBMASTER);
+      await db.refused({ ...again, period: month() }, words);
+      await db.refused({ period: month(), audience: 'members', membersPdf: again.membersPdf }, words);
+      const old = { publicPdf: await publicPdf('old one'), membersPdf: await membersPdf('old one') };
+      await db.loadOld(await bundleJson({ period: month(), ...old }));
+      await db.refused({ period: month(), publicPdf: resaved(old.publicPdf), membersPdf: resaved(old.membersPdf) }, words);
+      const runs = await issue();
+      const both = await Promise.allSettled([db.apply(runs), db.apply({ ...runs, period: month(), publicPdf: resaved(runs.publicPdf), membersPdf: resaved(runs.membersPdf) })]);
+      expect(both.map((run) => run.status).sort()).toEqual(['fulfilled', 'rejected']);
+    }, 60_000);
+    it('has nothing to do with two scans that have no word: only the same file is refused', async () => {
+      const scan = async (seed: number): Promise<V3Options> => ({ period: month(), audience: 'members', marks: [], nothingToMark: NOTHING_TO_MARK, membersPdf: await pictured(await pages([]), 0, seed) });
+      const first = await scan(41);
+      expect((await db.apply(first)).status).toBe('loaded');
+      expect((await db.apply(await scan(42))).status).toBe('loaded');
+      await db.refused({ ...first, period: month() }, /^the members PDF is already stored at another address/);
     });
     it('is refused to the second of two runs at once', async () => {
       const good = await issue();

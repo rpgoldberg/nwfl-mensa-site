@@ -182,21 +182,21 @@ export async function issueJson(options: Omit<BundleOptions, 'format'> & { oldMe
 export const repeated = ({ itemId, publicFileId, membersFileId, marks }: LoadResult) => ({ status: 'unchanged', itemId, publicFileId, membersFileId, marks });
 
 /** One of a bundle's cuts, as the cutting tool writes it. */
-export type CutJson = { page: number; start: number; words: number } | { page: number; picture: true } | { page: number; noWords: true };
+export type CutJson = { page: number; start: number; words: number } | { page: number; picture: number; painted?: number[][] } | { page: number; noWords: true };
 
 /** approval.cutsSha256, worked out here on its own (README), so the loader's own way is checked against it. */
 export function cutsHash(cuts: readonly CutJson[]): string {
   const kind = (cut: CutJson): number => ('words' in cut ? 0 : 'picture' in cut ? 1 : 2);
-  const start = (cut: CutJson): number => ('words' in cut ? cut.start : 0);
+  const start = (cut: CutJson): number => ('words' in cut ? cut.start : 'picture' in cut ? cut.picture : 0);
   const sorted = [...cuts].sort((a, b) => a.page - b.page || kind(a) - kind(b) || start(a) - start(b));
-  const text = sorted.map((cut) => ('words' in cut ? `{"page":${cut.page},"start":${cut.start},"words":${cut.words}}` : 'picture' in cut ? `{"page":${cut.page},"picture":true}` : `{"noWords":true,"page":${cut.page}}`));
+  const text = sorted.map((cut) => ('words' in cut ? `{"page":${cut.page},"start":${cut.start},"words":${cut.words}}` : 'picture' in cut ? `{"page":${cut.page},${cut.painted === undefined ? '' : `"painted":${JSON.stringify(cut.painted)},`}"picture":${cut.picture}}` : `{"noWords":true,"page":${cut.page}}`));
   return createHash('sha256').update(`{"cuts":[${text.join(',')}],"v":1}`).digest('hex');
 }
 
 /** The claim that these words, as they stand in the PDF, were cut from it; undefined when they are on none of its pages. */
 export async function claimOf(pdf: Uint8Array, text: string, onPage?: number): Promise<CutJson | undefined> {
   const wanted = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  for (const [index, words] of (await readPages(pdf)).entries()) {
+  for (const [index, { words }] of (await readPages(pdf)).entries()) {
     if (onPage !== undefined && onPage !== index + 1) continue;
     const start = words.findIndex((_word, i) => wanted.every((word, k) => words[i + k]?.text === word));
     if (start >= 0) return { page: index + 1, start, words: wanted.length };

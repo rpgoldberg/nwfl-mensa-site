@@ -6,6 +6,7 @@
 // file (no network, nothing written to disk). PDFium is not re-entrant, and
 // every call here is synchronous, so one document is worked at a time.
 // ============================================================================
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -189,8 +190,66 @@ export class Page {
 
   /** The bounds, in page space, of every picture the page draws, on the page or in a form XObject at any depth (LINKS L3 fix 1, S1). */
   allPictures(): Box[] {
+    return this.imageObjects().map(({ box }) => box);
+  }
+
+  /**
+   * Every picture the page draws, at any depth, in the order it draws them: its bounds, and its content as a SHA-256 of its
+   * size in pixels and its data (a JPEG or the like as it is stored, any other unpacked, so another packing is the same picture).
+   */
+  pictureContents(): Array<{ box: Box; sha256: string }> {
     const m = this.m;
-    const out: Box[] = [];
+    // imageObjects takes the last of its list first, so it gives them from last to first.
+    return this.imageObjects()
+      .reverse()
+      .map(({ object, box }) => {
+        const size = m.FPDFImageObj_GetImageDataDecoded(object, 0, 0);
+        const at = rt(m).wasmExports.malloc(size + 8);
+        try {
+          m.FPDFImageObj_GetImagePixelSize(object, at, at + 4);
+          m.FPDFImageObj_GetImageDataDecoded(object, at + 8, size);
+          return { box, sha256: createHash('sha256').update(rt(m).HEAPU8.subarray(at, at + 8 + size)).digest('hex') };
+        } finally {
+          rt(m).wasmExports.free(at);
+        }
+      });
+  }
+
+  /**
+   * The pixels of the picture with this number (from 0, in pictureContents' order), row by row from its top left corner, as red,
+   * green, blue and alpha. Its own pixels: no matrix, clip or soft mask is applied. Null when PDFium cannot decode it.
+   */
+  picturePixels(n: number): { width: number; height: number; rgba: Uint8Array } | null {
+    const m = this.m;
+    const object = this.imageObjects().reverse()[n]?.object;
+    const bitmap = object === undefined ? 0 : m.FPDFImageObj_GetBitmap(object);
+    if (bitmap === 0) return null;
+    try {
+      const [width, height, stride] = [m.FPDFBitmap_GetWidth(bitmap), m.FPDFBitmap_GetHeight(bitmap), m.FPDFBitmap_GetStride(bitmap)];
+      // fpdfview.h FPDFBitmap_*: 1 gray, 2 BGR, 3 BGRx, 4 BGRA.
+      const format = m.FPDFBitmap_GetFormat(bitmap);
+      const bytes = { 1: 1, 2: 3, 3: 4, 4: 4 }[format];
+      if (bytes === undefined) return null;
+      const from = rt(m).HEAPU8.subarray(m.FPDFBitmap_GetBuffer(bitmap), m.FPDFBitmap_GetBuffer(bitmap) + stride * height);
+      const rgba = new Uint8Array(width * height * 4);
+      for (let y = 0, out = 0; y < height; y++) {
+        for (let x = 0, at = y * stride; x < width; x++, at += bytes, out += 4) {
+          const blue = from[at] as number;
+          rgba[out] = bytes === 1 ? blue : (from[at + 2] as number);
+          rgba[out + 1] = bytes === 1 ? blue : (from[at + 1] as number);
+          rgba[out + 2] = blue;
+          rgba[out + 3] = format === 4 ? (from[at + 3] as number) : 255;
+        }
+      }
+      return { width, height, rgba };
+    } finally {
+      m.FPDFBitmap_Destroy(bitmap);
+    }
+  }
+
+  private imageObjects(): Array<{ object: number; box: Box }> {
+    const m = this.m;
+    const out: Array<{ object: number; box: Box }> = [];
     // FS_RECTF's four floats (FPDFPageObj_GetBounds), then FS_MATRIX's six.
     const at = rt(m).wasmExports.malloc(40);
     try {
@@ -202,7 +261,7 @@ export class Page {
         if (type === FPDF_PAGEOBJ_IMAGE) {
           m.FPDFPageObj_GetBounds(object, at, at + 4, at + 8, at + 12);
           const [left = 0, bottom = 0, right = 0, top = 0] = new Float32Array(rt(m).HEAPU8.buffer, at, 4);
-          out.push(transformed({ left, bottom, right, top }, matrix));
+          out.push({ object, box: transformed({ left, bottom, right, top }, matrix) });
         } else if (type === FPDF_PAGEOBJ_FORM) {
           m.FPDFPageObj_GetMatrix(object, at + 16);
           const inner = [...new Float32Array(rt(m).HEAPU8.buffer, at + 16, 6)] as Matrix;
