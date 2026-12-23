@@ -6,6 +6,7 @@ import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createJwtVerifier } from '../../src/auth/jwt.js';
 import { MarkField, MarkSubjectKind, RedactionCategory, RedactionPolicyService } from '../../src/gen/nwfl/mensa/v1/redaction_pb.js';
+import { accessTokenClaims } from '../helpers/token-claims.js';
 import { type Api, insertId, startApi } from '../helpers/api.js';
 import { paragraph, publishItem, text } from '../helpers/content.js';
 import { live } from '../helpers/pg.js';
@@ -22,7 +23,7 @@ describe.skipIf(!live)('the chapter group prefix, end to end', () => {
     const keys = await generateKeyPair('RS256');
     const jwks = createLocalJWKSet({ keys: [{ ...(await exportJWK(keys.publicKey)), kid: 'k1', alg: 'RS256' }] });
     sign = (groups) =>
-      new SignJWT({ iss: SITE, aud: 'nwfl-site', sub: OFFICER_SUB, groups }).setProtectedHeader({ alg: 'RS256', kid: 'k1' }).setIssuedAt().setExpirationTime('5m').sign(keys.privateKey);
+      new SignJWT(accessTokenClaims({ iss: SITE, sub: OFFICER_SUB, groups })).setProtectedHeader({ alg: 'RS256', kid: 'k1' }).setIssuedAt().setExpirationTime('5m').sign(keys.privateKey);
     api = await startApi('nwfl_group_prefix', { verifier: createJwtVerifier([{ kind: 'site', issuer: SITE, audience: 'nwfl-site', jwks }]), groupPrefix: 'mensa-nwfl-' });
     const office = await insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('president', 'President', 'elected') RETURNING id`);
     // Written by someone else, so only the officer rule (in the handler and in SQL) lets the token mark it.

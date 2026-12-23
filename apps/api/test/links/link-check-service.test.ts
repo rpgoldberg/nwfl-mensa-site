@@ -460,7 +460,7 @@ describe.skipIf(!live)('L-ITEM: LinkCheckService', () => {
 // is shown each call as one to ContentService, so it admits a person; only requireLinkCheck then stands
 // between that person and the address list. No database: a handler that reaches it has let them in.
 describe('L-ITEM: the handlers check the caller again', () => {
-  const gate = authInterceptor({ verifier: fakeVerifier });
+  const gate = authInterceptor({ verifier: fakeVerifier, callers: 'unchecked' });
   const disguise: Interceptor = (next) => (req) => gate((r) => next(r))({ ...req, service: ContentService });
   const reached = (): Promise<never> => Promise.reject(new Error('the handler reached the database'));
   const logger = { info() {}, warn() {}, error() {}, debug() {}, child: () => logger } as unknown as StructuredLogger;

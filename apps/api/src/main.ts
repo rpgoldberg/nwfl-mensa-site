@@ -29,6 +29,9 @@ const pool = createPool(process.env, (fields, message) => logger.warn(fields, me
 logger.info({ db_target: describeTarget(), service_version: process.env['SERVICE_VERSION'] ?? 'dev' }, 'starting');
 // Which token clients are on, by kind only (a key named token_* is redacted). With none, every token is refused.
 logger.info({ enabled_clients: auth.clients.map((client) => client.kind), group_prefix: auth.groupPrefix }, 'auth');
+// Who may call, by mesh name (auth/caller-names.ts): one line naming the mode, never the names.
+if (auth.callers === 'unchecked') logger.warn({ caller_names: 'off' }, 'callers are not checked by name');
+else logger.info({ caller_names: 'on' }, 'callers are checked by name');
 // OFFICER-VERIFY: one line naming the mode, read once here (auth/config.ts OFFICER_VERIFY; default off).
 logger.info(
   { officer_verify: auth.officerVerify !== null ? 'on' : 'off', chapter_group: auth.officerVerify?.chapterGroup ?? '' },
@@ -52,7 +55,7 @@ const server = await startServer({
   logger,
   drainTimeoutMs: config.drainTimeoutMs,
   verifier: verifierFrom(auth),
-  edgeClientIds: auth.edgeClientIds,
+  callers: auth.callers,
   groupPrefix: auth.groupPrefix,
   officerVerify: auth.officerVerify,
   tenantGate,

@@ -24,7 +24,7 @@ describe('apiRoutes', () => {
   };
   const logger = createStructuredLogger({ level: 'silent' });
   const transport = createRouterTransport(apiRoutes({ db, logger, readiness: createReadiness(db) }), {
-    router: { interceptors: apiInterceptors({ logger, verifier: rejectAllTokens }) },
+    router: { interceptors: apiInterceptors({ logger, verifier: rejectAllTokens, callers: 'unchecked' }) },
   });
 
   it('reads "today" from the real clock when none is pinned', async () => {

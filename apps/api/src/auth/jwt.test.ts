@@ -6,6 +6,7 @@ import { type AddressInfo } from 'node:net';
 import http from 'node:http';
 import { type JWK, type JWTVerifyGetKey, SignJWT, UnsecuredJWT, createLocalJWKSet, createRemoteJWKSet, exportJWK, generateKeyPair } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { accessTokenClaims, idTokenClaims } from '../../test/helpers/token-claims.js';
 import { type ClientConfig, MAX_LIFETIME_SECONDS, createJwtVerifier } from './jwt.js';
 
 const SITE_ISS = 'https://login.example.org/application/o/nwfl-site/';
@@ -41,13 +42,8 @@ function clients(keySet: JWTVerifyGetKey = createLocalJWKSet(jwks)): ClientConfi
   ];
 }
 
-const site = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
-  iss: SITE_ISS,
-  aud: 'nwfl-site',
-  sub: MEMBER_SUB,
-  groups: ['nwfl-members', 'nwfl-office-treasurer'],
-  ...extra,
-});
+const PERSON = { iss: SITE_ISS, sub: MEMBER_SUB, groups: ['nwfl-members', 'nwfl-office-treasurer'] };
+const site = (extra: Record<string, unknown> = {}): Record<string, unknown> => accessTokenClaims({ ...PERSON, ...extra });
 
 beforeAll(async () => {
   rsa = await generateKeyPair('RS256');
@@ -165,12 +161,12 @@ describe('createJwtVerifier', () => {
       await expect(verifier.verify(await sign({ iss: AGENT_ISS, aud: 'nwfl-agent', sub: MEMBER_SUB, scope: 'newsletter.read' }))).rejects.toThrow(/unexpected subject/);
       await expect(verifier.verify(await sign({ iss: VERIFIER_ISS, aud: 'nwfl-verifier', sub: MEMBER_SUB, scope: 'membership.verify' }))).rejects.toThrow(/unexpected subject/);
       // The UUID rule is the site's alone, not a rule for every client without a subject pin.
-      const unpinned = createJwtVerifier([{ kind: 'agent', issuer: AGENT_ISS, audience: 'nwfl-agent', jwks: createLocalJWKSet(jwks) }]);
-      expect((await unpinned.verify(await sign({ iss: AGENT_ISS, aud: 'nwfl-agent', sub: 'svc-any' }))).subject).toBe('svc-any');
+      const unpinned = createJwtVerifier([{ kind: 'agent', issuer: AGENT_ISS, audience: 'nwfl-agent', jwks: createLocalJWKSet(jwks), scope: 'newsletter.read' }]);
+      expect((await unpinned.verify(await sign({ iss: AGENT_ISS, aud: 'nwfl-agent', sub: 'svc-any', scope: 'newsletter.read' }))).subject).toBe('svc-any');
     });
   });
 
-  describe('token lifetime (STACK-FIX): an issue time is required, and exp - iat is at most 1 h for a site or link checker token, 24 h for the agent and the verifier', () => {
+  describe('token lifetime (STACK-FIX): an issue time is required, and exp - iat is at most 1 h for a site or link checker token, 15 minutes for the verifier, 24 h for the agent', () => {
     const now = (): number => Math.floor(Date.now() / 1000);
     const at = (claims: Record<string, unknown>, iat: number | undefined, exp: number): Promise<string> => {
       let jwt = new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid: 'rsa-1' }).setExpirationTime(exp);
@@ -204,13 +200,16 @@ describe('createJwtVerifier', () => {
       await expect(createJwtVerifier(clients()).verify(await at(site(), t + 600, t + 900))).rejects.toThrow(/"iat"/);
     });
 
-    it('accepts an agent or verifier token living 24 h and a link checker token living 1 h, and refuses one living longer', async () => {
+    it('accepts an agent token living 24 h, a verifier token living 15 minutes and a link checker token living 1 h, and refuses one living longer', async () => {
       const verifier = createJwtVerifier(clients());
       const t = now();
       expect((await verifier.verify(await at(agent, t, t + 86400))).client).toBe('agent');
       await expect(verifier.verify(await at(agent, t, t + 86401))).rejects.toThrow(/lifetime/);
-      expect((await verifier.verify(await at(verifierClaims, t, t + 86400))).client).toBe('verifier');
-      await expect(verifier.verify(await at(verifierClaims, t, t + 86401))).rejects.toThrow(/lifetime/);
+      expect((await verifier.verify(await at(verifierClaims, t, t + 900))).client).toBe('verifier');
+      await expect(verifier.verify(await at(verifierClaims, t, t + 901))).rejects.toThrow(/lifetime/);
+      // Its age too, with the clock difference every kind is allowed.
+      expect((await verifier.verify(await at(verifierClaims, t - 910, t - 10))).client).toBe('verifier');
+      await expect(verifier.verify(await at(verifierClaims, t - 960, t - 60))).rejects.toThrow();
       const linkcheck = { iss: LINKCHECK_ISS, aud: 'nwfl-linkcheck', sub: 'svc-nwfl-linkcheck', scope: 'links.check' };
       // Fix round 1 (F5): the link checker's tokens are issued for 1 h (FC-REQUEST), so no longer one is taken.
       expect(MAX_LIFETIME_SECONDS.linkcheck).toBe(3600);
@@ -219,6 +218,52 @@ describe('createJwtVerifier', () => {
       await expect(verifier.verify(await at(linkcheck, t, t + 86400))).rejects.toThrow(/lifetime/);
       // And its age: one issued over an hour ago is refused though its expiry is still ahead.
       await expect(verifier.verify(await at(linkcheck, t - 3700, t - 3700 + 3600 + 200))).rejects.toThrow();
+    });
+  });
+
+  // Each kind takes access tokens alone, by a mark of their own: azp and the openid scope for a person, the client's
+  // scope for a machine client. nonce and sid are in both of a sign-in's tokens and decide nothing.
+  describe('access tokens alone', () => {
+    const verify = async (claims: Record<string, unknown>) => createJwtVerifier(clients()).verify(await sign(claims));
+
+    it('takes a sign-in\'s access token, which carries nonce and sid, and not its ID token', async () => {
+      const access = site();
+      expect(access).toMatchObject({ nonce: expect.any(String) as string, sid: expect.any(String) as string, azp: 'nwfl-site', scope: 'openid profile email' });
+      await expect(verify(access)).resolves.toMatchObject({ client: 'site', subject: MEMBER_SUB });
+      await expect(verify(idTokenClaims(PERSON))).rejects.toThrow(/missing scope/);
+      await expect(verify(idTokenClaims({ ...PERSON, azp: 'nwfl-site' }))).rejects.toThrow(/missing scope/);
+    });
+
+    it.each([
+      ['none', undefined],
+      ['empty', ''],
+      ['without openid', 'profile email'],
+      ['with openid inside a word', 'openidx my-openid open id'],
+      ['in capitals', 'OPENID'],
+      ['a list', ['openid']],
+      ['an object', { openid: true }],
+    ])('refuses a site token whose scope is %s', async (_label, scope) => {
+      await expect(verify(site({ scope }))).rejects.toThrow(/missing scope/);
+    });
+
+    it.each(['openid', 'profile openid', ' openid  email '])('takes a site token whose scope is %j', async (scope) => {
+      await expect(verify(site({ scope }))).resolves.toMatchObject({ client: 'site' });
+    });
+
+    it.each([
+      ['none', undefined],
+      ['another client', 'nwfl-agent'],
+      ['ours in capitals', 'NWFL-SITE'],
+      ['a list holding ours', ['nwfl-site']],
+    ])('refuses a site token whose azp is %s', async (_label, azp) => {
+      await expect(verify(site({ azp }))).rejects.toThrow(/issued to another client/);
+    });
+
+    it('refuses to be set up with a machine client that has no scope of its own', () => {
+      for (const kind of ['agent', 'verifier', 'linkcheck'] as const) {
+        const set = clients().map((client) => (client.kind === kind ? { kind, issuer: client.issuer, audience: client.audience, jwks: client.jwks } : client));
+        expect(() => createJwtVerifier(set)).toThrow(`the ${kind} client needs a scope`);
+      }
     });
   });
 

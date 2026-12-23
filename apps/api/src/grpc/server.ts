@@ -13,26 +13,20 @@
 // own; transport-hardening.test.ts proves layer 1 and the bounds below.
 //
 // BOUNDS, so one caller cannot pin the pod's memory or starve the others:
-//   - MAX_CONCURRENT_STREAMS per connection (HTTP/2 SETTINGS), exactly the
-//     two budgets below together: the mesh proxy may carry all of the pod's
-//     traffic over one connection, and a lower cap would bind before the
-//     budgets and leave the site queued behind the edge;
-//   - budgets of active streams across all connections, each refused
-//     RESOURCE_EXHAUSTED when full: MAX_ACTIVE_STREAMS for the site's calls,
-//     and for calls that came through the edge (l5d-client-id names an edge
-//     identity, see auth/caller.ts) MAX_EDGE_STREAMS_PER_CLIENT each for the
-//     agent, the verifier and the link checker. An edge stream is admitted only once its bearer
-//     token is verified, at stream start: one with no valid token, or with a
-//     token for another service, is refused at once and holds no slot. So
-//     slow senders on the internet side can fill nothing, one edge client's
-//     slow calls cannot take the other's slots, and the site keeps its whole
-//     budget even on a connection the mesh proxy shares;
+//   - MAX_ACTIVE_STREAMS across all connections, one more refused
+//     RESOURCE_EXHAUSTED;
+//   - MAX_CONCURRENT_STREAMS per connection (HTTP/2 SETTINGS), above it: the
+//     mesh proxy may carry all of the pod's traffic over one connection, and
+//     a call past the budget is then refused at once, not queued;
+//   - a call whose mesh name may not call the service (auth/caller-names.ts)
+//     is refused at stream start, logged as an event of its own, and holds no
+//     slot;
 //   - READ_MAX_BYTES per message, checked on the envelope before buffering;
 //   - RECEIVE_DEADLINE_MS for the request body: a sender that has not
 //     finished by then has its stream cancelled, freeing what was buffered;
 //   - MAX_SESSION_MEMORY_MB for HTTP/2 session buffers.
-// Worst case held in request buffers: (MAX_ACTIVE_STREAMS + MAX_EDGE_STREAMS)
-// x READ_MAX_BYTES, 8 MiB (128 MiB while the limit was 4 MiB).
+// Worst case held in request buffers: MAX_CONCURRENT_STREAMS
+// x READ_MAX_BYTES, 9 MiB, on one connection.
 //
 // EARLY ERRORS: a call refused before the interceptors run (a bad envelope,
 // the size cap, a bad header, a receive deadline) still gets one access-log
@@ -42,7 +36,7 @@
 import { Code, type ConnectRouter, type Interceptor, createContextValues } from '@connectrpc/connect';
 import { connectNodeAdapter } from '@connectrpc/connect-node';
 import http2 from 'node:http2';
-import { DEFAULT_EDGE_CLIENT_IDS, MACHINE_SERVICES, type TokenVerifier, isEdgePeer, rejectAllTokens } from '../auth/caller.js';
+import { type CallerCheck, refusedCaller } from '../auth/caller-names.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import { codeName } from './interceptors.js';
 import { REQUEST_INFO, type RequestInfo, requestId } from './request.js';
@@ -62,42 +56,13 @@ export const ACCEPTED_CONTENT_TYPES: ReadonlySet<string> = new Set(['application
  */
 export const READ_MAX_BYTES = 256 * 1024;
 export const MAX_ACTIVE_STREAMS = 24;
-export const MAX_EDGE_STREAMS_PER_CLIENT = 4;
-/** The agent's, the verifier's and the link checker's budgets together. */
-export const MAX_EDGE_STREAMS = 3 * MAX_EDGE_STREAMS_PER_CLIENT;
-export const MAX_CONCURRENT_STREAMS = MAX_ACTIVE_STREAMS + MAX_EDGE_STREAMS;
+export const MAX_CONCURRENT_STREAMS = 36;
 export const RECEIVE_DEADLINE_MS = 10_000;
 export const MAX_SESSION_MEMORY_MB = 16;
 
 const STATUS_UNIMPLEMENTED = String(Code.Unimplemented);
 const STATUS_RESOURCE_EXHAUSTED = String(Code.ResourceExhausted);
-const STATUS_UNAUTHENTICATED = String(Code.Unauthenticated);
 const STATUS_PERMISSION_DENIED = String(Code.PermissionDenied);
-// RFC 6750 b64token, as the caller gate reads it.
-const BEARER = /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/i;
-type EdgeClient = keyof typeof MACHINE_SERVICES;
-type Budget = 'site' | EdgeClient;
-const isEdgeClient = (client: string): client is EdgeClient => Object.hasOwn(MACHINE_SERVICES, client);
-
-/**
- * The budget an edge stream is admitted to, decided before it takes a slot:
- * its client's, or a refusal (no valid token: UNAUTHENTICATED; a token for
- * another service, or a site user's: PERMISSION_DENIED). The caller gate
- * checks the token again on the call itself; this only decides admission.
- */
-async function edgeBudget(request: http2.Http2ServerRequest, rpc: string, verifier: TokenVerifier): Promise<{ budget: Budget } | { refuse: string }> {
-  const token = BEARER.exec(String(request.headers['authorization'] ?? ''))?.[1];
-  if (token === undefined) return { refuse: STATUS_UNAUTHENTICATED };
-  let client: string;
-  try {
-    client = (await verifier.verify(token)).client;
-  } catch {
-    return { refuse: STATUS_UNAUTHENTICATED };
-  }
-  // The one service each edge client may call (caller.ts MACHINE_SERVICES).
-  if (isEdgeClient(client) && rpc.startsWith(`${MACHINE_SERVICES[client]}/`)) return { budget: client };
-  return { refuse: STATUS_PERMISSION_DENIED };
-}
 // A gRPC path as Connect routes it; anything else is logged as "unknown".
 const RPC_PATH = /^\/([A-Za-z0-9_.]+\/[A-Za-z0-9_]+)$/;
 
@@ -115,17 +80,14 @@ export interface GrpcServerOptions {
   logger?: StructuredLogger;
   receiveDeadlineMs?: number;
   maxActiveStreams?: number;
-  maxEdgeStreamsPerClient?: number;
-  /** Mesh identities of the edge (cloudflared), as the caller gate reads them. */
-  edgeClientIds?: readonly string[];
-  /** The caller gate's verifier: an edge stream's token is checked with it before admission. Without one, every edge stream is refused. */
-  verifier?: TokenVerifier;
+  /** Who may call which service, by mesh name, as the caller gate reads it (auth/caller-names.ts). */
+  callers: CallerCheck;
 }
 
 type NodeHandler = (request: http2.Http2ServerRequest, response: http2.Http2ServerResponse) => void;
 
 /** The Connect adapter alone (layer 2): the gRPC protocol on, Connect and gRPC-Web off. */
-export function createConnectHandler(options: GrpcServerOptions, values?: (request: http2.Http2ServerRequest) => ReturnType<typeof createContextValues>): NodeHandler {
+export function createConnectHandler(options: Omit<GrpcServerOptions, 'callers'>, values?: (request: http2.Http2ServerRequest) => ReturnType<typeof createContextValues>): NodeHandler {
   return connectNodeAdapter({
     ...GRPC_PROTOCOLS,
     routes: options.routes,
@@ -151,18 +113,13 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
   const { logger } = options;
   const receiveDeadlineMs = options.receiveDeadlineMs ?? RECEIVE_DEADLINE_MS;
   const maxActiveStreams = options.maxActiveStreams ?? MAX_ACTIVE_STREAMS;
-  const maxEdgeStreamsPerClient = options.maxEdgeStreamsPerClient ?? MAX_EDGE_STREAMS_PER_CLIENT;
-  const edgeIds = new Set(options.edgeClientIds ?? DEFAULT_EDGE_CLIENT_IDS);
-  const verifier = options.verifier ?? rejectAllTokens;
-  const limit: Record<Budget, number> = { site: maxActiveStreams, agent: maxEdgeStreamsPerClient, verifier: maxEdgeStreamsPerClient, linkcheck: maxEdgeStreamsPerClient };
   const infos = new WeakMap<http2.Http2ServerRequest, RequestInfo>();
   const connect = createConnectHandler(options, (request) => {
     const values = createContextValues();
     values.set(REQUEST_INFO, infos.get(request));
     return values;
   });
-  // Active streams per budget.
-  const active: Record<Budget, number> = { site: 0, agent: 0, verifier: 0, linkcheck: 0 };
+  let active = 0;
 
   const handler: NodeHandler = (request, response) => {
     const info: RequestInfo = { id: requestId(request.headers), reached: false };
@@ -191,8 +148,8 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
       addTrailers(trailers);
     };
 
-    // The budget this stream counts against, once it is admitted to one.
-    let counted: Budget | undefined;
+    // Whether this stream holds a slot.
+    let counted = false;
     const deadline = setTimeout(() => {
       if (!request.complete) {
         timedOut = true;
@@ -200,7 +157,7 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
       }
     }, receiveDeadlineMs);
     request.stream.once('close', () => {
-      if (counted !== undefined) active[counted] -= 1;
+      if (counted) active -= 1;
       clearTimeout(deadline);
       if (info.reached || logger === undefined) return;
       const code = timedOut ? 'deadline_exceeded' : status !== undefined ? codeName(Number(status)) : undefined;
@@ -210,30 +167,25 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
       response.writeHead(200, { 'content-type': 'application/grpc', 'grpc-status': grpcStatus });
       response.end();
     };
-    const admit = (budget: Budget): void => {
-      if (request.stream.closed || request.stream.destroyed) return;
-      counted = budget;
-      active[budget] += 1;
-      if (active[budget] > limit[budget]) {
-        refuse(STATUS_RESOURCE_EXHAUSTED);
-        return;
-      }
-      connect(request, response);
-    };
-
     if (!ACCEPTED_CONTENT_TYPES.has(String(request.headers['content-type'] ?? '').toLowerCase())) {
       response.writeHead(415);
       response.end();
       return;
     }
-    if (!isEdgePeer(request.headers['l5d-client-id'], edgeIds)) {
-      admit('site');
+    const refused = refusedCaller(rpc.split('/', 1)[0] as string, request.headers['l5d-client-id'], options.callers);
+    if (refused !== undefined) {
+      // An event of its own: with the mesh as it should be, no such call arrives.
+      logger?.warn({ ...refused, request_id: info.id }, 'caller refused');
+      refuse(STATUS_PERMISSION_DENIED);
       return;
     }
-    void edgeBudget(request, rpc, verifier).then((decision) => {
-      if ('budget' in decision) admit(decision.budget);
-      else if (!request.stream.closed && !request.stream.destroyed) refuse(decision.refuse);
-    });
+    counted = true;
+    active += 1;
+    if (active > maxActiveStreams) {
+      refuse(STATUS_RESOURCE_EXHAUSTED);
+      return;
+    }
+    connect(request, response);
   };
 
   return http2.createServer({ settings: { maxConcurrentStreams: MAX_CONCURRENT_STREAMS }, maxSessionMemory: MAX_SESSION_MEMORY_MB }, handler);

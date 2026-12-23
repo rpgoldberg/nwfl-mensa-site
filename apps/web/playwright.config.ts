@@ -26,7 +26,7 @@ import {
 } from './e2e/servers';
 
 // Made fresh for each run: the test provider's client secret and the session key.
-const client = { id: 'nwfl-site-e2e', secret: randomBytes(24).toString('base64url') };
+const client = { id: 'nwfl-site', secret: randomBytes(24).toString('base64url') };
 const redirects = { REDIRECT_URI: `${SITE_URL}/auth/callback`, POST_LOGOUT_REDIRECT_URI: `${SITE_URL}/signed-out` };
 
 export default defineConfig({

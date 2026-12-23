@@ -13,6 +13,7 @@
 // ============================================================================
 import type http2 from 'node:http2';
 import type { AddressInfo } from 'node:net';
+import type { CallerCheck } from './auth/caller-names.js';
 import { type MemberStanding, type TokenVerifier, rejectAllTokens } from './auth/caller.js';
 import type { OfficerVerify } from './auth/config.js';
 import { dbStanding } from './auth/standing.js';
@@ -35,8 +36,8 @@ export interface ServerOptions {
   verifier?: TokenVerifier;
   /** Member standing. Default: member_account in `db`. */
   standing?: MemberStanding;
-  /** The edge's mesh identities (auth/caller.ts). */
-  edgeClientIds?: readonly string[];
+  /** Who may call which service, by mesh name (auth/caller-names.ts). */
+  callers: CallerCheck;
   /** The chapter's group prefix (SITE_GROUP_PREFIX, auth/groups.ts). Default nwfl-. */
   groupPrefix?: string;
   /** OFFICER_VERIFY (auth/config.ts): on, with the chapter's own local group; null or absent is off, the default. */
@@ -66,14 +67,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       logger,
       verifier: options.verifier ?? rejectAllTokens,
       standing: options.standing ?? dbStanding(options.db, undefined, options.officerVerify?.chapterGroup ?? null),
-      ...(options.edgeClientIds !== undefined ? { edgeClientIds: options.edgeClientIds } : {}),
+      callers: options.callers,
       groupPrefix: options.groupPrefix,
       officerVerify: (options.officerVerify ?? null) !== null,
     }),
     shutdownSignal: shutdown.signal,
-    ...(options.edgeClientIds !== undefined ? { edgeClientIds: options.edgeClientIds } : {}),
-    // The same verifier as the caller gate, for edge admission.
-    verifier: options.verifier ?? rejectAllTokens,
+    callers: options.callers,
     // Calls refused before the interceptors run are logged by the gRPC layer itself.
     logger: logger.child({ component: 'grpc' }),
   });

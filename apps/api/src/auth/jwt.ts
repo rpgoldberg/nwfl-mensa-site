@@ -21,9 +21,13 @@
 // RS256, P-256 for ES256, P-384 for ES384; jwt-algorithms.test.ts). A
 // token's lifetime (exp - iat), and its age, is at most MAX_LIFETIME_SECONDS
 // for its kind: 1 h for a site token and for the link checker's (its provider
-// issues 1 h tokens), 24 h for the agent's and the verifier's, so a leaked
-// token cannot be minted to last for years. A token naming two of our
+// issues 1 h tokens), 15 minutes for the verifier's (it asks for 10), 24 h for
+// the agent's. A token naming two of our
 // audiences is refused, so one token never works for two clients.
+// Each kind takes ACCESS tokens only, by a mark only they carry: a site token's
+// azp is our own client id and its scope holds "openid"; a machine client's
+// scope holds the client's own (config.ts). An ID token has no scope. A claim
+// both kinds of token carry (nonce, sid) says nothing, and is not read.
 // A site token's subject is a lowercase UUID, as Authentik's user_uuid sub mode
 // emits it (NA1); any other subject is refused, never normalised.
 // The reason a token fails is never returned to the caller (auth/caller.ts).
@@ -50,7 +54,7 @@ export interface ClientConfig {
   issuer: string;
   audience: string;
   jwks: JWTVerifyGetKey;
-  /** A scope the token must carry (agent, verifier, linkcheck). */
+  /** A scope the token must carry: needed for a machine client (agent, verifier, linkcheck), and not read for the site. */
   scope?: string;
   /** The subject the token must have (the service account of a machine client). */
   subject?: string;
@@ -58,7 +62,7 @@ export interface ClientConfig {
 
 export const ALGORITHMS = ['RS256', 'ES256', 'ES384'];
 const CLOCK_TOLERANCE_SECONDS = 30;
-export const MAX_LIFETIME_SECONDS: Record<ClientKind, number> = { site: 3600, agent: 86_400, verifier: 86_400, linkcheck: 3600 };
+export const MAX_LIFETIME_SECONDS: Record<ClientKind, number> = { site: 3600, agent: 86_400, verifier: 900, linkcheck: 3600 };
 const SITE_SUBJECT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 class TokenRefused extends Error {
@@ -67,7 +71,11 @@ class TokenRefused extends Error {
 
 const audiences = (payload: JWTPayload): string[] => (Array.isArray(payload.aud) ? payload.aud : payload.aud === undefined ? [] : [payload.aud]);
 
+/** The scope every sign-in access token carries, and no ID token. */
+const SITE_SCOPE = 'openid';
+
 export function createJwtVerifier(clients: ClientConfig[]): TokenVerifier {
+  for (const client of clients) if (client.kind !== 'site' && client.scope === undefined) throw new Error(`the ${client.kind} client needs a scope: it is what marks its access tokens`);
   const ours = new Set(clients.map((client) => client.audience));
   return {
     verify: async (token: string): Promise<VerifiedToken> => {
@@ -94,7 +102,8 @@ export function createJwtVerifier(clients: ClientConfig[]): TokenVerifier {
       const subject = payload.sub as string;
       if (client.subject !== undefined && subject !== client.subject) throw new TokenRefused('unexpected subject');
       const scopes = typeof payload['scope'] === 'string' ? payload['scope'].split(' ').filter((scope) => scope !== '') : [];
-      if (client.scope !== undefined && !scopes.includes(client.scope)) throw new TokenRefused('missing scope');
+      if (!scopes.includes(client.kind === 'site' ? SITE_SCOPE : (client.scope as string))) throw new TokenRefused('missing scope');
+      if (client.kind === 'site' && payload['azp'] !== client.audience) throw new TokenRefused('site token issued to another client');
 
       let groups: string[] = [];
       if (client.kind === 'site' && payload['groups'] !== undefined) {

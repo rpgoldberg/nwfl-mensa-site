@@ -10,8 +10,10 @@
 // lost a sign-in now and then). Settings come from the environment.
 //
 // A14: as A16 provisions Authentik, the access token is a JWT for the API
-// alone (aud nwfl-site, RS256), with the groups claim, a UUID subject, and an
-// hour's life at most (the API refuses a longer one). Three people exist for the
+// alone (aud our client id, RS256), with the groups claim, a UUID subject, and an
+// hour's life at most (the API refuses a longer one). It has the form Authentik
+// gives it: every field of the ID token, nonce and sid with them, and azp, uid
+// and scope beside; the ID token has no scope (test/stand-in-idp.test.ts). Three people exist for the
 // edge cases: "lapsed", whose token lives 20 s (under the site's 30 s margin,
 // so it is never forwarded), "refused", whose token the stand-in API
 // refuses (e2e/api.mjs), and "articles-down", a member whose articles read the
@@ -28,9 +30,9 @@ const issuer = `${tls ? 'https' : 'http'}://127.0.0.1:${port}`;
 /** The oidc-provider's end-session route (its default); the one path the cancel view goes on to. */
 const END_SESSION_PATH = '/session/end';
 
-/** The API as a resource: the access token's audience is its client id, as Authentik sets it. */
+/** The API as a resource: the access token's audience is the client's own id, as Authentik sets it. */
 const RESOURCE = 'urn:nwfl:api';
-const AUDIENCE = 'nwfl-site';
+const AUDIENCE = String(env['CLIENT_ID']);
 
 /**
  * By the login typed at the sign-in form. Each id is the subject, a UUID as Authentik's user_uuid mode
@@ -160,6 +162,19 @@ const provider = new Provider(issuer, {
   /** The groups claim in the API's access token, as Authentik's scope mapping puts it there. @param {unknown} _ctx @param {any} token */
   async extraTokenClaims(_ctx, token) {
     return token.kind === 'AccessToken' ? { groups: BY_ID.get(String(token.accountId))?.groups ?? [] } : undefined;
+  },
+  formats: {
+    customizers: {
+      /** The access token's other fields, as Authentik writes them (head of this file). @param {any} ctx @param {any} token @param {any} parts */
+      async jwt(ctx, token, parts) {
+        const { oidc } = ctx;
+        parts.payload.azp = token.clientId;
+        parts.payload.uid = token.jti;
+        parts.payload.scope = oidc.entities.AuthorizationCode?.scope;
+        parts.payload.nonce = oidc.entities.AuthorizationCode?.nonce;
+        parts.payload.sid = token.sessionUid;
+      },
+    },
   },
   /** @param {unknown} _ctx @param {string} id */
   async findAccount(_ctx, id) {

@@ -49,7 +49,7 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => jwksServer!.listen(0, '127.0.0.1', resolve));
   const issuer = `http://127.0.0.1:${(jwksServer.address() as AddressInfo).port}`;
   token = (person) =>
-    new SignJWT({ groups: person.groups }).setProtectedHeader({ alg: 'RS256', kid: 'test' }).setSubject(person.sub).setIssuer(issuer).setAudience('nwfl-site').setIssuedAt().setExpirationTime('10m').sign(privateKey);
+    new SignJWT({ groups: person.groups, azp: 'nwfl-site', scope: 'openid profile email' }).setProtectedHeader({ alg: 'RS256', kid: 'test' }).setSubject(person.sub).setIssuer(issuer).setAudience('nwfl-site').setIssuedAt().setExpirationTime('10m').sign(privateKey);
   child = spawn(process.execPath, ['e2e/api.mjs'], {
     env: { PATH: process.env['PATH'], API_PORT: '0', SILENT_API_PORT: '0', NO_ISSUES_API_PORT: '0', IDP_ISSUER: issuer, IDP_JWKS_URL: `${issuer}/jwks` },
     stdio: ['ignore', 'pipe', 'inherit'],

@@ -94,6 +94,17 @@ const MEMBER_SUBJECTS = new Set([SUBJECT.member, SUBJECT.mixed, SUBJECT.refused,
 const idpIssuer = process.env['IDP_ISSUER'];
 const jwks = process.env['IDP_JWKS_URL'] ? createRemoteJWKSet(new URL(process.env['IDP_JWKS_URL'])) : undefined;
 
+/**
+ * A verified token's fields, for a sign-in's access token alone, as the API takes it (apps/api/src/auth/jwt.ts):
+ * issued to our client (azp), with "openid" in its scope.
+ * @param {string} token @param {import('jose').JWTVerifyGetKey} keys
+ */
+async function accessToken(token, keys) {
+  const { payload } = await jwtVerify(token, keys, { ...(idpIssuer ? { issuer: idpIssuer } : {}), audience: 'nwfl-site', algorithms: ['RS256'], requiredClaims: ['exp', 'sub', 'iat'], maxTokenAge: 3600 });
+  if (payload['azp'] !== 'nwfl-site' || typeof payload['scope'] !== 'string' || !payload['scope'].split(' ').includes('openid')) throw new Error('not an access token of our client');
+  return payload;
+}
+
 const OFFICE = {
   president: '11111111-1111-4111-8111-111111111111',
   social: '22222222-2222-4222-8222-222222222222',
@@ -483,7 +494,7 @@ async function audienceOf(ctx, { articles = false } = {}) {
   /** @type {import('jose').JWTPayload} */
   let payload;
   try {
-    ({ payload } = await jwtVerify(token, jwks, { ...(idpIssuer ? { issuer: idpIssuer } : {}), audience: 'nwfl-site', algorithms: ['RS256'], requiredClaims: ['exp', 'sub', 'iat'], maxTokenAge: 3600 }));
+    payload = await accessToken(token, jwks);
   } catch {
     throw new ConnectError('invalid token', Code.Unauthenticated);
   }
@@ -541,7 +552,7 @@ async function verifiedCaller(ctx) {
   /** @type {import('jose').JWTPayload} */
   let payload;
   try {
-    ({ payload } = await jwtVerify(token, jwks, { ...(idpIssuer ? { issuer: idpIssuer } : {}), audience: 'nwfl-site', algorithms: ['RS256'], requiredClaims: ['exp', 'sub', 'iat'], maxTokenAge: 3600 }));
+    payload = await accessToken(token, jwks);
   } catch {
     throw new ConnectError('invalid token', Code.Unauthenticated);
   }
@@ -794,7 +805,7 @@ async function personOf(ctx) {
   /** @type {import('jose').JWTPayload} */
   let payload;
   try {
-    ({ payload } = await jwtVerify(token, jwks, { ...(idpIssuer ? { issuer: idpIssuer } : {}), audience: 'nwfl-site', algorithms: ['RS256'], requiredClaims: ['exp', 'sub', 'iat'], maxTokenAge: 3600 }));
+    payload = await accessToken(token, jwks);
   } catch {
     throw new ConnectError('invalid token', Code.Unauthenticated);
   }

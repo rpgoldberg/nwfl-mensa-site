@@ -237,14 +237,14 @@ describe('/privacy', () => {
     for (const f of protos) expect(readFileSync(`../api/proto/${f}`, 'utf8'), f).not.toMatch(/\bpassword\b/i);
   });
 
-  it('says Cloudflare carries the traffic and keeps its own records, with no period of its own (api/src/auth/caller.ts: the edge is cloudflared)', () => {
+  it('says Cloudflare carries the traffic and keeps its own records, with no period of its own (api/src/auth/caller-names.ts: the edge is cloudflared)', () => {
     const sentence = "Cloudflare, which carries the site's traffic, keeps its own records under its own privacy policy.";
     expect(text).toContain(sentence);
     const log = /The server.s log (.*?) To see your record/.exec(text)?.[1] ?? '';
     expect(log).toContain(sentence);
     // Cloudflare's period is its own: the page claims none for it (only the sign-in service's year follows).
     expect(log.split(' Our sign-in service ')[0]).not.toMatch(/\d|day|week|month|year/i);
-    expect(readFileSync('../api/src/auth/caller.ts', 'utf8')).toContain("DEFAULT_EDGE_CLIENT_IDS: readonly string[] = ['cloudflared.nwfl-edge.serviceaccount.identity.linkerd.cluster.local']");
+    expect(readFileSync('../api/src/auth/caller-names.ts', 'utf8')).toContain('the edge (cloudflared)');
   });
 
   // The year and the fields are the sign-in service's own settings (live: event retention 365 days, the default;

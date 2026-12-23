@@ -6,6 +6,7 @@ import { Health, HealthCheckResponse_ServingStatus as Status } from '../../src/g
 import { healthRoutes } from '../../src/grpc/health.js';
 import { createGrpcServer } from '../../src/grpc/server.js';
 import { createReadiness, type Readiness } from '../../src/readiness.js';
+import { CALLERS } from '../helpers/callers.js';
 import { closeHard, listen } from '../helpers/servers.js';
 
 describe('grpc.health.v1.Health', () => {
@@ -16,7 +17,7 @@ describe('grpc.health.v1.Health', () => {
 
   beforeAll(async () => {
     readiness = createReadiness({ query: () => (dbUp ? Promise.resolve({}) : Promise.reject(new Error('down'))) });
-    server = createGrpcServer({ routes: healthRoutes(readiness) });
+    server = createGrpcServer({ callers: CALLERS, routes: healthRoutes(readiness) });
     baseUrl = await listen(server);
   });
 

@@ -39,6 +39,7 @@ describe('gRPC interceptors', () => {
     telemetry = startTelemetry();
     const logger = createStructuredLogger({ sink });
     server = createGrpcServer({
+      callers: 'unchecked',
       routes: healthRoutes(readiness),
       interceptors: [traceServerInterceptor(), accessLogInterceptor(logger)],
     });
@@ -71,6 +72,7 @@ describe('gRPC interceptors', () => {
   it('never logs the request message when the call succeeds', async () => {
     lines.length = 0;
     const stand = createGrpcServer({
+      callers: 'unchecked',
       // A Health stand-in that accepts any service name, so a request carrying
       // the canary SUCCEEDS and only the success path of the access log runs.
       routes: (router) => {

@@ -7,6 +7,7 @@ import type { DescService } from '@bufbuild/protobuf';
 import type http2 from 'node:http2';
 import pg from 'pg';
 import { registerDatabase } from './signoff-copies.js';
+import type { CallerCheck } from '../../src/auth/caller-names.js';
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import type { OfficerVerify } from '../../src/auth/config.js';
 import { dbStanding } from '../../src/auth/standing.js';
@@ -143,6 +144,8 @@ export async function startApi(prefix: string, options: {
     search?: Partial<SearchLimits>;
     /** COMPOSE C1-8: migrate only the files numbered below this one (the suite migrates the rest itself, by `api.db`). */
     below?: number;
+    /** Who may call which service, by mesh name; default unchecked: these suites call with no mesh. */
+    callers?: CallerCheck;
   } = {},): Promise<Api> {
   const now = options.now ?? ((): Date => NOW);
   // As auth/config.ts: switched on, with the chapter's group (it refuses to start without one); off, none.
@@ -161,11 +164,11 @@ export async function startApi(prefix: string, options: {
   );
   const { lines, sink } = captureLogs();
   const logger = createStructuredLogger({ sink });
+  const callers = options.callers ?? 'unchecked';
   const server: http2.Http2Server = createGrpcServer({
     routes: apiRoutes({ db: pool, logger, now, officerVerify: mode, ...(options.search === undefined ? {} : { search: options.search }), readiness: { draining: false, startDraining: () => {}, check: () => Promise.resolve({ ready: true, db: 'ok', draining: false }) } }),
-    interceptors: apiInterceptors({ logger, verifier: options.verifier ?? fakeVerifier, standing: dbStanding(pool, now, mode?.chapterGroup ?? null), groupPrefix: options.groupPrefix, officerVerify: mode !== null }),
-    // As in production: the gate's verifier also admits edge streams.
-    verifier: options.verifier ?? fakeVerifier,
+    interceptors: apiInterceptors({ logger, verifier: options.verifier ?? fakeVerifier, standing: dbStanding(pool, now, mode?.chapterGroup ?? null), groupPrefix: options.groupPrefix, officerVerify: mode !== null, callers }),
+    callers,
   });
   const baseUrl = await listen(server);
   const transport = createGrpcTransport({ baseUrl });

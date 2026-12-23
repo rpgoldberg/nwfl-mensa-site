@@ -59,7 +59,7 @@ test.beforeAll(async () => {
   const [idpPort, webPort, proxyPort, deadApi] = [await free(), await free(), await free(), await free()];
   idpUrl = `http://127.0.0.1:${idpPort}`;
   site = `http://127.0.0.1:${proxyPort}`;
-  const client = { id: 'nwfl-site-slow', secret: randomBytes(24).toString('base64url') };
+  const client = { id: 'nwfl-site', secret: randomBytes(24).toString('base64url') };
   const redirects = { REDIRECT_URI: `${site}/auth/callback`, POST_LOGOUT_REDIRECT_URI: `${site}/signed-out` };
   const env = { PATH: process.env['PATH'] ?? '' };
   children.push(spawn(process.execPath, ['e2e/idp.mjs'], { stdio: 'ignore', env: { ...env, IDP_PORT: String(idpPort), IDP_TEST_CONTROL: '1', CLIENT_ID: client.id, CLIENT_SECRET: client.secret, ...redirects } }));

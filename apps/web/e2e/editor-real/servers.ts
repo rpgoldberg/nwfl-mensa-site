@@ -21,5 +21,5 @@ export const EDITOR_REAL = {
   idpUrl: `https://127.0.0.1:${idpPort}`,
   backendUrl: `http://127.0.0.1:${backendPort}`,
   siteUrl: `https://localhost:${tlsPort}`,
-  clientId: 'nwfl-site-editor-real',
+  clientId: 'nwfl-site',
 };
