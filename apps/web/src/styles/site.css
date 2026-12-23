@@ -915,7 +915,8 @@ main > .cols { max-width: none; }
 .extras a { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; }
 .extras .pdf-files a { font-weight: 400; }
 .not-all { margin: var(--space-4) 0 0; }
-.not-all a { font-weight: 700; }
+.more-inside { margin: var(--space-4) 0 0; }
+.not-all a, .more-inside a { font-weight: 700; }
 /* A plain link to each year's page: large boxes, as many to a row as fit. */
 .years ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); gap: var(--space-2); }
 .years a {

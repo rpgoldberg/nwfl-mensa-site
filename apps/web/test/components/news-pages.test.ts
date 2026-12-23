@@ -16,12 +16,12 @@ import Home from '../../src/pages/index.astro';
 import News from '../../src/pages/news.astro';
 import Year from '../../src/pages/news/[year].astro';
 
-const site = vi.hoisted(() => ({ reader: undefined as { bearer: string; enrolee: boolean } | undefined, noApi: false }));
+const site = vi.hoisted(() => ({ reader: undefined as { bearer: string; enrolee: boolean } | undefined, noApi: false, signIn: undefined as string | undefined }));
 vi.mock('../../src/data', async (actual) => {
   const real = await actual<typeof import('../../src/data')>();
   return { ...real, liveData: () => (site.noApi ? undefined : real.liveData()) };
 });
-vi.mock('../../src/lib/auth/bearer', async (actual) => ({ ...(await actual<object>()), readerFor: () => ({ reader: site.reader, lapsed: false }) }));
+vi.mock('../../src/lib/auth/bearer', async (actual) => ({ ...(await actual<object>()), readerFor: () => ({ reader: site.reader, lapsed: false }), membersSignInLink: () => (site.reader === undefined ? site.signIn : undefined) }));
 
 const MEMBER = { bearer: 'member.token', enrolee: true } satisfies Reader;
 
@@ -99,7 +99,7 @@ const ARCHIVE: Made[] = [
 const flyer = (period: string, more: Partial<Made> = {}): Made => ({ period, months: 1, extra: { kind: 'flyer' }, loaded: 999, ...more });
 
 beforeEach(() => {
-  Object.assign(site, { reader: undefined, noApi: false });
+  Object.assign(site, { reader: undefined, noApi: false, signIn: '/sign-in?return=%2Fnews%2F2015' });
   down = false;
   asked.length = 0;
   made = [...ARCHIVE];
@@ -109,7 +109,7 @@ type Page = Parameters<AstroContainer['renderToResponse']>[0];
 const get = async (page: Page, path: string, params: Record<string, string> = {}) => {
   const res = await container.renderToResponse(page, { request: new Request(`http://localhost${path}`), locals: {}, params, routeType: 'page' });
   const html = await res.text();
-  return { status: res.status, html, main: /<main[\s\S]*<\/main>/.exec(html)?.[0] ?? '' };
+  return { status: res.status, headers: [...res.headers].sort(), html, main: /<main[\s\S]*<\/main>/.exec(html)?.[0] ?? '' };
 };
 const news = () => get(News, '/news');
 const year = (y: string | number) => get(Year, `/news/${y}`, { year: String(y) });
@@ -258,7 +258,8 @@ describe('an issue for members only', () => {
     ['the only issue of its year', '2007-03', 2007],
     ['the newest issue of all', '2026-12', 2026],
   ])('leaves every page the public sees byte for byte as with no issue there: %s', async (_label, period, y) => {
-    const pages = async () => [(await news()).html, (await year(y)).html, (await year(y - 1 < 2006 ? 2006 : y - 1)).html, (await get(Home, '/')).html];
+    // The status, every header, the title, the year links and every other byte.
+    const pages = async () => [await news(), await year(y), await year(y - 1 < 2006 ? 2006 : y - 1), await get(Home, '/')];
     made = made.filter((i) => i.period !== period);
     const without = await pages();
     made.push({ ...secret, period }, flyer(period, { forMembers: true }));
@@ -266,6 +267,31 @@ describe('an issue for members only', () => {
     // And the control: a public one does change them.
     made.push({ period, months: 1, loaded: 6 });
     expect(await pages()).not.toEqual(without);
+  });
+
+  it('leaves all but the list alike when an issue in it is a public one: the title, the links and the sentences are the same', async () => {
+    const around = async () => {
+      const { status, headers, html } = await year(2007);
+      // A longer list is a longer page; nothing else may differ.
+      return { status, headers: headers.filter(([name]) => name !== 'content-length'), html: html.replace(/<div class="yr">[\s\S]*?<\/ul><\/div>|<p>There is no issue from 2007 to read here\.<\/p>|<p class="copy-notice">[\s\S]*?<\/p>/g, '') };
+    };
+    const empty = await around();
+    made.push({ period: '2007-03', months: 1, loaded: 6 });
+    expect(lines((await year(2007)).main)).toEqual(['Pensa Mensa, March 2007']);
+    expect(await around()).toEqual(empty);
+  });
+
+  it('says to a reader who is signed out, on every year alike, that members who sign in may find more; and to no one else', async () => {
+    const said = async (y: number) => /<p class="more-inside">[\s\S]*?<\/p>/.exec((await year(y)).main)?.[0];
+    const sentence = await said(2015);
+    expect(words(sentence!)).toBe('Members who sign in may find more here.');
+    expect(sentence).toContain('<a href="/sign-in?return=%2Fnews%2F2015">sign in</a>');
+    for (const y of [2006, 2007, 2010, 2026]) expect(await said(y), String(y)).toBe(sentence);
+    // Where no sign-in is offered, there is nothing to say; a reader who is signed in needs no telling.
+    site.signIn = undefined;
+    expect(await said(2015)).toBeUndefined();
+    Object.assign(site, { reader: MEMBER, signIn: '/sign-in' });
+    expect(await said(2015)).toBeUndefined();
   });
 
   it('says nothing false of an empty year: there is none to read here', async () => {

@@ -129,7 +129,8 @@ test.describe('/news with no issue published yet', () => {
     await expect(page.getByText('Large-type reading and the PDF arrive with the archive.')).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: 'Past issues' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 3, name: '2026' })).toBeVisible();
-    await expect(page.getByRole('listitem').filter({ hasText: 'June and July 2025' })).toContainText('No copy known');
+    // ARCH-LIST: the public is told of no single missing issue.
+    await expect(page.getByRole('main')).not.toContainText('No copy known');
     await expect(page.locator('[data-source="pipeline"]').first()).toBeVisible();
     await expect(page.locator('main a[href^="/documents/"]')).toHaveCount(0);
   });

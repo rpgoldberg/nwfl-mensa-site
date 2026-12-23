@@ -14,7 +14,7 @@ import NotAll from '../../components/NotAll.astro';
 import SampleNotice from '../../components/SampleNotice.astro';
 import Unavailable from '../../components/Unavailable.astro';
 import { liveData, siteData } from '../../data';
-import { MISSING, entriesOf, issueYears, readYear, yearRange } from '../../data/issues';
+import { MISSING, MORE_INSIDE, entriesOf, issueYears, readYear, yearRange } from '../../data/issues';
 import type { Issue } from '../../data/site-data';
 import Base from '../../layouts/Base.astro';
 import { attempt, markUnavailable } from '../../lib/api/page';
@@ -45,12 +45,14 @@ const entries = entriesOf(issues, { missing: member ? MISSING.filter(inRange) : 
 const noMembersCopy = !issues.some((i) => i.membersPdf);
 const alone = (i: Issue) => !noMembersCopy && !!i.pdf && !i.membersPdf;
 const years = issueYears(today);
+const [before, after] = MORE_INSIDE.split('sign in') as [string, string];
 const title = `Issues from ${year}`;
 ---
 <Base path={path} title={title} description={`Every issue of Pensa Mensa, our newsletter, that we can share from ${year}.`}>
   <h1>{title}</h1>
   <p class="lead">Pensa Mensa, our newsletter, newest first.</p>
   <IssueNotices lapsed={lapsed} tokenRefused={list?.tokenRefused ?? false} signIn={signIn} membersSignIn={membersSignIn} />
+  {membersSignIn && <p class="more-inside">{before}<a href={membersSignIn}>sign in</a>{after}</p>}
   {loaded && !loaded.ok ? <Unavailable what="The list of issues" /> : (
     <>
       {!live && issues.length > 0 && siteData.isSample && <SampleNotice />}

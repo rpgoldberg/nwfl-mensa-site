@@ -10,10 +10,11 @@
 //   - Every year from FIRST_YEAR to this one has a page and a link, for everybody,
 //     whatever is in it. The first also takes anything older, the last anything dated
 //     later, so no issue is out of reach.
-//   - A period with no known copy (MISSING) is named to members only: they are given
-//     every issue there is, so for them the list is true. The public is told NOT_ALL on
-//     every page alike, whatever is loaded. Named one by one to the public, the periods
-//     left out would be the ones the site holds.
+//   - A period with no known copy (MISSING) is named only to readers of the members
+//     copies (members, and guests the API answers as members): they are given every
+//     issue there is, so for them the list is true. The public is told NOT_ALL and
+//     MORE_INSIDE on every year alike, whatever is loaded. Named one by one to the
+//     public, the periods left out would be the ones the site holds.
 // ============================================================================
 import type { Issue } from './site-data';
 
@@ -22,7 +23,9 @@ export const FIRST_YEAR = 2006;
 
 /** What the public is told on every page of the list, always: it is true whatever is loaded, and tells nothing. */
 export const NOT_ALL = 'This list may not have every issue. If you have a copy of one that is not here, please tell the Editor.';
-/** What a member is told of a period in MISSING. */
+/** And, signed out, above the list of every year: true whatever the year holds, so it tells nothing of it. */
+export const MORE_INSIDE = 'Members who sign in may find more here.';
+/** What a reader of the members copies is told of a period in MISSING. */
 export const NO_COPY = 'No copy known. If you have one, please tell the Editor.';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
