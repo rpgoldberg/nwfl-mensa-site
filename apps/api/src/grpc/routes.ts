@@ -26,7 +26,8 @@ import { NewsletterService } from '../gen/nwfl/mensa/v1/newsletter_pb.js';
 import { PictureService } from '../gen/nwfl/mensa/v1/pictures_pb.js';
 import { RedactionPolicyService } from '../gen/nwfl/mensa/v1/redaction_pb.js';
 import { SearchService } from '../gen/nwfl/mensa/v1/search_pb.js';
-import { pictureRoutes } from '../pictures/rule.js';
+import { pictureRoutes } from '../pictures/service.js';
+import { NO_STORE, type PictureStore } from '../pictures/store.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import type { Readiness } from '../readiness.js';
 import { redactionRoutes } from '../redaction/service.js';
@@ -59,6 +60,8 @@ export interface ApiDeps {
   search?: Partial<SearchLimits>;
   /** OFFICER_VERIFY (auth/config.ts): on, with the chapter's own local group; null or absent is off. */
   officerVerify?: OfficerVerify | null;
+  /** The picture store; without one, pages show without pictures and none can be added. */
+  pictures?: PictureStore;
 }
 
 export function apiRoutes(deps: ApiDeps): (router: ConnectRouter) => void {
@@ -73,7 +76,7 @@ export function apiRoutes(deps: ApiDeps): (router: ConnectRouter) => void {
     linkCheckRoutes({ db: deps.db, logger: deps.logger.child({ component: 'linkcheck' }), now }),
     redactionRoutes({ db: deps.db }),
     approvalRoutes({ db: deps.db }),
-    pictureRoutes({ db: deps.db }),
+    pictureRoutes({ db: deps.db, logger: deps.logger.child({ component: 'pictures' }), store: deps.pictures ?? NO_STORE }),
     searchRoutes({ db: deps.db, logger: deps.logger.child({ component: 'search' }), ...(deps.search === undefined ? {} : { limits: deps.search }) }),
   ];
   return (router) => routes.forEach((register) => register(router));

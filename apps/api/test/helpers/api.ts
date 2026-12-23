@@ -16,6 +16,7 @@ import { LinkCheckService } from '../../src/gen/nwfl/mensa/v1/link_check_pb.js';
 import { apiRoutes } from '../../src/grpc/routes.js';
 import { apiInterceptors } from '../../src/grpc/interceptors.js';
 import { createGrpcServer } from '../../src/grpc/server.js';
+import type { PictureStore } from '../../src/pictures/store.js';
 import { createStructuredLogger } from '../../src/platform/logger.js';
 import type { SearchLimits } from '../../src/search/limits.js';
 import { APP, APP_PW, WORKER, WORKER_PW, dockerExec, dropDatabase, freshDatabase, migrate, treeBelow, urlFor, testPool } from './pg.js';
@@ -143,6 +144,8 @@ export async function startApi(prefix: string, options: {
     search?: Partial<SearchLimits>;
     /** COMPOSE C1-8: migrate only the files numbered below this one (the suite migrates the rest itself, by `api.db`). */
     below?: number;
+    /** The picture store; none, as in the API, when absent. */
+    pictures?: PictureStore;
   } = {},): Promise<Api> {
   const now = options.now ?? ((): Date => NOW);
   // As auth/config.ts: switched on, with the chapter's group (it refuses to start without one); off, none.
@@ -162,7 +165,7 @@ export async function startApi(prefix: string, options: {
   const { lines, sink } = captureLogs();
   const logger = createStructuredLogger({ sink });
   const server: http2.Http2Server = createGrpcServer({
-    routes: apiRoutes({ db: pool, logger, now, officerVerify: mode, ...(options.search === undefined ? {} : { search: options.search }), readiness: { draining: false, startDraining: () => {}, check: () => Promise.resolve({ ready: true, db: 'ok', draining: false }) } }),
+    routes: apiRoutes({ db: pool, logger, now, officerVerify: mode, ...(options.search === undefined ? {} : { search: options.search }), ...(options.pictures === undefined ? {} : { pictures: options.pictures }), readiness: { draining: false, startDraining: () => {}, check: () => Promise.resolve({ ready: true, db: 'ok', draining: false }) } }),
     interceptors: apiInterceptors({ logger, verifier: options.verifier ?? fakeVerifier, standing: dbStanding(pool, now, mode?.chapterGroup ?? null), groupPrefix: options.groupPrefix, officerVerify: mode !== null }),
     // As in production: the gate's verifier also admits edge streams.
     verifier: options.verifier ?? fakeVerifier,

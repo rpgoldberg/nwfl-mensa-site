@@ -1,6 +1,9 @@
 // ============================================================================
 // Server interceptors for the gRPC port, outermost first:
 //
+//   pictureCallInterceptor  (picture-calls.ts) knows when a call that carries a
+//                           picture works and when it waits for its reader.
+//
 //   traceServerInterceptor  continues the caller's W3C `traceparent` and opens
 //                           a SERVER span for the call, so every line logged
 //                           while it runs carries the caller's trace id, and
@@ -31,6 +34,7 @@ import {
 import { Code, ConnectError, type Interceptor } from '@connectrpc/connect';
 import { type AuthOptions, authInterceptor } from '../auth/caller.js';
 import type { StructuredLogger } from '../platform/logger.js';
+import { pictureCallInterceptor } from './picture-calls.js';
 import { requestInfoOf } from './request.js';
 
 export const TRACER_NAME = 'nwfl-mensa-api/grpc';
@@ -121,5 +125,5 @@ export function accessLogInterceptor(logger: StructuredLogger): Interceptor {
 /** The production chain, outermost first. */
 export function apiInterceptors(options: { logger: StructuredLogger } & AuthOptions): Interceptor[] {
   const { logger, ...auth } = options;
-  return [traceServerInterceptor(), accessLogInterceptor(logger.child({ component: 'grpc' })), authInterceptor(auth)];
+  return [pictureCallInterceptor(), traceServerInterceptor(), accessLogInterceptor(logger.child({ component: 'grpc' })), authInterceptor(auth)];
 }

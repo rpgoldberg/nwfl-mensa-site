@@ -108,7 +108,7 @@ const STATE_NAMES = namesOf(STATES);
 /** EDITOR E3: SaveDraft's refusal of a base someone else has changed since; the site tells it apart by these words. */
 export const STALE_BASE = 'This draft was changed by someone else since you opened it';
 /** A Timestamp as microseconds since the epoch, exactly (Postgres keeps microseconds). */
-function microsOf(at: Timestamp): string {
+export function microsOf(at: Timestamp): string {
   return (at.seconds * 1000000n + BigInt(Math.trunc(at.nanos / 1000))).toString();
 }
 /** Microseconds since the epoch, as a Timestamp. */
@@ -202,7 +202,7 @@ export async function loadItem(client: TxClient, itemId: string, lock = true): P
  * working items at all (not an officer, Admin or Webmaster) is told "not
  * found" whether the item exists or not, so the answer gives nothing away.
  */
-async function loadItemAs(client: TxClient, caller: Caller, itemId: string): Promise<ItemRow> {
+export async function loadItemAs(client: TxClient, caller: Caller, itemId: string): Promise<ItemRow> {
   const roles = requireUser(caller);
   const id = requireId(itemId, 'item_id');
   if (!roles.officer && !roles.admin && !roles.webmaster && roles.offices.length === 0) throw notFound();
@@ -506,6 +506,22 @@ async function newVersion(client: TxClient, item: ItemRow, from: VersionRow, cal
 }
 
 /**
+ * The draft an edit writes to: the item's working version, back in draft, or a new version made from the live one.
+ * `base` is the item's working version, else its live one; `from` is the status the edit found.
+ */
+export async function openDraft(client: TxClient, caller: Caller, item: ItemRow, base: VersionRow): Promise<{ version: VersionRow; carried: Carried; from: string }> {
+  if (item.working_version_id === null) return { ...(await newVersion(client, item, base, caller)), from: 'draft' };
+  if (base.status === 'ready' || base.status === 'cleared') {
+    if (base.print_as_is) throw precondition('a print-as-is version can be approved or sent back, never edited');
+    // An edit after approval: the approval no longer counts (EDITOR A1), recorded as the save is, for the item's office.
+    if (base.status === 'cleared') await voidApproval(client, caller, base, 'edit', item.office_id);
+    else await client.query(`UPDATE content_version SET status = 'draft' WHERE id = $1`, [base.id]);
+    if (item.state === 'ready') await client.query(`UPDATE content_item SET state = 'draft' WHERE id = $1`, [item.id]);
+  }
+  return { version: base, carried: new Map(), from: base.status };
+}
+
+/**
  * Whether the lens withholds anything of this version from its audience: a mark on the item that
  * changes what it sees, or an on-behalf-of name it does not show. Then the markup and the hash are
  * not given (versionMessage), and the caller may not save the item (SaveDraft), as a form filled
@@ -516,7 +532,7 @@ function withholds(lens: Lens, row: Pick<VersionRow, 'item_id' | 'on_behalf_of'>
 }
 
 /** What a reviewer who cannot see the whole version is asked to leave to an officer who can. */
-export type WholeViewAct = 'approve it' | 'publish it' | 'check its links';
+export type WholeViewAct = 'edit it' | 'approve it' | 'publish it' | 'check its links';
 
 /**
  * A3B-HARDEN: approving, publishing and vouching for links need the whole version. A reviewer from whom
@@ -854,21 +870,11 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
             return { item: await officerItem(client, item.id, caller), problems: parseMarkup(draft.bodyMarkup).problems };
           }
         }
-        let version = base;
-        if (item.working_version_id === null) {
-          const made = await newVersion(client, item, base, caller);
-          version = made.version;
-          // The form was filled from the live version: where its text names one of that version's files, the new one's own.
-          draft.bodyMarkup = naming(made.carried, draft.bodyMarkup);
-        }
-        const from = version.status;
-        if (version.status === 'ready' || version.status === 'cleared') {
-          if (version.print_as_is) throw precondition('a print-as-is version can be approved or sent back, never edited');
-          // An edit after approval: the approval no longer counts (EDITOR A1), recorded as the save is, for the item's office.
-          if (version.status === 'cleared') await voidApproval(client, caller, version, 'edit', item.office_id);
-          else await client.query(`UPDATE content_version SET status = 'draft' WHERE id = $1`, [version.id]);
-          if (item.state === 'ready') await client.query(`UPDATE content_item SET state = 'draft' WHERE id = $1`, [item.id]);
-        }
+        const opened = await openDraft(client, caller, item, base);
+        const { from } = opened;
+        let { version } = opened;
+        // The form was filled from the live version: where its text names one of that version's files, the new one's own.
+        draft.bodyMarkup = naming(opened.carried, draft.bodyMarkup);
         const title = publicLine(draft.title.trim());
         if (title === '') throw invalid('title is required');
         publicLine(draft.summary);

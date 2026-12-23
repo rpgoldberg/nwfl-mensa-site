@@ -13,13 +13,13 @@
 // ============================================================================
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
-import { Code, ConnectError, type ConnectRouter } from '@connectrpc/connect';
+import { Code, ConnectError, type ServiceImpl } from '@connectrpc/connect';
 import { traceId } from '../audit/audit.js';
 import { callerOf } from '../auth/caller.js';
 import { requireAdmin, requireEditorReader } from '../auth/roles.js';
 import { dbError } from '../db/errors.js';
 import type { Db } from '../db/pool.js';
-import { PictureNamesRule, PicturePeopleRule, type PictureRule, PictureRuleSchema, PictureService } from '../gen/nwfl/mensa/v1/pictures_pb.js';
+import { PictureNamesRule, PicturePeopleRule, type PictureRule, PictureRuleSchema, type PictureService } from '../gen/nwfl/mensa/v1/pictures_pb.js';
 
 const PEOPLE = new Map<PicturePeopleRule, string>([
   [PicturePeopleRule.AGREED_ONLY, 'agreed_only'],
@@ -45,10 +45,8 @@ export async function readPictureRule(db: Pick<Db, 'query'>): Promise<PictureRul
   });
 }
 
-export function pictureRoutes(deps: { db: Db }): (router: ConnectRouter) => void {
-  const { db } = deps;
-  return (router) => {
-    router.service(PictureService, {
+export function ruleHandlers({ db }: { db: Db }) {
+  return {
       getPictureRule: async (_request, ctx) => {
         requireEditorReader(callerOf(ctx.values));
         return { rule: await readPictureRule(db) };
@@ -65,6 +63,5 @@ export function pictureRoutes(deps: { db: Db }): (router: ConnectRouter) => void
         }
         return { rule: await readPictureRule(db) };
       },
-    });
-  };
+  } satisfies Partial<ServiceImpl<typeof PictureService>>;
 }

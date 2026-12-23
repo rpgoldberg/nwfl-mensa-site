@@ -26,6 +26,7 @@ import { ContentKind, ContentService, ItemVisibility } from '../src/gen/nwfl/men
 import { EventService } from '../src/gen/nwfl/mensa/v1/event_pb.js';
 import { MarkSubjectKind } from '../src/gen/nwfl/mensa/v1/redaction_pb.js';
 import { SearchService } from '../src/gen/nwfl/mensa/v1/search_pb.js';
+import { PicturePlace, PictureSize } from '../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { SERVED_SERVICES } from '../src/grpc/routes.js';
 import { recordAll } from '../src/ledger/ledger.js';
 import { type Api, MEMBER, OFFICER, as, dump, fakeVerifier, insertId, startApi } from './helpers/api.js';
@@ -151,6 +152,11 @@ describe.skipIf(!live)('the members-only canary', () => {
     // Event pictures: the rule is for officers and carries no content.
     'nwfl.mensa.v1.PictureService': {
       GetPictureRule: () => [{}],
+      // No picture here: test/pictures/pictures.test.ts holds their own canaries, with a store.
+      GetPictureSet: () => [{ itemId: '00000000-0000-4000-8000-00000000abcd' }],
+      PreviewPicture: () => [{ pictureId: '00000000-0000-4000-8000-00000000abcd', size: PictureSize.WEBP_512 }],
+      GetPlacedPicture: () => [{ place: PicturePlace.HOME }],
+      ReadPicture: () => [{ pictureId: '00000000-0000-4000-8000-00000000abcd', size: PictureSize.WEBP_512 }],
     },
     // ARCHIVE-SEARCH S3: the token itself, and the plain words beside it.
     'nwfl.mensa.v1.SearchService': {

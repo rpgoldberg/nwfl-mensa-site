@@ -183,6 +183,13 @@ vendored as agreed with its service: never edited here, and pinned by its hash
 in `test/pictures/store-contract.test.ts`. The tests use a store in memory in
 its place (`test/helpers/picture-store.ts`).
 
+`PICTURE_STORE_ADDRESS` (`http://host:port`; the mesh adds mTLS) says where that
+store answers. Without it the site shows no picture and takes none. The calls
+that carry a picture have places of their own beside those of every other call
+(`src/grpc/picture-calls.ts`). `ReadPicture` asks the database at every read
+whether this reader may have the picture, and answers one they may not have like
+one that does not exist.
+
 `proto/nwfl/mensa/v1` holds the API: `EventService`, `ContentService`,
 `MembershipService`, `NewsletterService`, `MembershipVerifierService`,
 `PictureService` and `SearchService`. The

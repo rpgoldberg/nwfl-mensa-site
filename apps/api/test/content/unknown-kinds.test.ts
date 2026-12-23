@@ -64,6 +64,7 @@ describe('the kinds this api knows', () => {
       'ledger/ledger.ts', // ids only; what each audience is given comes from service.ts's query
       'load/load.ts', // refuses any item that is not a document it loaded itself
       'newsletter/export.ts', // the pieces of an issue: listed kinds
+      'pictures/reader.ts', // picture sets alone, through their pictures; readers by picture_servable
       'search/backfill.ts', // ids only, re-recorded through the ledger
       'search/sql.ts', // readable()
     ]);

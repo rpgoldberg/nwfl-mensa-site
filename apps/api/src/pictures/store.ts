@@ -5,7 +5,8 @@
 //
 //   Time     each call has one limit of its own, tries included. The store
 //            handles one picture at a time and lets a second wait 10 s, so a put
-//            has the longest.
+//            has the longest: the sender's own minute (grpc/picture-calls.ts), and
+//            the store's wait after it.
 //   Retry    read, delete and list are asked again (three times in all) when the
 //            store answers UNAVAILABLE. A put is not: its bytes came past once
 //            and were not kept. The person sends the picture again, as a new id.
@@ -129,7 +130,7 @@ export interface StoreLimits {
   /** Before the second try; twice that before the third. */
   pauseMs: number;
 }
-export const STORE_LIMITS: StoreLimits = { putMs: 45_000, readMs: 8_000, deleteMs: 20_000, listMs: 20_000, pauseMs: 200 };
+export const STORE_LIMITS: StoreLimits = { putMs: 75_000, readMs: 8_000, deleteMs: 20_000, listMs: 20_000, pauseMs: 200 };
 const TRIES = 3;
 /** The contract's largest message. */
 const CHUNK = 64 * 1024;
