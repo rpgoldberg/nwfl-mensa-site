@@ -4,12 +4,14 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { Code, ConnectError } from '@connectrpc/connect';
-import { describe, expect, it } from 'vitest';
-import { CommitUnanswered, ConnectionLost, checkout, lostCode } from './checkout.js';
+import { describe, expect, it, vi } from 'vitest';
+import { CommitUnanswered, ConnectionLost, type TxClient, checkout, lostCode } from './checkout.js';
 import { COMMIT_UNKNOWN, UNAVAILABLE, connectionError, dbError } from './errors.js';
 import { inTransaction } from './tx.js';
 
 const coded = (code: string): Error => Object.assign(new Error('to db.example.internal as nwfl'), { code });
+/** An answer of the server's that ends the connection says so by its severity. */
+const ending = (code: string, severity = 'FATAL'): Error => Object.assign(coded(code), { severity });
 
 class FakeClient extends EventEmitter {
   readonly sent: string[] = [];
@@ -28,12 +30,25 @@ class FakeClient extends EventEmitter {
 const poolOf = (client: FakeClient) => ({ connect: () => Promise.resolve(client) });
 
 describe('lostCode', () => {
-  it.each(['08006', '08P01', '57P01', '57P02', '57P03', '57P05', '25P03', '53300', 'ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT'])('takes %s for a lost or refused connection', (code) => {
-    expect(lostCode(coded(code))).toBe(code);
+  it.each([
+    ['FATAL', '57P01'],
+    ['FATAL', '57P03'],
+    ['FATAL', '53300'],
+    ['FATAL', '57P04'],
+    ['PANIC', '53100'],
+    ['PANIC', '58030'],
+    ['FATAL', 'XX000'],
+  ])('takes what the server calls %s for the end of the connection, here %s', (severity, code) => {
+    expect(lostCode(ending(code, severity))).toBe(code);
   });
 
-  it.each(['57014', '55P03', '40001', '23505', '42501', 'XX000', '57P0', 'x08006', 'ENOENT'])('leaves %s as the failure it is', (code) => {
-    expect(lostCode(coded(code))).toBeUndefined();
+  it.each(['57014', '55P03', '40001', '23505', '42501', '53100', '58030', 'XX000'])('leaves a refused statement, %s, as the failure it is', (code) => {
+    expect(lostCode(ending(code, 'ERROR'))).toBeUndefined();
+  });
+
+  it.each(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT'])('takes the socket\'s %s for a lost or refused connection, and no other code without a severity', (code) => {
+    expect(lostCode(coded(code))).toBe(code);
+    for (const other of ['ENOENT', '57P01']) expect(lostCode(coded(other))).toBeUndefined();
   });
 
   it('knows the driver\'s errors that have words only, and each is still in the driver', () => {
@@ -62,7 +77,7 @@ describe('checkout', () => {
     const client = new FakeClient();
     const held = await checkout(poolOf(client));
     await held.query('SELECT 1');
-    client.emit('error', coded('57P01'));
+    client.emit('error', ending('57P01'));
     client.emit('error', new Error('Connection terminated unexpectedly'));
     await expect(held.query('SELECT 2')).rejects.toMatchObject({ name: 'ConnectionLost', code: '57P01' });
     expect(client.sent).toEqual(['SELECT 1']);
@@ -95,7 +110,7 @@ describe('checkout', () => {
 });
 
 describe('inTransaction on a connection that ends', () => {
-  const ends = (at: string) => new FakeClient((text) => (text === at ? Promise.reject(coded('57P01')) : Promise.resolve({ rows: [], rowCount: 0, command: text })));
+  const ends = (at: string) => new FakeClient((text) => (text === at ? Promise.reject(ending('57P01')) : Promise.resolve({ rows: [], rowCount: 0, command: text })));
 
   it('fails with the loss in the middle of a statement, sends nothing more, and destroys the client', async () => {
     const client = ends('UPDATE');
@@ -153,9 +168,90 @@ describe('inTransaction inside a step of another', () => {
   });
 });
 
+describe('inTransaction once its step is over', () => {
+  /** A client whose statements answer only when told to. */
+  const slow = () => {
+    const waiting = new Map<string, { answer: () => void; refuse: (error: Error) => void }>();
+    const client = new FakeClient((text) =>
+      ['BEGIN', 'COMMIT', 'ROLLBACK'].includes(text)
+        ? Promise.resolve({ rows: [], rowCount: 0, command: text })
+        : new Promise((resolve, reject) => waiting.set(text, { answer: () => resolve({ rows: [], rowCount: 0, command: 'SELECT' }), refuse: reject })),
+    );
+    const sent = (text: string) =>
+      vi.waitFor(() => {
+        const found = waiting.get(text);
+        if (found === undefined) throw new Error(`${text} was not sent`);
+        return found;
+      }, { interval: 1 });
+    return { client, sent };
+  };
+
+  it('refused: sends nothing of what was started with it, takes nothing new, and rolls back', async () => {
+    const { client, sent } = slow();
+    let late: TxClient | undefined;
+    const outcome = inTransaction(poolOf(client), (tx) => {
+      late = tx;
+      return Promise.all([tx.query('one'), tx.query('two'), tx.query('three')]);
+    }).catch((error: unknown) => error);
+    (await sent('one')).refuse(coded('55P03'));
+    expect(await outcome).toMatchObject({ code: '55P03' });
+    await expect((late as TxClient).query('four')).rejects.toThrow('the transaction is over');
+    expect(client.sent).toEqual(['BEGIN', 'one', 'ROLLBACK']);
+    expect(client.released).toEqual([undefined]);
+  });
+
+  it('failed of itself while a statement runs: waits for that one, and only then rolls back and gives the client back', async () => {
+    const { client, sent } = slow();
+    const outcome = inTransaction(poolOf(client), async (tx) => {
+      void tx.query('running');
+      void tx.query('queued').catch(() => undefined);
+      await sent('running');
+      throw new Error('the step failed');
+    }).catch((error: unknown) => error);
+    const running = await sent('running');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect([client.sent, client.released]).toEqual([['BEGIN', 'running'], []]);
+    running.answer();
+    expect(await outcome).toMatchObject({ message: 'the step failed' });
+    expect(client.sent).toEqual(['BEGIN', 'running', 'ROLLBACK']);
+    expect(client.released).toEqual([undefined]);
+  });
+
+  it('returned while a statement it did not wait for runs: waits for that one before COMMIT', async () => {
+    const { client, sent } = slow();
+    const outcome = inTransaction(poolOf(client), async (tx) => {
+      void tx.query('running');
+      await sent('running');
+      return 'done';
+    });
+    const running = await sent('running');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(client.sent).toEqual(['BEGIN', 'running']);
+    running.answer();
+    expect(await outcome).toBe('done');
+    expect(client.sent).toEqual(['BEGIN', 'running', 'COMMIT']);
+  });
+
+  it('returned with a statement that was never sent: gives no result, as not all of it was done', async () => {
+    const { client, sent } = slow();
+    const outcome = inTransaction(poolOf(client), async (tx) => {
+      void tx.query('running');
+      void tx.query('queued').catch(() => undefined);
+      await sent('running');
+      return 'done';
+    }).catch((error: unknown) => error);
+    const running = await sent('running');
+    // The step has returned by now.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    running.answer();
+    expect(await outcome).toMatchObject({ name: 'StepUnfinished', code: 'STEP_UNFINISHED' });
+    expect(client.sent).toEqual(['BEGIN', 'running', 'ROLLBACK']);
+  });
+});
+
 describe('what a caller hears', () => {
   it('is UNAVAILABLE for a lost connection and UNKNOWN for an unanswered COMMIT, in fixed words', () => {
-    const lost = new ConnectionLost('57P01', coded('57P01'));
+    const lost = new ConnectionLost('57P01', ending('57P01'));
     expect(connectionError(lost)).toMatchObject({ code: '57P01', status: { code: Code.Unavailable, rawMessage: UNAVAILABLE } });
     expect(connectionError(new CommitUnanswered(lost))).toMatchObject({ code: '57P01', status: { code: Code.Unknown, rawMessage: COMMIT_UNKNOWN } });
     expect(connectionError(coded('23505'))).toBeUndefined();

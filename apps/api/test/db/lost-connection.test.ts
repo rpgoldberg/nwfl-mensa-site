@@ -9,17 +9,28 @@ import { checkout } from '../../src/db/checkout.js';
 import { COMMIT_UNKNOWN, UNAVAILABLE } from '../../src/db/errors.js';
 import { guardPool } from '../../src/db/pool.js';
 import { inTransaction } from '../../src/db/tx.js';
+import { ApprovalRule, ApprovalRuleService, ApprovalScope } from '../../src/gen/nwfl/mensa/v1/approval_pb.js';
+import { CorrectionReason, MembershipService } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { ContentKind, ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { SearchService } from '../../src/gen/nwfl/mensa/v1/search_pb.js';
 import { accessLogInterceptor } from '../../src/grpc/interceptors.js';
 import { createStructuredLogger } from '../../src/platform/logger.js';
 import { runBackfill } from '../../src/search/backfill.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
-import { type Forwarder, forwarder } from '../helpers/forwarder.js';
+import { COMMIT, type Forwarder, forwarder } from '../helpers/forwarder.js';
 import { captureLogs } from '../helpers/servers.js';
-import { asSuper, live, url, withClient } from '../helpers/pg.js';
+import { APP, APP_PW, asSuper, live, testPool, url, urlFor, withClient } from '../helpers/pg.js';
+import { renderVersions } from '../../src/ledger/ledger.js';
+
+import { paragraph, publishItem, text } from '../helpers/content.js';
 
 const PUB = as('pub-token');
+/** The superuser's address of one of this file's databases. */
+const at = (database: string): string => {
+  const target = new URL(url as string);
+  target.pathname = `/${database}`;
+  return target.toString();
+};
 const LOST = 'a database connection was lost while in use; its call failed and the pool opens a new one';
 
 describe.skipIf(!live)('a database connection that ends while it is used', () => {
@@ -148,12 +159,12 @@ describe.skipIf(!live)('a database connection that ends while it is used', () =>
     });
 
     it('after the database took it, its answer lost on the way: the same words, and here the change was saved', async () => {
-      through.cutCommit = true;
+      through.loseAnswerTo = COMMIT;
       let heard: unknown;
       try {
         heard = await failure(create('lost-after-commit'));
       } finally {
-        through.cutCommit = false;
+        through.loseAnswerTo = undefined;
       }
       expect(heard).toMatchObject({ code: Code.Unknown, rawMessage: COMMIT_UNKNOWN });
       expect(lostLines()).toHaveLength(1);
@@ -162,6 +173,84 @@ describe.skipIf(!live)('a database connection that ends while it is used', () =>
       expect(await failure(create('lost-after-commit'))).toMatchObject({ code: Code.AlreadyExists });
     });
   });
+});
+
+describe.skipIf(!live)('a write whose answer is lost', () => {
+  let made: Api;
+  let through: Forwarder;
+  beforeAll(async () => {
+    through = await forwarder();
+    made = await startApi('nwfl_lostwrite', { through });
+  }, 120_000);
+  afterAll(async () => {
+    await made?.close();
+    await through?.close();
+  });
+
+  const ADMIN = as('admin-token');
+  const count = async (sql: string): Promise<number> => (await withClient(at(made.db), (client) => client.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${sql}`))).rows[0]!.n;
+  /** Each is called with its write's answer lost, then with COMMIT's: what it hears, and whether its write was saved. */
+  const told = async (statement: string, call: () => Promise<unknown>, saved: () => Promise<boolean>): Promise<void> => {
+    for (const [lose, code, message, kept] of [
+      [statement, Code.Unavailable, UNAVAILABLE, false],
+      [COMMIT, Code.Unknown, COMMIT_UNKNOWN, true],
+    ] as const) {
+      through.loseAnswerTo = lose;
+      const heard: unknown = await call().then(() => 'an answer', (error: unknown) => error);
+      through.loseAnswerTo = undefined;
+      expect({ heard, saved: await saved() }, lose).toMatchObject({ heard: { code, rawMessage: message }, saved: kept });
+    }
+  };
+
+  it('of the approval rule: "try again" only when the rule was not changed', async () => {
+    const rules = made.client(ApprovalRuleService);
+    await told(
+      'approval_rule_set(',
+      () => rules.setApprovalRule({ scope: ApprovalScope.CONTENT, rule: ApprovalRule.ONE_APPROVER, reason: 'One officer is away.' }, ADMIN),
+      async () => (await count(`approval_rule WHERE scope = 'content' AND rule = 'one_approver'`)) === 1,
+    );
+  });
+
+  it('of a corrected membership number and of an erased sign-up: the same', async () => {
+    const membership = made.client(MembershipService);
+    const { requestId } = await membership.submitSignup({ firstName: 'Quill', lastName: 'Example', membershipNumber: '100200300401' }, as('joiner-token'));
+    await membership.approveSignup({ requestId }, as('approver-token'));
+    const row = (where: string) => async (): Promise<boolean> => (await count(`signup_request WHERE id = '${requestId}' AND ${where}`)) === 1;
+    await told('signup_request_correct_number(', () => membership.correctMembershipNumber({ requestId, membershipNumber: '100200300402', reason: CorrectionReason.TYPED_WRONG }, ADMIN), row(`membership_number = '100200300402'`));
+    await told('signup_request_erase(', () => membership.eraseSignup({ requestId }, ADMIN), async () => !(await row(`membership_number = '100200300402'`)()));
+  });
+});
+
+describe.skipIf(!live)('statements a step started together, the first of them refused', () => {
+  it('leave nothing behind for the caller that waits for the connection', async () => {
+    const made = await startApi('nwfl_together');
+    onTestFinished(() => made.close());
+    const officeId = await insertId(made.pool, `INSERT INTO office (slug, title, kind) VALUES ('publications', 'Publications Officer', 'appointed') RETURNING id`);
+    const { versionId } = await publishItem(made.pool, { slug: 'fall-picnic', kind: 'article', officeId, title: 'Fall picnic', body: { blocks: [paragraph(text('A picnic.'))] } });
+    // A pool of one, as a busy pool is: the next caller has the connection the moment it is given back.
+    const one = testPool({ connectionString: urlFor(APP, APP_PW, made.db), max: 1 });
+    onTestFinished(() => one.end());
+    const seen: string[] = [];
+    for (let run = 0; run < 10; run++) {
+      await withClient(at(made.db), async (holder) => {
+        await holder.query('BEGIN');
+        await holder.query('LOCK TABLE redaction_policy IN ACCESS EXCLUSIVE MODE');
+        const first = inTransaction(one, async (tx) => {
+          await tx.query('SET LOCAL lock_timeout = 60');
+          return renderVersions(tx, [versionId], 'public');
+        }).then(() => 'rendered', (error: unknown) => (error as { code?: string }).code);
+        const next = inTransaction(one, async (tx) => {
+          await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+          return (await tx.query<{ n: number }>('SELECT 1 AS n')).rows[0]?.n;
+        }).then((n) => `the next has ${n}`, (error: unknown) => `the next fails: ${(error as Error).message}`);
+        // The table is let go only once the first has failed: whatever it left behind would now go on, beside the next.
+        const failed = await first;
+        await holder.query('ROLLBACK');
+        seen.push(`${failed}, ${await next}`);
+      });
+    }
+    expect([...new Set(seen)]).toEqual(['55P03, the next has 1']);
+  }, 60_000);
 });
 
 describe.skipIf(!live)('a step that swallows a refused statement', () => {

@@ -11,6 +11,8 @@ const API = fileURLToPath(new URL('../..', import.meta.url));
 const CHECKOUT = 'src/db/checkout.ts';
 const POOLS = ['src/db/pool.ts', 'src/pdf/worker.ts'];
 
+const MADE = ['Pool', 'Client'];
+
 /** Each use of a `connect`, and each pg Pool or Client made, as `<what>:<line>`. */
 function found(source: string): string[] {
   const file = ts.createSourceFile('x.ts', source, ts.ScriptTarget.Latest, true);
@@ -18,6 +20,7 @@ function found(source: string): string[] {
   const say = (what: string, node: ts.Node): void => void out.push(`${what}:${file.getLineAndCharacterOfPosition(node.getStart()).line + 1}`);
   const compared = (node: ts.Node): boolean =>
     ts.isBinaryExpression(node.parent) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(node.parent.operatorToken.kind);
+  const asked = (node: ts.Node): boolean => ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && node.parent.right === node;
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyAccessExpression(node) && node.name.text === 'connect' && !compared(node)) say('connect', node);
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === 'connect') say('connect', node);
@@ -26,7 +29,10 @@ function found(source: string): string[] {
       const from = (node.parent.parent.parent.moduleSpecifier as ts.StringLiteral).text;
       if (/^(?:pg|pg-pool|node:net|node:tls|net|tls)$/.test(from)) say('import', node);
     }
-    if (ts.isNewExpression(node) && ts.isPropertyAccessExpression(node.expression) && ['Pool', 'Client'].includes(node.expression.name.text)) say(node.expression.name.text, node);
+    // Any use of the driver's classes as a value: made, named anew, extended. `instanceof` only asks.
+    if (ts.isPropertyAccessExpression(node) && MADE.includes(node.name.text) && !asked(node)) say(node.name.text, node);
+    if (ts.isBindingElement(node) && MADE.includes((node.propertyName ?? node.name).getText())) say((node.propertyName ?? node.name).getText(), node);
+    if (ts.isStringLiteralLike(node) && node.text === 'pg-pool') say('pg-pool', node);
     ts.forEachChild(node, visit);
   };
   visit(file);
@@ -51,10 +57,17 @@ describe('connections are checked out in one place', () => {
       ["import { Pool as P } from 'pg';", 'import:1'],
       ['const c = new pg.Client(config);', 'Client:1'],
       ['const p = new pg.Pool(config);', 'Pool:1'],
+      ['const { Pool } = pg;', 'Pool:1'],
+      ['const { Client: C } = pg;', 'Client:1'],
+      ['const { native: { Pool } } = pg;', 'Pool:1'],
+      ['const P = pg.Pool;', 'Pool:1'],
+      ['class Mine extends pg.Pool {}', 'Pool:1'],
+      ["import P from 'pg-pool';", 'pg-pool:1'],
+      ["const P = require('pg-pool');", 'pg-pool:1'],
     ] as const) {
       expect(found(source), source).toEqual([what]);
     }
-    for (const fine of ['// pool.connect()', 'if (db.connect === undefined) stop();', "import type { Pool } from 'pg';", "import { type Client } from 'pg';", 'await checkout(pool);']) {
+    for (const fine of ['// pool.connect()', 'if (db.connect === undefined) stop();', "import type { Pool } from 'pg';", "import { type Client } from 'pg';", 'await checkout(pool);', 'if (db instanceof pg.Pool) go();', 'function f(pool: pg.Pool) {}']) {
       expect(found(fine), fine).toEqual([]);
     }
   });

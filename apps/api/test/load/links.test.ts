@@ -10,7 +10,7 @@ import { applyLinksBundle, parseLinksBundle, runAttach } from '../../src/load/at
 import { LOADER, LoadError, type LoadResult, type Mark, applyBundle, parseBundle } from '../../src/load/load.js';
 import { type IssueLinks, linksSha256 } from '../../src/load/links.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
-import { by, forwarder } from '../helpers/forwarder.js';
+import { COMMIT, by, forwarder } from '../helpers/forwarder.js';
 import { APP, APP_PW, urlFor, live, url } from '../helpers/pg.js';
 import { tlsPg } from '../helpers/tls-pg.js';
 import { linesPdf } from '../pdf/fixtures.js';
@@ -361,7 +361,7 @@ describe.skipIf(!live)('approved links, through the loader and the links command
         await applyBundle(api.pool, parseBundle(await bundleJson(fresh)));
         const through = await forwarder();
         onTestFinished(() => through.close());
-        through.cutCommit = true;
+        through.loseAnswerTo = COMMIT;
         const json = JSON.stringify(
           linksBundleJson({
             slug: 'pensa-mensa-2024-12',

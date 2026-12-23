@@ -54,8 +54,20 @@ export class RolledBack extends Error {
   }
 }
 
-/** SQLSTATEs that end a connection or refuse a new one: class 08, a shutdown or crash, a start under way, the idle limits, no room. */
-const LOST_STATE = /^(?:08[0-9A-Z]{3}|57P0[1235]|25P03|53300)$/;
+/**
+ * A step ended with statements it had started and not waited for, and that were not sent: not all of its work was done.
+ * Undone, and a fault of this code, as RolledBack is.
+ */
+export class StepUnfinished extends Error {
+  override name = 'StepUnfinished';
+  readonly code = 'STEP_UNFINISHED';
+  constructor() {
+    super('a step ended before the statements it had started');
+  }
+}
+
+/** The severities with which the server ends a connection or refuses one, whatever the SQLSTATE beside them (a shutdown, no room, a full disk). */
+const ENDS = new Set(['FATAL', 'PANIC']);
 const LOST_SOCKET = new Set(['ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'EPIPE', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN']);
 /** The driver's own errors have no code, only these words (pg 8, client.js and pg-pool). */
 const LOST_WORDS = new Map([
@@ -74,8 +86,8 @@ const LOST_WORDS = new Map([
 export function lostCode(error: unknown): string | undefined {
   if (error instanceof ConnectionLost) return error.code;
   if (!(error instanceof Error)) return undefined;
-  const { code } = error as { code?: unknown };
-  if (typeof code === 'string') return LOST_STATE.test(code) || LOST_SOCKET.has(code) ? code : undefined;
+  const { code, severity } = error as { code?: unknown; severity?: unknown };
+  if (typeof code === 'string') return ENDS.has(severity as string) || LOST_SOCKET.has(code) ? code : undefined;
   return LOST_WORDS.get(error.message);
 }
 

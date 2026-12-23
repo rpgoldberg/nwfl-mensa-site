@@ -18,7 +18,7 @@ import { loadLens } from '../../src/redaction/lens.js';
 import { subjectKey } from '../../src/redaction/render.js';
 import { drain } from '../../src/pdf/regenerate.js';
 import { type Api, MEMBER, OFFICER, as, insertId, startApi } from '../helpers/api.js';
-import { by, forwarder } from '../helpers/forwarder.js';
+import { COMMIT, by, forwarder } from '../helpers/forwarder.js';
 import { APP, APP_PW, live, testPool, urlFor, url } from '../helpers/pg.js';
 import { tlsPg } from '../helpers/tls-pg.js';
 import { extractAll } from '../pdf/extract.js';
@@ -426,7 +426,7 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
     it('exits 1 and says it is not known, when COMMIT got no answer: here the issue is loaded', async () => {
       const through = await forwarder();
       onTestFinished(() => through.close());
-      through.cutCommit = true;
+      through.loseAnswerTo = COMMIT;
       const json = JSON.stringify(await bundleJson({ period: '2025-12', volume: 29, number: 6 }));
       const lines: string[] = [];
       const say = (line: string): void => void lines.push(line);

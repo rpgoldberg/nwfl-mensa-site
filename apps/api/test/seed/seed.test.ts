@@ -11,7 +11,7 @@ import { ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EventService } from '../../src/gen/nwfl/mensa/v1/event_pb.js';
 import { SeedError, applySeed, assertOutsideRepo, parseSeed, runSeed } from '../../src/seed/seed.js';
 import { type Api, startApi } from '../helpers/api.js';
-import { by, forwarder } from '../helpers/forwarder.js';
+import { COMMIT, by, forwarder } from '../helpers/forwarder.js';
 import { APP, APP_PW, live, urlFor } from '../helpers/pg.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -175,7 +175,7 @@ describe.skipIf(!live)('applySeed and runSeed', () => {
     const db = (await api.pool.query<{ db: string }>('SELECT current_database() AS db')).rows[0]?.db as string;
     const through = await forwarder();
     onTestFinished(() => through.close());
-    through.cutCommit = true;
+    through.loseAnswerTo = COMMIT;
     const file = path.join(dir, 'unanswered.json');
     writeFileSync(file, JSON.stringify({ offices: [{ slug: 'unanswered', title: 'Unanswered', kind: 'appointed' }] }));
     const lines: string[] = [];
