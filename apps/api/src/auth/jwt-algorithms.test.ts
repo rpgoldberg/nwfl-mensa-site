@@ -4,9 +4,10 @@
 import { type KeyObject, constants, createHmac, generateKeyPairSync, sign as signBytes } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { type JWK, createLocalJWKSet, createRemoteJWKSet } from 'jose';
+import { type JWK, createLocalJWKSet } from 'jose';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientKind } from './caller.js';
+import { toClientConfigs } from './config.js';
 import { type ClientConfig, createJwtVerifier } from './jwt.js';
 
 const ISS = 'https://login.example.org/application/o/nwfl-site/';
@@ -157,7 +158,27 @@ describe('the provider changes its key while the service runs (the key set is re
   });
 
   const pass = (seconds: number): void => void vi.setSystemTime(Date.now() + seconds * 1000);
-  const remote = () => siteWith(createRemoteJWKSet(new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}/jwks/`)));
+  /** The key set as the service itself makes it (config.ts), at this server's address. */
+  const keySetVerifier = () => {
+    const spec = { kind: 'site', issuer: ISS, audience: 'nwfl-site', jwksUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/jwks/` } as const;
+    return createJwtVerifier(toClientConfigs([spec]));
+  };
+
+  it('is asked for its keys once in half a minute, however many key ids it does not know, and then again for a new key', async () => {
+    served = [jwkOf(PAIRS['P-384'], { kid: 'k1', alg: 'ES384' })];
+    const verifier = keySetVerifier();
+    const strangers = Array.from({ length: 100 }, (_, i) => forge(PAIRS['P-256'], 'ES256', `unknown-${i}`));
+    expect((await Promise.all(strangers.slice(0, 50).map((t) => accepts(verifier, t)))).some(Boolean)).toBe(false);
+    for (const t of strangers.slice(50)) expect(await accepts(verifier, t)).toBe(false);
+    expect(reads).toBe(1);
+    served = [...served, jwkOf(PAIRS['P-256'], { kid: 'k2', alg: 'ES256' })];
+    pass(29);
+    expect(await accepts(verifier, forge(PAIRS['P-256'], 'ES256', 'k2'))).toBe(false);
+    expect(reads).toBe(1);
+    pass(2);
+    expect(await accepts(verifier, forge(PAIRS['P-256'], 'ES256', 'k2'))).toBe(true);
+    expect(reads).toBe(2);
+  });
 
   it('takes the new P-384 key within half a minute, with no restart, and the old one only while the provider lists it', async () => {
     const rsa = jwkOf(PAIRS.RSA, { kid: 'old', alg: 'RS256' });
@@ -165,7 +186,7 @@ describe('the provider changes its key while the service runs (the key set is re
     const oldToken = () => forge(PAIRS.RSA, 'RS256', 'old');
     const newToken = () => forge(PAIRS['P-384'], 'ES384', 'new');
     served = [rsa];
-    const verifier = remote();
+    const verifier = keySetVerifier();
     expect(await accepts(verifier, oldToken())).toBe(true);
     expect(await accepts(verifier, newToken())).toBe(false);
     expect(reads).toBe(1);
