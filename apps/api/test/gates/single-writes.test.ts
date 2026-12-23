@@ -158,6 +158,7 @@ const READ_AFTER: Record<string, string> = {
   'src/membership/service.ts submitSignup db.query': 'the transaction before it ended the call, or wrote nothing',
   'src/membership/service.ts submitSignup maySignUpAgain': 'the transaction before it ended the call, or wrote nothing',
   'src/membership/service.ts submitSignup openSignup': 'the transaction before it ended the call, or wrote nothing',
+  'src/pictures/clearing.ts clearNight db.query': 'the nightly clearing\'s: no person is told of it, and a night that ends early leaves its work to the next',
 };
 
 describe('a read after the change is made', () => {
