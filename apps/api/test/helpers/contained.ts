@@ -100,6 +100,35 @@ export interface ContainedSidecar {
   remove(): Promise<void>;
 }
 
+/** Each sidecar's production socket directory, and its entry. */
+const INSIDE = { engine: '/run/pdf-engine', gate: '/run/pdf-gate', render: '/run/news-render' };
+const SCRIPT = { engine: SIDECAR_ENTRY, gate: GATE_SIDECAR_ENTRY, render: RENDER_SIDECAR_ENTRY };
+const SLOW_LOAD = fileURLToPath(new URL('./slow-load.mjs', import.meta.url));
+
+/**
+ * Starts a real sidecar entry as PID 1 of a capped container, its loading held up (slow-load.mjs), and sends
+ * it `signal` meanwhile. How it ended, or "still running" 15 s later, when it is removed.
+ */
+export async function signalledWhileLoading(entry: keyof typeof SCRIPT, signal: NodeJS.Signals): Promise<{ code: number | null | 'still running'; stderr: string }> {
+  const dir = mkdtempSync(path.join(tmpdir(), `nwfl-ct-${entry}-`));
+  const run = dockerRun([`${dir}:${INSIDE[entry]}`], ['node', '--disable-sigusr1', ...NODE_FLAGS, '--import', SLOW_LOAD, SCRIPT[entry]]);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      run.process.stderr?.on('data', () => run.stderr().includes('slow load') && resolve());
+      void run.exited.then(({ code }) => reject(new Error(`the contained ${entry} sidecar ended (exit ${code}) before it loaded: ${run.stderr()}`)));
+    });
+    execFileSync('docker', ['kill', '--signal', signal, run.name], { stdio: 'ignore' });
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<{ code: 'still running' }>((resolve) => (timer = setTimeout(() => resolve({ code: 'still running' }), 15_000)));
+    const { code } = await Promise.race([run.exited, late]);
+    clearTimeout(timer);
+    return { code, stderr: run.stderr() };
+  } finally {
+    await remove(run);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /**
  * Starts a real sidecar entry as PID 1 of a capped container, bound at its production path
  * (/run/pdf-engine/engine.sock, /run/pdf-gate/gate.sock or /run/news-render/render.sock) in a directory
@@ -111,10 +140,10 @@ export async function containedSidecar(
   options: { init?: boolean; production?: boolean; withoutFlag?: boolean; timeoutMs?: number; mounts?: readonly string[]; memory?: string } = {},
 ): Promise<ContainedSidecar> {
   const dir = mkdtempSync(path.join(tmpdir(), `nwfl-ct-${entry}-`));
-  const inside = { engine: '/run/pdf-engine', gate: '/run/pdf-gate', render: '/run/news-render' }[entry];
+  const inside = INSIDE[entry];
   const socket = path.join(dir, `${entry}.sock`);
   const flag = options.withoutFlag === true ? [] : ['--disable-sigusr1'];
-  const script = { engine: SIDECAR_ENTRY, gate: GATE_SIDECAR_ENTRY, render: RENDER_SIDECAR_ENTRY }[entry];
+  const script = SCRIPT[entry];
   const run = dockerRun([`${dir}:${inside}`, ...(options.mounts ?? [])], ['node', ...flag, ...NODE_FLAGS, script, ...args], [
     ...(options.init === true ? ['--init'] : []),
     ...(options.production === true ? ['-e', 'NODE_ENV=production'] : []),

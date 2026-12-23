@@ -715,7 +715,9 @@ At start it empties its socket directory (its own emptyDir) and logs each
 entry it removed (fix round 4): a socket a dead sidecar left, and whatever
 else is there, so a directory left at the socket's path cannot keep it from
 starting. SIGTERM and SIGINT kill the copy in flight, close the
-listener, remove the socket and exit 0. Arguments: `--socket <path>`,
+listener, remove the socket and exit 0; one that comes while the sidecar's code
+still loads exits 0 before it listens (`src/pdf/sidecar-entry.ts`, all three
+sidecars). Arguments: `--socket <path>`,
 `--timeout-ms <ms>` (per copy, default 300000) and `--engine <module>`
 (another engine child; tests use it, and production accepts it). Three more are
 for tests and refused when `NODE_ENV=production`: `--socket-dir <dir>` (bind
