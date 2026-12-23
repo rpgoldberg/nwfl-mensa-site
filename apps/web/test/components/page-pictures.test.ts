@@ -98,6 +98,13 @@ describe('a page without a picture', () => {
       expect(await render(name), mode).toEqual(none);
     }
   });
+
+  it('has nothing where the picture would be, and the whole text', async () => {
+    expect((await render('home')).html).toMatch(/See all events<\/a><\/p>\s*<\/section>\s*<section class="card issue/);
+    expect((await render('event')).html).toMatch(/<\/dl>\s*<p class="btns">/);
+    const { getEntry } = await import('astro:content');
+    for (const name of ['about', 'join'] as const) expect((await render(name)).html, name).toContain(`<div class="prose" data-source="static">${(await getEntry('site', name))!.rendered!.html}</div>`);
+  });
 });
 
 describe('a page with its picture', () => {
