@@ -113,7 +113,7 @@ describe.skipIf(!live).each([
       await report(missing.id, O.NOT_FOUND);
       await report(claimed.id, O.DUPLICATE_CLAIM);
       await report(named.id, O.DUPLICATE_CLAIM, { conflictingRequestId: other.id });
-      // The number and the last name belong together, and only the email differs: the owner is not told so.
+      // The same words whatever the check did not confirm, an email among it.
       const otherEmail = await signUp();
       await report(otherEmail.id, O.EMAIL_MISMATCH, { firstNameMatched: true, localGroup: CHAPTER });
       for (const p of [missing, claimed, named, otherEmail]) {

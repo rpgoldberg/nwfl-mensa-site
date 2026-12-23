@@ -15,9 +15,9 @@
 //
 // The owner is told one thing whatever the check said (NOT_CONFIRMED), so
 // nothing here tells them that a number is claimed, or which detail is wrong.
-// An email mismatch is among them: every kind of "not confirmed" has the one
-// answer. An approver may still settle it (ApproveSignup), and
-// sees the reason. Another local group is an approver's alone: the owner is
+// A person reads the same words whatever the check did not confirm, an email
+// among it. An approver sees the reason and may still settle it
+// (ApproveSignup). Another local group is an approver's alone: the owner is
 // told nothing, as while the check runs.
 // ============================================================================
 import { create } from '@bufbuild/protobuf';
