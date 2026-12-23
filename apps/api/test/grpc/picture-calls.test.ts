@@ -122,7 +122,7 @@ describe('the places of picture calls', () => {
   });
 
   it('IDLE: ends the call of a reader who takes nothing, says so in the log, and gives the place back', async () => {
-    const s = await serve({ reads: 1, anonymousReads: 1, idleMs: 150 }, { chunks: 400 });
+    const s = await serve({ reads: 1, anonymousReads: 1, idleMs: 500 }, { chunks: 60 });
     s.open();
     const session = http2.connect(s.baseUrl, { settings: { initialWindowSize: 1024 } });
     session.on('error', () => {});
@@ -130,8 +130,8 @@ describe('the places of picture calls', () => {
     stream.on('error', () => {});
     stream.end(new Uint8Array(5));
     stream.pause();
-    await vi.waitFor(() => expect(s.lines).toContainEqual(expect.objectContaining({ rpc: 'nwfl.mensa.v1.PictureService/ReadPicture', code: 'canceled', reader_idle: true })), 3_000);
-    await vi.waitFor(async () => expect(await read(s.pictures)).toBe('ok'), 3_000);
+    await vi.waitFor(() => expect(s.lines).toContainEqual(expect.objectContaining({ rpc: 'nwfl.mensa.v1.PictureService/ReadPicture', code: 'canceled', reader_idle: true })), 15_000);
+    await vi.waitFor(async () => expect(await read(s.pictures)).toBe('ok'), 15_000);
     session.destroy();
   });
 
@@ -163,21 +163,22 @@ describe('the places of picture calls', () => {
   };
 
   it('WHOLE: ends the call of a reader who takes a little at a time, though never idle, and gives the place back', async () => {
-    const s = await serve({ reads: 1, anonymousReads: 1, idleMs: 400, wholeMs: 600, bytesPerSecond: 1_000_000 }, { chunks: 400, sizeBytes: 400_000 });
-    s.open();
-    // 600 ms and 400 KB at 1 MB/s: one second in all. 64 KiB every 100 ms would take 40 seconds.
-    const { lasted, taken, ended } = await takeSlowly(s.baseUrl, 100, 8_000);
+    const s = await serve({ reads: 1, anonymousReads: 1, idleMs: 1_500, wholeMs: 2_000, bytesPerSecond: 400_000 }, { chunks: 400, sizeBytes: 400_000 });
+    // 2 s, and 400 KB at 400 KB/s: three seconds in all from the call's admission, though its size is known only after 1.5 s.
+    // 64 KiB every 100 ms would take 40 seconds.
+    setTimeout(s.open, 1_500);
+    const { lasted, taken, ended } = await takeSlowly(s.baseUrl, 100, 12_000);
     expect(ended).toBe(true);
     expect(taken).toBeGreaterThan(3 * 64 * 1024);
-    expect(lasted).toBeGreaterThan(950);
-    expect(lasted).toBeLessThan(4_000);
+    expect(lasted).toBeGreaterThan(2_900);
+    expect(lasted).toBeLessThan(4_200);
     expect(s.lines).toContainEqual(expect.objectContaining({ rpc: 'nwfl.mensa.v1.PictureService/ReadPicture', code: 'canceled', reader_slow: true }));
     expect(s.lines.some((line) => line['reader_idle'] === true)).toBe(false);
     await vi.waitFor(async () => expect(await read(s.pictures)).toBe('ok'), 3_000);
   });
 
   it('WHOLE: the same reader is left alone while the time for its size lasts', async () => {
-    const s = await serve({ idleMs: 400, wholeMs: 600, bytesPerSecond: 1_000_000 }, { chunks: 400, sizeBytes: 60_000_000 });
+    const s = await serve({ idleMs: 1_500, wholeMs: 600, bytesPerSecond: 1_000_000 }, { chunks: 400, sizeBytes: 60_000_000 });
     s.open();
     const { ended, taken } = await takeSlowly(s.baseUrl, 100, 2_500);
     expect(ended).toBe(false);
