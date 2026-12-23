@@ -164,7 +164,7 @@ test.describe('/news with no issue published yet', () => {
 });
 
 // The editor, 11-04, then PDFVIEW (11-05): the notice that these are the public copies, with some personal
-// details hidden, and that members can sign in for the full issue. Fix 1: once, above the issue list,
+// details hidden, and that members who sign in see the full issues. Fix 1: once, above the issue list,
 // not by each issue. "sign in" is a link only where sign-in works (the main site), never on Home;
 // elsewhere the notice is the same, in plain text.
 test.describe('/news, the public-copy notice', () => {
@@ -190,7 +190,7 @@ test.describe('/news, the public-copy notice', () => {
     const first = await request.get('/news');
     const second = await request.get('/news');
     expect(first.headers()['cache-control']).toBe('private, max-age=60, stale-while-revalidate=60');
-    const lines = (html: string) => html.split(' for the full issue.').length - 1;
+    const lines = (html: string) => html.split(PUBLIC_COPY.split('sign in')[1]!).length - 1;
     expect(lines(await first.text())).toBe(1);
     expect(lines(await second.text())).toBe(1);
   });
