@@ -117,6 +117,20 @@ describe.skipIf(!live)('NAME-HISTORY: the names a member had before', () => {
       expect(await kept(m.sub)).toHaveLength(5);
     });
 
+    // The two sides of the group's midnight: at any hour, one of them is in another day by UTC.
+    it("a minute before the group's midnight is yesterday, a minute after it is today, whatever the day is by UTC", async () => {
+      const target = new URL(url as string);
+      target.pathname = `/${api.db}`;
+      for (const [side, outcome] of [['- interval \'1 minute\'', 'ok'], ['+ interval \'1 minute\'', Code.ResourceExhausted]] as const) {
+        const m = await newMember('Ann', 'Midnight');
+        for (let i = 1; i <= 5; i += 1) await m.rename(`Name${i}`, 'Midnight');
+        await withClient(target.toString(), (root) =>
+          root.query(`UPDATE member_name_history SET changed_at = date_trunc('day', now() AT TIME ZONE 'America/Chicago') AT TIME ZONE 'America/Chicago' ${side} WHERE sub = $1`, [m.sub]),
+        );
+        expect(await code(m.rename('Name6', 'Midnight')), side).toBe(outcome);
+      }
+    });
+
     it("yesterday's changes do not count: the day is the group's own", async () => {
       const m = await newMember('Ann', 'Yesterday');
       for (let i = 1; i <= 5; i += 1) await m.rename(`Name${i}`, 'Yesterday');
