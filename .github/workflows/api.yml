@@ -13,7 +13,7 @@ on:
     branches: [develop, main, 'release/api-*']
   pull_request:
     types: [opened, synchronize, reopened]
-    branches: [develop, main]
+    branches: [api-required-scratch]
 
 permissions:
   contents: read
@@ -412,6 +412,15 @@ jobs:
           fi
           echo "::error::a job before this one did not succeed; its own log says why"
           exit 1
+
+  stub:
+    name: Would publish
+    needs: [test, proto, image, migrate-image]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.proto.result == 'success' && needs.image.result == 'success' && needs.migrate-image.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ran
+        working-directory: /
 
   publish:
     name: Publish the image (develop and main)

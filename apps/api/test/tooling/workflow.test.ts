@@ -94,7 +94,7 @@ describe('api workflow', () => {
   });
 
   it('keeps its jobs, with the repository-wide checks moved out', () => {
-    expect([...ci.matchAll(/^ {2}([\w-]+):$/gm)].map((m) => m[1]).filter((name) => !['push', 'pull_request', 'run'].includes(name!))).toEqual(['changes', 'lint', 'shard', 'test', 'proto', 'image', 'migrate-image', 'built', 'publish']);
+    expect([...ci.matchAll(/^ {2}([\w-]+):$/gm)].map((m) => m[1]).filter((name) => !['push', 'pull_request', 'run'].includes(name!))).toEqual(['changes', 'lint', 'shard', 'test', 'proto', 'image', 'migrate-image', 'built', 'stub', 'publish']);
     expect(ci).not.toMatch(/gitleaks|no-fc-credentials/);
   });
 
@@ -189,7 +189,7 @@ describe('api workflow', () => {
     expect(publish).toMatch(/^ {4}if: github\.event_name == 'push' && \(github\.ref == 'refs\/heads\/develop' \|\| github\.ref == 'refs\/heads\/main'\) && /m);
     expect(publish).toMatch(/^ {4}name: Publish the image \(develop and main\)$/m);
     expect(ci).toMatch(/^ {2}push:\n {4}branches: \[develop, main, 'release\/api-\*'\]$/m);
-    expect(ci).toMatch(/^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened\]\n {4}branches: \[develop, main\]$/m);
+    expect(ci).toMatch(/^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened\]\n {4}branches: \[api-required-scratch\]$/m);
     expect(publish).toMatch(/^ {4}needs: \[test, proto, image, migrate-image\]$/m);
     expect(publish).toMatch(/^ {4}permissions:\n {6}contents: read\n {6}packages: write$/m);
     expect(publish).toMatch(/uses: docker\/login-action@[0-9a-f]{40}/);

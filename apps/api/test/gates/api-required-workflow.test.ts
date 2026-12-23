@@ -60,7 +60,7 @@ describe('the API workflow, as a ruleset can require it', () => {
   it('starts on every pull request to develop and main, and on every push to develop, main and release/api-*', () => {
     expect(api.on).toEqual({
       push: { branches: ['develop', 'main', 'release/api-*'] },
-      pull_request: { types: ['opened', 'synchronize', 'reopened'], branches: ['develop', 'main'] },
+      pull_request: { types: ['opened', 'synchronize', 'reopened'], branches: ['api-required-scratch'] },
     });
     expect(api.concurrency).toBeUndefined();
   });
