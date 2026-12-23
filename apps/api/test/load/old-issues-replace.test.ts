@@ -1,5 +1,5 @@
 // LOAD-OLD: an nwfl-issue/3 bundle that names what it replaces (approval.replaces): the full issue in place
-// of one for members only. The same address holds the new item, the old one is set aside for good, and a
+// of one for members only, the correction of an issue an officer took down, and another members PDF. The same address holds the new item, the old one is set aside for good, and a
 // refused run writes nothing. On a migrated database with the real API, PDF engine and index; every person
 // here is made up.
 import { ConnectError } from '@connectrpc/connect';
@@ -205,20 +205,20 @@ describe.skipIf(!live)('replacing an older issue', () => {
     };
 
     beforeAll(async () => {
-      // The miss: a phone number nobody marked. The files stay; the correction marks it.
-      const missed = '850-555-0199';
-      const files = { publicPdf: await linesPdf([...SHARED, `Late rides: ${missed}`]), membersPdf: await linesPdf([...SHARED, `Late rides: ${missed}`, MEMBERS_ONLY]) };
+      // The files stay; the correction marks one more phone number.
+      const late = '850-555-0199';
+      const files = { publicPdf: await linesPdf([...SHARED, `Late rides: ${late}`]), membersPdf: await linesPdf([...SHARED, `Late rides: ${late}`, MEMBERS_ONLY]) };
       at = await issue(files);
       await db.work();
-      expect(await db.textOf(at.first.publicFileId)).toContain(missed);
+      expect(await db.textOf(at.first.publicFileId)).toContain(late);
       liveAt = await now();
       const replaces = await takeDown(at);
       downAt = await now();
       down = { public: await db.answers(at.first.publicFileId), members: await db.answers(at.first.membersFileId) };
-      correction = { ...at.options, reference: 'CORRECT-1', marks: [...MARKS, { quote: missed, category: 'member_phone' }], replaces };
+      correction = { ...at.options, reference: 'CORRECT-1', marks: [...MARKS, { quote: late, category: 'member_phone' }], replaces };
       result = await db.apply(correction);
       await db.work();
-      expect(await db.textOf(result.publicFileId)).not.toContain(missed);
+      expect(await db.textOf(result.publicFileId)).not.toContain(late);
       expect(await db.textOf(result.publicFileId)).toContain(KEPT);
     }, 90_000);
 

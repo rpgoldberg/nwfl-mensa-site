@@ -4,7 +4,7 @@
 //   node dist/load/cli.js -      the bundle on stdin; DATABASE_URL (or PG*) as for the service
 //
 // One issue of Pensa Mensa becomes ONE public-visibility DOCUMENT item (P12)
-// with two PDFs on its one version:
+// with two PDFs on its one version (one for members only: see nwfl-issue/3 below):
 //   audience public    the public original. The public is only ever given a
 //                      redacted copy of it (store.ts, 0012's default policy).
 //   audience members   the full issue. The public is told NOT_FOUND, exactly
@@ -87,6 +87,37 @@
 //     (approval.goneMarks, approval.notInPublic), or nothing is applied. The
 //     approval reason names what was replaced, and the counts. The same bundle
 //     again is unchanged; an earlier one is refused, so nothing is rolled back.
+//   - The older issues (LOAD-OLD, nwfl-issue/3; the two earlier formats load,
+//     repeat and refuse as before). What this format says that they do not:
+//       issue      one month or two, the volume and number only where printed,
+//                  and a month's extras (issue.ts).
+//       audience   everyone, or members: then there is no public PDF and no
+//                  publicInputHash, and the item is a members item with the
+//                  members file alone. The public is told nothing of it: its
+//                  address, id and file answer as ones that never existed,
+//                  and no list or search holds it (content/readable.ts).
+//       approval.nothingToMark, approval.nothingCut   the only way to load no
+//                  marks, or one PDF as both files: each says so in its own
+//                  fixed words, and is refused where it is not true.
+//       links      optional, for everyone's issues only: approved for two files.
+//     The approval reason also says who the issue is for, what it is called
+//     and who posts it, so the same files under another title are refused.
+//   - approval.replaces (nwfl-issue/3, in place of revises) names the issue
+//     replaced: its state, live or withdrawn, and the sha256 of each of its
+//     originals; it is refused unless all of them are so. It allows, under
+//     every check of a replacement above:
+//       the full issue in place of one for members only;
+//       the correction of an issue an officer took down: a bundle made while
+//       it was live never undoes that, and one that changes neither a file
+//       nor a mark is refused, since putting it back is an officer's step;
+//       another members PDF, approved by its hash.
+//     What the public has is never replaced by an issue for members only while
+//     it is live: an officer takes it down first. With no public file before,
+//     every mark the policy withholds that the new public file does not hold
+//     is counted (approval.notInPublic). A bundle is loaded once: once what it
+//     loaded was taken down or replaced it is refused, whatever is live.
+//   - One run at a time for one address (an advisory lock on its slug), so of
+//     two at once the second sees what the first did.
 //   - It prints ids and counts only, never a quote, and a driver error by
 //     its code only.
 //   - Anchoring reads the stored originals as officers do
@@ -656,6 +687,8 @@ export function applyBundle(db: Db, bundle: Bundle): Promise<LoadResult> {
     // Reading both PDFs to anchor the marks keeps this transaction idle for seconds on a large
     // issue; the server's idle-in-transaction timeout (30 s on pg-nwfl) must not end it midway.
     await client.query('SET LOCAL idle_in_transaction_session_timeout = 0');
+    // One run at a time for one address: with nothing loaded there yet, there is no row for a second run to wait on.
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`issue-loader:${contract.slug}`]);
     if (bundle.approval.revises !== undefined || bundle.approval.replaces !== undefined) {
       // Waits for any run (or officer) that holds the item, so what is read next is what that one left: another item may hold the slug by then.
       await client.query(`SELECT 1 FROM content_item WHERE slug = $1 FOR UPDATE`, [contract.slug]);
@@ -669,10 +702,10 @@ export function applyBundle(db: Db, bundle: Bundle): Promise<LoadResult> {
 }
 
 /** What a replacement adds to the result line: the item set aside, and both counts, by category. */
-const replacement = (result: LoadResult): string =>
+const replacement = (result: LoadResult, { approval }: Bundle): string =>
   result.replacedItemId === undefined
     ? ''
-    : `, in place of item ${result.replacedItemId}, marks gone from the public file: ${inWords(result.gone)}, added marks not in it: ${inWords(result.notInPublic)}`;
+    : `, in place of item ${result.replacedItemId}, marks gone from the public file: ${inWords(result.gone)}, ${approval.replaces === undefined ? 'added ' : ''}marks not in it: ${inWords(result.notInPublic)}`;
 
 /** The command: exit 0 loaded, replaced or unchanged, 2 refused before the database, 1 refused or failed in it (nothing applied). */
 export async function runLoad(argv: string[], env: Env, stdin: Stdin, say: (line: string) => void): Promise<number> {
@@ -692,7 +725,7 @@ export async function runLoad(argv: string[], env: Env, stdin: Stdin, say: (line
     // Inside the try: refused connection settings (PGSSLMODE) end the run like any failure, never as a crash.
     pool = createPool(env);
     const result = await applyBundle(pool, bundle);
-    say(`${result.status}: item ${result.itemId}, ${result.publicFileId === '' ? 'no public file' : `public file ${result.publicFileId}`}, members file ${result.membersFileId}, ${result.marks} marks${replacement(result)}`);
+    say(`${result.status}: item ${result.itemId}, ${result.publicFileId === '' ? 'no public file' : `public file ${result.publicFileId}`}, members file ${result.membersFileId}, ${result.marks} marks${replacement(result, bundle)}`);
     return 0;
   } catch (error) {
     if (error instanceof LoadError) {

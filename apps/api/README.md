@@ -406,6 +406,44 @@ withholds must be in the new public PDF, or be counted the same way in
 `approval.notInPublic`. Other counts are refused, naming both. The new files are "not ready" until the worker has made
 their copies.
 
+### Older issues (`nwfl-issue/3`)
+
+The earlier formats load as before. This one is for the older issues, and says
+more:
+
+- `issue`: `period`, `months` (1 or 2), and only where the issue prints them
+  `volume` and `number`, as printed. `extra` (`{"kind": "flyer", "n": 2}`) is a
+  second document of the same period: `calendar`, `errata`, `flyer`,
+  `party-notice`, `proposed-bylaws` or `special-edition`, with `n` from the
+  second of its kind on. `Pensa Mensa, March 2015` is at `pensa-mensa-2015-03`
+  and `Pensa Mensa, March 2015: Flyer 2` at `pensa-mensa-2015-03-flyer-2`:
+  every address starts with the period.
+- `audience`: `everyone`, or `members`. For members only, leave out
+  `pdfs.public`, `approval.publicInputHash` and `links`. The public is told
+  nothing of such an issue; its address answers as one that never existed.
+- With no marks, `approval.nothingToMark` must be `every page was read and
+  nothing needs a mark`. With one PDF as both files, `approval.nothingCut` must
+  be `the public PDF is the whole issue: nothing was cut from it`.
+- `links` and `approval.linksSha256` as in `nwfl-issue/2`, both or neither.
+
+`approval.replaces` names the issue the bundle replaces: `state` (`live` or
+`withdrawn`), and the sha256 of its originals, `members` and, where it has one,
+`public`. With it come `goneMarks` and `notInPublic`, as above. It loads the full
+issue in place of one for members only, another members PDF, or a correction.
+The title, number and office stay, and every active mark stays.
+
+To correct an issue:
+
+1. An officer takes it down in the app, and does not press Restore: a restored
+   draft stops the correction.
+2. Make the new bundle, with `replaces.state` `withdrawn` and the sha256 of the
+   originals taken down. A file or a mark must differ.
+3. Load it. The issue is back at its address as a new item. The old item says in
+   its history that it was replaced, and can never be restored.
+
+A bundle is loaded once. After what it loaded was taken down or replaced, it is
+refused, so running an old bundle again puts nothing back.
+
 The marks are file marks (`0020_file_marks.sql`): each is anchored in the
 PDFs whose text layer holds its quote, so the issue is listed for everyone
 while the PDF engine withholds the marked passages. The public gets the
@@ -439,7 +477,7 @@ nothing else:
 
     node dist/load/links-cli.js -   # nwfl-links/1 on stdin, never a path
 
-Its bundle names the issue by slug (`pensa-mensa-YYYY-MM`), both files by
+Its bundle names the issue by slug (`pensa-mensa-YYYY-MM`, or an extra's), both files by
 `sha256`, the `links`, and `approval` (`reference`, `linksSha256`,
 `publicInputHash`). It runs in one transaction and prints ids and counts
 only. A second run of the same bundle reports `unchanged`. It is refused,
