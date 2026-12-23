@@ -48,6 +48,9 @@
 // no queue lists it and no step can be taken on it (loadItem, officerItem), so an
 // api rolled back past the release that brought a kind never has anyone approve
 // what it cannot show them.
+// A picture set (pictures/set.ts) takes these same steps: its hash covers its
+// pictures and is worked out again at Approve, a new version keeps them, it goes
+// to the website only, and what it lacks is said before each step.
 // The database enforces the transitions as well (0007); these checks give the
 // caller a precise answer first.
 // ============================================================================
@@ -79,6 +82,7 @@ import { NESTED_TOO_DEEPLY, parseMarkup } from './markup.js';
 import { REPLACED, setAside } from './replaced.js';
 import { asLf, refuseHidden } from './save-text.js';
 import { deriveForApproval, normalizeTree, referencedFiles, toProtoDocument } from './tree.js';
+import { PICTURE_SET, carryPictures, pictureSetHash, refuseSetPrint, refuseSetText, requireComplete } from '../pictures/set.js';
 import { bylineFor, itemHidden, slugFor } from './redact.js';
 import { loadLens } from '../redaction/lens.js';
 import { recordItems } from '../ledger/ledger.js';
@@ -234,8 +238,7 @@ function checkTargets(visibility: string, targets: Targets): void {
 }
 
 async function hashOf(client: TxClient, version: VersionRow, targets: Targets, editionId: string | null): Promise<Buffer> {
-  const { rows } = await client.query<{ sha256: Buffer }>(`SELECT sha256 FROM stored_file WHERE version_id = $1`, [version.id]);
-  return contentHash({
+  const text = {
     title: version.title,
     summary: version.summary,
     visibility: version.visibility,
@@ -243,8 +246,11 @@ async function hashOf(client: TxClient, version: VersionRow, targets: Targets, e
     targets,
     editionId,
     printAsIs: version.print_as_is,
-    fileHashes: rows.map((row) => row.sha256),
-  });
+  };
+  const { kind } = (await client.query<{ kind: string }>(`SELECT kind FROM content_item WHERE id = $1`, [version.item_id])).rows[0] as { kind: string };
+  if (kind === PICTURE_SET) return pictureSetHash(client, version.id, text);
+  const { rows } = await client.query<{ sha256: Buffer }>(`SELECT sha256 FROM stored_file WHERE version_id = $1`, [version.id]);
+  return contentHash({ ...text, fileHashes: rows.map((row) => row.sha256) });
 }
 
 export async function addEditor(client: TxClient, versionId: string, subject: string): Promise<void> {
@@ -488,6 +494,7 @@ async function newVersion(client: TxClient, item: ItemRow, from: VersionRow, cal
     [...caller.groups],
     traceId(),
   ]);
+  if (item.kind === PICTURE_SET) await carryPictures(client, from.id, version.id, caller);
   const carried: Carried = new Map(files.rows.map((file) => [file.source_file, file.carried_file]));
   if (carried.size === 0) return { version, carried };
   const named = await client.query<VersionRow>(`UPDATE content_version SET body_src = $2, body_ast = $3 WHERE id = $1 RETURNING *`, [
@@ -774,6 +781,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
       if (kind === undefined) throw invalid('kind is required');
       const title = publicLine(typedTitle.trim());
       if (title === '') throw invalid('title is required');
+      if (kind === PICTURE_SET) refuseSetText({ onBehalfOf: byline });
       return tx(async (client) => {
         const { rows } = await client.query<{ slug: string }>(`SELECT slug FROM office WHERE id = $1`, [requireId(request.officeId, 'office_id')]);
         const office = rows[0];
@@ -819,6 +827,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         const item = await loadItemAs(client, caller, request.itemId);
         const { onBehalfOf } = requireOffice(caller, item.office_slug);
         await refuseReplaced(client, item.id);
+        if (item.kind === PICTURE_SET) refuseSetText({ body: draft.bodyMarkup, visibility: VISIBILITY_NAMES.get(request.visibility) ?? '' });
         // The data-loss guard (EDITOR E1): a caller who reads this item with anything withheld got no
         // markup, so their save would overwrite the body with what they could not see.
         const base = await loadVersion(client, (item.working_version_id ?? item.live_version_id) as string);
@@ -913,9 +922,13 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         if (version.status !== 'draft') throw precondition('only a draft can be marked ready');
         const problems = parseMarkup(version.body_src).problems;
         if (problems.length > 0) throw precondition(`the markup has ${problems.length} problem(s); fix them first`);
-        const targets: Targets = request.targets !== undefined ? plainTargets(request.targets) : { website: version.target_website, newsletter: version.visibility !== 'officers', email: false };
+        const targets: Targets = request.targets !== undefined ? plainTargets(request.targets) : { website: version.target_website, newsletter: version.visibility !== 'officers' && item.kind !== PICTURE_SET, email: false };
         checkTargets(version.visibility, targets);
         const editionId = request.editionId === '' ? null : request.editionId;
+        if (item.kind === PICTURE_SET) {
+          refuseSetPrint({ ...targets, editionId, printAsIs: request.printAsIs });
+          await requireComplete(client, version);
+        }
         if (editionId !== null) await openEdition(client, editionId);
         const ready = await readyVersion(client, item, version, { targets, editionId, printAsIs: request.printAsIs });
         await recordAudit(client, caller, {
@@ -974,6 +987,12 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         if (version.content_hash === null || !Buffer.from(request.contentHash).equals(version.content_hash)) {
           throw new ConnectError('the version changed since it was opened; reload it', Code.Aborted);
         }
+        if (item.kind === PICTURE_SET) {
+          // The version row does not hold the pictures, so its hash is worked out again from them as they are now.
+          const now = await hashOf(client, version, { website: version.target_website, newsletter: version.target_newsletter, email: version.target_email }, version.edition_id);
+          if (!now.equals(version.content_hash)) throw new ConnectError('the version changed since it was opened; reload it', Code.Aborted);
+          await requireComplete(client, version);
+        }
         // The rule under a share lock, after the item's lock and before the ledger head (0023's lock order).
         const rule = await readRule(client, 'content');
         const editors = (await client.query<{ subject: string }>(`SELECT subject FROM content_version_editor WHERE version_id = $1`, [version.id])).rows.map((row) => row.subject);
@@ -998,6 +1017,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         const targets = request.targets !== undefined ? plainTargets(request.targets) : before;
         const beforeEdition = version.edition_id;
         checkTargets(version.visibility, targets);
+        if (item.kind === PICTURE_SET) refuseSetPrint({ ...targets, editionId: request.editionId === '' ? null : request.editionId });
         let editionId = beforeEdition;
         if (request.editionId !== '' && request.editionId !== beforeEdition) {
           await openEdition(client, request.editionId);
@@ -1028,7 +1048,8 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         // it; a later OK or CONFIRM replaces the DROP (the latest verdict wins). A DROP after Approve does not
         // stop Publish. The refusal names or counts only links the caller sees whole through their lens.
         const office = (await client.query<{ title: string }>(`SELECT title FROM office WHERE id = $1`, [item.office_id])).rows[0] as { title: string };
-        const refusal = await linkGate(
+        // A picture set has no text, and is printed with none of its office's events: it has no links to check.
+        const refusal = item.kind === PICTURE_SET ? undefined : await linkGate(
           client,
           deps,
           {
@@ -1061,6 +1082,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         if (!Buffer.from(request.contentHash).equals(version.content_hash as Buffer)) {
           throw new ConnectError('the version changed since it was opened; reload it', Code.Aborted);
         }
+        if (item.kind === PICTURE_SET) await requireComplete(client, version, true);
         if (item.state === 'withdrawn' && !request.republishWithdrawn) {
           throw precondition('this item was taken down: publishing puts it back on the website, so confirm that first');
         }

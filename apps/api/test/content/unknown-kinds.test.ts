@@ -4,7 +4,8 @@
 // one (the database's own list of kinds is lifted here to let it in).
 //   LISTS     published items, one item by its address, a file's name, the search and its index, the ledger.
 //   NEWSLETTER every way into an issue, open and frozen, for the Editor and the newsletter agent.
-//   OFFICERS  the queue, an item and every step on it; the link checker.
+//   OFFICERS  the queue, an item and every step on it, for a kind the api cannot show an officer; the link checker.
+//             (The api knows a picture set there: test/pictures/set-workflow.test.ts.)
 //   LOADER    the issue loader never touches one.
 //   REVIEWED  each file that reads content items is named here, so a new reader is looked at.
 // Beside each stands an article in the same place, which IS found: a read that finds nothing for anyone cannot pass.
@@ -69,7 +70,7 @@ describe('the kinds this api knows', () => {
   });
 });
 
-describe.skipIf(!live).each(['picture_set', 'poem'])('a published %s, which this api does not know', (kind) => {
+describe.skipIf(!live).each(['picture_set', 'poem'])('a published %s, which is not on the list', (kind) => {
   let api: Api;
   let owner: pg.Client;
   let office: string;
@@ -263,7 +264,7 @@ describe.skipIf(!live).each(['picture_set', 'poem'])('a published %s, which this
     }
   });
 
-  it('OFFICERS: is in no queue, and no step can be taken on it: an approver would not see what they approve', async () => {
+  it.skipIf(Object.hasOwn(KINDS, kind))('OFFICERS: is in no queue, and no step can be taken on it: an approver would not see what they approve', async () => {
     const content = api.client(ContentService);
     const ADMIN = as('admin-token');
     for (const states of [[], [ItemState.PUBLISHED]]) {
