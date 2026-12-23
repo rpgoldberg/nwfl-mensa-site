@@ -269,6 +269,7 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     'MembershipService.UpdateMyProfile',
     // PROFILE-ERASE: the Admin's erasure (two counts back) and number correction (an empty answer); no content.
     'MembershipService.EraseSignup',
+    'MembershipService.GiveOfficerToolsBack',
     'MembershipService.CorrectMembershipNumber',
     'MembershipVerifierService.ReportVerification',
     // L-ITEM: the link checker's verdicts; its answer is counts and the addresses it sent, no content.

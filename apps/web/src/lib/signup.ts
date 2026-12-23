@@ -22,7 +22,7 @@
 import { nameProblem as nameRule } from '../../server/names.mjs';
 import type { Session } from '../../server/session.mjs';
 import { isAdmin } from './approval-rules';
-import type { Check, Decision, EarlierClaim, HandApprovalState, LateCheck, MembershipApi, MyAccount, NameLockState, OfficerCheckState, OfficerToolsState, PendingSignup, ProfileRefused, RejectedSignup, Route, SignupTryInfo, Typed } from './api/membership';
+import type { Check, Decision, EarlierAccount, EarlierClaim, HandApprovalState, LateCheck, MembershipApi, MyAccount, NameLockState, OfficerCheckState, OfficerToolsState, PendingSignup, ProfileRefused, RejectedSignup, Route, SignupTryInfo, Typed } from './api/membership';
 import { type SessionReaderDeps, sessionReader } from './api/membership';
 import { ZONE } from './calendar';
 
@@ -202,11 +202,19 @@ export function typedFacts(typed: Typed): Array<[string, string]> {
  * typed, how the person came, and the day they signed up when the API sent it. The membership check
  * follows as its own pair across the card (checkText), so its sentence is never squeezed into a cell.
  */
+/** How somebody came: never "invited" of one who came back, whose route is read from their sign-in's groups. */
+function cameText({ route, earlierAccount: was }: Pick<PendingSignup, 'route' | 'earlierAccount'>): string {
+  if (was === undefined) return ROUTE_TEXT[route];
+  if (!was.approved) return 'Signed up again';
+  const until = was.endedAt?.toLocaleDateString('en-US', { timeZone: ZONE, month: 'long', year: 'numeric' });
+  return until === undefined ? 'Came back: had an account before' : `Came back: had an account until ${until}`;
+}
+
 /** One number, one member holds for numbers on file: said where a person has none. */
 export const NO_NUMBER = 'No number on file';
 
-export function pendingFacts(signup: Pick<PendingSignup, 'firstName' | 'lastName' | 'membershipNumber' | 'route' | 'createdAt' | 'tryNumber' | 'triesAllowed'>): Array<[string, string]> {
-  const facts: Array<[string, string]> = [...typedFacts(signup), ...(signup.membershipNumber === undefined ? [['Membership number', NO_NUMBER] as [string, string]] : []), ['How they came', ROUTE_TEXT[signup.route]]];
+export function pendingFacts(signup: Pick<PendingSignup, 'firstName' | 'lastName' | 'membershipNumber' | 'route' | 'createdAt' | 'tryNumber' | 'triesAllowed' | 'earlierAccount'>): Array<[string, string]> {
+  const facts: Array<[string, string]> = [...typedFacts(signup), ...(signup.membershipNumber === undefined ? [['Membership number', NO_NUMBER] as [string, string]] : []), ['How they came', cameText(signup)]];
   if (signup.createdAt) facts.push(['Signed up', formatMoment(signup.createdAt)]);
   if (signup.tryNumber !== undefined) facts.push(['Try', `${signup.tryNumber} of ${signup.triesAllowed}`]);
   return facts;
@@ -269,10 +277,15 @@ export const OFFICER_CHECK_TEXT: Record<OfficerCheckState, string> = {
     'Your membership is confirmed, with another local group. Your officer tools open when the Admin gives your account affiliate access. Please ask the Admin.',
   awaiting_approver:
     'Your new membership check needs an officer. The Membership Officer or another approver will look at it, and may contact you. You do not need to do anything now.',
+  // They came back after their account ended.
+  held: 'You are a member again. Your officer tools are off until the Admin turns them on.',
   // The approvers' queue has it.
   no_checks_left:
     'Your officer tools are still waiting. You have used your three new checks, and the membership check could not confirm your details. The Membership Officer or another approver will look at it. You can also contact the Membership Officer.',
 };
+
+/** The same for somebody who came back and still waits: the tools stay off after the approval too. */
+export const OFFICER_TOOLS_HELD_WAITING = 'You had an account here before. Your officer tools are off until the Admin turns them on, also after your sign-up is approved.';
 
 /** How many more new checks a member may ask for. */
 export const checksLeftText = (left: number): string => (left === 1 ? 'You can ask for 1 more check.' : `You can ask for ${left} more checks.`);
@@ -283,6 +296,7 @@ export const OFFICER_CHECK_CONTACT = 'Your officer tools are waiting for your me
 /** OFFICER-VERIFY: the notice on /account while the person's officer tools wait; none when they do not. */
 export function officerCheckNotice(officerTools: OfficerToolsState, officerCheck: OfficerCheckState | undefined, account: MyAccount | undefined): string | undefined {
   if (officerTools !== 'awaiting_check') return undefined;
+  if (officerCheck === 'held' && account?.status === 'pending') return OFFICER_TOOLS_HELD_WAITING;
   if (officerCheck !== undefined) return OFFICER_CHECK_TEXT[officerCheck];
   return account === undefined || account.status === 'pending' ? OFFICER_CHECK_NOTICE : OFFICER_CHECK_CONTACT;
 }
@@ -332,7 +346,8 @@ export const GUEST_TEXT = 'Your account has guest member access: you can read ev
  * that was never checked is a sign-up an approver rejected (the API removes it with the rejection, fix
  * 1); a member removed later was checked when approved, so the two read differently.
  */
-export function accountView(session: Session, account: MyAccount | undefined, officerTools: OfficerToolsState = 'none'): AccountView {
+export function accountView(session: Session, account: MyAccount | undefined, officerTools: OfficerToolsState = 'none', maySignUpAgain = false): AccountView {
+  if (maySignUpAgain && maySignUp(session, officerTools)) return 'form';
   if (account === undefined) return officerTools === 'awaiting_check' ? 'form' : needsNoAccount(session) ? 'officer' : session.enrolee ? 'form' : 'not-club';
   if (account.status === 'pending') return 'waiting';
   return account.status === 'removed' && account.verifiedOn === undefined ? 'rejected' : account.status;
@@ -343,11 +358,18 @@ export const STANDING_TEXT: Record<Exclude<AccountView, 'form'>, string> = {
   member: 'Your account has member access.',
   affiliate: 'Your account has member access as an affiliated officer.',
   lapsed: 'Your member access is paused until an officer completes the yearly membership check.',
-  removed: 'Your account no longer has member access, and it cannot be used to sign up again.',
+  removed: 'Your member access has ended.',
   rejected: 'Your sign-up was not approved.',
   officer: 'You need no member account to use the officer area.',
   'not-club': 'This sign-in is not one of the group’s accounts, so there is nothing to sign up for here.',
 };
+
+/** Above the form of a person whose account ended, or whose earlier sign-up was not approved and erased since. */
+export function signUpAgainText(account: MyAccount | undefined): string | undefined {
+  if (account?.status !== 'removed') return undefined;
+  const why = account.verifiedOn === undefined ? 'Your earlier sign-up was not approved, and its details were erased.' : STANDING_TEXT.removed;
+  return `${why} You can sign up again here. An officer decides, as for a new member.`;
+}
 
 /** The standing line for a view: a guest member's in their own words, a waiting sign-up's by its check. */
 export function standingText(view: Exclude<AccountView, 'form'>, account: MyAccount | undefined, signupTry?: SignupTryInfo): string {
@@ -437,6 +459,25 @@ export function checkWarning(signup: Pick<PendingSignup, 'verification' | 'earli
   return `Another account claimed this number before${which}. Nobody else waits or is approved with it here now. Confirm with the member that the number is theirs before approving.`;
 }
 
+/** Before a record is erased, or a number corrected, for somebody with a new sign-in: the only way to know it is the member who asks. */
+export const ASK_THE_MEMBER = 'ask the member first, at the email address on the old record and not at a new one: somebody else could be asking.';
+
+/** On every such card: what approving gives (0051). */
+const TOOLS_STAY_OFF = 'If this person was an officer before: approving makes them a member. The officer tools stay off until the Admin gives them back.';
+
+/** What an approver is told of the account a sign-in had before, and what approving gives. */
+export function earlierAccountText(was: EarlierAccount | undefined): string | undefined {
+  return was && `${earlierDates(was)} ${TOOLS_STAY_OFF}`;
+}
+
+function earlierDates(was: EarlierAccount): string {
+  const on = (at: Date | undefined): string => (at === undefined ? '' : ` on ${formatMoment(at)}`);
+  const refused = `was not approved${was.notApprovedAt ? `,${on(was.notApprovedAt)}` : ''}.`;
+  if (!was.approved) return `An earlier sign-up from this sign-in ${refused} Its details were erased.`;
+  const ended = was.endedAt === undefined ? 'The site does not keep the reason why it ended.' : `It ${was.decidedAt ? `was approved${on(was.decidedAt)} and ` : ''}ended${on(was.endedAt)}. The site does not keep the reason.`;
+  return `This sign-in had an account here before. ${ended}${was.notApprovedAt ? ` A sign-up after that ${refused}` : ''}`;
+}
+
 /** Who a claim is, never by the name alone: a person chooses it. */
 const named = (claim: EarlierClaim): string => [claim.displayName, claim.email].filter(Boolean).join(', ');
 const digits = (number: string | undefined): string => (number ?? '').replace(/^0+/, '');
@@ -453,7 +494,7 @@ export function sharedNumber(
   const claims = [signup.earlierClaim, ...(signup.otherClaims ?? [])].filter((claim) => claim !== undefined && !claim.closed && claim.membershipNumber !== undefined && digits(claim.membershipNumber) === digits(signup.membershipNumber)) as EarlierClaim[];
   if (signup.numberTaken) {
     const holder = claims.find((claim) => claim.approved);
-    return { taken: `Another member already has this membership number${holder ? `: ${named(holder)}` : ''}. Only one person can have it. The Admin can correct that member’s number or erase their record, on the Member records page. After that this sign-up can be approved.` };
+    return { taken: `Another member already has this membership number${holder ? `: ${named(holder)}` : ''}. Only one person can have it. The Admin can correct that member’s number or erase their record, on the Member records page. After that this sign-up can be approved. If this may be the same person with a new sign-in, ${ASK_THE_MEMBER}` };
   }
   // Which claims wait is known only from an API that says what the check answered on each.
   const waiting = claims.filter((claim) => claim.verification !== undefined);

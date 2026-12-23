@@ -75,6 +75,7 @@ import {
   prefillFirstName,
   profileErrorSummary,
   retryOfForm,
+  signUpAgainText,
   standingText,
   triesLeftText,
 } from '../lib/signup';
@@ -215,10 +216,11 @@ let officerTools: OfficerToolsState = 'none';
 let officerCheck: OfficerCheckState | undefined;
 let signupTry: SignupTryInfo | undefined;
 let checksLeft: number | undefined;
+let maySignUpAgain: true | undefined;
 let loaded = false;
 if (api !== undefined && reader !== undefined) {
   try {
-    ({ account, officerTools, officerCheck, signupTry, checksLeft } = await api.getMyStanding(reader));
+    ({ account, officerTools, officerCheck, signupTry, checksLeft, maySignUpAgain } = await api.getMyStanding(reader));
     loaded = true;
   } catch (error) {
     problem ??= error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
@@ -228,7 +230,7 @@ if (api !== undefined && reader !== undefined) {
 }
 if (problem === 'unavailable') markUnavailable(Astro.response);
 
-const view = loaded ? accountView(session, account, officerTools) : undefined;
+const view = loaded ? accountView(session, account, officerTools, maySignUpAgain) : undefined;
 const sent = !posted && Astro.url.searchParams.get('sent') === '1' && view === 'waiting' && signupTry === undefined;
 // SIGNUP-RETRY: the details may be sent again.
 const again = view === 'waiting' && signupTry?.state === 'not_confirmed' ? signupTry : undefined;
@@ -292,7 +294,8 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
 
   {showForm && (
     <>
-      {view === 'form' && <p class="lead">Welcome, {session.name}. To read the members' pages, tell us your name and your Mensa membership number. An external membership verification service confirms them, then an officer approves your account.</p>}
+      {view === 'form' && signUpAgainText(account) && <p class="lead">{signUpAgainText(account)}</p>}
+      {view === 'form' && !signUpAgainText(account) && <p class="lead">Welcome, {session.name}. To read the members' pages, tell us your name and your Mensa membership number. An external membership verification service confirms them, then an officer approves your account.</p>}
       {again && view === 'waiting' && (
         <>
           <p class="lead">{standingText(view, account, again)}</p>
@@ -484,8 +487,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
       {view === 'rejected' && <p>{contactBefore}<a href="/officers">Membership Officer</a>{contactAfter}</p>}
       {view === 'officer' && <p><a href="/officer-area">Go to the officer area</a></p>}
       <p><a href="/privacy">What we keep about you, and who can see it</a></p>
-      {view === 'removed' && <p>If you want to join again, or think this is a mistake, please <a href="/officers">contact an officer</a>.</p>}
-      {(view === 'lapsed' || view === 'not-club') && <p>If you think this is a mistake, please <a href="/officers">contact an officer</a>.</p>}
+      {(view === 'removed' || view === 'lapsed' || view === 'not-club') && <p>If you think this is a mistake, please <a href="/officers">contact an officer</a>.</p>}
     </>
   )}
   <SignInLinks links={signInLinks} />

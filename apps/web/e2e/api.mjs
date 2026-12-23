@@ -676,6 +676,12 @@ WORKFLOW.seed({ id: review(5), slug: 'review-taken-down-shared', kind: 'announce
 // W-SIGNUP: as in e2e/stand-in.ts (ACCOUNTS, SIGNUP_QUEUE). Every member account was last checked on October 20, 2026.
 const ENROLEE_PENDING_SUBJECT = '00000000-0000-4000-8000-0000000000c2';
 /** W-SIGNUP fix 1: a sign-up an approver rejected; the API removed the account with it, never checked. */
+const RETURNED_SUBJECT = '00000000-0000-4000-8000-0000000000dc';
+/** The one Admin who is shown a person that came back; the "admin" sign-in's list stays as its tests count it. */
+const LONE_ADMIN_SUBJECT = '00000000-0000-4000-8000-0000000000ae';
+/** @type {Set<string>} the sign-ins that gave the officer tools back, by the token's jti */
+const GIVEN_BACK = new Set();
+const ENDED_SUBJECT = '00000000-0000-4000-8000-0000000000d9';
 const TURNED_DOWN_SUBJECT = '00000000-0000-4000-8000-0000000000d5';
 const APPROVER_SUBJECT = '00000000-0000-4000-8000-0000000000d3';
 /** OFFICER-VERIFY: an officer whose tools wait for the membership check (e2e/idp.mjs officer-unverified). */
@@ -712,9 +718,10 @@ const signupTryOf = ({ sub, session }) => {
   if (open.running) return undefined;
   return open.number >= MAX_TRIES ? { state: SignupTryState.NO_TRIES_LEFT } : { state: SignupTryState.NOT_CONFIRMED, requestId: open.id, triesLeft: MAX_TRIES - open.number };
 };
-const WAITING_OFFICERS = new Set([UNVERIFIED_OFFICER_SUBJECT, RECHECK_OFFICER_SUBJECT, GUEST_OFFICER_SUBJECT, CONFIRMED_OFFICER_SUBJECT]);
+const WAITING_OFFICERS = new Set([UNVERIFIED_OFFICER_SUBJECT, RECHECK_OFFICER_SUBJECT, GUEST_OFFICER_SUBJECT, CONFIRMED_OFFICER_SUBJECT, RETURNED_SUBJECT]);
 /** @type {Record<string, { firstName: string, lastName: string, membershipNumber: string, localGroup: string, nameLock?: number }>} their profiles, as approved */
 const WAITING_PROFILES = {
+  [RETURNED_SUBJECT]: { firstName: 'Casey', lastName: 'Returned', membershipNumber: '000033016', localGroup: CHAPTER },
   [RECHECK_OFFICER_SUBJECT]: { firstName: 'Robbie', lastName: 'Placeholder', membershipNumber: '000033011', localGroup: CHAPTER },
   [GUEST_OFFICER_SUBJECT]: { firstName: 'Gale', lastName: 'Placeholder', membershipNumber: '000033012', localGroup: 'Boston Mensa' },
   [NAME_CONFIRMED_SUBJECT]: { firstName: 'Marley', lastName: 'Madeup', membershipNumber: '000033013', localGroup: CHAPTER },
@@ -839,6 +846,8 @@ function accountOf({ sub, session }) {
   if (sub === UNCONFIRMED_SUBJECT || sub === CHECK_FAILED_SUBJECT) return { status: MemberStatus.PENDING, route: AccountRoute.SIGNUP };
   if (NAMED.has(sub)) return { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP, verifiedOn: CHECKED };
   if (sub === ENROLEE_PENDING_SUBJECT) return { status: MemberStatus.PENDING, route: AccountRoute.SIGNUP };
+  if (sub === RETURNED_SUBJECT) return { status: MemberStatus.MEMBER, route: AccountRoute.INVITE, verifiedOn: CHECKED, localGroupStanding: LocalGroupStanding.CHAPTER };
+  if (sub === ENDED_SUBJECT) return { status: MemberStatus.REMOVED, route: AccountRoute.SIGNUP, verifiedOn: CHECKED };
   if (sub === TURNED_DOWN_SUBJECT) return { status: MemberStatus.REMOVED, route: AccountRoute.SIGNUP };
   // REOPEN: rejected and removed until reopened; then no account, as for one who never signed up.
   const rejected = REJECTED.find((r) => r.sub === sub);
@@ -850,7 +859,7 @@ function accountOf({ sub, session }) {
 const toolsOf = ({ sub, groups }) => (!holdsPower(groups) ? OfficerTools.UNSPECIFIED : WAITING_OFFICERS.has(sub) ? OfficerTools.AWAITING_CHECK : OfficerTools.OPEN);
 /** OFFICER-VERIFY fix round 3: what opens an approved account's waiting tools. @param {{ sub: string, session: string }} person */
 const checkOf = ({ sub, session }) =>
-  sub === GUEST_OFFICER_SUBJECT ? OfficerCheck.NEEDS_GRANT : sub !== RECHECK_OFFICER_SUBJECT && sub !== CONFIRMED_OFFICER_SUBJECT ? OfficerCheck.UNSPECIFIED : RECHECKS.has(session) ? OfficerCheck.RUNNING : OfficerCheck.CONFIRM_DETAILS;
+  sub === RETURNED_SUBJECT ? OfficerCheck.HELD : sub === GUEST_OFFICER_SUBJECT ? OfficerCheck.NEEDS_GRANT : sub !== RECHECK_OFFICER_SUBJECT && sub !== CONFIRMED_OFFICER_SUBJECT ? OfficerCheck.UNSPECIFIED : RECHECKS.has(session) ? OfficerCheck.RUNNING : OfficerCheck.CONFIRM_DETAILS;
 
 
 /** The approvers and the Admin, as requireMembershipApprover. @param {import('@connectrpc/connect').HandlerContext} ctx */
@@ -873,6 +882,14 @@ async function adminOf(ctx) {
   if (!person.groups.includes('nwfl-admin')) throw new ConnectError('not permitted', Code.PermissionDenied);
   return person;
 }
+
+const BACK_ID = 'd1000000-0000-4000-8000-000000000005';
+const BEFORE_ID = 'd1000000-0000-4000-8000-000000000006';
+/** One person's two records, as the API sends them: the present one, its officer tools held, and the closed one from before. */
+const CAME_BACK = [
+  { requestId: BACK_ID, displayName: 'Casey Returned-Featherstonehaugh', email: 'casey.returned.featherstonehaugh@example.org', firstName: 'Casey', lastName: 'Returned-Featherstonehaugh', membershipNumber: '000044005', decision: SignupDecision.APPROVED, decidedAt: timestampFromDate(new Date('2026-12-14T18:00:00Z')), accountStatus: MemberStatus.MEMBER, officerToolsHeld: true, otherRecords: [BEFORE_ID] },
+  { requestId: BEFORE_ID, displayName: 'Casey Before', email: 'casey.before@example.org', decision: SignupDecision.APPROVED, decidedAt: timestampFromDate(new Date('2026-09-14T18:00:00Z')), cameBack: true, accountStatusNow: MemberStatus.MEMBER, officerToolsHeld: false, otherRecords: [BACK_ID] },
+];
 
 /** PROFILE-ERASE: a record the Admin may change: one that exists and is not their own. @param {{ sub: string }} person @param {string} id */
 function recordFor(person, id) {
@@ -1057,6 +1074,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       if (signupTry !== undefined) return { account, officerTools, signupTry };
       const waiting = WAITING_PROFILES[person.sub];
       if (waiting !== undefined) return { account, profile: { ...waiting, ...RENAMED.get(person.session) }, officerTools, officerCheck: checkOf(person), checksLeft: checkOf(person) === OfficerCheck.CONFIRM_DETAILS ? 3 : 0 };
+      if (person.sub === ENDED_SUBJECT && account.status === MemberStatus.REMOVED) return { account, officerTools, maySignUpAgain: true };
       return person.sub === SUBJECT.member ? { account, profile: { ...MEMBER_PROFILE, ...RENAMED.get(person.session) }, officerTools } : { account, officerTools };
     },
     updateMyProfile: async (req, ctx) => {
@@ -1084,7 +1102,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       }
       // SIGNUP-RETRY: only the person's own open sign-up, not confirmed, with a try left; anything else is the one answer below.
       const replacing = person.sub === UNCONFIRMED_SUBJECT && req.retryOf !== '' && signupTryOf(person)?.requestId === req.retryOf;
-      if (!replacing && (req.retryOf !== '' || accountOf(person) !== undefined)) throw new ConnectError('a sign-up is already on file for this account', Code.AlreadyExists);
+      if (!replacing && (req.retryOf !== '' || (accountOf(person) !== undefined && (person.sub !== ENDED_SUBJECT || SIGNUPS.has(person.session))))) throw new ConnectError('a sign-up is already on file for this account', Code.AlreadyExists);
       const number = req.membershipNumber.trim();
       const lastName = req.lastName.trim();
       if (number === '') throw new ConnectError('a membership number is needed', Code.InvalidArgument);
@@ -1129,6 +1147,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
           seen: seenOf(r.requestId),
           freshCheck: r.freshCheck === true,
           numberTaken: r.numberTaken === true,
+          ...(r.displayName === 'Lou Unlisted' ? { earlierAccount: { approved: true, decidedAt: timestampFromDate(new Date('2026-09-14T15:00:00Z')), endedAt: timestampFromDate(new Date('2026-10-30T15:00:00Z')) } } : {}),
           otherClaims: TWINS.some((t) => t.requestId === r.requestId)
             ? TWINS.filter((t) => t.requestId !== r.requestId && !decided.has(t.requestId)).map((t) => ({ displayName: t.displayName, email: t.email, signedUpAt: timestampFromDate(t.createdAt), firstName: t.firstName, lastName: t.lastName, membershipNumber: t.membershipNumber, verification: t.verification, verifiedOn: t.verifiedOn }))
             : [],
@@ -1208,7 +1227,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       const corrected = CORRECTED.get(session) ?? new Map();
       return {
         // The subject stays here: the API never sends it.
-        records: RECORDS.filter((r) => r.sub !== sub && !erased.has(r.requestId)).map((r) => ({
+        records: [...(sub === LONE_ADMIN_SUBJECT ? CAME_BACK : []).filter((r) => !erased.has(r.requestId)).map((r) => ({ ...r, officerToolsHeld: r.officerToolsHeld && !GIVEN_BACK.has(session) })), ...RECORDS.filter((r) => r.sub !== sub && !erased.has(r.requestId)).map((r) => ({
           requestId: r.requestId,
           displayName: r.displayName,
           email: r.email,
@@ -1219,8 +1238,14 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
           decidedAt: timestampFromDate(r.decidedAt),
           accountStatus: r.accountStatus,
           earlierNames: (r.earlierNames ?? []).map((name) => ({ ...name, changedAt: timestampFromDate(name.changedAt) })),
-        })),
+        }))],
       };
+    },
+    giveOfficerToolsBack: async (req, ctx) => {
+      const person = await adminOf(ctx);
+      if (person.sub !== LONE_ADMIN_SUBJECT || req.requestId !== BACK_ID || GIVEN_BACK.has(person.session)) throw new ConnectError('this person has no officer tools to give back', Code.FailedPrecondition);
+      GIVEN_BACK.add(person.session);
+      return {};
     },
     eraseSignup: async (req, ctx) => {
       const person = await adminOf(ctx);

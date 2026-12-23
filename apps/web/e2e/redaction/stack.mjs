@@ -11,8 +11,8 @@
 // A14: the members view. Each of MEMBER_SUBS (comma separated) has member
 // standing (a member_account row, verified today); each of PENDING_SUBS a
 // pending row (AC6 b: standing lives here, not in the token's groups); each of
-// REJECTED_SUBS the removed, never-checked row RejectSignup leaves (W-SIGNUP
-// fix 1); the provider's pending account has no row. A public
+// REJECTED_SUBS the rejected sign-up and the removed, never-checked row
+// RejectSignup leaves (W-SIGNUP fix 1); the provider's pending account has no row. A public
 // article carries a members passage, a members article and an officers
 // article carry canaries of their own: the public, and the pending account,
 // must see none of them, a member the first two, and /news shows nobody the
@@ -343,7 +343,10 @@ ${item({
 ${item({ id: ids.membersMinutes, slug: 'minutes-members', kind: 'minutes', office: ids.president, title: `Members meeting ${C.minutesTitle}`, summary: `Dues and ${C.minutesTitle}`, visibility: 'members', body: [para(`Agreed: ${C.minutesBody}.`)], publicBody: [{ type: 'redacted' }], daysAgo: 3 })}
 ${memberSubs.map((sub) => `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES (${q(sub)}, 'member', 'invite', 'sub-officer', now(), current_date);`).join('\n')}
 ${pendingSubs.map((sub) => `INSERT INTO member_account (sub, status, route) VALUES (${q(sub)}, 'pending', 'signup');`).join('\n')}
-${rejectedSubs.map((sub) => `INSERT INTO member_account (sub, status, route, removed_at) VALUES (${q(sub)}, 'removed', 'signup', now());`).join('\n')}
+${rejectedSubs.map((sub, i) => `INSERT INTO signup_request (sub, display_name, email, first_name, last_name, membership_number) VALUES (${q(sub)}, 'Dana Sample', 'dana.sample@example.org', 'Dana', 'Sample', '${990_000_001 + i}');
+INSERT INTO member_account (sub, status, route) VALUES (${q(sub)}, 'pending', 'signup');
+UPDATE signup_request SET decision = 'rejected', decided_at = now(), decided_by_sub = 'sub-officer' WHERE sub = ${q(sub)};
+UPDATE member_account SET status = 'removed', removed_at = now(), updated_at = now() WHERE sub = ${q(sub)};`).join('\n')}
 INSERT INTO venue (id, kind, name, business_address, city, area) VALUES (${q(ids.bistro)}, 'business', 'Sample Bistro', '100 Example Way', 'Destin', 'okaloosa');
 INSERT INTO venue (id, kind, name, area, url, host_office_id) VALUES (${q(ids.room)}, 'virtual', ${q(`Room ${C.venueName}`)}, 'virtual', ${q(`https://example.org/${C.venueUrl}`)}, ${q(ids.president)});
 INSERT INTO venue (id, kind, name, area, host_office_id) VALUES (${q(ids.home)}, 'member_home', ${q(`The ${C.homeName} home`)}, 'okaloosa', ${q(ids.president)});

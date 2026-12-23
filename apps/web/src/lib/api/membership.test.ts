@@ -257,6 +257,38 @@ describe('grpcMembership: the approvers\' queue', () => {
     expect(sent).toEqual([false, true]);
   });
 
+  it('reads that a person may sign up again, the earlier account on their card, and the closed record; nothing from an API that does not say', async () => {
+    const at = (day: string) => timestampFromDate(new Date(`${day}T18:00:00Z`));
+    let says = true;
+    const given: string[] = [];
+    const request = { requestId: ID, verification: Verification.UNCHECKED, route: AccountRoute.SIGNUP };
+    const server = await grpcServer((router) =>
+      router.service(MembershipService, {
+        getMyAccount: () => ({ account: { status: MemberStatus.REMOVED, route: AccountRoute.SIGNUP }, maySignUpAgain: says }),
+        listSignupRequests: () => ({ requests: [{ ...request, earlierAccount: { approved: true, decidedAt: at('2026-11-02'), endedAt: at('2026-12-01') } }, { ...request, earlierAccount: { approved: false, notApprovedAt: at('2026-12-02') } }, request] }),
+        giveOfficerToolsBack: (req) => {
+          if (req.requestId === 'refused') throw new ConnectError('no', Code.FailedPrecondition);
+          given.push(req.requestId);
+          return {};
+        },
+        listSignupRecords: () => ({ records: [{ requestId: ID, decision: SignupDecision.APPROVED, cameBack: true, accountStatusNow: MemberStatus.MEMBER, otherRecords: [ID], officerToolsHeld: true }, { requestId: ID, decision: SignupDecision.APPROVED }] }),
+      }),
+    );
+    const api = grpcMembership(config(server.url), () => {});
+    expect((await api.getMyStanding(PERSON)).maySignUpAgain).toBe(true);
+    says = false;
+    expect(await api.getMyStanding(PERSON)).not.toHaveProperty('maySignUpAgain');
+    expect((await api.listSignupRequests(PERSON)).map((r) => r.earlierAccount)).toEqual([
+      { approved: true, decidedAt: new Date('2026-11-02T18:00:00Z'), endedAt: new Date('2026-12-01T18:00:00Z') },
+      { approved: false, notApprovedAt: new Date('2026-12-02T18:00:00Z') },
+      undefined,
+    ]);
+    expect((await api.listSignupRecords(PERSON)).map((r) => [r.cameBack, r.statusNow, r.otherRecords, r.officerToolsHeld])).toEqual([[true, 'member', [ID], true], [undefined, undefined, undefined, undefined]]);
+    await api.giveOfficerToolsBack(PERSON, ID);
+    expect(given).toEqual([ID]);
+    await expect(api.giveOfficerToolsBack(PERSON, 'refused')).rejects.toMatchObject({ reason: 'closed' });
+  });
+
   it('reads what a card showed, sends it back with a decision, and reads a changed sign-up as changed', async () => {
     const seen = 'c'.repeat(64);
     const got: string[] = [];

@@ -230,10 +230,11 @@ describe('accountView (D3)', () => {
           'Your membership is confirmed, with another local group. Your officer tools open when the Admin gives your account affiliate access. Please ask the Admin.',
         awaiting_approver:
           'Your new membership check needs an officer. The Membership Officer or another approver will look at it, and may contact you. You do not need to do anything now.',
+        held: 'You are a member again. Your officer tools are off until the Admin turns them on.',
         no_checks_left:
           'Your officer tools are still waiting. You have used your three new checks, and the membership check could not confirm your details. The Membership Officer or another approver will look at it. You can also contact the Membership Officer.',
       });
-      for (const check of ['confirm_details', 'not_confirmed', 'running', 'needs_grant', 'awaiting_approver', 'no_checks_left'] as const) {
+      for (const check of ['confirm_details', 'not_confirmed', 'running', 'needs_grant', 'awaiting_approver', 'no_checks_left', 'held'] as const) {
         expect(officerCheckNotice('awaiting_check', check, account('member'))).toBe(OFFICER_CHECK_TEXT[check]);
       }
     });

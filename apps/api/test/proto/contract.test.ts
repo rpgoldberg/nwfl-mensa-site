@@ -310,7 +310,9 @@ describe(`${PKG}: the membership verifier`, () => {
     // OFFICER-VERIFY: then the check's first-name answer and local group, what an approver may do by hand, and
     // (ruling 3) whether it is an approved member's fresh check held for an approver. SIGNUP-RETRY: which try it is.
     // Whether the check may still answer. The card's own digest, which a decision sends back.
-    expect(fieldNames(message('SignupRequest')).slice(-14)).toEqual(['first_name', 'last_name', 'membership_number', 'first_name_matched', 'local_group', 'local_group_standing', 'hand_approval', 'fresh_check', 'try_number', 'tries_allowed', 'awaiting_check', 'seen', 'other_claims', 'number_taken']);
+    expect(fieldNames(message('SignupRequest')).slice(-15)).toEqual(['first_name', 'last_name', 'membership_number', 'first_name_matched', 'local_group', 'local_group_standing', 'hand_approval', 'fresh_check', 'try_number', 'tries_allowed', 'awaiting_check', 'seen', 'other_claims', 'number_taken', 'earlier_account']);
+    // Of an account that ended: dates and the decision, nothing that was erased.
+    expect(fieldNames(message('EarlierAccount'))).toEqual(['approved', 'decided_at', 'ended_at', 'not_approved_at']);
     expect(fieldNames(message('RejectedSignup')).slice(-3)).toEqual(['first_name', 'last_name', 'membership_number']);
     expect(fieldNames(message('SubmitSignupRequest'))).toEqual(['last_name', 'membership_number', 'first_name', 'retry_of']);
     // SIGNUP-RETRY: the owner learns that a try was not confirmed and how many are left, never which detail or why.

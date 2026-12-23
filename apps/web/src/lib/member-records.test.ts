@@ -16,6 +16,8 @@ import {
   eraseList,
   parseRecordForm,
   recordFacts,
+  TOOLS_REFUSED,
+  erasesPresent,
   recordsShownNote,
 } from './member-records';
 
@@ -131,6 +133,39 @@ describe('a record, in words', () => {
     ]);
   });
 
+  it('says of a record whose person signed up again that the account ended, never that it was rejected or reopened', () => {
+    expect(recordFacts({ requestId: ID, displayName: 'Kai Example', email: 'kai@example.org', decision: 'approved', decidedAt: new Date('2026-11-05T16:00:00Z'), cameBack: true })).toEqual([
+      ['Decision', 'Approved on November 5, 2026. The account ended, and they signed up again later'],
+      ['Account', 'None'],
+    ]);
+  });
+
+  it('says of a closed record that its person has an account now, which erasing it would end', () => {
+    const closed: SignupRecord = { requestId: ID, displayName: 'Kai Example', email: 'kai@example.org', decision: 'approved', cameBack: true, statusNow: 'member' };
+    expect(recordFacts(closed)).toContainEqual(['Account', 'Member now, by a later sign-up']);
+    expect(endsAccess(closed)).toBe(true);
+    const present: SignupRecord = { ...MEMBER, requestId: '7b1f0c8e-1b2c-4d3e-8f40-5a6b7c8d9e0f' };
+    expect(erasesPresent(closed, [present])).toBe('This person is a member again since November 2, 2026. Erasing removes the present account too and cannot be undone.');
+    expect(erasesPresent(closed, [])).toBe('This person is a member again. Erasing removes the present account too and cannot be undone.');
+    expect(erasesPresent({ ...closed, decision: 'reopened', statusNow: 'lapsed' }, [])).toBe('This person has an account again (Lapsed). Erasing removes the present account too and cannot be undone.');
+    for (const other of [MEMBER, { ...MEMBER, cameBack: true as const }]) expect(erasesPresent(other, [])).toBeUndefined();
+    expect(canCorrect(closed)).toBe(false);
+  });
+
+  it('says when the officer tools are off, offers to give them back then alone, and reads that form', () => {
+    const back: SignupRecord = { ...MEMBER, officerToolsHeld: true };
+    expect(recordFacts(back)).toContainEqual(['Officer tools', 'Off since this person came back']);
+    expect(recordFacts(MEMBER).map(([label]) => label)).not.toContain('Officer tools');
+    const parse = (values: Record<string, string>) => parseRecordForm(form(values));
+    expect(parse({ action: 'tools', request: ID })).toEqual({ ok: true, value: { action: 'tools', requestId: ID, confirmed: false } });
+    expect(parse({ action: 'tools', request: ID, confirmed: 'yes' })).toEqual({ ok: true, value: { action: 'tools', requestId: ID, confirmed: true } });
+    expect(parse({ action: 'tools', request: 'x' })).toMatchObject({ ok: false });
+    expect(doneFromQuery(new URLSearchParams({ done: 'tools' }))).toBe('tools');
+    expect(doneText('tools')).toBe('Given back. The officer groups of their sign-in count again.');
+    expect(TOOLS_REFUSED.own).toBe('Nothing was changed: only the Admin gives officer tools back, and never their own.');
+    expect(TOOLS_REFUSED.closed).toBe('Nothing was changed: this person’s officer tools are not off, or they are not a member now. The list below is as it is now.');
+  });
+
   it('offers a correction only for an approved member with a number on file', () => {
     expect(canCorrect(MEMBER)).toBe(true);
     expect(canCorrect({ ...MEMBER, status: 'affiliate' })).toBe(true);
@@ -179,8 +214,8 @@ describe('what happened, in words', () => {
   });
 
   it('says each outcome plainly', () => {
-    expect(doneText('erased')).toBe('Erased here. Only the date and the decision are kept. One step is left, and it is yours: remove their sign-in account too, in the sign-in service. It still holds their name and email address.');
-    expect(doneText('erased-access')).toBe('Erased here. Only the date and the decision are kept, and the person’s member access has ended. One step is left, and it is yours: remove their sign-in account too, in the sign-in service. It still holds their name and email address.');
+    expect(doneText('erased')).toBe('Erased here. We keep the dates, the decisions and who made them, the result of the check, and a record of changes made from the account. They are stored under an id that holds no name or address. One step is left, and it is yours, in the sign-in service: delete their sign-in account. It still holds their name and email address. If they keep it for something else, take its officer groups away there.');
+    expect(doneText('erased-access')).toBe('Erased here. The person’s member access has ended. We keep the dates, the decisions and who made them, the result of the check, and a record of changes made from the account. They are stored under an id that holds no name or address. One step is left, and it is yours, in the sign-in service: delete their sign-in account. It still holds their name and email address. If they keep it for something else, take its officer groups away there.');
     expect(doneText('already')).toBe('Nothing was changed: this record was already erased.');
     expect(doneText('corrected')).toBe('Corrected. The member’s account page now shows the new number.');
   });
