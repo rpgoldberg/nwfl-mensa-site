@@ -220,10 +220,13 @@ describe('missing issues', () => {
     site.reader = MEMBER;
     const rows = async (y: number) => {
       const { main } = await year(y);
-      return [...main.matchAll(/<li class="issue-line missing"[\s\S]*?<\/li>/g)].map((m) => words(m[0]));
+      return [...main.matchAll(/<li class="issue-line missing"[\s\S]*?<\/li>/g)].map((m) => words(m[0]).replace('Editor .', 'Editor.'));
     };
     expect(await rows(2010)).toEqual([`July 2010 ${NO_COPY}`, `January 2010 ${NO_COPY}`]);
-    expect((await year(2010)).main).not.toContain('class="not-all"');
+    const { main } = await year(2010);
+    expect(main).not.toContain('class="not-all"');
+    // The Editor is a link in each, as below the public's list.
+    expect(main.match(/please tell <a href="\/officers">the Editor<\/a>\./g)).toHaveLength(2);
     made.push({ period: '2010-07', months: 1, loaded: 5 });
     expect(await rows(2010)).toEqual([`January 2010 ${NO_COPY}`]);
   });
@@ -281,17 +284,38 @@ describe('an issue for members only', () => {
     expect(await around()).toEqual(empty);
   });
 
-  it('says to a reader who is signed out, on every year alike, that members who sign in may find more; and to no one else', async () => {
-    const said = async (y: number) => /<p class="more-inside">[\s\S]*?<\/p>/.exec((await year(y)).main)?.[0];
-    const sentence = await said(2015);
-    expect(words(sentence!)).toBe('Members who sign in may find more here.');
-    expect(sentence).toContain('<a href="/sign-in?return=%2Fnews%2F2015">sign in</a>');
-    for (const y of [2006, 2007, 2010, 2026]) expect(await said(y), String(y)).toBe(sentence);
-    // Where no sign-in is offered, there is nothing to say; a reader who is signed in needs no telling.
+  it('says in one sentence to a reader who is signed out that members who sign in may find more, by the public issues alone; and nothing to a member', async () => {
+    const said = async (y: number) => [...(await year(y)).main.matchAll(/<p class="copy-notice">[\s\S]*?<\/p>/g)].map((m) => m[0]);
+    const WITH_COPIES = 'Public copies: some personal details are hidden for privacy. Members who sign in see the full issues, and may find more here.';
+    const WITHOUT = 'Members who sign in may find more here.';
+    for (const [y, sentence] of [[2015, WITH_COPIES], [2010, WITH_COPIES], [2026, WITH_COPIES], [2007, WITHOUT]] as const) {
+      const lines = await said(y);
+      expect(lines.map(words), String(y)).toEqual([sentence]);
+      expect(lines[0]!.match(/<a /g), String(y)).toHaveLength(1);
+      expect(lines[0]).toContain('<a href="/sign-in?return=%2Fnews%2F2015">sign in</a>');
+    }
+    // An issue for members only changes neither sentence.
+    made.push({ ...secret, period: '2007-03' }, { ...secret, period: '2015-04' });
+    expect((await said(2007)).map(words)).toEqual([WITHOUT]);
+    expect((await said(2015)).map(words)).toEqual([WITH_COPIES]);
+    // News says it too, once.
+    expect(words((await news()).main).split(WITH_COPIES)).toHaveLength(2);
+    // Where no sign-in is offered, an empty year has nothing to say; a member needs no telling.
     site.signIn = undefined;
-    expect(await said(2015)).toBeUndefined();
+    expect(await said(2007)).toEqual([]);
     Object.assign(site, { reader: MEMBER, signIn: '/sign-in' });
-    expect(await said(2015)).toBeUndefined();
+    expect(await said(2015)).toEqual([]);
+  });
+
+  it('has the search right under the links of the years, on News and on every year, also when the list cannot be had', async () => {
+    const SEARCH = /<\/nav>\s*<p><a href="\/search">Search the newsletter archive<\/a><\/p>/;
+    for (const read of [news, () => year(2015), () => year(2007)]) {
+      const { main } = await read();
+      expect(main).toMatch(SEARCH);
+      expect(main.match(/href="\/search"/g)).toHaveLength(1);
+    }
+    down = true;
+    expect((await news()).main.match(/href="\/search"/g)).toHaveLength(1);
   });
 
   it('says nothing false of an empty year: there is none to read here', async () => {

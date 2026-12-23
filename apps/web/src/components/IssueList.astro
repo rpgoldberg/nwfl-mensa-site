@@ -16,6 +16,7 @@ interface Props {
   level?: 2 | 3;
 }
 const { entries, years = false, publicOnly, level = 3 } = Astro.props;
+const [before, after] = NO_COPY.split('the Editor') as [string, string];
 const groups = yearsOf(entries);
 const headed = years || groups.length > 1;
 const Heading = `h${level}` as 'h2' | 'h3';
@@ -27,7 +28,7 @@ const Heading = `h${level}` as 'h2' | 'h3';
       {list.map((entry) => (
         <li class:list={['issue-line', { missing: entry.missing }]} id={entry.id} data-source={entry.issue?.source ?? entry.extras[0]?.source}>
           {entry.issue ? <IssueLinks issue={entry.issue} publicOnly={publicOnly(entry.issue)} /> : <span class="issue-month">{entry.label}</span>}
-          {entry.missing && <span class="muted">{NO_COPY}</span>}
+          {entry.missing && <span class="muted">{before}<a href="/officers">the Editor</a>{after}</span>}
           {entry.extras.length > 0 && (
             <ul class="extras" aria-label={`Also from ${entry.issue ? 'the months of this issue' : entry.label}`}>
               {entry.extras.map((extra) => <li><IssueLinks issue={extra} publicOnly={publicOnly(extra)} /></li>)}

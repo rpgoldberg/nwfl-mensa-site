@@ -106,5 +106,5 @@ const items = news?.items ?? [];
       )}
     </>
   )}
-  <p><a href="/search">Search the newsletter archive</a></p>
+  {!loaded.ok && <p><a href="/search">Search the newsletter archive</a></p>}
 </Base>

@@ -5,6 +5,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { SIZES } from '../server/prefs.mjs';
 import { FIRST_YEAR, MORE_INSIDE, NOT_ALL, NO_COPY } from '../src/data/issues';
+import { PUBLIC_COPY } from '../src/lib/reader';
 import { setPrefs } from './prefs';
 import { signIn } from './signin';
 import { OLDER } from './stand-in';
@@ -43,8 +44,8 @@ test('the public is told the same on every year, and nothing of an issue for mem
     await page.goto(`/news/${year}`);
     const main = page.getByRole('main');
     await expect(main).toContainText(NOT_ALL);
-    await expect(main).toContainText(MORE_INSIDE);
-    await expect(main.locator('.more-inside').getByRole('link', { name: 'sign in' })).toHaveAttribute('href', `/sign-in?return=${encodeURIComponent(`/news/${year}`)}`);
+    await expect(main.locator('.copy-notice')).toHaveText(year === OLDER.year ? PUBLIC_COPY : MORE_INSIDE);
+    await expect(main.locator('.copy-notice').getByRole('link', { name: 'sign in' })).toHaveAttribute('href', `/sign-in?return=${encodeURIComponent(`/news/${year}`)}`);
     await expect(main).not.toContainText('No copy known');
     await expect(main).not.toContainText(OLDER.membersOnly);
   }
@@ -59,7 +60,7 @@ test('a member has every issue, those for members only marked so, and the period
   await expect(line.getByText("Members only, please don't forward")).toHaveCount(2);
   await expect(line.getByRole('link', { name: OLDER.membersOnly, exact: true })).toHaveAttribute('href', /^\/read\/f1000000-/);
   await expect(page.locator('.issue-line.missing')).toHaveText([new RegExp(`July 2010\\s*${NO_COPY}`), new RegExp(`January 2010\\s*${NO_COPY}`)]);
-  for (const sentence of [NOT_ALL, MORE_INSIDE]) await expect(page.getByRole('main')).not.toContainText(sentence);
+  for (const sentence of [NOT_ALL, MORE_INSIDE, PUBLIC_COPY]) await expect(page.getByRole('main')).not.toContainText(sentence);
   expect(await axe(page)).toEqual([]);
 });
 

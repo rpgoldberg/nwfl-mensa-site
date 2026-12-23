@@ -919,8 +919,7 @@ main > .cols { max-width: none; }
 .extras a { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; }
 .extras .pdf-files a { font-weight: 400; }
 .not-all { margin: var(--space-4) 0 0; }
-.more-inside { margin: var(--space-4) 0 0; }
-.not-all a, .more-inside a { font-weight: 700; }
+.not-all a { font-weight: 700; }
 /* A plain link to each year's page: large boxes, as many to a row as fit. */
 .years ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); gap: var(--space-2); }
 .years a {
@@ -934,6 +933,8 @@ main > .cols { max-width: none; }
   font-weight: 700;
 }
 .years a[aria-current="page"] { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+/* As far from the files as a title is, whose link is a full-size target with room of its own around it. */
+.issues .volume { margin-bottom: calc((var(--target) - 1lh) / 2); }
 /* An issue's PDF: a full-size target, like every other link a reader taps. */
 .issues a { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; }
 

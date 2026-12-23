@@ -18,7 +18,7 @@ const summary = issueSummary(issue);
 ---
 {main ? <a href={readerPath(main)}>{label}</a> : <span>{label}</span>}
 {pdf && membersPdf && <a href={readerPath(membersPdf)}>{label}, members copy</a>}
-{summary && <span class="muted">{summary}</span>}
+{summary && <span class="muted volume">{summary}</span>}
 {membersOnly && <p class="members-rule">{MEMBERS_RULE}</p>}
 {main && (
   <span class="pdf-files">
