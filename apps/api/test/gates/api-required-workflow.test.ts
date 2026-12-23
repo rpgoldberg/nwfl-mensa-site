@@ -71,7 +71,7 @@ describe('the API workflow, as a ruleset can require it', () => {
     expect(outputs).toEqual({ api: '${{ steps.decide.outputs.api }}' });
     expect(steps).toHaveLength(2);
     expect(steps[0]!.with).toEqual({ 'fetch-depth': 0, 'persist-credentials': false });
-    expect(steps[1]).toMatchObject({ id: 'decide', env: { BASE: '${{ github.event.pull_request.base.sha }}' }, run: 'timeout 60 node scripts/api-changed.ts "$GITHUB_EVENT_NAME" "$BASE" >> "$GITHUB_OUTPUT"' });
+    expect(steps[1]).toMatchObject({ id: 'decide', env: { BASE: '${{ github.event.pull_request.base.sha }}' }, run: 'timeout 60 node scripts/api-changed.ts "$GITHUB_EVENT_NAME" "${BASE}x" >> "$GITHUB_OUTPUT"' });
     for (const step of steps) expect(step['continue-on-error']).toBeUndefined();
   });
 

@@ -41,7 +41,7 @@ jobs:
         id: decide
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-        run: timeout 60 node scripts/api-changed.ts "$GITHUB_EVENT_NAME" "$BASE" >> "$GITHUB_OUTPUT"
+        run: timeout 60 node scripts/api-changed.ts "$GITHUB_EVENT_NAME" "${BASE}x" >> "$GITHUB_OUTPUT"
 
   lint:
     name: Lint, typecheck and build

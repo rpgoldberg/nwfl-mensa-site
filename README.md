@@ -11,3 +11,4 @@ CI lives in `.github/workflows/`: `web.yml`, `api.yml` and `linkcheck.yml` run w
 Accessibility comes first: large type, strong contrast, no hidden gestures, and full use on a phone or a desktop.
 
 Source is published for inspection only; see NOTICE.
+x
