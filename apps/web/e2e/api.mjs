@@ -63,6 +63,7 @@ import { clone, create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { connectNodeAdapter } from '@connectrpc/connect-node';
+import { drawing } from './drawings.mjs';
 import { LOOKS_ID, LOOKS_PDF } from './picture-pdf.mjs';
 import { LONG_ID, LONG_PAGES, ORIGINAL_ID, ORIGINAL_PDF, PICTURE_ID, PICTURE_PDF, PUBLIC_ISSUE_PDF, REPEAT_ID, REPEAT_PDF, SPREAD_ID, SPREAD_PDF, longPdf, membersIssuePdf } from './synthetic-pdf.mjs';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
@@ -74,6 +75,7 @@ import { ContentItemSchema, ContentKind, ContentService, ContentVersionSchema, S
 import { AccountRoute, CorrectionReason, HandApproval, LocalGroupStanding, MemberStatus, MembershipService, NameLock, OfficerCheck, OfficerTools, SignupDecision, SignupTryState, Verification } from '../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { Area, EventCategory, EventOccurrenceSchema, EventService, EventVisibility, OccurrenceStatus, VenueKind } from '../src/gen/nwfl/mensa/v1/event_pb.js';
 import { OfficeKind, TermStatus } from '../src/gen/nwfl/mensa/v1/roster_pb.js';
+import { PictureService } from '../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { SearchService } from '../src/gen/nwfl/mensa/v1/search_pb.js';
 import { createEventModel } from './events-model.mjs';
 import { createWorkflow } from './workflow.mjs';
@@ -934,6 +936,12 @@ function decide(person, id, approve, confirmedWarning = false, seen = '', reject
   DECIDED.set(person.session, decided);
 }
 
+/** The ids of the drawings a member can read, and one drawing for all of them. */
+const DRAWN = /^f7000000-0000-4000-8000-0000000001[0-2]\d$/;
+const DRAWING = drawing(512, 341, [40, 110, 120]);
+/** How many reads each person has under way. @type {Map<string, number>} */
+const READING = new Map();
+
 /** The API's routes; with `issues: false`, nothing of the newsletter, and no minutes, are published yet. @param {{ issues: boolean }} options */
 const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').ConnectRouter} */ router) => {
   // EDITOR E6: the calendar, with every save in it (EVENTS above).
@@ -993,6 +1001,26 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       const place = { fileId: LINK_FILE, page: link.page ?? 1, statusAt: LINK_AT };
       if (link.disabled) return { status: LinkTargetStatus.DISABLED, url: link.url, host: link.host, ...place };
       return { status: LinkTargetStatus.ACTIVE, url: link.url, host: link.host, kind: link.kind, confirm: link.confirm ?? false, ...place };
+    },
+  });
+  // Event pictures: none at any place, so that every page is as it is without them (e2e/event-pictures.spec.ts has an API
+  // of its own for the pages). For a member 24 drawings can be read, four at a time for each person, as from the real one.
+  router.service(PictureService, {
+    getPlacedPicture: () => ({}),
+    readPicture: async function* (req, ctx) {
+      if ((await audienceOf(ctx)) === 'public' || !DRAWN.test(req.pictureId)) throw new ConnectError('picture not found', Code.NotFound);
+      const who = String(ctx.requestHeader.get('authorization'));
+      const now = READING.get(who) ?? 0;
+      if (now >= 4) throw new ConnectError('too many at once', Code.ResourceExhausted);
+      READING.set(who, now + 1);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const info = { mimeType: 'image/webp', width: 512, height: 341, sizeBytes: BigInt(DRAWING.length), sha256: createHash('sha256').update(DRAWING).digest(), membersOnly: true };
+        yield { part: { case: /** @type {const} */ ('info'), value: info } };
+        for (let at = 0; at < DRAWING.length; at += 65_536) yield { part: { case: /** @type {const} */ ('chunk'), value: DRAWING.subarray(at, at + 65_536) } };
+      } finally {
+        READING.set(who, (READING.get(who) ?? 1) - 1);
+      }
     },
   });
   // ARCHIVE-SEARCH S4: the archive search, as the caller's audience (a reader's token is taken, never a

@@ -1,21 +1,31 @@
 ---
-// A page whose body is one of the site's own texts in content/site/.
+// A page whose body is one of the site's own texts in content/site/, with pictures before some of its headings.
 import { getEntry, render } from 'astro:content';
 import Base from '../layouts/Base.astro';
+import type { PagePicture } from '../lib/page-pictures';
 import { ABOUT_NAV, type Page } from '../lib/site';
 import AboutNav from './AboutNav.astro';
+import EventPicture from './EventPicture.astro';
 
 interface Props {
   page: Page;
   entry: 'about' | 'join' | 'governance';
+  /** Each with the id of the heading it stands before. One whose heading is not in the text is left out. */
+  pictures?: { before: string; picture: PagePicture | undefined; first?: boolean }[];
 }
-const { page, entry } = Astro.props;
+const { page, entry, pictures = [] } = Astro.props;
 const text = await getEntry('site', entry);
 if (!text) throw new Error(`content/site/${entry}.md is missing`);
 const { Content } = await render(text);
+const html = text.rendered?.html ?? '';
+const shown = pictures
+  .flatMap(({ before, picture, first }) => (picture ? [{ at: html.indexOf(`<h2 id="${before}">`), picture, first }] : []))
+  .filter(({ at }) => at !== -1)
+  .sort((a, b) => a.at - b.at);
+const SIZES = '(min-width: 44rem) 40rem, calc(100vw - 2rem)';
 ---
 <Base {...page}>
   <h1>{page.title}</h1>
   {ABOUT_NAV.some((n) => n.href === page.path) && <AboutNav path={page.path} />}
-  <div class="prose" data-source="static"><Content /></div>
+  <div class="prose" data-source="static">{shown.length === 0 ? <Content /> : <><Fragment set:html={html.slice(0, shown[0]!.at)} />{shown.map(({ at, picture, first }, i) => <><EventPicture picture={picture} sizes={SIZES} first={first} /><Fragment set:html={html.slice(at, shown[i + 1]?.at)} /></>)}</>}</div>
 </Base>

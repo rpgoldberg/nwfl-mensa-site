@@ -81,6 +81,7 @@ function reads(over: Partial<ApiReads> = {}): ApiReads {
     getLinkTarget: () => Promise.resolve({ kind: 'not_found' }),
     search: () => Promise.resolve({ kind: 'ok', hits: [], hasMore: false }),
     readPicture: () => Promise.resolve({ kind: 'not_found' }),
+    getPlacedPicture: () => Promise.resolve(undefined),
     ...over,
   };
 }
@@ -1418,5 +1419,24 @@ describe('liveData.picture', () => {
     await expect(live.picture('an id', '512', member, options)).rejects.toBeInstanceOf(ApiTokenRefused);
     for (const reader of [undefined, { bearer: 'other.token' }, { bearer: 'no token', enrolee: true }]) expect(await live.picture('an id', '512', reader, options)).toEqual({ kind: 'busy' });
     expect(asked).toEqual([member, undefined, undefined, undefined].map((as) => ['an id', '512', as, options]));
+  });
+});
+
+describe('liveData.pagePictures', () => {
+  it("sends an enrolee's token and no other", async () => {
+    const asked: unknown[] = [];
+    const live = liveData(reads({ getPlacedPicture: (...args) => (asked.push(args), Promise.resolve(undefined)) }));
+    const member = { bearer: 'member.token', enrolee: true };
+    expect(await live.pagePictures('home', member)).toEqual([undefined]);
+    await live.pagePictures('event', { bearer: 'other.token' }, SERIES);
+    expect(asked).toEqual([['home', '', member], ['event', SERIES, undefined]]);
+  });
+});
+
+describe("an event's kind", () => {
+  it("is its series', for the words beside its picture; none for a one-off", async () => {
+    const own = { getOccurrence: () => Promise.resolve(occurrence({ id: `${SERIES}:2026-11-04`, seriesId: SERIES })), listSeries: () => Promise.resolve([create(EventSeriesSchema, { id: SERIES, category: EventCategory.LUNCH })]) };
+    expect((await liveData(reads(own)).event(`${SERIES}:2026-11-04`))!.event.category).toBe('lunch');
+    expect((await liveData(reads({ ...own, listSeries: () => Promise.resolve([]) })).event(`${SERIES}:2026-11-04`))!.event).not.toHaveProperty('category');
   });
 });

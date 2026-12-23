@@ -10,7 +10,7 @@ npm run build
 npm start            # http://localhost:8080
 ```
 
-`npm start` runs `server/serve.mjs`: Astro's standalone handler behind the site policy (`server/policy.mjs`), which puts the security headers and the cache rule on every response, prerendered pages and assets included. The cache rule: an anonymous page is `public, max-age=60, stale-while-revalidate=60`; a request with the session cookie, or a response that sets a cookie, is `private, no-store`; any error (4xx or 5xx) and `/healthz` are `no-store`; hashed build assets are cached for a year.
+`npm start` runs `server/serve.mjs`: Astro's standalone handler behind the site policy (`server/policy.mjs`), which puts the security headers and the cache rule on every response, prerendered pages and assets included. The cache rule: an anonymous page is `public, max-age=60, stale-while-revalidate=60`; a request with the session cookie, or a response that sets a cookie, is `private, no-store`; any error (4xx or 5xx) and `/healthz` are `no-store`; a picture for everyone (`/pictures/<id>/<size>`) keeps the browser's minute for a signed-in reader too; hashed build assets are cached for a year.
 
 ## The API
 
