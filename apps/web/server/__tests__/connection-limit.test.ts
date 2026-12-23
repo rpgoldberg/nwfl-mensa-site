@@ -184,6 +184,24 @@ describe('connections that wait: nothing sent, half a header, or kept open after
   });
 });
 
+describe('several requests sent at once on one connection', () => {
+  it('hold one place until the last is answered, and then the connection waits like any other', async () => {
+    const { port, held } = await serve({ max: MAX });
+    const both = await raw(port, get('/hold', false) + get('/hold', false));
+    await until(() => held.length === 2);
+    held[0]!.end('first');
+    await until(() => both.text().includes('first'));
+    // Still being served: newcomers close each other, not this one.
+    for (let i = 0; i < MAX * 2; i++) await raw(port);
+    held[1]!.end('second');
+    await until(() => both.text().includes('second'));
+    expect(both.socket.destroyed).toBe(false);
+    // Now it waits, behind those already waiting: enough newcomers close it.
+    for (let i = 0; i < MAX * 2; i++) await raw(port);
+    expect(await both.ended).toBe('ECONNRESET');
+  });
+});
+
 describe('the time limits: no place is held for long', () => {
   it('are ten seconds for the header, thirty for the whole request, two minutes of silence, checked every five seconds', async () => {
     await serve();
@@ -240,6 +258,9 @@ describe('the log', () => {
       const limit = connectionLimit({ max: SPARE_CONNECTIONS + 1 });
       for (let i = 0; i < SPARE_CONNECTIONS + 2; i++) limit.connection(new net.Socket());
       expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ msg: 'connection limit reached', closed: 1, service: 'nwfl-web' });
+      const other = connectionLimit({ max: SPARE_CONNECTIONS + 1 });
+      other.dropped();
+      expect(JSON.parse(String(log.mock.calls[1]![0]))).toMatchObject({ refused: 0, closed: 0, dropped: 1 });
     } finally {
       log.mockRestore();
     }
