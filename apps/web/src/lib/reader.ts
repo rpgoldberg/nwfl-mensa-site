@@ -20,6 +20,15 @@ export const PUBLIC_TAG = 'Public copy';
 export const PUBLIC_TAG_NOTE = 'Members can sign in for the full issue';
 export const NEEDS_SCRIPT = 'Reading the issue on this page needs JavaScript, which is off or blocked. You can still open it in another app, or download it.';
 
+/**
+ * DARKPDF-IMAGES: whether the reader sorts each picture for the dark view (public/scripts/viewer-picture.js), from
+ * the server's READER_PICTURES, which the deploy sets; on only when it is exactly "sort". Off, the reader is as it
+ * was: PdfReader.astro writes no data-pictures and the script loads nothing more.
+ */
+export function picturesSorted(env: Record<string, string | undefined>): boolean {
+  return env['READER_PICTURES'] === 'sort';
+}
+
 const FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export type Copy = 'public' | 'members';

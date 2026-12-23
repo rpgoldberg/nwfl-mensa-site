@@ -63,6 +63,7 @@ import { clone, create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { connectNodeAdapter } from '@connectrpc/connect-node';
+import { LOOKS_ID, LOOKS_PDF } from './picture-pdf.mjs';
 import { LONG_ID, LONG_PAGES, ORIGINAL_ID, ORIGINAL_PDF, PICTURE_ID, PICTURE_PDF, PUBLIC_ISSUE_PDF, REPEAT_ID, REPEAT_PDF, SPREAD_ID, SPREAD_PDF, longPdf, membersIssuePdf } from './synthetic-pdf.mjs';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { randomUUID } from 'node:crypto';
@@ -915,6 +916,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
         : issues && req.fileId === PICTURE_ID ? PICTURE_PDF
         : issues && req.fileId === REPEAT_ID ? REPEAT_PDF
         : issues && req.fileId === SPREAD_ID ? SPREAD_PDF
+        : issues && req.fileId === LOOKS_ID ? LOOKS_PDF
         : issues && audience === 'officers' && req.fileId === ORIGINAL_ID ? ORIGINAL_PDF
         : undefined;
       if (extra) {

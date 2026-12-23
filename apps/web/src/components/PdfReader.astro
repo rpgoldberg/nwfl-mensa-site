@@ -7,13 +7,15 @@
 import pdfjsUrl from 'pdfjs-dist/legacy/build/pdf.min.mjs?url';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import Icon from './Icon.astro';
-import { NEEDS_SCRIPT } from '../lib/reader';
+import { NEEDS_SCRIPT, picturesSorted } from '../lib/reader';
 
 interface Props {
   pdf: string;
   download: string;
 }
 const { pdf, download } = Astro.props;
+// DARKPDF-IMAGES: the deploy's READER_PICTURES flag, read as each page is made; off, no attribute at all.
+const pictures = picturesSorted(process.env) ? 'sort' : undefined;
 ---
 {/* W-LOOK3, the editor's mockup: ONE rounded thin frame whose top edge is the bar. Download and Open in
     another app are links, so the bar shows them without the script; the rest waits for it
@@ -24,7 +26,7 @@ const { pdf, download } = Astro.props;
     groups (data-ov) move into the More menu, which holds a copy of each (data-ov-item, data-viewer-act).
     The script measures the bar and moves only what would not fit on one row, in this order: Light
     pages, then Download and Open, then zoom, then Fit, then search. Page controls always stay. */}
-<section class="viewer" data-viewer data-pdf={pdf} data-pdfjs={pdfjsUrl} data-worker={workerUrl} aria-labelledby="viewer-title">
+<section class="viewer" data-viewer data-pdf={pdf} data-pdfjs={pdfjsUrl} data-worker={workerUrl} data-pictures={pictures} aria-labelledby="viewer-title">
   <h2 id="viewer-title" class="visually-hidden">The issue</h2>
   <div class="viewer-bar" data-viewer-bar>
     <div class="viewer-group viewer-group--pages" role="group" aria-label="Pages" data-viewer-js hidden>

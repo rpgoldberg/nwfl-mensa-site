@@ -261,13 +261,15 @@ export function sameOriginPath(url, origin) {
  *   matchMedia(query: string): { matches: boolean, addEventListener(type: string, listener: () => void): void },
  *   IntersectionObserver: new (callback: (entries: { target: any, isIntersecting: boolean }[]) => void, options: { rootMargin: string }) => { observe(el: any): void },
  *   requestAnimationFrame(fn: () => void): unknown, scrollBy(x: number, y: number): void,
+ *   setTimeout?: (fn: () => void, ms: number) => unknown, performance?: { now(): number },
  *   addEventListener(type: string, listener: (event: Event) => void, options?: AddEventListenerOptions): void }} ViewerWindow
  */
 
 /**
  * @typedef {{ n: number, el: HTMLElement, layer: HTMLElement, size: { width: number, height: number } | undefined,
  *   proxy: any, near: boolean, state: 'idle' | 'queued' | 'drawing' | 'drawn', task: any, token: object | undefined,
- *   find: { divs: any[], strs: string[], painted: Set<number> } | undefined, images?: number | undefined }} Page
+ *   find: { divs: any[], strs: string[], painted: Set<number> } | undefined, images?: number | undefined,
+ *   looks?: (import('./viewer-picture.js').Kind | undefined)[] & { slow?: boolean } }} Page
  */
 
 /**
@@ -295,6 +297,10 @@ export async function wireViewer(doc, win, pdfjs) {
     ui['status'].textContent = text;
   };
   const url = root.dataset['pdf'] ?? '';
+  /** DARKPDF-IMAGES: the site's READER_PICTURES flag is on (PdfReader.astro). */
+  const sorting = root.dataset['pictures'] === 'sort';
+  /** @type {Promise<typeof import('./viewer-picture.js')> | undefined} */
+  let sorter;
   const worker = root.dataset['worker'] ?? '';
   ui['nojs'].hidden = true;
   if (!FILE.test(url) || !sameOriginPath(worker, origin)) {
@@ -613,6 +619,29 @@ export async function wireViewer(doc, win, pdfjs) {
       if (stale()) return;
       page.layer.replaceChildren(canvas, ...photos, text, linkLayer);
       page.state = 'drawn';
+      // DARKPDF-IMAGES, behind the READER_PICTURES flag: the pictures are sorted for the dark view after the page
+      // is shown, one picture a task (viewer-picture.js, loaded only then), so none holds the page up for long; a
+      // page drawn again meanwhile is not.
+      if (sorting && photos.length > 0 && typeof win.setTimeout === 'function') {
+        const [width, height, drawnScale] = [canvas.width, canvas.height, at * CSS_UNITS * ratio];
+        const later = /** @type {(fn: () => void, ms: number) => unknown} */ (win.setTimeout).bind(win);
+        later(() => {
+          sorter ??= import('./viewer-picture.js');
+          sorter
+            .then((picture) => {
+              const turned = picture.turnedFlags(coords, width, height, photoBoxes);
+              const clock = () => win.performance?.now() ?? Date.now();
+              /** @param {number} i */
+              const step = (i) => {
+                if (stale()) return;
+                picture.lookPhoto(doc, photos[i], i, turned, (page.looks ??= []), clock, drawnScale);
+                if (i + 1 < photos.length) later(() => step(i + 1), 0);
+              };
+              step(0);
+            })
+            .catch(() => undefined);
+        }, 0);
+      }
       // The text layer's spans, one for each text item, as search reads them (viewer-find.js).
       page.find = { divs: textLayer.textDivs, strs: textLayer.textContentItemsStr, painted: new Set() };
       const mark = paint(page);
