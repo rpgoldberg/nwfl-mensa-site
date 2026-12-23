@@ -661,7 +661,8 @@ message ConfirmMemberResponse {
 }
 
 message GrantAffiliateRequest {
-  // The Authentik subject of the account.
+  // The Authentik subject of the account: a lowercase UUID, else
+  // INVALID_ARGUMENT, so nothing else is ever kept as an account's id.
   string subject = 1;
 }
 

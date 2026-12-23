@@ -15,7 +15,7 @@ import { MemberStatus, MembershipService, OfficerTools, SignupDecision, SignupTr
 import { ClaimReleaseKind, MembershipVerifierService, VerificationOutcome as O } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { type Api, dump, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
-import { seedAccount } from '../helpers/standing.js';
+import { accountId, seedAccount } from '../helpers/standing.js';
 
 const CHAPTER = 'Northwest Florida Mensa';
 const ACTOR = 'system:signup-retry';
@@ -23,18 +23,18 @@ const ON_FILE = { code: Code.AlreadyExists, rawMessage: 'a sign-up is already on
 const person = (subject: string, groups: string[]): VerifiedToken => ({ client: 'site', subject, groups, scopes: [], name: `Sam ${subject}`, email: `${subject}@example.org` });
 const PEOPLE: Record<string, VerifiedToken> = {
   verifier: { client: 'verifier', subject: 'svc-nwfl-verifier', groups: [], scopes: ['membership.verify'] },
-  approver: person('sub-sr-approver', ['nwfl-members', 'nwfl-officers', 'nwfl-office-membership', 'nwfl-membership-approvers']),
-  admin: person('sub-sr-admin', ['nwfl-members', 'nwfl-officers', 'nwfl-admin']),
+  approver: person(accountId('sub-sr-approver'), ['nwfl-members', 'nwfl-officers', 'nwfl-office-membership', 'nwfl-membership-approvers']),
+  admin: person(accountId('sub-sr-admin'), ['nwfl-members', 'nwfl-officers', 'nwfl-admin']),
 };
 const verifier: TokenVerifier = {
   verify: (token) => {
     const known = PEOPLE[token];
     if (known !== undefined) return Promise.resolve(known);
     const [kind, n] = token.split('.');
-    if (kind === 'joiner') return Promise.resolve(person(`sub-sr-joiner-${n}`, ['nwfl-pending']));
-    if (kind === 'promoted') return Promise.resolve(person(`sub-sr-joiner-${n}`, ['nwfl-members', 'nwfl-officers']));
-    if (kind === 'invitee') return Promise.resolve(person(`sub-sr-invitee-${n}`, ['nwfl-users', 'nwfl-invited']));
-    if (kind === 'officer') return Promise.resolve(person(`sub-sr-officer-${n}`, ['nwfl-members', 'nwfl-officers']));
+    if (kind === 'joiner') return Promise.resolve(person(accountId(`sub-sr-joiner-${n}`), ['nwfl-pending']));
+    if (kind === 'promoted') return Promise.resolve(person(accountId(`sub-sr-joiner-${n}`), ['nwfl-members', 'nwfl-officers']));
+    if (kind === 'invitee') return Promise.resolve(person(accountId(`sub-sr-invitee-${n}`), ['nwfl-users', 'nwfl-invited']));
+    if (kind === 'officer') return Promise.resolve(person(accountId(`sub-sr-officer-${n}`), ['nwfl-members', 'nwfl-officers']));
     return Promise.reject(new Error('unknown token'));
   },
 };
@@ -57,7 +57,7 @@ describe.skipIf(!live).each([
 
   beforeAll(async () => {
     api = await startApi(`nwfl_sr_${label}`, { verifier, officerVerify });
-    for (const sub of ['sub-sr-approver', 'sub-sr-admin']) await seedAccount(api.pool, { sub, route: 'invite', check: { localGroup: CHAPTER } });
+    for (const sub of [accountId('sub-sr-approver'), accountId('sub-sr-admin')]) await seedAccount(api.pool, { sub, route: 'invite', check: { localGroup: CHAPTER } });
   });
   afterAll(async () => {
     await api?.close();
@@ -74,7 +74,7 @@ describe.skipIf(!live).each([
     const i = (n += 1);
     const token = `${kind}.${i}`;
     const { requestId } = await m().submitSignup(details(i), as(token));
-    return { i, token, id: requestId, sub: `sub-sr-${kind}-${i}` };
+    return { i, token, id: requestId, sub: accountId(`sub-sr-${kind}-${i}`) };
   };
   const report = (requestId: string, outcome: O, extra: Extra = {}) => v().reportVerification({ requestId, outcome, ...extra }, as('verifier'));
   const tryOf = async (token: string) => (await m().getMyAccount({}, as(token))).signupTry;
@@ -271,8 +271,8 @@ describe.skipIf(!live).each([
       const other = await refused(1);
       const token = `joiner.${(n += 1)}`;
       await expect(m().submitSignup(details(n, { retryOf: other.open }), as(token))).rejects.toMatchObject(ON_FILE);
-      expect(await rows(`sub-sr-joiner-${n}`)).toEqual([]);
-      expect(await account(`sub-sr-joiner-${n}`)).toBeUndefined();
+      expect(await rows(accountId(`sub-sr-joiner-${n}`))).toEqual([]);
+      expect(await account(accountId(`sub-sr-joiner-${n}`))).toBeUndefined();
     });
 
     it.runIf(officerVerify)('refuses any retry_of on an approved account whose officer tools wait: no name changes, no fresh check is asked for', async () => {

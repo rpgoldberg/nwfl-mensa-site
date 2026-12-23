@@ -15,6 +15,7 @@ import { MembershipService, UpdateMyProfileRequestSchema } from '../../src/gen/n
 import { MembershipVerifierService, VerificationOutcome } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { type Api, MEMBER, as, dump, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
+import { accountId } from '../helpers/standing.js';
 
 const APPROVER = as('approver-token');
 const ADMIN = as('admin-token');
@@ -114,7 +115,7 @@ describe.skipIf(!live)('PROFILE-ID: what a person typed, kept, and shown to its 
 
     it('through an affiliate grant that answers the sign-up', async () => {
       const typed = await signUp('affiliate-token');
-      await membership.grantAffiliate({ subject: 'sub-affiliate' }, ADMIN);
+      await membership.grantAffiliate({ subject: accountId('sub-affiliate') }, ADMIN);
       await keptOnce(typed);
     });
 

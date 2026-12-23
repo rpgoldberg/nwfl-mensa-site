@@ -1242,7 +1242,8 @@ export const ConfirmMemberResponseSchema: GenMessage<ConfirmMemberResponse> = /*
  */
 export type GrantAffiliateRequest = Message<"nwfl.mensa.v1.GrantAffiliateRequest"> & {
   /**
-   * The Authentik subject of the account.
+   * The Authentik subject of the account: a lowercase UUID, else
+   * INVALID_ARGUMENT, so nothing else is ever kept as an account's id.
    *
    * @generated from field: string subject = 1;
    */

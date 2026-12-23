@@ -521,6 +521,16 @@ function requestId(id: string): string {
 
 function subjectOf(subject: string): string {
   if (subject.length < 1 || subject.length > 255) throw invalid('subject must be 1 to 255 characters');
+  if (CONTROL.test(subject)) throw invalid('subject has a hidden character');
+  return subject;
+}
+
+/**
+ * The account a grant may open, for good: only an id in the form a site token's subject has (auth/jwt.ts), so
+ * an email or a name typed by mistake is never kept. Never echoed.
+ */
+function accountIdOf(subject: string): string {
+  if (!UUID.test(subject)) throw invalid('subject is not an account id');
   return subject;
 }
 
@@ -1154,7 +1164,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         const caller = callerIn(ctx);
         // Fix round 5, switched on: the Admin alone (Ross: "officer tools if admin grants"); off, R33 as develop.
         requireGrantor(caller, officerVerify !== null);
-        const sub = subjectOf(request.subject);
+        const sub = accountIdOf(request.subject);
         if (sub === caller.subject) throw new ConnectError('no one grants themselves', Code.PermissionDenied);
         return tx(async (client) => {
           const current = (await client.query<{ status: string }>(`SELECT status FROM member_account WHERE sub = $1 FOR UPDATE`, [sub])).rows[0];

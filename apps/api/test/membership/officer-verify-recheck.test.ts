@@ -18,7 +18,7 @@ import { HandApproval, LocalGroupStanding, MemberStatus, MembershipService, Offi
 import { MembershipVerifierService, VerificationOutcome as O } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { type Api, NOW, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
-import { seedAccount } from '../helpers/standing.js';
+import { accountId, seedAccount } from '../helpers/standing.js';
 
 const CHAPTER = 'Northwest Florida Mensa';
 const POWERS = ['nwfl-members', 'nwfl-officers', 'nwfl-admin', 'nwfl-webmaster', 'nwfl-membership-approvers', 'nwfl-office-membership'];
@@ -26,10 +26,10 @@ const person = (subject: string, groups: string[]): VerifiedToken => ({ client: 
 const PEOPLE: Record<string, VerifiedToken> = {
   verifier: { client: 'verifier', subject: 'svc-nwfl-verifier', groups: [], scopes: ['membership.verify'] },
   // Both fully checked chapter members (seeded below).
-  approver: person('sub-ovr-approver', ['nwfl-members', 'nwfl-officers', 'nwfl-office-membership', 'nwfl-membership-approvers']),
-  admin: person('sub-ovr-admin', ['nwfl-members', 'nwfl-admin', 'nwfl-webmaster', 'nwfl-officers']),
+  approver: person(accountId('sub-ovr-approver'), ['nwfl-members', 'nwfl-officers', 'nwfl-office-membership', 'nwfl-membership-approvers']),
+  admin: person(accountId('sub-ovr-admin'), ['nwfl-members', 'nwfl-admin', 'nwfl-webmaster', 'nwfl-officers']),
   // A Webmaster who may neither approve nor see the approvers' queue (fix round 4), nor, switched on, grant (fix round 5).
-  webmaster: person('sub-ovr-webmaster', ['nwfl-members', 'nwfl-webmaster']),
+  webmaster: person(accountId('sub-ovr-webmaster'), ['nwfl-members', 'nwfl-webmaster']),
 };
 const verifier: TokenVerifier = {
   verify: (token) => {
@@ -38,9 +38,9 @@ const verifier: TokenVerifier = {
     // joiner.<n> signs up with no power; promoted.<n> is the same person, later given every power group.
     // officer.<n> holds the powers from the start.
     const [kind, n] = token.split('.');
-    if (kind === 'joiner') return Promise.resolve(person(`sub-ovr-person-${n}`, ['nwfl-pending']));
-    if (kind === 'promoted') return Promise.resolve(person(`sub-ovr-person-${n}`, POWERS));
-    if (kind === 'officer') return Promise.resolve(person(`sub-ovr-officer-${n}`, POWERS));
+    if (kind === 'joiner') return Promise.resolve(person(accountId(`sub-ovr-person-${n}`), ['nwfl-pending']));
+    if (kind === 'promoted') return Promise.resolve(person(accountId(`sub-ovr-person-${n}`), POWERS));
+    if (kind === 'officer') return Promise.resolve(person(accountId(`sub-ovr-officer-${n}`), POWERS));
     return Promise.reject(new Error('unknown token'));
   },
 };
@@ -59,9 +59,9 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
 
   beforeAll(async () => {
     on = await startApi('nwfl_ovr_on', { verifier, officerVerify: true });
-    await seedAccount(on.pool, { sub: 'sub-ovr-approver', route: 'invite', check: { localGroup: CHAPTER } });
-    await seedAccount(on.pool, { sub: 'sub-ovr-admin', route: 'invite', check: { localGroup: CHAPTER } });
-    await seedAccount(on.pool, { sub: 'sub-ovr-webmaster', route: 'invite', check: { localGroup: CHAPTER } });
+    await seedAccount(on.pool, { sub: accountId('sub-ovr-approver'), route: 'invite', check: { localGroup: CHAPTER } });
+    await seedAccount(on.pool, { sub: accountId('sub-ovr-admin'), route: 'invite', check: { localGroup: CHAPTER } });
+    await seedAccount(on.pool, { sub: accountId('sub-ovr-webmaster'), route: 'invite', check: { localGroup: CHAPTER } });
   });
 
   afterAll(async () => {
@@ -75,7 +75,7 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
   const signUp = async (kind: 'joiner' | 'officer', firstName = 'Sam'): Promise<{ i: number; id: string; sub: string }> => {
     const i = next();
     const { requestId } = await m().submitSignup({ membershipNumber: numberOf(i), lastName: 'Madeup', firstName }, as(`${kind}.${i}`));
-    return { i, id: requestId, sub: `sub-ovr-${kind === 'officer' ? 'officer' : 'person'}-${i}` };
+    return { i, id: requestId, sub: accountId(`sub-ovr-${kind === 'officer' ? 'officer' : 'person'}-${i}`) };
   };
   /** A sign-up the check has not answered is decided by hand only after its first day. */
   const unansweredForADay = (id: string) => on.pool.query(`UPDATE signup_request SET created_at = created_at - interval '25 hours' WHERE id = $1`, [id]);
@@ -390,8 +390,8 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
         expect(await power(`officer.${person.i}`)).toBe('PermissionDenied');
       }
       // An affiliate granted with no sign-up at all: nothing to check again here.
-      await m().grantAffiliate({ subject: 'sub-ovr-officer-9001' }, as('admin'));
-      expect(await kindOf('sub-ovr-officer-9001')).toBe('affiliate_partial');
+      await m().grantAffiliate({ subject: accountId('sub-ovr-officer-9001') }, as('admin'));
+      expect(await kindOf(accountId('sub-ovr-officer-9001'))).toBe('affiliate_partial');
       const bare = await mine('officer.9001');
       expect(bare.officerTools).toBe(OfficerTools.AWAITING_CHECK);
       expect(bare.officerCheck).toBe(OfficerCheck.UNSPECIFIED);
@@ -439,7 +439,7 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
       // The approvers' queue settles it: not without the warning, then with it.
       expect(await code(m().approveSignup({ requestId: person.id }, as('approver')))).toBe('FailedPrecondition');
       expect(await approve(person.id)).toBe('ok');
-      expect(await decisionOf(person.id)).toEqual({ decision: 'approved', decided_by_sub: 'sub-ovr-approver' });
+      expect(await decisionOf(person.id)).toEqual({ decision: 'approved', decided_by_sub: accountId('sub-ovr-approver') });
     });
 
     it('lets an approver confirm another group\'s email mismatch first; then the grant is the guest\'s route', async () => {
@@ -463,23 +463,23 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
     });
 
     it('refuses a lapsed member whose check reported the chapter\'s own group: an approver confirms them instead', async () => {
-      await seedAccount(on.pool, { sub: 'sub-ovr-lapsed-1', status: 'lapsed', check: { localGroup: ` ${CHAPTER} ` } });
-      expect(await grantBy('sub-ovr-lapsed-1', 'admin')).toBe('FailedPrecondition');
-      expect((await on.pool.query(`SELECT status FROM member_account WHERE sub = 'sub-ovr-lapsed-1'`)).rows).toEqual([{ status: 'lapsed' }]);
-      expect(await kindOf('sub-ovr-lapsed-1')).toBe('none');
+      await seedAccount(on.pool, { sub: accountId('sub-ovr-lapsed-1'), status: 'lapsed', check: { localGroup: ` ${CHAPTER} ` } });
+      expect(await grantBy(accountId('sub-ovr-lapsed-1'), 'admin')).toBe('FailedPrecondition');
+      expect((await on.pool.query(`SELECT status FROM member_account WHERE sub = '${accountId('sub-ovr-lapsed-1')}'`)).rows).toEqual([{ status: 'lapsed' }]);
+      expect(await kindOf(accountId('sub-ovr-lapsed-1'))).toBe('none');
     });
 
     it('still grants what it did: a lapsed guest, a lapsed member the check did not confirm, and a pending other-group match', async () => {
-      await seedAccount(on.pool, { sub: 'sub-ovr-lapsed-2', status: 'lapsed', check: { localGroup: 'Boston Mensa' } });
-      expect(await grantBy('sub-ovr-lapsed-2', 'admin')).toBe('ok');
-      expect(await kindOf('sub-ovr-lapsed-2')).toBe('affiliate');
-      await seedAccount(on.pool, { sub: 'sub-ovr-lapsed-3', status: 'lapsed', check: { verification: 'not_found' } });
-      expect(await grantBy('sub-ovr-lapsed-3', 'admin')).toBe('ok');
-      expect(await kindOf('sub-ovr-lapsed-3')).toBe('affiliate_partial');
+      await seedAccount(on.pool, { sub: accountId('sub-ovr-lapsed-2'), status: 'lapsed', check: { localGroup: 'Boston Mensa' } });
+      expect(await grantBy(accountId('sub-ovr-lapsed-2'), 'admin')).toBe('ok');
+      expect(await kindOf(accountId('sub-ovr-lapsed-2'))).toBe('affiliate');
+      await seedAccount(on.pool, { sub: accountId('sub-ovr-lapsed-3'), status: 'lapsed', check: { verification: 'not_found' } });
+      expect(await grantBy(accountId('sub-ovr-lapsed-3'), 'admin')).toBe('ok');
+      expect(await kindOf(accountId('sub-ovr-lapsed-3'))).toBe('affiliate_partial');
       const other = await signUp('joiner');
       await report(other.id, O.VERIFIED_OTHER_GROUP, { localGroup: 'Tampa Bay Mensa', firstNameMatched: true });
       expect(await grantBy(other.sub, 'admin')).toBe('ok');
-      expect(await decisionOf(other.id)).toEqual({ decision: 'approved', decided_by_sub: 'sub-ovr-admin' });
+      expect(await decisionOf(other.id)).toEqual({ decision: 'approved', decided_by_sub: accountId('sub-ovr-admin') });
       expect(await kindOf(other.sub)).toBe('affiliate');
     });
   });
@@ -612,9 +612,9 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
     });
 
     it('leaves the lapsed path as it was (the ruling is for pending sign-ups): a lapsed member confirmed with no group is still granted', async () => {
-      await seedAccount(on.pool, { sub: 'sub-ovr-lapsed-5', status: 'lapsed', check: { verification: 'verified_local', localGroup: null } });
-      expect(await grantBy('sub-ovr-lapsed-5')).toBe('ok');
-      expect(await kindOf('sub-ovr-lapsed-5')).toBe('affiliate');
+      await seedAccount(on.pool, { sub: accountId('sub-ovr-lapsed-5'), status: 'lapsed', check: { verification: 'verified_local', localGroup: null } });
+      expect(await grantBy(accountId('sub-ovr-lapsed-5'))).toBe('ok');
+      expect(await kindOf(accountId('sub-ovr-lapsed-5'))).toBe('affiliate');
     });
 
     it('is the Admin\'s alone: a Webmaster is refused before anything is read or changed', async () => {
@@ -622,7 +622,7 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
       await expect(m().grantAffiliate({ subject: guest.sub }, as('webmaster'))).rejects.toMatchObject({ code: Code.PermissionDenied });
       expect(await kindOf(guest.sub)).toBe('guest');
       expect(await audits(guest.sub)).not.toContain('grant_affiliate_verified');
-      expect(await grantBy('sub-ovr-nobody', 'webmaster')).toBe('PermissionDenied');
+      expect(await grantBy(accountId('sub-ovr-nobody'), 'webmaster')).toBe('PermissionDenied');
       const pending = await signUp('officer');
       expect(await grantBy(pending.sub, 'webmaster')).toBe('PermissionDenied');
       expect(await decisionOf(pending.id)).toEqual({ decision: 'pending', decided_by_sub: null });
@@ -815,10 +815,10 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
     it('is left alone while switched off: not listed, and neither confirmed nor declined', async () => {
       const off = await startApi('nwfl_ovr_off_held', { verifier });
       try {
-        await seedAccount(off.pool, { sub: 'sub-ovr-approver', route: 'invite', check: { localGroup: CHAPTER } });
-        await seedAccount(off.pool, { sub: 'sub-ovr-held', check: { localGroup: CHAPTER, firstNameMatched: false } });
+        await seedAccount(off.pool, { sub: accountId('sub-ovr-approver'), route: 'invite', check: { localGroup: CHAPTER } });
+        await seedAccount(off.pool, { sub: accountId('sub-ovr-held'), check: { localGroup: CHAPTER, firstNameMatched: false } });
         const { rows } = await off.pool.query<{ id: string }>(
-          `UPDATE signup_request SET recheck_outcome = 'email_mismatch', recheck_first_name_matched = true, recheck_local_group = $1 WHERE sub = 'sub-ovr-held' RETURNING id`,
+          `UPDATE signup_request SET recheck_outcome = 'email_mismatch', recheck_first_name_matched = true, recheck_local_group = $1 WHERE sub = '${accountId('sub-ovr-held')}' RETURNING id`,
           [CHAPTER],
         );
         const id = (rows[0] as { id: string }).id;
