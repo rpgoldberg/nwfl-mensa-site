@@ -120,9 +120,9 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci --ignore-scripts
-      # 20 to 120 s as a rule. A slow package mirror once took 16 minutes: better to end and run again.
-      - run: npx playwright install --with-deps ${{ matrix.browser }}
-        timeout-minutes: 5
+      # Tries three times by itself when the package mirror is slow; this limit is behind that.
+      - run: sh scripts/install-browsers.sh ${{ matrix.browser }}
+        timeout-minutes: 10
       - run: npm run build
       # playwright.config.ts ends a hang after 25 minutes and names its test. capped.sh leaves the machine
       # 4 GB and the larger share of the CPU, so that it cannot lose touch with GitHub.
@@ -154,7 +154,7 @@ jobs:
   e2e-real:
     name: E2E part (the real API, then the public-only canary)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -166,8 +166,8 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci --ignore-scripts
       # One browser install for these suites.
-      - run: npx playwright install --with-deps chromium webkit
-        timeout-minutes: 5
+      - run: sh scripts/install-browsers.sh chromium webkit
+        timeout-minutes: 10
       - run: npm run build
       # The redaction leak test (REDACT R2b): this full build in front of the
       # real API over a throwaway Postgres seeded with canaries.
