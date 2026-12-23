@@ -1,11 +1,12 @@
 // LOAD-OLD: the older issues (nwfl-issue/3) on a migrated database, with the real API, PDF engine and
 // search index. Every person here is made up.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { marksSha256 } from '../../src/load/load.js';
+import { NOTHING_TO_MARK, marksSha256 } from '../../src/load/load.js';
 import { MEMBER } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
+import { linesPdf } from '../pdf/fixtures.js';
 import { type IssueDb, issueDb } from './issue-db.js';
-import { MARKS, type V3Options, bundleJson, membersPdf, publicInputHash, publicPdf, sha256 } from './bundle.js';
+import { KEPT, MARKS, MEMBERS_ONLY, type V3Options, bundleJson, membersPdf, publicInputHash, publicPdf, sha256 } from './bundle.js';
 
 const hex = (bytes: Uint8Array): string => sha256(bytes).toString('hex');
 
@@ -70,4 +71,19 @@ describe.skipIf(!live)('an older issue', () => {
       }
     });
   });
+
+  it('with nothing to mark is loaded, says so in its approval, and is served and found whole', async () => {
+    const period = month();
+    const options: V3Options = { period, marks: [], nothingToMark: NOTHING_TO_MARK, publicPdf: await linesPdf([`Calendar ${period}`, KEPT]), membersPdf: await linesPdf([`Calendar ${period}`, KEPT, MEMBERS_ONLY]) };
+    const loaded = await db.apply(options);
+    expect(loaded).toMatchObject({ status: 'loaded', marks: 0 });
+    expect((await db.version(loaded.itemId)).approval_reason).toContain(`: ${NOTHING_TO_MARK} (marks sha256 ${marksSha256([])}), public inputHash `);
+    await db.work();
+    expect(await db.textOf(loaded.publicFileId)).toContain(KEPT);
+    expect(await db.textOf(loaded.membersFileId, MEMBER)).toContain(MEMBERS_ONLY);
+    expect(await db.indexed(loaded.itemId)).toEqual([1, 2, 1, 1]);
+    expect((await db.apply(options)).status).toBe('unchanged');
+    // The same files with something marked is another approval.
+    await db.refused({ ...options, marks: [{ quote: KEPT, category: 'member_name' }], nothingToMark: undefined }, /already loaded, and its files, marks or state differ/);
+  }, 60_000);
 });

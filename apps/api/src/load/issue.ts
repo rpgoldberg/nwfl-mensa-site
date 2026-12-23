@@ -14,7 +14,7 @@
 //              pensa-mensa-2015-03-flyer-2. No kind is free text.
 //
 // Every slug starts pensa-mensa-YYYY-MM, the first month the issue covers: the
-// search and the lists order issues by it (content/issue-order.ts).
+// search and the lists order issues by it.
 // ============================================================================
 import { LoadError, known, matching, object, own, wholeNumber } from './input.js';
 

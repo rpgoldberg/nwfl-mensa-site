@@ -125,6 +125,8 @@ export const FORMAT = 'nwfl-issue/1';
 export const FORMAT_V2 = 'nwfl-issue/2';
 /** LOAD-OLD: for the older issues, and for what neither of the others can say (see the header). Links are optional. */
 export const FORMAT_V3 = 'nwfl-issue/3';
+/** What approval.nothingToMark says, word for word, when a bundle has no marks (nwfl-issue/3): never an empty list by accident. */
+export const NOTHING_TO_MARK = 'every page was read and nothing needs a mark';
 
 /** How many marks, by category; a category with none is left out. */
 export type MarkCounts = Partial<Record<MarkCategory, number>>;
@@ -185,7 +187,6 @@ function pdf(value: unknown, where: string): Uint8Array {
 
 function marksOf(value: unknown): Mark[] {
   if (!Array.isArray(value)) throw new LoadError('marks must be a list');
-  if (value.length === 0) throw new LoadError('the bundle has no marks: a public file is never loaded without them');
   if (value.length > MAX_MARKS) throw new LoadError(`a bundle holds at most ${MAX_MARKS} marks`);
   const seen = new Set<string>();
   return value.map((entry, n): Mark => {
@@ -243,7 +244,7 @@ export function parseBundle(input: unknown): Bundle {
 
   const approvalJson = object(own(json, 'approval'), 'approval');
   const replaces = !v3 && Object.hasOwn(approvalJson, 'revises');
-  known(approvalJson, 'approval', ['reference', 'marksSha256', 'publicInputHash', 'membersSha256', ...(v3 ? [] : ['revises']), ...(replaces ? ['goneMarks', 'notInPublic'] : []), ...(linked ? ['linksSha256'] : [])]);
+  known(approvalJson, 'approval', ['reference', 'marksSha256', 'publicInputHash', 'membersSha256', ...(v3 ? ['nothingToMark'] : ['revises']), ...(replaces ? ['goneMarks', 'notInPublic'] : []), ...(linked ? ['linksSha256'] : [])]);
   const approval: Bundle['approval'] = {
     // A reply tag (PUBCOPY, ML-H7): no free text, so no name.
     reference: matching(own(approvalJson, 'reference'), REFERENCE, 'approval.reference', 'a reply tag: capital letters, digits and hyphens'),
@@ -270,6 +271,11 @@ export function parseBundle(input: unknown): Bundle {
   if (approval.revises === sha256(pdfs.public).toString('hex')) throw new LoadError('approval.revises names the bundle\'s own public PDF: it names the live one it replaces');
 
   const marks = marksOf(own(json, 'marks'));
+  if (v3) {
+    const said = Object.hasOwn(approvalJson, 'nothingToMark');
+    if (marks.length === 0 && approvalJson['nothingToMark'] !== NOTHING_TO_MARK) throw new LoadError(`the bundle has no marks: approval.nothingToMark must say "${NOTHING_TO_MARK}"`);
+    if (marks.length > 0 && said) throw new LoadError(`approval.nothingToMark says there is nothing to mark, and the bundle has ${marks.length} marks`);
+  } else if (marks.length === 0) throw new LoadError('the bundle has no marks: a public file is never loaded without them');
   const computed = marksSha256(marks);
   if (computed !== approval.marksSha256) throw new LoadError(`the marks are not the approved ones: their sha256 is ${computed}`);
   if (!linked) return { format, issue, office, approval, pdfs, marks };
@@ -289,10 +295,11 @@ const sha256 = (bytes: Uint8Array): Buffer => createHash('sha256').update(bytes)
 const titled = ({ title, summary }: Contract): string => `${title} (${summary === '' ? 'no volume or number' : summary})`;
 
 /** The self_breakglass reason: the operator's approval reference and the hashes approved with it; in nwfl-issue/3 also what the issue is called and who posts it. */
-const approvalReason = ({ format, issue, office, approval }: Bundle): string =>
+const approvalReason = ({ format, issue, office, approval, marks }: Bundle): string =>
   `Issue loader, approved as ${approval.reference}` +
   (format === FORMAT_V3 ? ` for everyone: ${titled(issueContract(issue))}, posted as ${office}` : '') +
-  `: marks sha256 ${approval.marksSha256}, public inputHash ${approval.publicInputHash}, members sha256 ${approval.membersSha256}` +
+  (marks.length === 0 ? `: ${NOTHING_TO_MARK} (marks sha256 ${approval.marksSha256})` : `: marks sha256 ${approval.marksSha256}`) +
+  `, public inputHash ${approval.publicInputHash}, members sha256 ${approval.membersSha256}` +
   (approval.linksSha256 === undefined ? '' : `, links sha256 ${approval.linksSha256}`) +
   (approval.revises === undefined ? '' : `, revises public sha256 ${approval.revises}, marks gone from public: ${inWords(approval.goneMarks)}, added marks not in public: ${inWords(approval.notInPublic)}`);
 

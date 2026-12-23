@@ -181,6 +181,8 @@ export interface V3Options {
   office?: string;
   reference?: string;
   marks?: Mark[];
+  /** approval.nothingToMark. */
+  nothingToMark?: unknown;
   publicPdf?: Uint8Array;
   membersPdf?: Uint8Array;
   links?: IssueLinks;
@@ -212,6 +214,7 @@ export async function v3Json(options: V3Options = {}): Promise<Record<string, un
       marksSha256: options.marksSha256 ?? marksSha256(marks),
       publicInputHash: options.publicInputHash ?? publicInputHash(pub, marks, links?.public ?? []),
       membersSha256: options.membersSha256 ?? membersSha,
+      ...(options.nothingToMark === undefined ? {} : { nothingToMark: options.nothingToMark }),
       ...(links === undefined ? {} : { linksSha256: linksSha256({ public: sha256(pub).toString('hex'), members: membersSha }, links) }),
     },
     pdfs: { public: Buffer.from(pub).toString('base64'), members: Buffer.from(members).toString('base64') },

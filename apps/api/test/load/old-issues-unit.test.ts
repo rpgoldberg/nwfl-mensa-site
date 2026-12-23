@@ -2,7 +2,7 @@
 // Every rule here needs no database. Every person here is made up.
 import { describe, expect, it } from 'vitest';
 import { EXTRAS, issueContract } from '../../src/load/issue.js';
-import { LoadError, parseBundle } from '../../src/load/load.js';
+import { LoadError, NOTHING_TO_MARK, parseBundle } from '../../src/load/load.js';
 import { LINKS, type V3Options, bundleJson, v3Json } from './bundle.js';
 
 type Json = Record<string, unknown>;
@@ -106,5 +106,27 @@ describe('the period, volume, number and extras of an older issue', () => {
     const said = refusal(withIn(await v3Json(), 'issue', fields));
     if (typeof message === 'string') expect(said).toBe(message);
     else expect(said).toMatch(message);
+  });
+});
+
+describe('a bundle with nothing to mark', () => {
+  it('is taken only when the approval says so in these words, and only with no marks', async () => {
+    expect(NOTHING_TO_MARK).toBe('every page was read and nothing needs a mark');
+    expect(parseBundle(await v3Json({ marks: [], nothingToMark: NOTHING_TO_MARK })).marks).toEqual([]);
+    expect(refusal(await v3Json({ marks: [] }))).toBe(`the bundle has no marks: approval.nothingToMark must say "${NOTHING_TO_MARK}"`);
+    for (const said of [true, '', null, 'nothing to mark', `${NOTHING_TO_MARK}.`]) expect(refusal(await v3Json({ marks: [], nothingToMark: said }))).toMatch(/^the bundle has no marks: approval\.nothingToMark must say /);
+    expect(refusal(await v3Json({ nothingToMark: NOTHING_TO_MARK }))).toBe('approval.nothingToMark says there is nothing to mark, and the bundle has 4 marks');
+  });
+
+  it('still needs a list of marks, and its hash approved', async () => {
+    const json = await v3Json({ marks: [], nothingToMark: NOTHING_TO_MARK });
+    expect(refusal(withIn(json, '', { marks: undefined }))).toBe('marks must be a list');
+    expect(refusal(withIn(json, 'approval', { marksSha256: 'a'.repeat(64) }))).toMatch(/^the marks are not the approved ones/);
+  });
+
+  it('is refused in the earlier formats, as ever', async () => {
+    const json = await bundleJson({ marks: [] });
+    expect(refusal(json)).toBe('the bundle has no marks: a public file is never loaded without them');
+    expect(refusal(withIn(json, 'approval', { nothingToMark: NOTHING_TO_MARK }))).toBe('approval: unknown field nothingToMark');
   });
 });
