@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import { LocalGroupStanding, MemberStatus, MembershipService, NameLock, OfficerCheck, OfficerTools } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MembershipVerifierService, VerificationOutcome as O } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
-import { type Api, startApi } from '../helpers/api.js';
+import { type Api, startApi, givenToChecker } from '../helpers/api.js';
 import { APP, APP_PW, live, urlFor } from '../helpers/pg.js';
 import { type Seeded, seedAccount } from '../helpers/standing.js';
 
@@ -54,7 +54,10 @@ describe.skipIf(!live)('NAME-LOCK', () => {
   };
   const m = (api: Api) => api.client(MembershipService);
   const profile = async (api: Api, token: string) => (await m(api).getMyAccount({}, as(token))).profile;
-  const report = (requestId: string, outcome: O, extra = {}) => on.client(MembershipVerifierService).reportVerification({ requestId, outcome, ...extra }, as('verifier'));
+  const report = async (requestId: string, outcome: O, extra = {}) => {
+    await givenToChecker(on, requestId);
+    return on.client(MembershipVerifierService).reportVerification({ requestId, outcome, ...extra }, as('verifier'));
+  };
 
   describe('switched on', () => {
     /** What a name change must leave as it was: the check's answers, the account and the standing it gives. */

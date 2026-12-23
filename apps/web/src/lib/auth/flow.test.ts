@@ -281,6 +281,28 @@ describe('completeSignIn: the callback', () => {
     if (out.kind === 'redirect') expect(readSession(jar(out.cookies), key, NOW, d.tokens)).toBeDefined();
   });
 
+  it('With no room for another sign-in, says it is not available and ends no one else\'s', async () => {
+    const d = deps({ tokens: new TokenStore(1) });
+    const other = newSession({ sub: 'user-9' }, NOW);
+    d.tokens.put(other.sid, { access_token: 'other' }, other.exp, { person: 'user-9', now: NOW });
+    const { cookieHeader, state } = await started(d);
+    expect(await completeSignIn(d, { url: url({ code: 'c', state }), cookieHeader })).toEqual({ kind: 'unavailable' });
+    expect(d.tokens.has(other.sid, NOW)).toBe(true);
+    expect(JSON.parse(d.lines.at(-1) as string)).toMatchObject({ level: 'error', msg: 'sign-in refused', reason: 'full' });
+  });
+
+  it('An eleventh sign-in of one person ends their own oldest', async () => {
+    const d = deps();
+    const sessions = [];
+    for (let i = 0; i < 11; i += 1) {
+      const { cookieHeader, state } = await started(d);
+      const out = await completeSignIn(d, { url: url({ code: 'c', state }), cookieHeader });
+      if (out.kind === 'redirect' && out.session) sessions.push(out.session.sid);
+    }
+    expect(sessions).toHaveLength(11);
+    expect(sessions.map((sid) => d.tokens.has(sid, NOW))).toEqual([false, ...Array.from({ length: 10 }, () => true)]);
+  });
+
   it('reads the groups under the configured chapter prefix (CF-ISO-0): mensa-nwfl-officers is an officer, a bare nwfl-officers is not', async () => {
     const signIn = async (prefix: string, groups: string[]) => {
       const d = deps({ setup: { enabled: true, config: { ...cfg, groupPrefix: prefix } } });
