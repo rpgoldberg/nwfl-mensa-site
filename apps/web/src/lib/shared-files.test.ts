@@ -328,6 +328,22 @@ describe('large files on their way from the API', () => {
     expect(log).toEqual(['a', 'small', 'b', 'c']);
   });
 
+  it('come in a row for each kind: a member does not wait behind the files of visitors, nor a visitor behind theirs', async () => {
+    const log: string[] = [];
+    const visitor = (n: number) => ({ who: `address ${n}`, signedIn: false });
+    const files = ['v1', 'v2', 'm1', 'm2'].map((name) => source(name, log));
+    const all = files.map((file, n) => openFile(file, n < 2 ? visitor(n) : person(String(n))));
+    await settle();
+    expect(log).toEqual(['v1', 'm1']);
+    files[2]?.come();
+    await all[2];
+    await settle();
+    expect(log).toEqual(['v1', 'm1', 'm2']);
+    for (const file of files) file.come();
+    for (const opened of await Promise.all(all)) if (opened.kind === 'pdf') opened.leave();
+    expect(log).toEqual(['v1', 'm1', 'm2', 'v2']);
+  });
+
   it('do not wait longer than a few seconds for one that does not come', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const log: string[] = [];

@@ -8,7 +8,7 @@
 // - Each person signed in, and each address of those who are not, has a share: of places, and of copies that are in
 //   memory because they came. Past it they wait in a line of their own; nobody else waits behind them.
 // - Signed-out readers together have a part of the whole, for their places and the copies they brought, and signed-in readers
-//   are let in before them. (Large files come from the API in one row for both: shared-files.ts.)
+//   are let in before them. (Large files come from the API in a row for each kind: shared-files.ts.)
 // - A part is kept for small files, one for signed-in readers and one for the others.
 // - A copy nobody reads any more rests for a moment (REST_MS), as the usual next step is the same file again:
 //   the viewer, then Download. It goes at once when its memory is wanted.

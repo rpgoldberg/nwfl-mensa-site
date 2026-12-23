@@ -22,14 +22,16 @@ const pause = () => new Promise((resolve) => setTimeout(resolve, 500 + Math.rand
 
 /**
  * Large files come from the API one after another, as each on its way takes more memory for a moment than its own
- * size. One that has not come after this long lets the next begin: a slow one keeps nobody waiting for long.
+ * size: those that signed-in readers are the first to ask for in one row, those of the others in another. One that
+ * has not come after this long lets the next begin.
  */
 export const ALONE_MS = 4_000;
-let turn: Promise<void> = Promise.resolve();
-function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  const before = turn;
+type Row = 'signed in' | 'signed out';
+const rows: Record<Row, Promise<void>> = { 'signed in': Promise.resolve(), 'signed out': Promise.resolve() };
+function inTurn<T>(row: Row, work: () => Promise<T>): Promise<T> {
+  const before = rows[row];
   let next = () => {};
-  turn = new Promise((resolve) => (next = resolve));
+  rows[row] = new Promise((resolve) => (next = resolve));
   return before.then(() => {
     const timer = setTimeout(next, ALONE_MS);
     return work().finally(() => {
@@ -70,9 +72,9 @@ class Copy {
   #source: ReadableStreamDefaultReader<Uint8Array> | undefined;
   readonly #ready: Promise<boolean | Error>;
 
-  constructor(named: Pick<Named, 'size'> & Partial<Named>, read: () => Promise<FileRead>, until: number, alone = named.size > ROOM.small.size) {
+  constructor(named: Pick<Named, 'size'> & Partial<Named>, read: () => Promise<FileRead>, until: number, row?: Row) {
     const load = () => this.#load(named, read, until);
-    this.#ready = (alone ? inTurn(load) : load()).then(
+    this.#ready = (row !== undefined && named.size > ROOM.small.size ? inTurn(row, load) : load()).then(
       (whole) => (this.whole = whole && !this.#dropped),
       (error: unknown) => (error instanceof ApiUnavailable && !(error instanceof ApiBusy) ? false : (error as Error)),
     );
@@ -174,7 +176,7 @@ export async function openFile(source: FileSource, asker: Asker, gone?: AbortSig
       if (named.kind !== 'pdf') return named;
       const { size } = named;
       const now = named;
-      stay = await room.enter(asker, keyOf(source.id, now), size, () => new Copy(now, source.read, until), until - Date.now(), gone);
+      stay = await room.enter(asker, keyOf(source.id, now), size, () => new Copy(now, source.read, until, asker.signedIn ? 'signed in' : 'signed out'), until - Date.now(), gone);
       if (stay === undefined) return busy();
       if (stay.waited) counts.waited++;
       if (!stay.first) counts.shared++;
@@ -214,7 +216,7 @@ export async function openOwn(file: Extract<FileRead, { kind: 'pdf' }>, asker: A
   counts.asked++;
   sayLater();
   const { size, filename } = file;
-  const stay = await room.enter(asker, `own ${++alone}`, size, () => new Copy(file, () => Promise.resolve(file), 0, false), 0, gone);
+  const stay = await room.enter(asker, `own ${++alone}`, size, () => new Copy(file, () => Promise.resolve(file), 0), 0, gone);
   if (stay === undefined) {
     await file.body.cancel().catch(() => undefined);
     if (gone?.aborted) return { kind: 'left' };
