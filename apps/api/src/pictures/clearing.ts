@@ -7,19 +7,21 @@
 //   1 mark      pictures that no version under way shows, a day after they came:
 //               uploads that never ended, or whose saving got no answer
 //               (picture_clear_unused). What a restore needs is kept.
-//   2 compare   the store's list with the database. The list comes first: an
+//   2 erase     every removed picture's file, MAX_DELETES a night in all. The mark is
+//               the database's own, so this asks nothing of the store's list and
+//               never waits for it.
+//   3 compare   the store's list with the database. The list comes first: an
 //               upload reserves its id before the store hears of it, so it is
-//               known by the time the database is asked.
-//   3 erase     every removed picture's file, also one that is back in the store
-//               after its erasure; and an id nobody knows on the third night it
-//               is seen, two days after the first. MAX_DELETES a night.
+//               known by the time the database is asked. A removed picture that is
+//               still or again there is deleted again, and an id nobody knows on
+//               the third night it is seen, two days after the first.
 //
-// Between 2 and 3 stand the brakes. A database put back from a backup does not know
-// its newest pictures, and a store can answer with too little. So nothing at all is
-// deleted that night when the list is no list, more than MAX_STRANGERS ids are
-// unknown, more than a tenth of the pictures in use are missing, or it is shorter
-// than half of the last one. A picture that is in use is never deleted, whatever
-// the list says.
+// Before anything is deleted by the comparison stand the brakes. A database put back
+// from a backup does not know its newest pictures, and a store can answer with too
+// little. So the comparison ends there when the list is no list, more than
+// MAX_STRANGERS ids are unknown, more than a tenth of the pictures in use are
+// missing, or it is shorter than half of the last one. A picture that is in use is
+// never deleted, whatever the list says.
 //
 // The log has counts, never an id; each picture has its row in the audit trail. A
 // night that fails is not repeated: the next one finds the same work.
@@ -63,7 +65,7 @@ export interface Night {
   /** Ids nobody knows; and removed pictures that were in the store again. */
   strangers: number;
   back: number;
-  /** Why nothing, or nothing more, was deleted. */
+  /** Why the night ended early: from here on nothing was deleted. */
   stopped: 'store' | 'list' | 'strangers' | 'missing' | 'shorter' | 'stopping' | undefined;
 }
 
@@ -106,10 +108,36 @@ export async function clearNight({ db, logger, store, signal }: ClearingDeps, ni
     logger.warn({ night, reason: StoreError.from(error).reason, marked: done.marked, erased: done.erased }, 'the picture store could not be cleared');
     return finish();
   };
-  const brake = (why: NonNullable<Night['stopped']>): Promise<Night> => {
+  const brake = (why: NonNullable<Night['stopped']>, since?: string): Promise<Night> => {
     done.stopped = why;
-    logger.error({ night, why, listed: done.listed, strangers: done.strangers, missing: done.missing }, 'the picture store was not cleared: its list cannot be right');
+    logger.error({ night, why, listed: done.listed, strangers: done.strangers, missing: done.missing, erased: done.erased, ...(since === undefined ? {} : { since }) }, 'the picture store was not compared: its list cannot be right');
     return finish();
+  };
+
+  const over = (): Promise<Night> => {
+    const { stopped, ...counts } = done;
+    logger.info({ night, ...counts, ...(stopped === undefined ? {} : { stopped }) }, 'the picture store was cleared');
+    return finish();
+  };
+  let spent = 0;
+  /** `run` for each, while the night has deletes left; its end, when the store is away or the process stops. One the store refuses is counted, and passed. */
+  const each = async (ids: readonly string[], run: (id: string) => Promise<void>): Promise<Night | undefined> => {
+    for (const id of ids) {
+      if (spent === MAX_DELETES) return undefined;
+      if (signal?.aborted === true) {
+        done.stopped = 'stopping';
+        return over();
+      }
+      spent += 1;
+      try {
+        await run(id);
+      } catch (error) {
+        if (!(error instanceof StoreError)) throw error;
+        if (error.reason === 'UNAVAILABLE' || error.reason === 'TIMED_OUT') return away(error);
+        done.failed += 1;
+      }
+    }
+    return undefined;
   };
 
   const { rows: sets } = await db.query<{ item_id: string }>(
@@ -121,6 +149,16 @@ export async function clearNight({ db, logger, store, signal }: ClearingDeps, ni
     const { rows } = await inTransaction(db, (client) => client.query<{ n: number }>(`SELECT picture_clear_unused($1, $2) AS n`, [item_id, traceId()]));
     done.marked += rows[0]!.n;
   }
+
+  const { rows: marked } = await db.query<{ id: string }>(`SELECT id FROM picture WHERE removed_at IS NOT NULL AND store_erased_at IS NULL ORDER BY removed_at, id LIMIT $1`, [MAX_DELETES]);
+  const ended = await each(
+    marked.map(({ id }) => id),
+    async (id) => {
+      await eraseInStore({ db, store }, id);
+      done.erased += 1;
+    },
+  );
+  if (ended !== undefined) return ended;
 
   const { rows: used } = await db.query<{ id: string }>(`SELECT id FROM picture WHERE stored_at IS NOT NULL AND removed_at IS NULL`);
   let there: Set<string> | undefined;
@@ -140,59 +178,46 @@ export async function clearNight({ db, logger, store, signal }: ClearingDeps, ni
   done.strangers = strangers.length;
   // One removed since it was looked up is missed by nobody.
   done.missing = used.filter(({ id }) => !there.has(id) && facts.get(id)?.removed === false).length;
-  if (strangers.length > MAX_STRANGERS) return brake('strangers');
+  /** Writes down tonight's strangers, and forgets those that are gone. A night counts as a look only when `looked`: not while there are too many. */
+  const note = (looked: boolean): Promise<{ due: string[]; since: string }> =>
+    inTransaction(db, async (client) => {
+      await client.query(`DELETE FROM picture_stray WHERE NOT id = ANY ($1::uuid[])`, [strangers]);
+      await client.query(
+        `INSERT INTO picture_stray AS s (id, first_night, last_night) SELECT id, $2::date, $2::date FROM unnest($1::uuid[]) AS id
+           ON CONFLICT (id) DO UPDATE SET last_night = greatest(s.last_night, EXCLUDED.last_night), nights = s.nights + ($3 AND EXCLUDED.last_night > s.last_night)::int`,
+        [strangers, night, looked],
+      );
+      const { rows } = await client.query<{ id: string; due: boolean; since: string }>(`SELECT id, nights >= $1 AND first_night <= $2::date AS due, min(first_night) OVER ()::text AS since FROM picture_stray`, [NIGHTS, addDays(night, -2)]);
+      return { due: rows.filter((row) => row.due).map(({ id }) => id), since: rows[0]?.since ?? night };
+    });
+  if (strangers.length > MAX_STRANGERS) return brake('strangers', (await note(false)).since);
   if (done.missing * 10 > used.length) return brake('missing');
   left = there.size;
   const last = (await db.query<{ listed: number }>(`SELECT listed FROM picture_clearing WHERE listed IS NOT NULL AND night < $1 ORDER BY night DESC LIMIT 1`, [night])).rows[0]?.listed ?? 0;
   if (there.size * 2 < last) return brake('shorter');
   if (done.missing > 0) logger.warn({ night, missing: done.missing }, 'pictures in use are missing in the picture store');
 
-  const due = await inTransaction(db, async (client) => {
-    await client.query(`DELETE FROM picture_stray WHERE NOT id = ANY ($1::uuid[])`, [strangers]);
-    await client.query(
-      `INSERT INTO picture_stray AS s (id, first_night, last_night) SELECT id, $2::date, $2::date FROM unnest($1::uuid[]) AS id
-         ON CONFLICT (id) DO UPDATE SET last_night = greatest(s.last_night, EXCLUDED.last_night), nights = s.nights + (EXCLUDED.last_night > s.last_night)::int`,
-      [strangers, night],
-    );
-    return (await client.query<{ id: string }>(`SELECT id FROM picture_stray WHERE nights >= $1 AND first_night <= $2::date`, [NIGHTS, addDays(night, -2)])).rows.map(({ id }) => id);
-  });
+  const { due } = await note(true);
   if (strangers.length > 0) logger.warn({ night, strangers: strangers.length, due: due.length }, 'the picture store has pictures nobody knows');
 
-  const { rows: open } = await db.query<{ id: string }>(`SELECT id FROM picture WHERE removed_at IS NOT NULL AND store_erased_at IS NULL ORDER BY removed_at, id LIMIT $1`, [MAX_DELETES]);
   const back = known.filter((row) => row.removed && row.erased && there.has(row.id)).map(({ id }) => id);
-  const work = [
-    ...open.map(({ id }) => ({ id, run: () => eraseInStore({ db, store }, id), count: () => (done.erased += 1) })),
-    ...back.map((id) => ({ id, run: async () => void (await store.delete(id)), count: () => (done.back += 1) })),
-    ...due.map((id) => ({
-      id,
-      run: async () => {
-        await store.delete(id);
-        await inTransaction(db, async (client) => {
-          await client.query(`DELETE FROM picture_stray WHERE id = $1`, [id]);
-          await client.query(`INSERT INTO audit_event (trace_id, actor_kind, actor_sub, action, subject_kind, subject_id, to_state) VALUES ($1, 'system', 'system:picture-clearing', 'picture_stranger_deleted', 'picture', $2, 'removed')`, [traceId(), id]);
-        });
-      },
-      count: () => (done.erased += 1),
-    })),
-  ].slice(0, MAX_DELETES);
-  for (const { id, run, count } of work) {
-    if (signal?.aborted === true) {
-      done.stopped = 'stopping';
-      break;
-    }
-    try {
-      await run();
-      count();
-      if (there.has(id)) left -= 1;
-    } catch (error) {
-      if (!(error instanceof StoreError)) throw error;
-      if (error.reason === 'UNAVAILABLE' || error.reason === 'TIMED_OUT') return away(error);
-      done.failed += 1;
-    }
-  }
-  const { stopped, ...counts } = done;
-  logger.info({ night, ...counts, ...(stopped === undefined ? {} : { stopped }) }, 'the picture store was cleared');
-  return finish();
+  const again = await each(back, async (id) => {
+    await store.delete(id);
+    done.back += 1;
+    left = (left as number) - 1;
+  });
+  if (again !== undefined) return again;
+  const gone = await each(due, async (id) => {
+    await store.delete(id);
+    await inTransaction(db, async (client) => {
+      await client.query(`DELETE FROM picture_stray WHERE id = $1`, [id]);
+      await client.query(`INSERT INTO audit_event (trace_id, actor_kind, actor_sub, action, subject_kind, subject_id, to_state) VALUES ($1, 'system', 'system:picture-clearing', 'picture_stranger_deleted', 'picture', $2, 'removed')`, [traceId(), id]);
+    });
+    done.erased += 1;
+    left = (left as number) - 1;
+  });
+  if (gone !== undefined) return gone;
+  return over();
 }
 
 export interface Clearing {

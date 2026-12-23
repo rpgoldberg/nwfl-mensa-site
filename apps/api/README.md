@@ -209,12 +209,13 @@ and its texts out of every version; who may, and for which reasons, is decided i
 the database (`picture_take_down`). Its file is deleted in the store right after.
 Whatever is still there is found by the nightly clearing
 (`src/pictures/clearing.ts`), which this process runs from three in the morning
-on, Central: it deletes the files of removed and never used pictures, and what
-the store has and the database does not know, on the third night. When the
-store's list cannot be right it deletes nothing and logs one line at `error`,
-"the picture store was not cleared", with the reason in `why`: `list`,
-`strangers`, `missing` or `shorter`. Then somebody has to look, above all after
-the database was put back from a backup.
+on, Central. The file of every removed or never used picture is deleted each
+night. Then the store's list is compared with the database, and what the
+database does not know is deleted on the third night. When the list cannot be
+right, only the comparison stops, with one line at `error`, "the picture store
+was not compared", and the reason in `why`: `list`, `strangers`, `missing` or
+`shorter`. Then somebody has to look, above all after the database was put back
+from a backup; with `strangers` the line says how many and since which night.
 
 `proto/nwfl/mensa/v1` holds the API: `EventService`, `ContentService`,
 `MembershipService`, `NewsletterService`, `MembershipVerifierService`,

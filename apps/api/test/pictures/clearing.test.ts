@@ -144,14 +144,13 @@ describe.skipIf(!live)('the nightly clearing', () => {
     it('goes on the next night when the store was away: one line, and what was marked stays marked', async () => {
       const { ids } = await published(12);
       await removed([ids[0]!]);
-      instead = { list: () => Promise.reject(new StoreError('UNAVAILABLE', false)) };
+      instead = { list: () => Promise.reject(new StoreError('UNAVAILABLE', false)), delete: () => Promise.reject(new StoreError('UNAVAILABLE', false)) };
       expect(await clear()).toMatchObject({ erased: 0, stopped: 'store' });
       expect(lines()).toEqual([expect.objectContaining({ msg: 'the picture store could not be cleared', reason: 'UNAVAILABLE' })]);
-      instead = { delete: () => Promise.reject(new StoreError('UNAVAILABLE', false)) };
-      expect(await clear()).toMatchObject({ erased: 0, stopped: 'store' });
       expect(await erased(ids[0]!)).toBe(false);
-      instead = {};
-      expect(await clear()).toMatchObject({ erased: 1, stopped: undefined });
+      // What is marked goes though the list cannot be had.
+      instead = { list: () => Promise.reject(new StoreError('UNAVAILABLE', false)) };
+      expect(await clear()).toMatchObject({ erased: 1, stopped: 'store' });
       expect(has(ids[0]!)).toBe(false);
     });
 
@@ -166,7 +165,7 @@ describe.skipIf(!live)('the nightly clearing', () => {
       const { ids } = await published(12);
       await removed([ids[0]!]);
       instead = { delete: () => Promise.resolve(6) };
-      expect(await clear()).toMatchObject({ erased: 1, back: 0 });
+      expect(await clear()).toMatchObject({ erased: 1, back: 1 });
       expect([await erased(ids[0]!), has(ids[0]!)]).toEqual([true, true]);
       instead = {};
       expect(await clear()).toMatchObject({ erased: 0, back: 1 });
@@ -247,42 +246,52 @@ describe.skipIf(!live)('the nightly clearing', () => {
   });
 
   describe('BRAKES', () => {
-    const stoppedBy = async (why: string, over: Partial<ClearingDeps> = {}) => {
+    /** The comparison is stopped; what is marked removed, `gone`, is erased all the same, and nothing else. */
+    const stoppedBy = async (why: string, gone: string[] = []) => {
       deleted = [];
-      expect(await clear(undefined, over)).toMatchObject({ erased: 0, stopped: why });
-      expect(deleted).toEqual([]);
-      expect(lines().at(-1)).toMatchObject({ level: 'error', msg: 'the picture store was not cleared: its list cannot be right', why });
+      expect(await clear()).toMatchObject({ erased: gone.length, back: 0, stopped: why });
+      expect(deleted).toEqual(gone);
+      for (const id of gone) expect(await erased(id)).toBe(true);
+      expect(lines().at(-1)).toMatchObject({ level: 'error', msg: 'the picture store was not compared: its list cannot be right', why });
     };
 
-    it('deletes nothing when more than ten are unknown, as after a database is put back', async () => {
+    it('deletes no stranger when more than ten are unknown, as after a database is put back', async () => {
       const { ids } = await published(12);
       await removed([ids[0]!]);
       for (let at = 0; at < 11; at += 1) await inStore(randomUUID());
-      for (let at = 0; at < 4; at += 1) await stoppedBy('strangers');
-      expect(fake.objects.size).toBe(23 * 6);
+      await stoppedBy('strangers', [ids[0]!]);
+      for (let at = 0; at < 3; at += 1) await stoppedBy('strangers');
+      expect(fake.objects.size).toBe(22 * 6);
+      // The line says how many, and since which night.
+      expect(lines().at(-1)).toMatchObject({ strangers: 11, since: '2027-01-01' });
+      // Once somebody has looked and one is gone, the ten that are left still wait two nights more.
+      const one = (await api.pool.query<{ id: string }>(`SELECT id FROM picture_stray LIMIT 1`)).rows[0]!.id;
+      await real.delete(one);
+      expect(await clear()).toMatchObject({ strangers: 10, erased: 0, stopped: undefined });
+      expect(await clear()).toMatchObject({ strangers: 10, erased: 10 });
     });
 
-    it('deletes nothing when more than a tenth of what is in use is missing, or the list is empty', async () => {
+    it('compares nothing when more than a tenth of what is in use is missing, or the list is empty', async () => {
       const { ids } = await published(20);
       await removed([ids[0]!]);
       const without = (gone: number) => ({ list: () => Promise.resolve({ ids: ids.slice(gone), next: '' }) });
       instead = without(4);
-      await stoppedBy('missing');
+      await stoppedBy('missing', [ids[0]!]);
       instead = { list: () => Promise.resolve({ ids: [], next: '' }) };
       await stoppedBy('missing');
       // One in 19 is no tenth: counted, and the night goes on.
       instead = without(2);
-      expect(await clear()).toMatchObject({ missing: 1, erased: 1, stopped: undefined });
+      expect(await clear()).toMatchObject({ missing: 1, erased: 0, stopped: undefined });
       expect(lines().some((line) => line['msg'] === 'pictures in use are missing in the picture store' && line['missing'] === 1)).toBe(true);
     });
 
-    it("deletes nothing when the list is shorter than half of last night's, and compares with the last night that had one", async () => {
-      const { ids } = await published(2);
+    it("compares nothing when the list is shorter than half of last night's, and compares with the last night that had one", async () => {
+      const { ids } = await published(3);
       await past(`INSERT INTO picture_clearing (night, finished_at, listed) VALUES ('2026-12-30', now(), 5), ('2026-12-31', now(), NULL)`);
       await removed([ids[0]!]);
-      await stoppedBy('shorter');
+      await stoppedBy('shorter', [ids[0]!]);
       // The next night has the shorter list to compare with.
-      expect(await clear()).toMatchObject({ erased: 1, stopped: undefined });
+      expect(await clear()).toMatchObject({ erased: 0, stopped: undefined });
     });
 
     it.each<[string, () => ReturnType<PictureStore['list']>]>([
@@ -290,11 +299,11 @@ describe.skipIf(!live)('the nightly clearing', () => {
       ['ids that are none', () => Promise.resolve({ ids: ['../x'], next: '' })],
       ['one id twice', () => Promise.resolve({ ids: ['0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20', '0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20'], next: '' })],
       ['no end of new pages', (() => { let at = 0; return () => Promise.resolve({ ids: [], next: `page ${(at += 1)}` }); })()],
-    ])('deletes nothing for a list of %s', async (_what, list) => {
+    ])('compares nothing with a list of %s', async (_what, list) => {
       const { ids } = await published(12);
       await removed([ids[0]!]);
       instead = { list };
-      await stoppedBy('list');
+      await stoppedBy('list', [ids[0]!]);
     });
   });
 
