@@ -14,6 +14,7 @@ import Base from '../../../layouts/Base.astro';
 import { AlreadyMade, EditorRefused, FormUsed, type EditorItem, NotAllowed, SignInAgain, editorAdmits, editorApi, editorReader } from '../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
+import { todayCentral } from '../../../lib/calendar';
 import { DAY_ONE_KINDS, TITLE_MAX, parseNewItem } from '../../../lib/editor/form';
 import { createWithSlug } from '../../../lib/editor/slug';
 import { KIND_WORDS } from '../../../lib/editor/status';
@@ -87,10 +88,10 @@ if (Astro.request.method === 'POST' && problem === undefined && offices.length >
         if (untouched && made.kind === kind && made.officeId === officeId && sameTexts([[title, madeTitle]])) return Astro.redirect(`${EDIT_LINKS.edit(made.id)}?made=already`, 303);
         notice = madeBefore(madeTitle, 'item');
         look = { href: EDIT_LINKS.edit(made.id), label: 'Open that item' };
-        newId = nextId(newId, session.sub);
+        newId = nextId(newId, session.sub, todayCentral(new Date()), values);
       } else if (error instanceof FormUsed) {
         notice = USED_BEFORE;
-        newId = nextId(newId, session.sub);
+        newId = nextId(newId, session.sub, todayCentral(new Date()), values);
       } else if (unsure !== undefined) ({ notice, look } = unsure);
       else if (error instanceof NotAllowed) problem = 'not-allowed';
       else if (error instanceof EditorRefused) refused = error.reason;

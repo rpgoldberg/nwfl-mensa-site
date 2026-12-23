@@ -180,11 +180,11 @@ if (Astro.request.method === 'POST' && (view === 'form' || view === 'sign-in')) 
             if (sameSeries(asked(''), made)) return Astro.redirect(`${EVENTS_PATH}?series=already`, 303);
             notice = madeBefore(made.title, 'event');
             look = { href: seriesPathOf(made.id), label: 'Open that event' };
-            newId = nextId(newId, session.sub);
+            newId = nextId(newId, session.sub, today, values);
             Astro.response.status = 409;
           } else if (error instanceof FormUsed) {
             notice = USED_BEFORE;
-            newId = nextId(newId, session.sub);
+            newId = nextId(newId, session.sub, today, values);
             Astro.response.status = 409;
           } else refused(error);
         }

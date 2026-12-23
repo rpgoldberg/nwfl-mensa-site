@@ -23,10 +23,12 @@ describe("a new thing's id", () => {
     expect(one.headers.get('location')).not.toBe(two.headers.get('location'));
   });
   it('the one after a used one is always the same, and is nobody else\'s', () => {
-    const next = nextId(ID, 'sunny');
+    const typed = { title: 'Picnic' };
+    const next = nextId(ID, 'sunny', '2027-01-09', typed);
     expect(idIn(new URL(formAt('https://club.example/new', next)))).toBe(next);
-    expect(nextId(ID, 'sunny')).toBe(next);
-    expect(new Set([ID, next, nextId(next, 'sunny'), nextId(ID, 'wren')]).size).toBe(4);
+    expect(nextId(ID, 'sunny', '2027-01-09', { title: 'Picnic' })).toBe(next);
+    const others = [nextId(next, 'sunny', '2027-01-09', typed), nextId(ID, 'wren', '2027-01-09', typed), nextId(ID, 'sunny', '2027-01-10', typed), nextId(ID, 'sunny', '2027-01-09', { title: 'Dinner' })];
+    expect(new Set([ID, next, ...others]).size).toBe(6);
   });
   it("a refused id is told by the API's own words", () => {
     expect(readFileSync(new URL('../../../api/src/db/new-id.ts', import.meta.url), 'utf8')).toContain(`'${ID_IN_USE}'`);

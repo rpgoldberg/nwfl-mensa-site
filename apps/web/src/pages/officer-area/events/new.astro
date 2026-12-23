@@ -105,11 +105,11 @@ if (Astro.request.method === 'POST' && (view === 'form' || view === 'sign-in')) 
         if (sameOneOff(occurrence, made)) return Astro.redirect(`${editPathOf(made.id)}?saved=already`, 303);
         notice = madeBefore(made.title, 'event');
         look = { href: editPathOf(made.id), label: 'Open that event' };
-        newId = nextId(newId, session.sub);
+        newId = nextId(newId, session.sub, today, values);
         Astro.response.status = 409;
       } else if (error instanceof FormUsed) {
         notice = USED_BEFORE;
-        newId = nextId(newId, session.sub);
+        newId = nextId(newId, session.sub, today, values);
         Astro.response.status = 409;
       } else if (unsure !== undefined) {
         ({ notice, look } = unsure);

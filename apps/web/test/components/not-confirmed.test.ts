@@ -28,7 +28,6 @@ import { Area, EventCategory, EventOccurrenceSchema, EventSeriesSchema, EventVis
 import { ApiUnavailable } from '../../src/lib/api/client';
 import { AlreadyMade, FormUsed } from '../../src/lib/api/editor';
 import { NotConfirmed } from '../../src/lib/api/saving';
-import { nextId } from '../../src/lib/new-id';
 
 const ID = '6a1f0c8e-1b2c-4d3e-8f40-5a6b7c8d9e0f';
 const OFFICE = { id: '11111111-1111-4111-8111-111111111111', slug: 'president', title: 'President' };
@@ -46,7 +45,7 @@ const signup = { requestId: ID, displayName: 'Wren Waiting', email: 'wren@exampl
 const queue = { signupQueue: { requests: [signup], lateChecks: [] }, listRejectedSignups: [] };
 const EVENT_FORM = { title: 'Picnic', date: '2027-01-09', time: '12:00', status: 'scheduled', statusNote: '', venue: '', detail: 'Bring a chair.', url: '', visibility: 'public', office: OFFICE.id };
 
-const SERIES_FORM = { step: 'save', title: 'Lunch', kind: 'lunch', repeat: 'weekly', 'day-WE': 'on', ends: 'never', startsOn: '2027-01-06', time: '11:30', length: '60', venue: '', area: 'okaloosa', description: '', visibility: 'public', office: OFFICE.id };
+const SERIES_FORM = { step: 'save', title: 'Lunch', kind: 'lunch', repeat: 'weekly', 'day-WE': 'on', ends: 'never', startsOn: '2027-02-03', time: '11:30', length: '60', venue: '', area: 'okaloosa', description: '', visibility: 'public', office: OFFICE.id };
 
 interface Save {
   page: string;
@@ -223,9 +222,54 @@ describe('a form for something new', () => {
     for (const used of [new AlreadyMade('x', made as never), new FormUsed('x')]) {
       fake.fail = used;
       const next = [await post(page, form, READS, id), await post(page, form, READS, id)].map((p) => idOf(p.main));
-      expect(next[0]).toBe(nextId(ID, session.sub));
+      expect(next[0]).toBeDefined();
+      expect(next[0]).not.toBe(ID);
       expect(next[1]).toBe(next[0]);
     }
+  });
+
+  it.each([['an event', EVENT.page, ID, EVENT.form, 'detail'], ['a recurring event', 'officer-area/events/series/[id]', 'new', SERIES_FORM, 'description'], ['a piece', PIECE.page, ID, PIECE.form, 'title']] as const)('%s: an old address used again and again takes one more press each time, not one for every earlier use', async (_n, page, id, form, field) => {
+    fake.fail = new FormUsed('x');
+    const next = async (text: string) => idOf((await post(page, { ...form, [field]: text }, READS, id)).main);
+    const [first, other] = [await next('One'), await next('Two')];
+    expect(other).not.toBe(first);
+    vi.setSystemTime(new Date('2027-01-05T18:00:00Z'));
+    expect(await next('One')).not.toBe(first);
+    // Late in the evening, Central: the same day still, though not in Greenwich.
+    vi.setSystemTime(new Date('2027-01-06T05:30:00Z'));
+    const evening = await next('One');
+    vi.setSystemTime(new Date('2027-01-05T23:30:00Z'));
+    expect(await next('One')).toBe(evening);
+  });
+
+  it('six events from one old address, against an API that keeps them: one press for the first, two for each other; pressed again, there once', async () => {
+    const kept = new Map<string, string>();
+    const press = async (title: string, query: string) => {
+      fake.sent = [];
+      fake.fail = () => {
+        const newId = (fake.sent[0]!.args[2] as { newId: string }).newId;
+        const before = kept.get(newId);
+        if (before !== undefined) return new AlreadyMade('SaveOccurrence', create(EventOccurrenceSchema, { ...event, detail: 'Bring a chair.', id: newId, title: before }));
+        kept.set(newId, title);
+        return new NotConfirmed('SaveOccurrence');
+      };
+      return post(EVENT.page, { ...EVENT.form, title }, READS, ID, query);
+    };
+    const presses = async (title: string) => {
+      let query = `?form=${ID}`;
+      for (let n = 1; ; n += 1) {
+        const page = await press(title, query);
+        if (page.status !== 409) return n;
+        query = `?form=${idOf(page.main)}`;
+      }
+    };
+    const titles = ['One', 'Two', 'Three', 'Four', 'Five', 'Six'];
+    const needed: number[] = [];
+    for (const title of titles) needed.push(await presses(title));
+    expect(needed).toEqual([1, 2, 2, 2, 2, 2]);
+    // The choice page shown again by Back, and its button pressed again.
+    await presses('Two');
+    expect([...kept.values()]).toEqual(titles);
   });
 
   it('an old address opened again weeks later, and used for another event: names the first, then adds the new one under an id of its own', async () => {

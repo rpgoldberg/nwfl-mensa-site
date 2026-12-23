@@ -80,8 +80,8 @@ test('changed before it is sent again: names the first, keeps what was typed, an
   await expect(page).toHaveURL(/\/officer-area\/events\/[0-9a-f-]{36}\?saved=1$/);
 });
 
-test('an old address used for another event, and used so again: the other is there once', async ({ page }, info) => {
-  const [first, second] = [`Marsh walk ${info.project.name}`, `Pier walk ${info.project.name}`];
+test('an old address used for two other events, two presses each, and for one of them again: each is there once', async ({ page }, info) => {
+  const [first, second, third] = [`Marsh walk ${info.project.name}`, `Pier walk ${info.project.name}`, `Dock walk ${info.project.name}`];
   await page.goto('/');
   await signIn(page, 'officer');
   await page.goto('/officer-area/events/new');
@@ -92,14 +92,14 @@ test('an old address used for another event, and used so again: the other is the
   };
   await add(first);
   await expect(page).toHaveURL(/\?saved=1$/);
-  for (const said of ['saved=1', 'saved=already']) {
-    await add(second);
+  for (const [title, said] of [[second, 'saved=1'], [third, 'saved=1'], [second, 'saved=already']] as const) {
+    await add(title);
     await expect(page.getByRole('alert')).toContainText(`You already used this form to add “${first}”. What you typed is still here.`);
     await page.getByRole('button', { name: 'Add the event' }).click();
     await expect(page).toHaveURL(new RegExp(`\\?${said}$`));
   }
   await page.goto('/officer-area/events');
-  for (const title of [first, second]) await expect(page.getByRole('link', { name: `Change ${title}` })).toHaveCount(1);
+  for (const title of [first, second, third]) await expect(page.getByRole('link', { name: `Change ${title}` })).toHaveCount(1);
 });
 
 test('a column with the same title every month: an old address never opens last month as if new', async ({ page }, info) => {
