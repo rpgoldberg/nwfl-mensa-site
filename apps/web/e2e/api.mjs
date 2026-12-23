@@ -733,7 +733,7 @@ const SIGNUP_QUEUE = [
   { requestId: 'b1000000-0000-4000-8000-000000000004', firstName: 'Blair', lastName: 'Example', membershipNumber: '000011004', sub: APPROVER_SUBJECT, displayName: 'Blair Example', email: 'blair@example.org', route: AccountRoute.SIGNUP, verification: Verification.UNCHECKED, createdAt: new Date('2026-11-03T15:00:00Z') },
   // VET: an email the membership verification service did not confirm, and a number an earlier sign-up (Jordan Firstclaim, approved, no longer queued) claimed first.
   { requestId: 'b1000000-0000-4000-8000-000000000005', firstName: 'Dana', lastName: 'Mismatch', membershipNumber: '000011005', sub: '00000000-0000-4000-8000-0000000001e5', displayName: 'Dana Mismatch', email: 'dana@example.org', route: AccountRoute.SIGNUP, verification: Verification.EMAIL_MISMATCH, verifiedOn: { year: 2026, month: 11, day: 4 }, createdAt: new Date('2026-11-04T15:00:00Z') },
-  { requestId: 'b1000000-0000-4000-8000-000000000006', firstName: 'Drew', lastName: 'Secondclaim', membershipNumber: '000011006', sub: '00000000-0000-4000-8000-0000000001e6', displayName: 'Drew Secondclaim', email: 'drew@example.org', route: AccountRoute.SIGNUP, verification: Verification.DUPLICATE_CLAIM, verifiedOn: { year: 2026, month: 11, day: 4 }, createdAt: new Date('2026-11-04T16:00:00Z'), earlierClaim: { displayName: 'Jordan Firstclaim', email: 'jordan.first@example.org', signedUpAt: new Date('2026-10-28T15:00:00Z'), firstName: 'Jordie', lastName: 'Firstclaim', membershipNumber: '000011006', confirmed: { firstName: 'Jordan', lastName: 'Firstclaim' } } },
+  { requestId: 'b1000000-0000-4000-8000-000000000006', firstName: 'Drew', lastName: 'Secondclaim', membershipNumber: '000011006', sub: '00000000-0000-4000-8000-0000000001e6', displayName: 'Drew Secondclaim', email: 'drew@example.org', route: AccountRoute.SIGNUP, verification: Verification.DUPLICATE_CLAIM, verifiedOn: { year: 2026, month: 11, day: 4 }, createdAt: new Date('2026-11-04T16:00:00Z'), earlierClaim: { displayName: 'Jordan Firstclaim', email: 'jordan.first@example.org', signedUpAt: new Date('2026-10-28T15:00:00Z'), firstName: 'Jordie', lastName: 'Firstclaim', membershipNumber: '000011006', confirmed: { firstName: 'Jordan', lastName: 'Firstclaim' }, verification: Verification.VERIFIED_LOCAL, verifiedOn: { year: 2026, month: 10, day: 29 }, approved: true }, numberTaken: true },
   // VET fix 1 (N2): a number an earlier sign-up claimed, since rejected: the API sends no name, only that it is closed.
   { requestId: 'b1000000-0000-4000-8000-000000000007', firstName: 'Eli', lastName: 'Thirdclaim', membershipNumber: '000011007', sub: '00000000-0000-4000-8000-0000000001e7', displayName: 'Eli Thirdclaim', email: 'eli@example.org', route: AccountRoute.SIGNUP, verification: Verification.DUPLICATE_CLAIM, verifiedOn: { year: 2026, month: 11, day: 5 }, createdAt: new Date('2026-11-05T15:00:00Z'), earlierClaim: { displayName: '', closed: true, signedUpAt: new Date('2026-10-20T15:00:00Z') } },
   // OFFICER-VERIFY (as the API switched on): an invited officer the check did not find (no Approve: reject it), and a local match in a group name the site does not know (approved as a guest).
@@ -744,7 +744,13 @@ const SIGNUP_QUEUE = [
   // Two the check has not answered: one in its first day, and one past it (approved only with the box ticked).
   { requestId: 'b1000000-0000-4000-8000-00000000000b', firstName: 'Wren', lastName: 'Waiting', membershipNumber: '000011011', sub: '00000000-0000-4000-8000-0000000001eb', displayName: 'Wren Waiting', email: 'wren@example.org', route: AccountRoute.SIGNUP, verification: Verification.UNCHECKED, createdAt: new Date('2026-11-08T15:00:00Z'), handApproval: HandApproval.OPEN, awaitingCheck: true },
   { requestId: 'b1000000-0000-4000-8000-00000000000c', firstName: 'Zuri', lastName: 'Unanswered', membershipNumber: '000011012', sub: '00000000-0000-4000-8000-0000000001ec', displayName: 'Zuri Unanswered', email: 'zuri@example.org', route: AccountRoute.SIGNUP, verification: Verification.UNCHECKED, createdAt: new Date('2026-11-08T16:00:00Z'), handApproval: HandApproval.OPEN },
+  // One number, one member: two who wait on the same one, each shown on the other's card.
+  { requestId: 'b1000000-0000-4000-8000-00000000000d', firstName: 'Tess', lastName: 'Firsttwin', membershipNumber: '000011013', sub: '00000000-0000-4000-8000-0000000001ed', displayName: 'Tess Firsttwin', email: 'tess@example.org', route: AccountRoute.SIGNUP, verification: Verification.VERIFIED_LOCAL, verifiedOn: { year: 2026, month: 11, day: 8 }, createdAt: new Date('2026-11-08T15:00:00Z'), handApproval: HandApproval.OPEN },
+  { requestId: 'b1000000-0000-4000-8000-00000000000e', firstName: 'Ty', lastName: 'Secondtwin', membershipNumber: '000011013', sub: '00000000-0000-4000-8000-0000000001ee', displayName: 'Ty Secondtwin', email: 'ty@example.org', route: AccountRoute.SIGNUP, verification: Verification.DUPLICATE_CLAIM, verifiedOn: { year: 2026, month: 11, day: 9 }, createdAt: new Date('2026-11-09T15:00:00Z'), handApproval: HandApproval.OPEN },
+  // An approved member whose three new membership checks are used: nothing to approve, three more to give.
+  { requestId: 'b1000000-0000-4000-8000-00000000000f', firstName: 'Uma', lastName: 'Usedup', membershipNumber: '000011015', sub: '00000000-0000-4000-8000-0000000001ef', displayName: 'Uma Usedup', email: 'uma@example.org', route: AccountRoute.SIGNUP, verification: Verification.NOT_FOUND, createdAt: new Date('2026-11-09T16:00:00Z'), handApproval: HandApproval.NEEDS_CHECK, freshCheck: true },
 ];
+const TWINS = SIGNUP_QUEUE.filter((r) => r.membershipNumber === '000011013');
 /** An answer that came after an approval by hand (e2e/stand-in.ts LATE_CHECK); a sign-in's own clearing, by the token's jti. */
 const LATE_CHECK = { requestId: 'b2000000-0000-4000-8000-000000000001', displayName: 'Toni Latecheck', email: 'toni@example.org', firstName: 'Toni', lastName: 'Latecheck', membershipNumber: '000055001', approvedAt: timestampFromDate(new Date('2026-11-09T15:00:00Z')), verification: Verification.NOT_FOUND, reportedOn: { year: 2026, month: 11, day: 10 } };
 /** @type {Set<string>} */
@@ -880,7 +886,7 @@ function recordFor(person, id) {
 const seenOf = (id) => createHash('sha256').update(id).digest('hex');
 
 /** A pending sign-up this sign-in may decide, marked decided. @param {{ sub: string, session: string }} person @param {string} id @param {boolean} approve */
-function decide(person, id, approve, confirmedWarning = false, seen = '') {
+function decide(person, id, approve, confirmedWarning = false, seen = '', rejectOthers = false) {
   const request = SIGNUP_QUEUE.find((r) => r.requestId === id);
   if (request === undefined) throw new ConnectError('sign-up not found', Code.NotFound);
   if (request.sub === person.sub) throw new ConnectError('no one decides their own sign-up', Code.PermissionDenied);
@@ -894,14 +900,19 @@ function decide(person, id, approve, confirmedWarning = false, seen = '') {
     throw new ConnectError('an invited sign-up is approved only once the membership check confirmed it', Code.FailedPrecondition);
   }
   if (approve && request.handApproval === undefined && request.verification === Verification.VERIFIED_OTHER_GROUP) throw new ConnectError('an other-group member is not approved', Code.FailedPrecondition);
+  // As the API: one number, one member. Taken, or with another waiting on it only when that one is rejected with this one.
+  if (approve && request.numberTaken) throw new ConnectError('another member holds this membership number', Code.FailedPrecondition);
+  const others = TWINS.filter((r) => TWINS.some((t) => t.requestId === id) && r.requestId !== id && !decided.has(r.requestId));
+  if (approve && others.length > 0 && !(rejectOthers && seen !== '')) throw new ConnectError('others wait for approval on this membership number', Code.FailedPrecondition);
   // As the API: not in its first day, and after that only confirmed.
   if (approve && request.awaitingCheck) throw new ConnectError('the membership check has not answered yet: wait for it', Code.FailedPrecondition);
   if (approve && !confirmedWarning && request.verification === Verification.UNCHECKED && request.handApproval !== undefined) throw new ConnectError('approve with confirmed_warning', Code.FailedPrecondition);
   // VET fix 1: as the API, an email mismatch, a duplicate claim or (SITE-ERROR-CONFIRM) a check
   // that ended in an error or did not confirm the person, only with the approver's confirmation.
-  if (approve && !confirmedWarning && [Verification.EMAIL_MISMATCH, Verification.DUPLICATE_CLAIM, Verification.ERROR, Verification.NOT_FOUND].includes(request.verification)) {
+  if (approve && !confirmedWarning && !(others.length > 0 && request.verification === Verification.DUPLICATE_CLAIM) && [Verification.EMAIL_MISMATCH, Verification.DUPLICATE_CLAIM, Verification.ERROR, Verification.NOT_FOUND].includes(request.verification)) {
     throw new ConnectError('confirm the warning, then approve with confirmed_warning', Code.FailedPrecondition);
   }
+  if (approve) for (const other of others) decided.set(other.requestId, SignupDecision.REJECTED);
   decided.set(id, approve ? SignupDecision.APPROVED : SignupDecision.REJECTED);
   DECIDED.set(person.session, decided);
 }
@@ -1116,6 +1127,11 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
           ...(r.handApproval !== undefined ? { handApproval: r.handApproval } : {}),
           awaitingCheck: r.awaitingCheck === true,
           seen: seenOf(r.requestId),
+          freshCheck: r.freshCheck === true,
+          numberTaken: r.numberTaken === true,
+          otherClaims: TWINS.some((t) => t.requestId === r.requestId)
+            ? TWINS.filter((t) => t.requestId !== r.requestId && !decided.has(t.requestId)).map((t) => ({ displayName: t.displayName, email: t.email, signedUpAt: timestampFromDate(t.createdAt), firstName: t.firstName, lastName: t.lastName, membershipNumber: t.membershipNumber, verification: t.verification, verifiedOn: t.verifiedOn }))
+            : [],
           ...(r.earlierClaim
             ? {
                 earlierClaim: {
@@ -1127,6 +1143,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
                   membershipNumber: r.earlierClaim.membershipNumber ?? '',
                   email: r.earlierClaim.email ?? '',
                   nameChangedAfterCheck: r.earlierClaim.confirmed !== undefined,
+                  ...(r.earlierClaim.verification !== undefined ? { verification: r.earlierClaim.verification, verifiedOn: r.earlierClaim.verifiedOn, approved: r.earlierClaim.approved === true } : {}),
                   confirmedFirstName: historyReader ? (r.earlierClaim.confirmed?.firstName ?? '') : '',
                   confirmedLastName: historyReader ? (r.earlierClaim.confirmed?.lastName ?? '') : '',
                 },
@@ -1145,7 +1162,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       throw new ConnectError('sign-up not found', Code.NotFound);
     },
     approveSignup: async (req, ctx) => {
-      decide(await approverOf(ctx), req.requestId, true, req.confirmedWarning, req.seen);
+      decide(await approverOf(ctx), req.requestId, true, req.confirmedWarning, req.seen, req.rejectOtherClaims);
       return { account: { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP } };
     },
     markLateCheckSeen: async (req, ctx) => {

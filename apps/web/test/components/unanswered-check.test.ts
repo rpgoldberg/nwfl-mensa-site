@@ -128,6 +128,66 @@ describe('a sign-up that changed after the page was opened', () => {
   });
 });
 
+describe('two claims on one membership number', () => {
+  const NUMBER = SIGNUP.membershipNumber as string;
+  const RIVAL = { displayName: 'Ann First', email: 'first@example.org', firstName: 'Ann', lastName: 'First', membershipNumber: `0${NUMBER}`, verification: 'verified_local' as const, verifiedOn: '2026-12-22' };
+  const later: PendingSignup = { ...SIGNUP, verification: 'duplicate_claim', seen: 'a'.repeat(64) };
+  const boxes = (main: string) => [...main.matchAll(/<input type="checkbox"[^>]*name="([a-z]+)"[^>]*required/g)].map((m) => m[1]);
+  beforeEach(() => {
+    fake.approve.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('a number another member has: who, what is done first, and no Approve button nor box; it may still be rejected', async () => {
+    const { text, main } = await open({ requests: [{ ...later, numberTaken: true, earlierClaim: { ...RIVAL, approved: true } }] });
+    expect(text).toContain('Cannot be approved yet: Another member already has this membership number: Ann First, first@example.org. Only one person can have it. The Admin can correct that member’s number or erase their record, on the Member records page. After that this sign-up can be approved.');
+    expect(text).toContain('Where it stands Approved member');
+    expect(text).toContain('Membership check Confirmed');
+    expect([buttons(main), boxes(main)]).toEqual([['Reject'], []]);
+    expect(text).not.toContain('Before approving');
+  });
+
+  it('another waiting on it: one box, that says the other is rejected with this approval, and it is sent', async () => {
+    const requests = [{ ...later, earlierClaim: RIVAL }];
+    const { text, main } = await open({ requests });
+    expect(text).toContain('One number, one member: Someone else is also waiting with this membership number: Ann First (first@example.org). Only one person can have it. Approving this sign-up rejects the other.');
+    expect(text).toContain('This number belongs to this person. Reject the sign-up of Ann First (first@example.org) too.');
+    expect(text).toContain('Where it stands Waiting for approval');
+    expect([buttons(main), boxes(main)]).toEqual([['Approve', 'Reject'], ['others']]);
+    await open({ requests }, { decision: 'approve', request: ID, others: 'yes', shown: later.seen as string });
+    expect(fake.approve).toHaveBeenCalledWith({ bearer: 'x' }, ID, { confirmedWarning: false, rejectOthers: true, seen: later.seen });
+  });
+
+  it('several, beside a check that did not confirm this person: all named, and a box for each of the two things', async () => {
+    const { text, main } = await open({ requests: [{ ...later, verification: 'not_found', otherClaims: [RIVAL, { ...RIVAL, displayName: 'Bo Second', email: 'bo@example.org' }] }] });
+    expect(text).toContain('2 other people are also waiting with this membership number: Ann First (first@example.org); Bo Second (bo@example.org). Only one person can have it. Approving this sign-up rejects the others.');
+    expect(text).toContain('Reject the sign-ups of Ann First (first@example.org); Bo Second (bo@example.org) too.');
+    expect(text.match(/Another claim on this number/g)).toHaveLength(2);
+    expect(boxes(main).sort()).toEqual(['confirmed', 'others']);
+  });
+
+  it('the earlier card says it as well, though its own check confirmed everything', async () => {
+    const { text, main } = await open({ requests: [{ ...SIGNUP, verification: 'verified_local', otherClaims: [{ ...RIVAL, verification: 'duplicate_claim' }] }] });
+    expect(text).toContain('Someone else is also waiting with this membership number');
+    expect(boxes(main)).toEqual(['others']);
+  });
+
+  it('an earlier claim that is closed, or on another number by now, needs no such box', async () => {
+    for (const earlierClaim of [{ displayName: '', closed: true as const }, { ...RIVAL, membershipNumber: '000099999' }]) {
+      const { text, main } = await open({ requests: [{ ...later, earlierClaim }] });
+      expect(text).not.toContain('One number, one member');
+      expect(text).toContain('Nobody else waits or is approved with it here now.');
+      expect(boxes(main)).toEqual(['confirmed']);
+    }
+  });
+
+  it('says why an approval was refused: the number is taken, or the box about the other was not ticked', async () => {
+    fake.approve.mockRejectedValue(new DecisionRefused('closed'));
+    const form = { decision: 'approve', request: ID, confirmed: 'yes', shown: later.seen as string };
+    expect((await open({ requests: [{ ...later, numberTaken: true }] }, form)).text).toContain('Nothing was changed: another member already has this membership number.');
+    expect((await open({ requests: [{ ...later, earlierClaim: RIVAL }] }, form)).text).toContain('Nothing was changed: tick the box by the warning');
+  });
+});
+
 describe('a member who has used their three new checks', () => {
   const USED: PendingSignup = { ...SIGNUP, displayName: 'Uri Usedup', verification: 'not_found', freshCheck: true, handApproval: 'needs_check' };
 
@@ -186,5 +246,23 @@ describe('an answer that came after an approval by hand', () => {
     expect((await open({ lateChecks: [LATE] }, { decision: 'seen', request: ID })).text).toContain('Nothing was changed: no one clears the answer about themselves.');
     fake.seen.mockRejectedValueOnce(new DecisionRefused('closed'));
     expect((await open({}, { decision: 'seen', request: ID })).text).toContain('Nothing was changed: another approver has already cleared this answer.');
+  });
+});
+
+// Three people on one number: every card shows the two others. A screen reader lists the parts of a page by their names,
+// so each says whose claim it is and on whose card, never by the display name alone.
+describe('several cards with other claims', () => {
+  it('gives every claim a name of its own, two people of one display name among them', async () => {
+    const who = (n: number) => ({ displayName: n === 3 ? 'Sam Same' : 'Pat Same', email: `p${n}@example.org`, membershipNumber: '000033001', verification: 'not_found' as const });
+    const other = (...of: number[]) => ({ otherClaims: of.map(who) });
+    const card = (n: number, more: object): PendingSignup => ({ ...SIGNUP, ...who(n), requestId: `6a1f0c8e-1b2c-4d3e-8f40-5a6b7c8d9e0${n}`, ...more });
+    const { main } = await open({ requests: [card(1, { ...other(3), earlierClaim: who(2) }), card(2, other(1, 3)), card(3, { ...other(2), earlierClaim: who(1) })] });
+    const names = [...main.matchAll(/<section class="earlier-claim" aria-label="([^"]*)"/g)].map((m) => m[1]);
+    expect(names).toHaveLength(6);
+    expect(new Set(names).size).toBe(6);
+    expect(names[0]).toBe('The earlier claim on the number of Pat Same, p1@example.org: Pat Same, p2@example.org');
+    expect(names[1]).toBe('Another claim on the number of Pat Same, p1@example.org: Sam Same, p3@example.org');
+    // What everybody reads stays short.
+    expect([...main.matchAll(/<h3[^>]*>([^<]*)<\/h3>/g)].map((m) => m[1])).toEqual(expect.arrayContaining(['The earlier claim', 'Another claim on this number']));
   });
 });

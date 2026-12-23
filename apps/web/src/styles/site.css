@@ -1428,8 +1428,8 @@ dl.facts--grid .facts__wide { grid-column: 1 / -1; }
 /* The earlier claim, set off by a rule at its side, its pairs in the same grid. */
 .earlier-claim { display: grid; gap: var(--space-2); padding-left: var(--space-3); border-left: 0.25rem solid var(--line); }
 .earlier-claim > * { margin: 0; }
-/* A long email or name wraps, here and in the warning above, at the largest text on a 320 px screen. */
-.earlier-claim p, .earlier-claim li, .signup-card .notice, .late-card .notice { overflow-wrap: anywhere; }
+/* A long email or name wraps, here, in the warning above and in the box below, at the largest text on a 320 px screen. */
+.earlier-claim p, .earlier-claim li, .signup-card .notice, .late-card .notice, .confirm-warning label { overflow-wrap: anywhere; min-width: 0; }
 /* The box to tick, then Approve and Reject, on one row where they fit; the buttons go below when not. */
 .signup-decide { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
 .signup-decide .confirm-warning { flex: 1 1 18rem; min-width: 0; margin: 0; }
