@@ -2,6 +2,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import net from 'node:net';
+import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FORM_ROOM, MAX_PICTURE_BYTES, UploadPlace, discard, isHeic, pictureIn, receive, statedLength } from './picture-upload';
 
@@ -95,6 +96,12 @@ describe('the one place of the server', () => {
 describe('the bytes as they come', () => {
   const servers: http.Server[] = [];
   afterEach(() => servers.splice(0).forEach((s) => (s.closeAllConnections(), s.close())));
+  it('are given on only when they are as many as stated: the memory held for the rest was never written', async () => {
+    const come = (...pieces: number[]) => receive(Readable.from(pieces.map((size) => Buffer.alloc(size, 7))) as unknown as http.IncomingMessage, 100, { idleMs: 1000, wholeMs: 1000 });
+    expect(await come(60, 40)).toEqual(Buffer.alloc(100, 7));
+    expect(await come(60, 39), 'one too few').toBe('left');
+    expect(await come(60, 41), 'one too many').toBe('left');
+  });
   /** A server that receives as the page does; the client writes raw. */
   const listen = async (limits: { idleMs: number; wholeMs: number }, length: number) => {
     let done: (value: unknown) => void;
