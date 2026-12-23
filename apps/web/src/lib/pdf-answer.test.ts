@@ -178,6 +178,66 @@ describe('pdfAnswer', () => {
     await failed;
   });
 
+  it('holds nothing for a reader who left before their file came, and the next reader is served', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const made: Array<ReturnType<typeof file>> = [];
+    let left = 0;
+    const server = createSiteServer(async (req, res) => {
+      // As for a reader who waits for a place, and leaves meanwhile: the file comes once the connection is gone.
+      if (req.url === '/left.pdf') await new Promise((resolve) => req.socket.once('close', () => setImmediate(resolve)));
+      made.push(file(8 * MIB));
+      const answered = await pdfAnswer(made.at(-1)!, {}, false);
+      if (req.url === '/left.pdf') left++;
+      await writeResponse(answered ?? new Response('busy', { status: 503 }), res);
+    });
+    servers.push(server);
+    await once(server.listen(0, '127.0.0.1'), 'listening');
+    const port = (server.address() as net.AddressInfo).port;
+    // More of them than there is room for, had each kept its bytes.
+    for (let n = 0; n < 7; n++) {
+      const s = net.connect(port, '127.0.0.1');
+      sockets.push(s);
+      await once(s, 'connect');
+      const asked = once(server, 'request');
+      s.write('GET /left.pdf HTTP/1.1\r\nHost: localhost\r\n\r\n');
+      await asked;
+      s.destroy();
+    }
+    await vi.waitFor(() => expect(left).toBe(7));
+    expect(pdfBytesHeld()).toEqual({ all: 0, signedOut: 0 });
+    expect(made.map(({ seen }) => seen)).toEqual(made.map(() => ({ read: 0, ended: false, letGo: true })));
+    expect((await get(port)).status).toBe(200);
+  });
+
+  it('gives the memory back once all is written, though the bytes still count until the reader has them', async () => {
+    const alloc = vi.spyOn(Buffer, 'allocUnsafeSlow');
+    const size = 200_000;
+    const port = await serve(() => file(size));
+    let answer: http.ServerResponse | undefined;
+    servers[0]!.prependListener('request', (_req, res: http.ServerResponse) => (answer = res));
+    await idle(port);
+    await vi.waitFor(() => expect(answer?.writableFinished).toBe(true));
+    const memory = alloc.mock.results.map((r) => r.value as Buffer).find((b) => b.byteLength === size || b.buffer.byteLength === 0)!;
+    expect(memory).toBeDefined();
+    await vi.waitFor(() => expect(memory.buffer.byteLength).toBe(0));
+    expect(pdfBytesHeld()).toEqual({ all: size, signedOut: size });
+  });
+
+  it('gives the bytes back once only, however often an answer ends', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const ended = (await pdfAnswer(file(MIB), {}, false))!;
+    await vi.advanceTimersByTimeAsync(patience(MIB) - 1000);
+    const other = (await pdfAnswer(file(MIB), {}, false))!;
+    await vi.advanceTimersByTimeAsync(1000);
+    // Let go for taking nothing, and then ended by its own side too.
+    expect(pdfBytesHeld()).toEqual({ all: MIB, signedOut: MIB });
+    await ended.body!.cancel();
+    expect(pdfBytesHeld()).toEqual({ all: MIB, signedOut: MIB });
+    await other.body!.cancel();
+    expect(pdfBytesHeld()).toEqual({ all: 0, signedOut: 0 });
+  });
+
   it('lets the API go when the reader leaves while the file is still coming', async () => {
     const made = file(MIB, { endless: true });
     const port = await serve(() => made);

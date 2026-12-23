@@ -37,7 +37,7 @@ import { Audience } from '../../gen/nwfl/mensa/v1/common_pb.js';
 import { EditionKind, EditionSchema, EditionStatus } from '../../gen/nwfl/mensa/v1/edition_pb.js';
 import type { Tokens } from '../auth/oidc';
 import { ApiBusy, ApiNotFound, ApiUnavailable } from './client';
-import { filePlaces } from './file-places';
+import { FILE_PLACES, filePlaces } from './file-places';
 import {
   DraftChanged,
   Duplicate,
@@ -1128,6 +1128,27 @@ describe('grpcEditor: the proof (NEWS-RENDER R5a)', () => {
     await expect(read()).rejects.toBeInstanceOf(ApiBusy);
     take.mockRestore();
     expect(JSON.parse(lines.at(-1)!)).toEqual({ level: 'warn', msg: 'no place for the file', rpc: 'ReadProof' });
+  });
+
+  it('takes a signed-in reader\'s place, and gives it back when the proof is let go unread', async () => {
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        async *readProof(_req, ctx) {
+          yield { part: { case: 'head', value: { filename: 'x.pdf', sizeBytes: 1_000_000n } } };
+          await new Promise((resolve) => ctx.signal.addEventListener('abort', resolve));
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    const take = vi.spyOn(filePlaces, 'take');
+    // One more than there are places: the last is served only when an earlier one came back.
+    for (let n = 0; n <= FILE_PLACES.all; n++) {
+      const read = await api.readProof(OFFICER, EDITION_ID, JOB_ID);
+      if (read.kind !== 'pdf') throw new Error(read.kind);
+      await read.body.cancel();
+    }
+    expect(take.mock.calls).toEqual(Array.from({ length: FILE_PLACES.all + 1 }, () => [true]));
+    take.mockRestore();
   });
 
   it('fails the body when the stream breaks off short of its head\'s size', async () => {
