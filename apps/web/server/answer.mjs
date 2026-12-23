@@ -31,3 +31,33 @@ export function runWithAnswer(answer, fn) {
 export function currentAnswer() {
   return store().getStore();
 }
+
+/** The visitor's share, and whether the page has asked for it. @typedef {{ may(bytes: number): boolean, asked: boolean }} Share */
+const SHARE = Symbol.for('nwfl-mensa.answer-share');
+
+/**
+ * connection-limit.mjs: `may` says whether this answer's visitor may have so many more bytes, and counts them until
+ * the connection has given them all to the reader.
+ *
+ * @param {Answer} answer
+ * @param {(bytes: number) => boolean} may
+ * @returns {Share}
+ */
+export function setShare(answer, may) {
+  return (/** @type {any} */ (answer)[SHARE] = { may, asked: false });
+}
+
+/**
+ * For a page that counts an answer's bytes against a total of its own (a PDF, src/lib/pdf-answer.ts), before it
+ * reads them: whether the visitor may have them. The budget of the other large answers then leaves this one out.
+ *
+ * @param {Answer} answer
+ * @param {number} bytes
+ */
+export function takeBytes(answer, bytes) {
+  /** @type {Share | undefined} */
+  const share = /** @type {any} */ (answer)[SHARE];
+  if (!share) return true;
+  share.asked = true;
+  return share.may(bytes);
+}

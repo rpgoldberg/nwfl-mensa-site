@@ -3,6 +3,7 @@ import http from 'node:http';
 import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { takeBytes } from '../answer.mjs';
 import { FORMS_AT_ONCE, LARGE_BUDGET } from '../connection-limit.mjs';
 import { createSiteServer } from '../siteServer.mjs';
 import { start } from '../start.mjs';
@@ -102,11 +103,61 @@ describe('requests in progress', () => {
 
   it('counts whoever the tunnel does not name together, in a small share, apart from everyone else', async () => {
     const { port, held } = await serve();
+    expect(await status(port, '/about', A)).toBe(200);
     for (let i = 0; i < UNNAMED_SHARE.active; i++) await send(port, '/hold', undefined);
     await until(() => held.length === UNNAMED_SHARE.active);
     expect(await status(port, '/about', undefined)).toBe(429);
     expect(await status(port, '/about', 'not an address')).toBe(429);
     expect(await status(port, '/about', A)).toBe(200);
+  });
+
+  it('holds nobody to a share while no request has named its visitor: the site’s totals only, and one warning', async () => {
+    const { port, held, lines } = await serve();
+    const many = UNNAMED_SHARE.active * 2;
+    for (let i = 0; i < many; i++) await send(port, '/hold', undefined);
+    await until(() => held.length === many);
+    expect(await status(port, '/about', undefined)).toBe(200);
+    expect(await status(port, '/about', 'not an address')).toBe(200);
+    // The totals hold: forms.
+    for (let i = 0; i < FORMS_AT_ONCE; i++) await send(port, '/hold', undefined, { method: 'POST' });
+    await until(() => held.length === many + FORMS_AT_ONCE);
+    const past = await send(port, '/hold', undefined, { method: 'POST' });
+    await until(() => past.status() === 503);
+    const warnings = lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l['msg'] === 'no request names its visitor');
+    expect(warnings).toEqual([expect.objectContaining({ level: 'warn', requests: 1 })]);
+  });
+
+  it('says how many more there were, once an hour, and nothing once visitors are named', async () => {
+    const { port, lines } = await serve({ unnamedMs: 200 });
+    const warnings = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l['msg'] === 'no request names its visitor').map((l) => l['requests']);
+    for (let i = 0; i < 4; i++) await status(port, '/about', undefined);
+    await until(() => warnings().length === 2);
+    expect(warnings()).toEqual([1, 3]);
+    await status(port, '/about', A);
+    await status(port, '/about', undefined);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(warnings()).toEqual([1, 3]);
+  });
+
+  it('changes to the small share with the first named visitor, and starts afresh after a restart', async () => {
+    const fill = async (port: number) => {
+      const seen: number[] = [];
+      for (let i = 0; i < UNNAMED_SHARE.requests + 5; i++) seen.push(await status(port, '/about', undefined));
+      return seen.filter((s) => s === 429).length;
+    };
+    const { port } = await serve();
+    expect(await fill(port)).toBe(0);
+    expect(await status(port, '/about', A)).toBe(200);
+    expect(await fill(port)).toBeGreaterThan(0);
+    server!.closeAllConnections();
+    await new Promise((r) => server!.close(r));
+    expect(await fill((await serve()).port)).toBe(0);
+  }, 30_000);
+
+  it('the health check names nobody and warns of nothing', async () => {
+    const { port, lines } = await serve();
+    expect(await status(port, '/healthz', undefined)).toBe(200);
+    expect(lines).toEqual([]);
   });
 
   it('counts nothing per address outside production', async () => {
@@ -142,6 +193,7 @@ describe('start', () => {
       const site = await boot(env);
       const { port } = site.address() as AddressInfo;
       try {
+        await (await fetch(`http://127.0.0.1:${port}/about`, { headers: { 'l5d-client-id': TUNNEL, 'cf-connecting-ip': A } })).text();
         for (let i = 0; i < UNNAMED_SHARE.requests; i++) await (await fetch(`http://127.0.0.1:${port}/about`)).text();
         expect((await fetch(`http://127.0.0.1:${port}/about`)).status).toBe(last);
       } finally {
@@ -317,6 +369,61 @@ describe('large answers', () => {
     await until(async () => (await status(port, '/once', B)) === 200);
     r.socket.resume();
     await until(() => r.socket.destroyed);
+  });
+});
+
+describe('a file whose page counts its bytes itself (a PDF, src/lib/pdf-answer.ts)', () => {
+  /** /pdf/<bytes>: asks for its visitor's share before it sends, as pdf-answer.ts does; 503 without it. */
+  const files = async (limits: Record<string, unknown> = {}) => {
+    server = createSiteServer(
+      (req, res) => {
+        const [, kind, size] = String(req.url).split('/');
+        const bytes = Number(size);
+        if (kind === 'pdf' && !takeBytes(res, bytes)) {
+          res.statusCode = 503;
+          return void res.end('busy');
+        }
+        if (kind !== 'pdf' && kind !== 'static') return void res.end('page');
+        res.setHeader('Content-Length', bytes);
+        res.end(BODY.subarray(0, bytes));
+      },
+      { connections: { shares: true, log: () => undefined, ...limits } },
+    );
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
+    return (server.address() as AddressInfo).port;
+  };
+
+  it('leaves the budget of the other large answers alone', async () => {
+    const port = await files({ budget: 3 * MB });
+    for (let i = 0; i < 4; i++) await send(port, `/pdf/${2 * MB}`, `198.51.100.${i}`, { read: false });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await status(port, `/static/${2 * MB}`, B)).toBe(200);
+  });
+
+  it('counts for its visitor together with the others, until the reader has it all', async () => {
+    const port = await files();
+    const first = await send(port, `/pdf/${10 * MB}`, A, { read: false });
+    await send(port, `/static/${10 * MB}`, A, { read: false });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await status(port, `/pdf/${10 * MB}`, A)).toBe(503);
+    expect(await status(port, `/static/${10 * MB}`, A)).toBe(429);
+    expect(await status(port, `/pdf/${10 * MB}`, B)).toBe(200);
+    first.socket.resume();
+    await until(() => first.ended() === 'end');
+    await until(async () => (await status(port, `/pdf/${10 * MB}`, A)) === 200);
+  });
+
+  it('gives the share back when the page sends something else in the end', async () => {
+    server = createSiteServer((_req, res) => void (takeBytes(res, 20 * MB) ? res.end('sorry') : res.writeHead(503).end()), { connections: { shares: true, log: () => undefined } });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
+    const { port } = server.address() as AddressInfo;
+    for (let i = 0; i < 4; i++) expect(await status(port, '/x', A)).toBe(200);
+  });
+
+  it('is not held to a share where there is none', async () => {
+    const port = await files({ shares: false });
+    for (let i = 0; i < 4; i++) await send(port, `/pdf/${10 * MB}`, A, { read: false });
+    expect(await status(port, `/pdf/${10 * MB}`, A)).toBe(200);
   });
 });
 

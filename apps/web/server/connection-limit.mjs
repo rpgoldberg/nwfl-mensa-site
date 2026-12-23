@@ -13,9 +13,13 @@
 //
 // VISITORS (in production, behind the tunnel). Each address has a share of the requests in progress, of the
 // forms, of the large answers and of new requests (visitor.mjs); past it, that visitor gets a short 429 page.
+// Requests that name nobody share one small share. But as long as none has named its visitor since the start,
+// something is amiss on our side, as only the tunnel and our own programs reach this server: then they are held to
+// the site's totals alone, and the log warns.
 //
-// LARGE ANSWERS (over LARGE_BYTES: a PDF, the viewer's files). The kernel takes up to KERNEL_BYTES of an answer
-// whose reader has stopped, and that memory is this pod's. So they have a budget, and an answer leaves it only
+// LARGE ANSWERS (over LARGE_BYTES: the viewer's files; a PDF's page counts its bytes itself, src/lib/pdf-answer.ts).
+// The kernel takes up to KERNEL_BYTES of an answer whose reader has stopped, and that memory is this pod's. So they
+// have a budget, and an answer leaves it only
 // when its reader has taken all of it: the server says Connection: close, ends its side, and waits for the
 // reader to end theirs, which comes after the last byte.
 //
@@ -23,9 +27,10 @@
 // kernel for as long as they like; one that is not finished in time is reset, which lets go of it.
 import http from 'node:http';
 import { performance } from 'node:perf_hooks';
+import { setShare } from './answer.mjs';
 import { logEntry } from './log.mjs';
 import { securityHeaders } from './policy.mjs';
-import { visitorOf, visitorShares } from './visitor.mjs';
+import { UNNAMED_VISITOR, visitorOf, visitorShares } from './visitor.mjs';
 
 /** Kept back from serving, for health checks and refusals. */
 export const SPARE_CONNECTIONS = 16;
@@ -40,10 +45,7 @@ const MB = 1024 * 1024;
 const LARGE_BYTES = 128 * 1024;
 /** The most of one answer that waits in memory: Linux's default send buffer (tcp_wmem, 4 MiB) and node's own. */
 const KERNEL_BYTES = 4 * MB + 128 * 1024;
-/**
- * What all large answers may hold in the kernel together. A PDF's own bytes, in this process, have a budget of
- * their own besides (PDF_MEMORY, src/lib/pdf-answer.ts): the two were measured together.
- */
+/** What all large answers but PDFs may hold together. PDFs have PDF_MEMORY (src/lib/pdf-answer.ts): measured together. */
 export const LARGE_BUDGET = 32 * MB;
 
 /**
@@ -55,8 +57,9 @@ export const LARGE_BUDGET = 32 * MB;
  * nothing, besides the time a reader of `slowest` bytes a second needs for the whole of it: at its
  * end there is no sign of them. lingerMs: for the end of any other answer.
  * budget: LARGE_BUDGET. shares: count each visitor. everyMs: how often the log says that a limit is still being met.
+ * unnamedMs: and that no request has named its visitor.
  *
- * @typedef {{ max?: number, headersMs?: number, requestMs?: number, idleMs?: number, checkMs?: number, largeMs?: number, stallMs?: number, slowest?: number, lingerMs?: number, budget?: number, shares?: boolean, everyMs?: number, log?: (line: string) => void }} Limits
+ * @typedef {{ max?: number, headersMs?: number, requestMs?: number, idleMs?: number, checkMs?: number, largeMs?: number, stallMs?: number, slowest?: number, lingerMs?: number, budget?: number, shares?: boolean, everyMs?: number, unnamedMs?: number, log?: (line: string) => void }} Limits
  */
 const LIMITS = {
   max: DEFAULT_MAX_CONNECTIONS,
@@ -71,6 +74,7 @@ const LIMITS = {
   budget: LARGE_BUDGET,
   shares: false,
   everyMs: 60_000,
+  unnamedMs: 3_600_000,
   log: /** @param {string} line */ (line) => console.log(line),
 };
 
@@ -127,7 +131,7 @@ const YOURS = { status: 429, ...page('Too many pages were asked for at once', 'T
  * @param {Limits} [limits]
  */
 export function connectionLimit(limits = {}) {
-  const { max, largeMs, stallMs, slowest, lingerMs, budget, shares, everyMs, log } = { ...LIMITS, ...limits };
+  const { max, largeMs, stallMs, slowest, lingerMs, budget, shares, everyMs, unnamedMs, log } = { ...LIMITS, ...limits };
   const serving = max - SPARE_CONNECTIONS;
   const visitors = shares ? visitorShares() : undefined;
   /** Sockets with a request under way or a large answer not yet taken, and how many. @type {Map<Socket, number>} */
@@ -159,6 +163,25 @@ export function connectionLimit(limits = {}) {
   const count = (what) => {
     counts[what]++;
     if (timer === undefined) say();
+  };
+
+  /** Whether any request has named its visitor since the start. */
+  let named = false;
+  let nameless = 0;
+  /** @type {NodeJS.Timeout | undefined} */
+  let hourly;
+  /** A request without its visitor's name, before there has been any with one: said at once, then once an hour. */
+  const nobodyNamed = () => {
+    nameless++;
+    if (hourly !== undefined) return;
+    const warn = () => {
+      hourly = undefined;
+      if (named || nameless === 0) return;
+      log(logEntry({ level: 'warn', msg: 'no request names its visitor', requests: nameless }));
+      nameless = 0;
+      hourly = setTimeout(warn, unnamedMs).unref();
+    };
+    warn();
   };
 
   /** End our side, and wait for the reader to end theirs; reset when they have not by then. @param {Socket} socket @param {number} ms */
@@ -202,9 +225,10 @@ export function connectionLimit(limits = {}) {
    * @param {http.IncomingMessage} req
    * @param {http.ServerResponse} res
    * @param {import('./visitor.mjs').Place | undefined} place
+   * @param {import('./answer.mjs').Share} share
    * @param {() => void} keep called when the answer is a large one that goes out
    */
-  const watch = (req, res, place, keep) => {
+  const watch = (req, res, place, share, keep) => {
     const { writeHead, write, end } = res;
     const { socket } = req;
     let refused = false;
@@ -223,8 +247,9 @@ export function connectionLimit(limits = {}) {
         restore();
         return writeHead.apply(this, /** @type {any} */ (args));
       }
-      const held = Math.min(bytes, KERNEL_BYTES);
-      const whose = large + held > budget ? BUSY : place && !place.bytes(bytes) ? YOURS : undefined;
+      // A PDF's page has counted its bytes already, against its own total and its visitor's share (takeBytes).
+      const held = share.asked ? 0 : Math.min(bytes, KERNEL_BYTES);
+      const whose = large + held > budget ? BUSY : place && !share.asked && !place.bytes(bytes) ? YOURS : undefined;
       if (whose) {
         restore();
         count(whose === BUSY ? 'refused' : 'visitor');
@@ -316,10 +341,14 @@ export function connectionLimit(limits = {}) {
         refuse(req, res, BUSY);
         return false;
       }
-      const visitor = visitors && visitorOf(req.headers);
+      let visitor = visitors && visitorOf(req.headers);
+      if (visitor === UNNAMED_VISITOR && !named) {
+        nobodyNamed();
+        visitor = undefined;
+      } else if (visitor !== undefined) named = true;
       const place = visitor === undefined ? undefined : visitors?.take(visitor, form);
       if (visitor !== undefined && !place) {
-        count(visitor === 'unnamed' ? 'unnamed' : 'visitor');
+        count(visitor === UNNAMED_VISITOR ? 'unnamed' : 'visitor');
         refuse(req, res, YOURS);
         return false;
       }
@@ -328,7 +357,12 @@ export function connectionLimit(limits = {}) {
         res.once('close', () => forms--);
       }
       if (place) res.once('close', () => taken || place.done());
-      watch(req, res, place, () => {
+      const share = setShare(res, (bytes) => {
+        if (!place || place.bytes(bytes)) return true;
+        count('visitor');
+        return false;
+      });
+      watch(req, res, place, share, () => {
         taken = true;
         // Its place, and its visitor's, until the reader has it all.
         socket.once('close', () => place?.done());
