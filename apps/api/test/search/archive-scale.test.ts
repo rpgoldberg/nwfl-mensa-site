@@ -5,11 +5,15 @@
 //   * a stored copy is hashed once, not at every search, and a copy that changed, went or was withdrawn still gives no hit;
 //   * hits that match as well as each other come newest issue first, by the issue's own date and not by when it was loaded.
 // Every word is made up.
-import type { Client } from '@connectrpc/connect';
+import { type Client, createClient } from '@connectrpc/connect';
+import { createGrpcTransport } from '@connectrpc/connect-node';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { type SearchResponse, SearchService } from '../../src/gen/nwfl/mensa/v1/search_pb.js';
+import { createStructuredLogger } from '../../src/platform/logger.js';
+import { copyShas } from '../../src/search/copy-shas.js';
+import { startServer } from '../../src/server.js';
 import { type Api, MEMBER, as, insertId, startApi } from '../helpers/api.js';
 import { type ArchiveIssue, archive, monthly, record, superuser } from '../helpers/archive.js';
 import { paragraph, publishItem, text } from '../helpers/content.js';
@@ -102,6 +106,21 @@ describe.skipIf(!live)('search with 200 older issues', () => {
         await owner.query('ALTER TABLE pdf_copy ENABLE TRIGGER pdf_copy_guard');
       }
     };
+
+    it('hashes none at the first search of a new process, once the copies served were hashed ahead', async () => {
+      const shas = copyShas();
+      expect(await shas.warm(api.pool, () => Promise.resolve(true))).toBe(3 * ISSUES);
+      const logger = createStructuredLogger({ sink: () => {} });
+      const server = await startServer({ host: '127.0.0.1', grpcPort: 0, healthPort: 0, db: api.pool, logger, copyShas: shas });
+      try {
+        const fresh = createClient(SearchService, createGrpcTransport({ baseUrl: `http://127.0.0.1:${server.grpcPort}` }));
+        const first = await watch(() => fresh.search({ query: 'picnic', page: 10 }));
+        expect(first.result.hits).toHaveLength(10);
+        expect(hashed(first.statements)).toEqual([]);
+      } finally {
+        await server.close();
+      }
+    });
 
     it('hashes no copy a second time', async () => {
       await find('picnic', ANYONE, 10);
