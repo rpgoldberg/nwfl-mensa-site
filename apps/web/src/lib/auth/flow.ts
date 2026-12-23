@@ -162,6 +162,12 @@ function signInElsewhere(config: AuthConfig, host: string | null | undefined, to
   return `${home.origin}/sign-in${query ? `?${query}` : ''}`;
 }
 
+/** The most characters a return address may take in the transaction cookie. */
+const RETURN_MAX = 1024;
+
+/** A return address by its length as the cookie holds it (JSON), not as it was asked for: Home for one too long. */
+const thatFits = (to: string): string => (JSON.stringify(to).length - 2 > RETURN_MAX ? '/' : to);
+
 /** The pages of signing in and out: nothing to come back to once signed in. */
 const SIGN_PAGES = ['/sign-in', '/sign-out', '/signed-out', '/auth'];
 
@@ -196,7 +202,7 @@ export async function beginSignIn(
     log(d, 'error', 'sign-in is not set up', { reason: d.setup.enabled ? 'SESSION_KEY is not set' : d.setup.reason });
     return { kind: 'unavailable' };
   }
-  const to = signInBack(back);
+  const to = thatFits(signInBack(back));
   const elsewhere = signInElsewhere(d.setup.config, host, to, again, fresh);
   if (elsewhere) return { kind: 'redirect', location: elsewhere, cookies: [], cache: 'private, no-store' };
   if (!again && readSession(cookieHeader, d.key, now, d.tokens)) return { kind: 'redirect', location: to, cookies: [] };
