@@ -1254,6 +1254,15 @@ The rules the database itself enforces:
   and times each event, and its payload never holds a membership number or a
   last name under any spelling; `content_version_editor` is append-only and a
   version is never deleted;
+- a picture set (0046, event pictures) goes to ready, approval and publishing
+  only while every question about each picture is answered; from ready on its
+  pictures, texts and places are frozen; it is never for the newsletter, an
+  edition or email; a picture that is taken down is refused to everyone at
+  once and for good, and its id is never used again; a version made from the
+  live one keeps its pictures but a removed one. Two open questions of the
+  group (may a picture show people who were not asked; may a public text name
+  anyone) are one row, `picture_rule`, which only the Admin changes
+  (`picture_rule_set`, audited); it starts at the stricter answers;
 - a member's home has no street address, city or link; a `.docx` is
   officers-only; an edition's hosted PDF is a public file of that edition;
 - a sign-up keeps the first name, last name and membership number it typed

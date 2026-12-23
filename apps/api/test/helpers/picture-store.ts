@@ -9,9 +9,7 @@
 // and a steady length, not pictures a browser could show. It does not turn a
 // picture by its rotation mark, so a turned one keeps the size in its header.
 //
-// Two answers the contract leaves open, chosen here: a call that breaks the
-// form (no head, a chunk over 64 KiB, an id that is no UUID) is refused as
-// MALFORMED_REQUEST, and a put stopped by a delete is told UNAVAILABLE.
+// Neither MALFORMED_REQUEST nor STOPPED_BY_DELETE is ever to be retried.
 // ============================================================================
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError, type ConnectRouter } from '@connectrpc/connect';
@@ -133,7 +131,7 @@ export class FakePictureStore {
   waitMs = 10_000;
 
   private readonly manifests = new Map<string, Manifest>();
-  private readonly running = new Map<string, Set<AbortController>>();
+  private readonly erased = new Set<string>();
   private busy: Promise<void> = Promise.resolve();
 
   /** The files of a put that was cut off: two copies and no manifest. */
@@ -147,20 +145,8 @@ export class FakePictureStore {
       router.service(PictureStoreService, {
         putPicture: async (requests, ctx) => {
           if (this.unavailable) throw tryAgain();
-          // Running from its head on: a delete of the same id stops it, whatever it is doing.
-          const stop = new AbortController();
-          let key = '';
-          const started = (id: string): void => {
-            key = `${tenant}/${id}`;
-            this.running.set(key, (this.running.get(key) ?? new Set()).add(stop));
-          };
-          let answer: PutPictureResponse;
-          try {
-            const sent = await receive(requests, started);
-            answer = await this.oneAtATime(() => this.store(key, sent, () => stop.signal.aborted || ctx.signal.aborted));
-          } finally {
-            this.running.get(key)?.delete(stop);
-          }
+          const sent = await receive(requests);
+          const answer = await this.oneAtATime(() => this.store(`${tenant}/${sent.id}`, sent, ctx.signal));
           this.mayLose('put');
           return this.wrongSizes ? create(PutPictureResponseSchema, { ...answer, renditions: answer.renditions.slice(0, 4) }) : answer;
         },
@@ -176,7 +162,6 @@ export class FakePictureStore {
         deletePicture: async ({ pictureId }, ctx) => {
           if (!UUID.test(pictureId)) throw malformed();
           await this.answering(ctx.signal);
-          for (const put of this.running.get(`${tenant}/${pictureId}`) ?? []) put.abort();
           const objectsDeleted = this.erase(`${tenant}/${pictureId}`);
           this.mayLose('delete');
           return { objectsDeleted };
@@ -204,7 +189,17 @@ export class FakePictureStore {
     throw tryAgain();
   }
 
+  /** A new process: it no longer knows what was erased, so a late retry brings a picture back. */
+  restart(): void {
+    this.erased.clear();
+  }
+
+  private notErased(key: string): void {
+    if (this.erased.has(key)) throw refuse(Code.FailedPrecondition, 'STOPPED_BY_DELETE');
+  }
+
   private erase(key: string): number {
+    this.erased.add(key);
     this.manifests.delete(key);
     const mine = [...this.objects.keys()].filter((name) => name.startsWith(`${key}/`));
     for (const name of mine) this.objects.delete(name);
@@ -225,7 +220,8 @@ export class FakePictureStore {
     }
   }
 
-  private async store(key: string, { id, bytes, sha256 }: Sent, stopped: () => boolean): Promise<PutPictureResponse> {
+  private async store(key: string, { id, bytes, sha256 }: Sent, caller: AbortSignal): Promise<PutPictureResponse> {
+    this.notErased(key);
     const known = this.manifests.get(key);
     if (known !== undefined) {
       if (!known.sha256.equals(sha256)) throw refuse(Code.AlreadyExists, 'ALREADY_EXISTS');
@@ -235,7 +231,8 @@ export class FakePictureStore {
     if (width * height > MAX_PIXELS) throw invalid('TOO_MANY_PIXELS');
     if (this.timesOut) throw refuse(Code.DeadlineExceeded, 'TIMED_OUT');
     if (this.slowMs > 0) await pause(this.slowMs);
-    if (stopped()) throw tryAgain();
+    this.notErased(key);
+    if (caller.aborted) throw tryAgain();
     // From here to the manifest nothing waits, so no delete comes between.
     const renditions = COPIES.map((copy): RenditionInfo => {
       const body = standIn(sha256, copy);
@@ -265,7 +262,7 @@ interface Sent {
 }
 
 /** A put's messages, checked for their form, their number of bytes and their hash. */
-async function receive(requests: AsyncIterable<PutPictureRequest>, started: (id: string) => void): Promise<Sent> {
+async function receive(requests: AsyncIterable<PutPictureRequest>): Promise<Sent> {
   let head: { pictureId: string; sizeBytes: bigint; sha256: Uint8Array } | undefined;
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -273,7 +270,6 @@ async function receive(requests: AsyncIterable<PutPictureRequest>, started: (id:
     if (part.case === 'head') {
       if (head !== undefined || !UUID.test(part.value.pictureId)) throw malformed();
       head = part.value;
-      started(head.pictureId);
       if (head.sizeBytes > BigInt(MAX_BYTES)) throw invalid('TOO_MANY_BYTES');
       continue;
     }

@@ -175,7 +175,7 @@ describe('the fake store: refusals', () => {
     expect(await refusal(put(clientOf(store), randomUUID(), jpeg(40, 30)))).toBe('ok');
   });
 
-  it('refuses a caller that breaks the form of the call (the contract names no code for it)', async () => {
+  it('refuses a caller that breaks the form of the call', async () => {
     const client = clientOf(new FakePictureStore());
     const bytes = png(40, 30);
     const head = { part: { case: 'head' as const, value: { pictureId: randomUUID(), sizeBytes: BigInt(bytes.length), sha256: sha(bytes) } } };
@@ -218,7 +218,7 @@ describe('the fake store: get, list and tenants', () => {
     expect(await refusal(read(theirs, id))).toBe(missing);
     expect((await theirs.deletePicture({ pictureId: id })).objectsDeleted).toBe(0);
     expect((await theirs.listPictures({})).pictureIds).toEqual([]);
-    expect((await put(theirs, id, png(50, 30))).renditions[0]).toMatchObject({ width: 50 });
+    expect((await put(clientOf(store, 'third'), id, png(50, 30))).renditions[0]).toMatchObject({ width: 50 });
     expect((await read(ours, id)).info.width).toBe(40);
   });
 
@@ -273,15 +273,18 @@ describe('the fake store: delete', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     store.slowMs = 0;
     expect((await client.deletePicture({ pictureId: id })).objectsDeleted).toBe(0);
-    expect(await running).toBe('Unavailable UNAVAILABLE');
+    expect(await running).toBe('FailedPrecondition STOPPED_BY_DELETE');
     expect(store.objects.size).toBe(0);
   });
 
-  it('remembers no deletion: a late retry brings the picture back, which is the caller\'s to prevent', async () => {
-    const client = clientOf(new FakePictureStore());
+  it('refuses a late retry while it still knows the erase; after a restart the retry brings the picture back', async () => {
+    const store = new FakePictureStore();
+    const client = clientOf(store);
     const id = randomUUID();
     await put(client, id, png(40, 30));
     await client.deletePicture({ pictureId: id });
+    expect(await refusal(put(client, id, png(40, 30)))).toBe('FailedPrecondition STOPPED_BY_DELETE');
+    store.restart();
     expect(await refusal(put(client, id, png(40, 30)))).toBe('ok');
   });
 });
