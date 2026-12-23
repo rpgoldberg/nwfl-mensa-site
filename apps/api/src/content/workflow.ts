@@ -68,9 +68,11 @@ import {
   PreviewWorkingItemResponseSchema,
   StoredFileSchema,
   type Targets as ProtoTargets,
+  WorkingItemList,
 } from '../gen/nwfl/mensa/v1/content_pb.js';
 import { FILE_AUDIENCES, FILE_ROLES, ITEM_VISIBILITIES, KINDS, KIND_NAMES, STATES, VERSION_STATUSES, namesOf } from './enums.js';
 import { contentHash } from './hash.js';
+import { ISSUE_DATE, SET_ASIDE } from './issue-order.js';
 import { NESTED_TOO_DEEPLY, parseMarkup } from './markup.js';
 import { REPLACED, setAside } from './replaced.js';
 import { asLf, refuseHidden } from './save-text.js';
@@ -114,6 +116,14 @@ const VERSION_STATUS_NAMES = namesOf(VERSION_STATUSES);
 /** A working version's statuses: what ListWorkingItems lists by default. */
 const WORKING_STATUSES = ['draft', 'ready', 'cleared'];
 export const MAX_NOTE = 2_000;
+/** The most items one page of ListWorkingItems gives. */
+const MAX_LISTED = 100;
+/** ListWorkingItems' lists (ARCH-SCALE): what each adds to the items asked for, and what it is ordered by first. */
+const LISTS: ReadonlyMap<WorkingItemList, { where: string; first: string }> = new Map([
+  [WorkingItemList.UNSPECIFIED, { where: '', first: '' }],
+  [WorkingItemList.NEWS, { where: ` AND NOT ${SET_ASIDE} AND (${ISSUE_DATE} IS NULL OR i.working_version_id IS NOT NULL)`, first: '' }],
+  [WorkingItemList.ISSUES, { where: ` AND NOT ${SET_ASIDE} AND ${ISSUE_DATE} IS NOT NULL`, first: `${ISSUE_DATE} DESC, ` }],
+]);
 
 export interface ItemRow {
   id: string;
@@ -517,19 +527,80 @@ export async function requireWholeView(client: TxClient, caller: Caller, version
   if (withholds(lens, version)) throw precondition(`part of this item is withheld from you; an officer who can see all of it must ${act}`);
 }
 
-/**
- * The latest send-back note on a version since it was last marked ready (EDITOR E1). Only a draft can
- * carry one: a send-back returns the version to draft, and marking it ready again clears it.
- */
-async function sendBackNote(client: TxClient, row: VersionRow): Promise<string> {
-  if (row.status !== 'draft') return '';
-  const { rows } = await client.query<{ action: string; note: string }>(
-    `SELECT action, coalesce(note, '') AS note FROM audit_event
-     WHERE subject_kind = 'content_version' AND subject_id = $1 AND action IN ('ready', 'send_back')
-     ORDER BY id DESC LIMIT 1`,
-    [row.id],
+interface OfficeName {
+  slug: string;
+  title: string;
+}
+
+/** What an officer read shows of a version beside its row, read for every version of the answer at once (ARCH-SCALE). */
+interface VersionFacts {
+  /** The latest send-back note since the version was last marked ready (EDITOR E1); '' for none. */
+  note: string;
+  /** Who approved it, by role; '' if no approval was audited. */
+  approvedAs: string;
+  /** Whether the viewer edited it. */
+  edited: boolean;
+  files: FileRow[];
+}
+
+interface FileRow {
+  id: string;
+  version_id: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: string;
+  sha256: Buffer;
+  audience: string;
+  role: string;
+  public_copy_of: string | null;
+}
+
+/** The facts of these versions, by version id. `officeOf` gives the office of a version's item, for the words of who approved it. */
+async function versionFacts(client: TxClient, rows: readonly VersionRow[], subject: string, officeOf: (row: VersionRow) => OfficeName): Promise<Map<string, VersionFacts>> {
+  if (rows.length === 0) return new Map();
+  const ids = rows.map((row) => row.id);
+  // Only a draft can carry a send-back note: a send-back returns the version to draft, and marking it ready again clears it.
+  const drafts = rows.filter((row) => row.status === 'draft').map((row) => row.id);
+  const approved = rows.filter((row) => row.approved_by_sub !== null).map((row) => row.id);
+  const notes = drafts.length === 0 ? [] : (
+    await client.query<{ version_id: string; action: string; note: string }>(
+      `SELECT DISTINCT ON (subject_id) subject_id AS version_id, action, coalesce(note, '') AS note FROM audit_event
+       WHERE subject_kind = 'content_version' AND subject_id = ANY($1::text[]) AND action IN ('ready', 'send_back')
+       ORDER BY subject_id, id DESC`,
+      [drafts],
+    )
+  ).rows;
+  const approvals = approved.length === 0 ? [] : (
+    await client.query<{ version_id: string; actor_kind: string; actor_groups: string[]; acting_slug: string | null; acting_title: string | null }>(
+      `SELECT DISTINCT ON (a.subject_id) a.subject_id AS version_id, a.actor_kind, a.actor_groups, o.slug AS acting_slug, o.title AS acting_title
+       FROM audit_event a LEFT JOIN office o ON o.id = a.acting_office_id
+       WHERE a.subject_kind = 'content_version' AND a.subject_id = ANY($1::text[]) AND a.action IN ('approve', 'approve_self', 'approve_single')
+       ORDER BY a.subject_id, a.id DESC`,
+      [approved],
+    )
+  ).rows;
+  const edited = (await client.query<{ version_id: string }>(`SELECT version_id FROM content_version_editor WHERE version_id = ANY($1::uuid[]) AND subject = $2`, [ids, subject])).rows;
+  const files = (
+    await client.query<FileRow>(
+      `SELECT id, version_id, filename, mime_type, size_bytes::text AS size_bytes, sha256, audience, role, public_copy_of FROM stored_file
+       WHERE version_id = ANY($1::uuid[]) ORDER BY filename, id`,
+      [ids],
+    )
+  ).rows;
+  const noteOf = new Map(notes.map((row) => [row.version_id, row.action === 'send_back' ? row.note : '']));
+  const approvalOf = new Map(approvals.map((row) => [row.version_id, row]));
+  const editedBy = new Set(edited.map((row) => row.version_id));
+  const filesOf = Map.groupBy(files, (file) => file.version_id);
+  return new Map(
+    rows.map((row) => {
+      const audit = approvalOf.get(row.id);
+      const approvedAs =
+        audit === undefined
+          ? ''
+          : actorLabel({ kind: audit.actor_kind, groups: audit.actor_groups, actingOffice: audit.acting_slug === null ? null : { slug: audit.acting_slug, title: audit.acting_title as string } }, officeOf(row));
+      return [row.id, { note: noteOf.get(row.id) ?? '', approvedAs, edited: editedBy.has(row.id), files: filesOf.get(row.id) ?? [] }];
+    }),
   );
-  return rows[0]?.action === 'send_back' ? rows[0].note : '';
 }
 
 /** Who reads an item (an officer read), with what they may do to it: their roles and the rule, read once and only when needed. */
@@ -537,20 +608,6 @@ interface Viewer {
   subject: string;
   roles: Roles;
   rule: () => Promise<Rule>;
-  office: { slug: string; title: string };
-}
-
-/** Who approved a version, in words (actor-label.ts), from its latest approval's audit row; '' if none was audited. */
-async function approvedAs(client: TxClient, row: VersionRow, office: Viewer['office']): Promise<string> {
-  if (row.approved_by_sub === null) return '';
-  const { rows } = await client.query<{ actor_kind: string; actor_groups: string[]; acting_slug: string | null; acting_title: string | null }>(
-    `SELECT a.actor_kind, a.actor_groups, o.slug AS acting_slug, o.title AS acting_title FROM audit_event a LEFT JOIN office o ON o.id = a.acting_office_id
-     WHERE a.subject_kind = 'content_version' AND a.subject_id = $1 AND a.action IN ('approve', 'approve_self', 'approve_single') ORDER BY a.id DESC LIMIT 1`,
-    [row.id],
-  );
-  const audit = rows[0];
-  if (audit === undefined) return '';
-  return actorLabel({ kind: audit.actor_kind, groups: audit.actor_groups, actingOffice: audit.acting_slug === null ? null : { slug: audit.acting_slug, title: audit.acting_title as string } }, office);
 }
 
 /**
@@ -576,15 +633,11 @@ async function mayActOn(row: VersionRow, edited: boolean, viewer: Viewer, withhe
  * where nothing was withheld (body_markup_withheld says so, so an edit form is never filled from the
  * empty markup), whether the viewer edited it, and what they may do to it.
  */
-async function versionMessage(client: TxClient, row: VersionRow, lens: Lens, viewer: Viewer) {
+async function versionMessage(row: VersionRow, lens: Lens, viewer: Viewer, facts: VersionFacts) {
   const subjects = [subjectKey('content_item', row.item_id)];
   const withheld = withholds(lens, row);
-  const edited = (await client.query(`SELECT 1 FROM content_version_editor WHERE version_id = $1 AND subject = $2`, [row.id, viewer.subject])).rows.length > 0;
+  const { edited, files } = facts;
   const may = await mayActOn(row, edited, viewer, withheld);
-  const { rows: files } = await client.query<{ id: string; filename: string; mime_type: string; size_bytes: string; sha256: Buffer; audience: string; role: string; public_copy_of: string | null }>(
-    `SELECT id, filename, mime_type, size_bytes::text AS size_bytes, sha256, audience, role, public_copy_of FROM stored_file WHERE version_id = $1 ORDER BY filename, id`,
-    [row.id],
-  );
   return create(ContentVersionSchema, {
     id: row.id,
     itemId: row.item_id,
@@ -599,11 +652,11 @@ async function versionMessage(client: TxClient, row: VersionRow, lens: Lens, vie
     bodyMarkup: withheld ? '' : row.body_src,
     bodyMarkupWithheld: withheld,
     ...(row.content_hash !== null && !withheld ? { contentHash: row.content_hash } : {}),
-    sendBackNote: lens.text(await sendBackNote(client, row), subjects),
+    sendBackNote: lens.text(facts.note, subjects),
     callerEdited: edited,
     callerMayApprove: may.approve,
     callerMayPublish: may.publish,
-    approvedAsLabel: await approvedAs(client, row, viewer.office),
+    approvedAsLabel: facts.approvedAs,
     approvalKindSelf: isSelf(row.approval_kind),
     targets: { website: row.target_website, newsletter: row.target_newsletter, email: row.target_email },
     editionId: row.edition_id ?? '',
@@ -633,67 +686,87 @@ async function versionMessage(client: TxClient, row: VersionRow, lens: Lens, vie
  * is left out; undefined when the lens hides the item, or both versions.
  */
 export async function officerItem(client: TxClient, itemId: string, caller: Caller): Promise<ContentItem | undefined> {
-  const { rows } = await client.query<ItemRow & { office_title: string }>(
+  return (await officerItems(client, [itemId], caller, { lock: true })).get(itemId);
+}
+
+/**
+ * officerItem, for several items at once, in the statements one takes (ARCH-SCALE); an item it gives undefined for is not
+ * in the map. `lock` holds the versions read until the transaction ends, as a step of the workflow does; a list holds none.
+ */
+async function officerItems(client: TxClient, itemIds: readonly string[], caller: Caller, { lock }: { lock: boolean }): Promise<Map<string, ContentItem>> {
+  const out = new Map<string, ContentItem>();
+  if (itemIds.length === 0) return out;
+  const { rows: items } = await client.query<ItemRow & { office_title: string }>(
     `SELECT i.id, i.slug, i.kind, i.office_id, o.slug AS office_slug, o.title AS office_title, i.state, i.live_version_id, i.working_version_id, i.withdrawn_at
-     FROM content_item i JOIN office o ON o.id = i.office_id WHERE i.id = $1`,
-    [itemId],
+     FROM content_item i JOIN office o ON o.id = i.office_id WHERE i.id = ANY($1::uuid[])`,
+    [itemIds],
   );
-  const item = rows[0] as ItemRow & { office_title: string };
-  const ids = [item.live_version_id, item.working_version_id].filter((id) => id !== null);
-  const lens = await loadLens(client, caller.audience, { items: [item.id], versions: ids });
-  const shown = async (id: string | null): Promise<VersionRow | undefined> => {
-    if (id === null) return undefined;
-    const version = await loadVersion(client, id);
-    return itemHidden({ id: item.id, on_behalf_of: version.on_behalf_of }, version.id, lens) ? undefined : version;
-  };
-  const liveRow = await shown(item.live_version_id);
-  const workingRow = await shown(item.working_version_id);
-  if (liveRow === undefined && workingRow === undefined && ids.length > 0) return undefined;
-  let rule: Rule | undefined;
-  const viewer: Viewer = {
-    subject: caller.subject as string, // officer reads and writes are for a signed-in person
-    roles: rolesOf(caller),
-    rule: async () => (rule ??= await readRule(client, 'content')),
-    office: { slug: item.office_slug, title: item.office_title },
-  };
-  // EDITOR E3: the latest audited step is the last change; a read (an export) is none.
-  // An automatic save that adds no audit row still moves the working version's updated_at; to the microsecond,
-  // as updated_at is read (a Date would round it).
-  const changed = (
-    await client.query<{ us: string | null }>(
-      `SELECT (extract(epoch FROM GREATEST(
-                 (SELECT max(at) FROM audit_event WHERE item_id = $1 AND action NOT LIKE '%\\_read' ESCAPE '\\'),
-                 (SELECT updated_at FROM content_version WHERE id = $2))) * 1000000)::bigint::text AS us`,
-      [item.id, workingRow?.id ?? null],
-    )
-  ).rows[0]?.us;
-  // EDITOR E3: each version's updated_at to the microsecond, the base a form sends back.
-  const stamps = new Map(
+  const versionIds = items.flatMap((item) => [item.live_version_id, item.working_version_id]).filter((id) => id !== null);
+  const lens = await loadLens(client, caller.audience, { items: items.map((item) => item.id), versions: versionIds });
+  // EDITOR E3: each version's updated_at to the microsecond, the base a form sends back (a Date would round it).
+  const versions = new Map(
     (
-      await client.query<{ id: string; us: string }>(`SELECT id, (extract(epoch FROM updated_at) * 1000000)::bigint::text AS us FROM content_version WHERE id = ANY($1::uuid[])`, [
-        [liveRow?.id, workingRow?.id].filter((id) => id !== undefined),
-      ])
-    ).rows.map((row) => [row.id, timestampOfMicros(row.us)]),
+      await client.query<VersionRow & { updated_us: string }>(
+        `SELECT *, (extract(epoch FROM updated_at) * 1000000)::bigint::text AS updated_us FROM content_version WHERE id = ANY($1::uuid[]) ORDER BY id${lock ? ' FOR UPDATE' : ''}`,
+        [versionIds],
+      )
+    ).rows.map((row) => [row.id, row]),
   );
-  const stamped = async (row: VersionRow | undefined) => {
-    if (row === undefined) return undefined;
-    const message = await versionMessage(client, row, lens, viewer);
-    message.updatedAt = stamps.get(row.id);
-    return message;
+  const shown = (item: ItemRow, id: string | null) => {
+    const version = id === null ? undefined : versions.get(id);
+    return version === undefined || itemHidden({ id: item.id, on_behalf_of: version.on_behalf_of }, version.id, lens) ? undefined : version;
   };
-  const live = await stamped(liveRow);
-  const working = await stamped(workingRow);
-  return create(ContentItemSchema, {
-    id: item.id,
-    slug: slugFor(item, lens),
-    kind: KINDS[item.kind],
-    officeId: item.office_id,
-    state: STATES[item.state],
-    ...(live !== undefined ? { live } : {}),
-    ...(working !== undefined ? { working } : {}),
-    ...(item.withdrawn_at !== null ? { withdrawnAt: timestampFromDate(item.withdrawn_at) } : {}),
-    ...(changed ? { lastChangedAt: timestampOfMicros(changed) } : {}),
-  });
+  const kept = items
+    .map((item) => ({ item, live: shown(item, item.live_version_id), working: shown(item, item.working_version_id) }))
+    .filter(({ item, live, working }) => live !== undefined || working !== undefined || (item.live_version_id === null && item.working_version_id === null));
+  const officeOf = new Map(items.map((item) => [item.id, { slug: item.office_slug, title: item.office_title }]));
+  const subject = caller.subject as string; // officer reads and writes are for a signed-in person
+  const facts = await versionFacts(
+    client,
+    kept.flatMap(({ live, working }) => [live, working]).filter((row) => row !== undefined),
+    subject,
+    (row) => officeOf.get(row.item_id) as OfficeName,
+  );
+  // EDITOR E3: the latest audited step is the last change; a read (an export) is none.
+  const steps = new Map(
+    (
+      await client.query<{ item_id: string; us: string }>(
+        `SELECT item_id, (extract(epoch FROM max(at)) * 1000000)::bigint::text AS us FROM audit_event
+         WHERE item_id = ANY($1::uuid[]) AND action NOT LIKE '%\\_read' ESCAPE '\\' GROUP BY item_id`,
+        [kept.map(({ item }) => item.id)],
+      )
+    ).rows.map((row) => [row.item_id, BigInt(row.us)]),
+  );
+  let rule: Rule | undefined;
+  const viewer: Viewer = { subject, roles: rolesOf(caller), rule: async () => (rule ??= await readRule(client, 'content')) };
+  const message = async (row: (VersionRow & { updated_us: string }) | undefined) => {
+    if (row === undefined) return undefined;
+    const version = await versionMessage(row, lens, viewer, facts.get(row.id) as VersionFacts);
+    version.updatedAt = timestampOfMicros(row.updated_us);
+    return version;
+  };
+  for (const { item, live: liveRow, working: workingRow } of kept) {
+    // An automatic save that adds no audit row still moves the working version's updated_at.
+    const moments = [steps.get(item.id), workingRow === undefined ? undefined : BigInt(workingRow.updated_us)].filter((us) => us !== undefined);
+    const changed = moments.length === 0 ? undefined : moments.reduce((a, b) => (a > b ? a : b));
+    const live = await message(liveRow);
+    const working = await message(workingRow);
+    out.set(
+      item.id,
+      create(ContentItemSchema, {
+        id: item.id,
+        slug: slugFor(item, lens),
+        kind: KINDS[item.kind],
+        officeId: item.office_id,
+        state: STATES[item.state],
+        ...(live !== undefined ? { live } : {}),
+        ...(working !== undefined ? { working } : {}),
+        ...(item.withdrawn_at !== null ? { withdrawnAt: timestampFromDate(item.withdrawn_at) } : {}),
+        ...(changed !== undefined ? { lastChangedAt: timestampOfMicros(changed.toString()) } : {}),
+      }),
+    );
+  }
+  return out;
 }
 
 const RANK: Record<Audience, number> = { public: 0, members: 1, officers: 2 };
@@ -1121,26 +1194,43 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         request.versionStatuses.length > 0 ? [] : request.states.map((state) => STATE_NAMES.get(state)).filter((s) => s === 'published' || s === 'withdrawn');
       if (request.officeId !== '') requireId(request.officeId, 'office_id');
       if (request.editionId !== '') requireId(request.editionId, 'edition_id');
+      if (request.pageSize < 0 || request.page < 0) throw invalid('page_size and page are not below zero');
+      const list = LISTS.get(request.list);
+      if (list === undefined) throw invalid('unknown list');
+      // One of the two lists, with no state named: items in every state (ARCH-SCALE).
+      if (list.where !== '' && request.versionStatuses.length === 0 && request.states.length === 0) itemStates.push('published', 'withdrawn');
+      const roles = rolesOf(caller);
+      const size = request.pageSize === 0 ? null : Math.min(request.pageSize, MAX_LISTED);
       return tx(async (client) => {
         // A working version listed for its status is filtered by its edition; an item listed for its
         // state by its live version's. Newest change first: the latest audited step that is no read.
-        const { rows } = await client.query<{ id: string }>(
-          `SELECT i.id FROM content_item i
+        const from = `FROM content_item i JOIN office o ON o.id = i.office_id
              LEFT JOIN content_version w ON w.id = i.working_version_id
-             LEFT JOIN content_version l ON l.id = i.live_version_id
-             LEFT JOIN LATERAL (SELECT max(a.at) AS at FROM audit_event a WHERE a.item_id = i.id AND a.action NOT LIKE '%\\_read' ESCAPE '\\') c ON true
-           WHERE (w.status = ANY($1) OR i.state = ANY($4))
+             LEFT JOIN content_version l ON l.id = i.live_version_id`;
+        const where = `WHERE (w.status = ANY($1) OR i.state = ANY($4))
              AND ($2::uuid IS NULL OR i.office_id = $2)
              AND ($3::uuid IS NULL OR (CASE WHEN w.status = ANY($1) THEN w.edition_id ELSE l.edition_id END) = $3)
-           ORDER BY COALESCE(GREATEST(c.at, w.updated_at), i.updated_at) DESC, i.id`,
-          [statuses, request.officeId === '' ? null : request.officeId, request.editionId === '' ? null : request.editionId, itemStates],
+             AND (NOT $5::boolean OR (o.active AND ($6::boolean OR o.slug = ANY($7::text[]))))${list.where}`;
+        const values = [
+          statuses,
+          request.officeId === '' ? null : request.officeId,
+          request.editionId === '' ? null : request.editionId,
+          itemStates,
+          request.mine,
+          roles.admin,
+          roles.offices,
+        ];
+        const { rows } = await client.query<{ id: string }>(
+          `SELECT i.id ${from}
+             LEFT JOIN LATERAL (SELECT max(a.at) AS at FROM audit_event a WHERE a.item_id = i.id AND a.action NOT LIKE '%\\_read' ESCAPE '\\') c ON true
+           ${where}
+           ORDER BY ${list.first}COALESCE(GREATEST(c.at, w.updated_at), i.updated_at) DESC, i.id
+           LIMIT $8 OFFSET $9`,
+          [...values, size, size === null ? 0 : size * (Math.max(request.page, 1) - 1)],
         );
-        const items: ContentItem[] = [];
-        for (const row of rows) {
-          const item = await officerItem(client, row.id, caller);
-          if (item !== undefined) items.push(item);
-        }
-        return { items };
+        const total = list.where === '' ? 0 : ((await client.query<{ n: number }>(`SELECT count(*)::int AS n ${from} ${where}`, values)).rows[0] as { n: number }).n;
+        const items = await officerItems(client, rows.map((row) => row.id), caller, { lock: false });
+        return { items: rows.map((row) => items.get(row.id)).filter((item) => item !== undefined), total, list: request.list };
       });
     },
 

@@ -23,6 +23,7 @@ import { createGrpcServer } from './grpc/server.js';
 import { buildHealthApp } from './health/app.js';
 import type { StructuredLogger } from './platform/logger.js';
 import { createReadiness } from './readiness.js';
+import type { CopyShas } from './search/copy-shas.js';
 
 export interface ServerOptions {
   host: string;
@@ -43,6 +44,8 @@ export interface ServerOptions {
   officerVerify?: OfficerVerify | null;
   /** Not ready until it is verified (CF-ISO-0, tenant.ts startTenantGate). */
   tenantGate?: { readonly verified: boolean };
+  /** What the search remembers of the stored copies' hashes, filled ahead by the warmer (search/copy-shas.ts). */
+  copyShas?: CopyShas;
 }
 
 export interface RunningServer {
@@ -61,7 +64,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const shutdown = new AbortController();
 
   const grpc = createGrpcServer({
-    routes: apiRoutes({ db: options.db, logger, readiness, officerVerify: options.officerVerify ?? null }),
+    routes: apiRoutes({ db: options.db, logger, readiness, officerVerify: options.officerVerify ?? null, ...(options.copyShas === undefined ? {} : { copyShas: options.copyShas }) }),
     interceptors: apiInterceptors({
       logger,
       verifier: options.verifier ?? rejectAllTokens,

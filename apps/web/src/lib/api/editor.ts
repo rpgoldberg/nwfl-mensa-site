@@ -70,6 +70,7 @@ import {
   SignoffHow,
   SignoffStatus,
   VersionStatus,
+  WorkingItemList,
 } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { Audience, type Date as ProtoDate } from '../../gen/nwfl/mensa/v1/common_pb.js';
 import { type Edition, EditionKind, EditionStatus } from '../../gen/nwfl/mensa/v1/edition_pb.js';
@@ -84,6 +85,7 @@ import {
   type VenueSchema,
 } from '../../gen/nwfl/mensa/v1/event_pb.js';
 import { type EventStatus, centralParts } from '../calendar';
+import { LIST_PAGE, type ListName, type OfficerList, bothInOne, pagesOf } from '../editor/lists';
 import type { RosterOffice } from '../editor/writer';
 import { type ApiConfig, ApiNotFound, ApiUnavailable, READ_MAX_BYTES, type Reader, apiSetup, sendable } from './client';
 import { sessionReader } from './membership';
@@ -655,6 +657,11 @@ export interface EditorApi {
    * `versionStatuses` (E4): by the working version's status, draft, ready or cleared; then states are not read.
    */
   listWorkingItems(as: Reader, filter?: { states?: readonly StateName[]; officeId?: string; editionId?: string; versionStatuses?: readonly ('draft' | 'ready' | 'cleared')[] }): Promise<EditorItem[]>;
+  /**
+   * ARCH-SCALE: one page of one of the officers' lists (src/lib/editor/lists.ts), of the offices the person may write for.
+   * From an API that does not know the lists, the whole list on one page, of every office.
+   */
+  officerList(as: Reader, list: ListName, page: number): Promise<OfficerList>;
   getWorkingItem(as: Reader, itemId: string): Promise<EditorItem>;
   /** Oldest first, as the API gives it. */
   listItemHistory(as: Reader, itemId: string): Promise<HistoryStep[]>;
@@ -1212,6 +1219,15 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
           )
         ).items.map(itemOf),
       ),
+    officerList: (as, list, page) =>
+      call('OfficerList', as, async (o) => {
+        const asked = list === 'issues' ? WorkingItemList.ISSUES : WorkingItemList.NEWS;
+        const answer = await content.listWorkingItems({ list: asked, mine: true, pageSize: LIST_PAGE, page }, o);
+        if (answer.list === asked) return { items: answer.items.map(itemOf), total: answer.total, pages: pagesOf(answer.total) };
+        // An API from before the lists read none of that, and gave the items being written.
+        const published = await content.listWorkingItems({ states: [ItemState.PUBLISHED, ItemState.WITHDRAWN] }, o);
+        return bothInOne(list, answer.items.map(itemOf), published.items.map(itemOf));
+      }),
     getWorkingItem: (as, itemId) => call('GetWorkingItem', as, async (o) => itemOf((await content.getWorkingItem({ itemId }, o)).item), itemId),
     listItemHistory: (as, itemId) => call('ListItemHistory', as, async (o) => (await content.listItemHistory({ itemId }, o)).entries.map(stepOf), itemId),
     previewWorkingItem: (as, itemId) =>
@@ -1610,6 +1626,7 @@ export function unavailableEditor(): EditorApi {
     confirmLinks: fail('ConfirmLinks'),
     withdraw: fail('Withdraw'),
     listWorkingItems: fail('ListWorkingItems'),
+    officerList: fail('OfficerList'),
     getWorkingItem: fail('GetWorkingItem'),
     listItemHistory: fail('ListItemHistory'),
     previewWorkingItem: fail('PreviewWorkingItem'),

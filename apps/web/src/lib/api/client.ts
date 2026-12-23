@@ -31,7 +31,7 @@ import { Code, ConnectError, createClient } from '@connectrpc/connect';
 import { createGrpcTransport } from '@connectrpc/connect-node';
 import { traceInterceptor } from '../../../server/trace.mjs';
 import { timestampDate } from '@bufbuild/protobuf/wkt';
-import { type ContentItem, ContentKind, ContentService, LinkTargetKind, LinkTargetStatus, type ReadFileResponse } from '../../gen/nwfl/mensa/v1/content_pb.js';
+import { type ContentItem, ContentKind, ContentService, LinkTargetKind, LinkTargetStatus, PublishedItemOrder, type ReadFileResponse } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { type EventOccurrence, type EventSeries, EventService } from '../../gen/nwfl/mensa/v1/event_pb.js';
 import type { Office } from '../../gen/nwfl/mensa/v1/roster_pb.js';
 import { type SearchHit, SearchService } from '../../gen/nwfl/mensa/v1/search_pb.js';
@@ -303,13 +303,16 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
     getRoster: () => call('GetRoster', async () => (await content.getRoster({})).offices),
     listPublishedItems: (kind, pageSize, as, pages = 1) => {
       const headers = authorization(as);
+      // The documents hold the newsletter's issues, and an older issue is loaded long after it was printed: asked for by
+      // issue date, the current one is always on the first page. An API that does not know the order leaves it as it was.
+      const order = kind === ContentKind.DOCUMENT ? PublishedItemOrder.ISSUE_DATE : PublishedItemOrder.UNSPECIFIED;
       return call(
         'ListPublishedItems',
         async () => {
           const items: ContentItem[] = [];
           let pageToken = '';
           for (let page = 0; page < pages; page++) {
-            const got = await content.listPublishedItems({ kind, pageSize, pageToken }, headers ? { headers } : {});
+            const got = await content.listPublishedItems({ kind, pageSize, pageToken, order }, headers ? { headers } : {});
             items.push(...got.items);
             pageToken = got.nextPageToken;
             if (pageToken === '') break;
