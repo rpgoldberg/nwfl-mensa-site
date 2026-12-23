@@ -7,6 +7,7 @@
 import { ApiNotFound, type Reader } from '../api/client';
 import { type EditorApi, type EditorItem, EditorRefused, NotAllowed, type Place, type PlacedPiece, type SectionName, SignInAgain, type SizeName, VersionChanged } from '../api/editor';
 import { ISSUE_LINKS } from './issue';
+import { type Look, unconfirmed } from '../not-confirmed';
 
 type Field = (name: string) => string | undefined;
 
@@ -167,7 +168,7 @@ export function planStanding(standing: readonly PlacedPiece[], pageItems: readon
   return arrange(entries, field('move'), STANDING_SECTIONS);
 }
 
-export type SaveOutcome = { redirect: string } | { status: number; notice?: string; signIn?: true; gone?: true; unavailable?: true };
+export type SaveOutcome = { redirect: string } | { status: number; notice?: string; look?: Look; signIn?: true; gone?: true; unavailable?: true };
 
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
@@ -186,7 +187,7 @@ export async function runLayoutSave(api: EditorApi, reader: Reader | undefined, 
     if (error instanceof ApiNotFound) return { status: 404, gone: true };
     if (error instanceof NotAllowed) return { status: 403, notice: 'Nothing was saved: only the Newsletter Editor or the Admin can set the layout.' };
     if (error instanceof EditorRefused) return { status: 409, notice: `Nothing was saved: ${sentence(error.reason)}` };
-    return { status: 503, unavailable: true, notice: 'Nothing was saved: the site could not reach its records just now. Try again in a few minutes.' };
+    return unconfirmed(error, { href: ISSUE_LINKS.layout(editionId), label: 'Look at the layout' }) ?? { status: 503, unavailable: true, notice: 'Nothing was saved: the site could not reach its records just now. Try again in a few minutes.' };
   }
 }
 

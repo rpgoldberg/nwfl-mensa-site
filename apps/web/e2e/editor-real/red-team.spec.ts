@@ -173,7 +173,7 @@ test.describe('two tabs and a double submit', () => {
 
     await textBox(b).fill('Text from tab B, typed at length.');
     await saveTop(b).click();
-    await expect(b.getByRole('alert')).toContainText('Nothing was saved: someone else changed this draft since you opened it.');
+    await expect(b.getByRole('alert')).toContainText('Nothing was saved: this draft changed since you opened it, by someone else or by a save of yours that we could not confirm.');
     await expect(textBox(b)).toHaveValue('Text from tab B, typed at length.');
     expect(await markupOf(id)).toBe('Text from tab A.');
 
@@ -200,7 +200,7 @@ test.describe('two tabs and a double submit', () => {
     await expect(a.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
     await textBox(b).pressSequentially('Tab B types.');
     await b.clock.runFor(61_000);
-    await expect(b.locator('[data-autosave-status]')).toHaveText('Not saved: someone else changed this draft. Your text is kept here.');
+    await expect(b.locator('[data-autosave-status]')).toHaveText('Not saved: this draft changed since you opened it, by someone else or by a save of yours that we could not confirm. Your text is kept here.');
     await expect(b.locator('[data-autosave-conflict]')).toBeVisible();
     await textBox(b).pressSequentially(' More.');
     await b.clock.runFor(5 * 61_000);

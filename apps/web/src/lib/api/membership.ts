@@ -73,6 +73,7 @@ import {
 import { EXPIRY_MARGIN_SECONDS } from '../auth/bearer';
 import type { Tokens } from '../auth/oidc';
 import { type ApiConfig, ApiUnavailable, READ_MAX_BYTES, type Reader, apiSetup, sendable } from './client';
+import { failureOf } from './saving';
 
 export type Standing = 'pending' | 'member' | 'affiliate' | 'lapsed' | 'removed';
 export type Route = 'invite' | 'signup' | 'admin_grant';
@@ -646,7 +647,7 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
         throw said;
       }
       log(JSON.stringify({ level: 'error', msg: 'api call failed', rpc, code: codeName(code) }));
-      throw new ApiUnavailable(rpc);
+      throw failureOf([MembershipService], rpc, error);
     }
   };
 

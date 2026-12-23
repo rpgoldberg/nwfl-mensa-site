@@ -9,9 +9,12 @@
 // above Save. The form posts here, URL-encoded (every field together fits EVENT_FORM_LIMIT).
 import { formatDate } from '../data/format';
 import { DETAIL_MAX, type EventValues, NOTE_MAX, STATUS_CHOICES, TITLE_MAX, URL_MAX, VISIBILITY_CHOICES, type VenueChoice } from '../lib/editor/events';
+import { NEW_ID } from '../lib/new-id';
 
 interface Props {
   action: string;
+  /** A new event's own id (src/lib/new-id.ts). */
+  newId?: string | undefined;
   mode: 'new' | 'one-off' | 'series';
   values: EventValues;
   /** Each field's problems, in words. */
@@ -24,13 +27,14 @@ interface Props {
   submit: string;
   back: string;
 }
-const { action, mode, values, errors, venues, offices, today, submit, back } = Astro.props;
+const { action, newId, mode, values, errors, venues, offices, today, submit, back } = Astro.props;
 const oneOff = mode !== 'series';
 const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Boolean).join(' ') || undefined;
 const invalid = (field: string) => ((errors[field]?.length ?? 0) > 0 ? 'true' : undefined);
 const errorId = (field: string) => (invalid(field) ? `${field}-error` : undefined);
 ---
 <form method="post" action={action} class="rule-form event-form" novalidate>
+  {newId && <input type="hidden" name={NEW_ID} value={newId} />}
   {oneOff && (
     <div class="field">
       <label for="title">Title</label>

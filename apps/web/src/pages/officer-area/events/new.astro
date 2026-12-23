@@ -3,15 +3,18 @@
 // the date, and whose event it is (asked only of someone with more than one office; the Admin chooses
 // from every office). Saved through E2's client (SaveOccurrence with no id, live on save, P19); then 303
 // to the new event's own page with "Saved." A save the API refuses for its addresses (A3a) comes back
-// with each reason on its field and everything typed kept; so does a save whose sign-in ran out.
+// with each reason on its field and everything typed kept; so does a save whose sign-in ran out, and one
+// that could not be confirmed. The form carries the event's id (src/lib/new-id.ts): sent twice, one event.
 //
 // Not signed in: sign in first. Not an officer or the Admin: the plain not-found page. An officer with no
 // office is told so, with no form. Astro's origin check refuses a cross-site post first.
 import EventForm from '../../../components/EventForm.astro';
+import LookFirst from '../../../components/LookFirst.astro';
 import PasswordNote from '../../../components/PasswordNote.astro';
 import Unavailable from '../../../components/Unavailable.astro';
 import Base from '../../../layouts/Base.astro';
-import { EditorRefused, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../lib/api/editor';
+import { AlreadyMade, EditorRefused, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../lib/api/editor';
+import type { EventOccurrence } from '../../../gen/nwfl/mensa/v1/event_pb';
 import { officerEventsApi } from '../../../lib/api/officer-events';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
@@ -30,11 +33,14 @@ import {
   parseEventForm,
   problemSummary,
   refusalErrors,
+  sameOneOff,
   saveRequestFor,
   typedValues,
   venueChoices,
 } from '../../../lib/editor/events';
 import { readForm } from '../../../lib/form';
+import { madeBefore, newIdOf } from '../../../lib/new-id';
+import { type Look, unconfirmed } from '../../../lib/not-confirmed';
 import { page } from '../../../lib/site';
 
 export const prerender = false;
@@ -53,6 +59,9 @@ let view: 'form' | 'no-office' | 'sign-in' | 'unavailable' = 'form';
 let values: EventValues = blank;
 let errors: FieldErrors = {};
 let notice: string | undefined;
+let look: Look | undefined;
+/** The new event's id, made here and sent with the form, so a form sent twice adds one event. */
+let newId = newIdOf();
 let who: EventOffices | undefined;
 let venues: VenueChoice[] = [];
 const api = officerEventsApi();
@@ -77,19 +86,31 @@ if (Astro.request.method === 'POST' && (view === 'form' || view === 'sign-in')) 
   if (!read.ok) return new Response(read.status === 413 ? 'Too large.' : 'Send the form.', { status: read.status, headers: read.status === 413 ? { Connection: 'close' } : {} });
   const parsed = parseEventForm(read.field, { mode: 'new', venues, offices: who?.offices ?? [], today });
   values = typedValues(read.field);
+  newId = newIdOf(read.field);
   if (view === 'sign-in') {
     // Kept as typed: shown again once signed in.
   } else if (!parsed.ok) {
     errors = Object.fromEntries(Object.entries(parsed.errors).map(([k, v]) => [k, [v]]));
     Astro.response.status = 400;
   } else if (editor !== undefined && reader !== undefined) {
+    const { occurrence, venueDecidedLater } = saveRequestFor(parsed.value, undefined, undefined);
     try {
-      const { occurrence, venueDecidedLater } = saveRequestFor(parsed.value, undefined, undefined);
-      const saved = await editor.saveOccurrence(reader, occurrence, { venueDecidedLater });
+      const saved = await editor.saveOccurrence(reader, occurrence, { venueDecidedLater, newId });
       return Astro.redirect(`${editPathOf(saved.id)}?saved=1`, 303);
     } catch (error) {
+      const unsure = unconfirmed(error, { href: editPathOf(newId), label: 'Look for this event', note: 'If that page is not found, the event was not saved.' });
       if (error instanceof SignInAgain) view = 'sign-in';
-      else if (error instanceof NotAllowed) {
+      else if (error instanceof AlreadyMade) {
+        const made = error.made as EventOccurrence;
+        if (sameOneOff(occurrence, made)) return Astro.redirect(`${editPathOf(made.id)}?saved=already`, 303);
+        notice = madeBefore(made.title, 'event');
+        look = { href: editPathOf(made.id), label: 'Open that event' };
+        newId = newIdOf();
+        Astro.response.status = 409;
+      } else if (unsure !== undefined) {
+        ({ notice, look } = unsure);
+        markUnavailable(Astro.response);
+      } else if (error instanceof NotAllowed) {
         notice = 'Nothing was saved: you cannot add an event for that office. Ask the Admin.';
         Astro.response.status = 403;
       } else if (error instanceof EditorRefused) {
@@ -114,7 +135,7 @@ const problems = problemSummary(errors);
   {view === 'sign-in' && <PasswordNote />}
   {view === 'unavailable' && <Unavailable what="The event form" />}
   {view === 'no-office' && <p>You hold no office, so you cannot add an event. Ask the Admin if that is wrong. <a href={EVENTS_PATH}>Back to our events</a>.</p>}
-  {notice && <p class="notice" role="alert">{notice}</p>}
+  {notice && <p class="notice" role="alert">{notice} <LookFirst look={look} /></p>}
   {problems.length > 0 && (
     <>
       <section class="error-summary" aria-labelledby="error-summary-title" tabindex="-1" data-error-summary>
@@ -127,6 +148,6 @@ const problems = problemSummary(errors);
     </>
   )}
   {(view === 'form' || (view === 'sign-in' && Astro.request.method === 'POST')) && (
-    <EventForm action={HERE} mode="new" values={values} errors={errors} venues={venues} offices={who?.offices.map((o) => ({ id: o.id, title: o.held || !who?.admin ? o.title : `${o.title} (for the office)` })) ?? []} today={today} submit="Add the event" back={EVENTS_PATH} />
+    <EventForm action={HERE} mode="new" newId={newId} values={values} errors={errors} venues={venues} offices={who?.offices.map((o) => ({ id: o.id, title: o.held || !who?.admin ? o.title : `${o.title} (for the office)` })) ?? []} today={today} submit="Add the event" back={EVENTS_PATH} />
   )}
 </Base>

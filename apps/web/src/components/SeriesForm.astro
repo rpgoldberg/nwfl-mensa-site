@@ -26,9 +26,12 @@ import {
   REPEAT_CHOICES,
   type SeriesValues,
 } from '../lib/editor/series';
+import { NEW_ID } from '../lib/new-id';
 
 interface Props {
   action: string;
+  /** A new event's own id (src/lib/new-id.ts). */
+  newId?: string | undefined;
   mode: 'new' | 'change';
   values: SeriesValues;
   /** Each field's problems, in words. */
@@ -45,12 +48,13 @@ interface Props {
   submit: string;
   back: string;
 }
-const { action, mode, values, errors, venues, offices, keep, preview, dropped, submit, back } = Astro.props;
+const { action, newId, mode, values, errors, venues, offices, keep, preview, dropped, submit, back } = Astro.props;
 const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Boolean).join(' ') || undefined;
 const invalid = (field: string) => ((errors[field]?.length ?? 0) > 0 ? 'true' : undefined);
 const errorId = (field: string) => (invalid(field) ? `${field}-error` : undefined);
 ---
 <form method="post" action={action} class="rule-form event-form series-form" novalidate>
+  {newId && <input type="hidden" name={NEW_ID} value={newId} />}
   <div class="field">
     <label for="title">Title</label>
     <p class="hint" id="title-hint">What the calendar calls it, such as "Games night". Always public, even for a members event.</p>

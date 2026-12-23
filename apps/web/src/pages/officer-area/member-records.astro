@@ -21,6 +21,7 @@
 // is a link or a form post, answered with a page or a 303 back here. Astro's origin check refuses a
 // cross-site post first; the body is capped and must be a form (src/lib/form.ts).
 import EarlierNames from '../../components/EarlierNames.astro';
+import LookFirst from '../../components/LookFirst.astro';
 import PasswordNote from '../../components/PasswordNote.astro';
 import Unavailable from '../../components/Unavailable.astro';
 import Base from '../../layouts/Base.astro';
@@ -29,6 +30,7 @@ import { markUnavailable, signInFirst } from '../../lib/api/page';
 import { isAdmin } from '../../lib/approval-rules';
 import { runtimeDeps } from '../../lib/auth/flow';
 import { readForm } from '../../lib/form';
+import { unconfirmed } from '../../lib/not-confirmed';
 import {
   CORRECTION_REASONS,
   CORRECT_REFUSED,
@@ -71,6 +73,8 @@ let step: RecordForm | undefined;
 let correcting: { requestId: string; errors: CorrectErrors; values: { membershipNumber: string; reason: CorrectionCode | '' } } | undefined;
 let refused: string | undefined;
 let problem: 'sign-in' | 'unavailable' | 'form' | undefined;
+/** A change that may have been made: the page below is read after it. */
+let unsure: ReturnType<typeof unconfirmed>;
 
 if (Astro.request.method === 'POST') {
   const read = await readForm(Astro.request, MAX_FORM_BYTES);
@@ -98,7 +102,10 @@ if (Astro.request.method === 'POST') {
     } catch (error) {
       if (error instanceof DecisionRefused) refused = ERASE_REFUSED[error.reason === 'own' ? 'own' : 'closed'];
       else if (error instanceof CorrectionRefused) refused = CORRECT_REFUSED[error.reason];
-      else problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
+      else {
+        unsure = unconfirmed(error, { href: HERE, label: 'Look at the member records' }, form.action === 'erase' ? 'erased' : 'corrected');
+        if (unsure === undefined) problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
+      }
       if (refused !== undefined) Astro.response.status = 409;
     }
   }
@@ -118,7 +125,7 @@ if (api !== undefined && reader !== undefined) {
 } else {
   problem ??= api === undefined ? 'unavailable' : 'sign-in';
 }
-if (problem === 'unavailable') markUnavailable(Astro.response);
+if (problem === 'unavailable' || unsure !== undefined) markUnavailable(Astro.response);
 
 const find = (id: string | undefined): SignupRecord | undefined => records?.find((r) => r.requestId === id);
 const erasing = step?.action === 'erase' ? find(step.requestId) : undefined;
@@ -144,6 +151,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
   {problem === 'form' && <p class="notice" role="alert">Nothing was changed: start again from the list below.</p>}
   {problem === 'sign-in' && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>, then try again.</p>}
   {problem === 'sign-in' && <PasswordNote />}
+  {unsure && <p class="notice" role="alert">{unsure.notice} <LookFirst look={unsure.look} /></p>}
   {problem === 'unavailable' && <Unavailable what="The member records" />}
 
   {showing === 'erase' && erasing && (

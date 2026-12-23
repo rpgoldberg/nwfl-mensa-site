@@ -6,6 +6,7 @@
 // beside each field. No script.
 // Not signed in: sign in first (303). Not the Editor or the Admin: told it is not theirs (403). Astro's origin check
 // refuses a cross-site post.
+import LookFirst from '../../../components/LookFirst.astro';
 import PasswordNote from '../../../components/PasswordNote.astro';
 import Base from '../../../layouts/Base.astro';
 import { type EditionSummary, SignInAgain, editorApi, editorReader } from '../../../lib/api/editor';
@@ -84,7 +85,7 @@ const describedBy = (...ids: (string | undefined)[]) => ids.filter((x) => x !== 
       <PasswordNote />
     </>
   )}
-  {outcome?.notice && <p class="notice" role="alert">{outcome.notice}</p>}
+  {outcome?.notice && <p class="notice" role="alert">{outcome.notice} <LookFirst look={outcome.look} /></p>}
   {gate === 'ok' && problem === undefined && (
     <>
       {Astro.request.method !== 'POST' && (last

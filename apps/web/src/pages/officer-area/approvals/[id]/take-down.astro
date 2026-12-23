@@ -7,6 +7,7 @@
 // Not signed in: sign in first. Not an officer, the Admin or the Webmaster, an id that is not one, or no
 // such item: the plain not-found page.
 import ItemHeader from '../../../../components/ItemHeader.astro';
+import LookFirst from '../../../../components/LookFirst.astro';
 import PasswordNote from '../../../../components/PasswordNote.astro';
 import Unavailable from '../../../../components/Unavailable.astro';
 import Base from '../../../../layouts/Base.astro';
@@ -75,7 +76,7 @@ const waiting = item?.working?.status === 'cleared';
     </>
   )}
   {problem === 'unavailable' && <Unavailable what="This piece" />}
-  {outcome?.notice && !outcome.signIn && <p class="notice" role="alert">{outcome.notice}</p>}
+  {outcome?.notice && !outcome.signIn && <p class="notice" role="alert">{outcome.notice} <LookFirst look={outcome.look} /></p>}
   {item && item.state === 'published' && (
     <form method="post" action={HERE} class="rule-form" novalidate>
       <p class="notice notice--rule" role="note">It disappears from the website at once.</p>

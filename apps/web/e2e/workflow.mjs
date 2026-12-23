@@ -42,6 +42,7 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { createHash, randomUUID } from 'node:crypto';
 import { ContentKind, ItemState, ItemVisibility, VersionStatus, WorkingItemList } from '../src/gen/nwfl/mensa/v1/content_pb.js';
+import { once } from './new-id.mjs';
 
 /** @typedef {{ sub: string, groups: string[] }} Caller */
 /** @typedef {{ id: string, slug: string, title: string }} Office */
@@ -651,31 +652,35 @@ export function createWorkflow({ offices, now = () => new Date(), ruleFor = () =
       if (office === undefined) throw invalid('unknown office');
       const roles = rolesOf(caller);
       if (!roles.admin && !roles.offices.includes(office.slug)) throw denied();
-      if (!SLUG.test(req.slug)) throw invalid('a value is not allowed');
-      if ([...items.values()].some((i) => i.slug === req.slug)) throw new ConnectError('already exists', Code.AlreadyExists);
-      if ([...title].length > 200) throw invalid('a value is not allowed');
-      /** @type {Item} */
-      const item = { id: randomUUID(), slug: req.slug, kind, officeId: office.id, state: 'draft', updatedAt: now(), withheld: false, officersOnly: false, history: [] };
-      item.working = {
-        id: randomUUID(),
-        number: 1,
-        status: 'draft',
-        title,
-        summary: '',
-        visibility: 'public',
-        markup: '',
-        targets: { website: true, newsletter: true, email: false },
-        editionId: '',
-        printAsIs: false,
-        onBehalfOf: req.onBehalfOf.trim(),
-        editors: new Set([caller.sub]),
-        sendBackNote: '',
-        updatedAt: item.updatedAt,
-        answers: [],
+      const make = (/** @type {string | undefined} */ newId) => {
+        if (!SLUG.test(req.slug)) throw invalid('a value is not allowed');
+        if ([...items.values()].some((i) => i.slug === req.slug)) throw new ConnectError('already exists', Code.AlreadyExists);
+        if ([...title].length > 200) throw invalid('a value is not allowed');
+        /** @type {Item} */
+        const item = { id: newId ?? randomUUID(), slug: req.slug, kind, officeId: office.id, state: 'draft', updatedAt: now(), withheld: false, officersOnly: false, history: [] };
+        item.working = {
+          id: randomUUID(),
+          number: 1,
+          status: 'draft',
+          title,
+          summary: '',
+          visibility: 'public',
+          markup: '',
+          targets: { website: true, newsletter: true, email: false },
+          editionId: '',
+          printAsIs: false,
+          onBehalfOf: req.onBehalfOf.trim(),
+          editors: new Set([caller.sub]),
+          sendBackNote: '',
+          updatedAt: item.updatedAt,
+          answers: [],
       };
-      items.set(item.id, item);
-      record(item, caller, { action: 'create', versionNumber: 1, toState: 'draft' });
-      return { item: itemMessage(item, caller) };
+        items.set(item.id, item);
+        record(item, caller, { action: 'create', versionNumber: 1, toState: 'draft' });
+        return item;
+      };
+      const { is, already } = once('piece', req.newId, caller.sub, title, make, (id) => /** @type {Item} */ (items.get(id)));
+      return { item: itemMessage(is, caller), already };
     },
 
     saveDraft: async (/** @type {any} */ req, /** @type {import('@connectrpc/connect').HandlerContext} */ ctx) => {

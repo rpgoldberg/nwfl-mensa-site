@@ -90,6 +90,7 @@ import type { RosterOffice } from '../editor/writer';
 import { type ApiConfig, ApiNotFound, ApiUnavailable, READ_MAX_BYTES, type Reader, apiSetup, sendable } from './client';
 import { sessionReader } from './membership';
 import { OfficerSignInAgain, type OfficerReaderDeps } from './officer';
+import { failureOf } from './saving';
 
 /** The officer's token was refused, has run out, or is not one to send: the officer pages' own (officer.ts). */
 export { OfficerSignInAgain as SignInAgain };
@@ -146,6 +147,17 @@ export class LinksChanged extends Error {
 
 /** The API's words for that refusal (apps/api/src/content/link-gate.ts, EDITOR A3b). */
 export const LINKS_CHANGED = 'the links changed since you opened them; reload them';
+
+/** The form made this before (new_id): nothing was written now, and this is what is stored. */
+export class AlreadyMade extends Error {
+  constructor(
+    readonly rpc: string,
+    readonly made: EditorItem | EventOccurrence | EventSeries,
+  ) {
+    super(`${rpc}: this form made it before`);
+    this.name = 'AlreadyMade';
+  }
+}
 
 /** The slug is someone else's already. */
 export class SlugTaken extends Error {
@@ -628,7 +640,7 @@ export interface FreezeCheck {
 }
 
 export interface EditorApi {
-  createItem(as: Reader, item: { kind: KindName; officeId: string; slug: string; title: string; onBehalfOf?: string }): Promise<EditorItem>;
+  createItem(as: Reader, item: { kind: KindName; officeId: string; slug: string; title: string; onBehalfOf?: string; newId?: string }): Promise<EditorItem>;
   /** `base`: the version's base as the form opened it (a changed one is refused: DraftChanged); `auto`: an automatic save, of a draft only. */
   saveDraft(
     as: Reader,
@@ -670,9 +682,9 @@ export interface EditorApi {
    * Live on save. A series date is addressed as `<series>:<YYYY-MM-DD>`; an empty id creates a one-off.
    * `venueDecidedLater` (EDITOR E6): the event has no venue after this one save, even a series date's first change.
    */
-  saveOccurrence(as: Reader, occurrence: MessageInitShape<typeof EventOccurrenceSchema>, options?: { venueDecidedLater?: boolean }): Promise<EventOccurrence>;
+  saveOccurrence(as: Reader, occurrence: MessageInitShape<typeof EventOccurrenceSchema>, options?: { venueDecidedLater?: boolean; newId?: string }): Promise<EventOccurrence>;
   /** `active` unset keeps the series as it is. */
-  saveSeries(as: Reader, series: MessageInitShape<typeof EventSeriesSchema>, active?: boolean): Promise<EventSeries>;
+  saveSeries(as: Reader, series: MessageInitShape<typeof EventSeriesSchema>, active?: boolean, newId?: string): Promise<EventSeries>;
   /** `active` unset keeps the venue as it is. */
   saveVenue(as: Reader, venue: MessageInitShape<typeof VenueSchema>, active?: boolean): Promise<Venue>;
   /** E3: the roster's active offices, in its order, read as the public. */
@@ -1102,9 +1114,16 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
         case Code.NotFound:
           throw new ApiNotFound(rpc);
         default:
-          throw new ApiUnavailable(rpc);
+          throw failureOf([ContentService, EventService], rpc, error);
       }
     }
+  };
+
+  /** A call that may make something new: AlreadyMade when its form made it before (new_id). */
+  const once = async <T extends EditorItem | EventOccurrence | EventSeries>(rpc: string, as: Reader, run: (options: { headers: { authorization: string } }) => Promise<{ made: T; already: boolean }>): Promise<T> => {
+    const { made, already } = await call(rpc, as, run);
+    if (already) throw new AlreadyMade(rpc, made);
+    return made;
   };
 
   /** A public read: no bearer; any failure is unavailable, logged by call and code. */
@@ -1119,9 +1138,10 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
 
   return {
     createItem: (as, item) =>
-      call('CreateItem', as, async (o) =>
-        itemOf((await content.createItem({ kind: KINDS[item.kind], officeId: item.officeId, slug: item.slug, title: item.title, onBehalfOf: item.onBehalfOf ?? '' }, o)).item),
-      ),
+      once('CreateItem', as, async (o) => {
+        const answer = await content.createItem({ kind: KINDS[item.kind], officeId: item.officeId, slug: item.slug, title: item.title, onBehalfOf: item.onBehalfOf ?? '', newId: item.newId ?? '' }, o);
+        return { made: itemOf(answer.item), already: answer.already };
+      }),
     saveDraft: (as, draft) =>
       call(
         'SaveDraft',
@@ -1247,8 +1267,15 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
         itemId,
       ),
     saveOccurrence: (as, occurrence, options = {}) =>
-      call('SaveOccurrence', as, async (o) => present((await events.saveOccurrence({ occurrence, venueDecidedLater: options.venueDecidedLater ?? false }, o)).occurrence, 'occurrence')),
-    saveSeries: (as, series, active) => call('SaveSeries', as, async (o) => present((await events.saveSeries({ series, ...(active === undefined ? {} : { active }) }, o)).series, 'series')),
+      once('SaveOccurrence', as, async (o) => {
+        const answer = await events.saveOccurrence({ occurrence, venueDecidedLater: options.venueDecidedLater ?? false, newId: options.newId ?? '' }, o);
+        return { made: present(answer.occurrence, 'occurrence'), already: answer.already };
+      }),
+    saveSeries: (as, series, active, newId = '') =>
+      once('SaveSeries', as, async (o) => {
+        const answer = await events.saveSeries({ series, ...(active === undefined ? {} : { active }), newId }, o);
+        return { made: present(answer.series, 'series'), already: answer.already };
+      }),
     saveVenue: (as, venue, active) => call('SaveVenue', as, async (o) => present((await events.saveVenue({ venue, ...(active === undefined ? {} : { active }) }, o)).venue, 'venue')),
     offices: () =>
       read('GetRoster', async () => (await content.getRoster({})).offices.filter((o) => o.active).map((o) => ({ id: o.id, slug: o.slug, title: o.title }))),
