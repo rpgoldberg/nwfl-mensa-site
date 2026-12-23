@@ -217,7 +217,7 @@ import {
 } from '../gen/nwfl/mensa/v1/membership_pb.js';
 import { approveAccount } from './approve.js';
 import { handApproval, localStanding } from './local-group.js';
-import { earlierNamesOf, requireChangeLeft } from './name-history.js';
+import { STILL_CONFIRMED, earlierNamesOf, requireChangeLeft } from './name-history.js';
 import { MAX_TRIES, REPLACED, TRY_NUMBER, closeTry, openSignup, replaceable, signupTryOf } from './signup-try.js';
 
 export interface MembershipDeps {
@@ -828,7 +828,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
            FROM signup_request s LEFT JOIN member_account a ON a.sub = s.sub
              LEFT JOIN (SELECT *, decision = 'rejected' OR erased_at IS NOT NULL AS closed FROM signup_request) c ON c.id = s.conflicting_request_id
              -- NAME-HISTORY: the name the check confirmed last, when the claim now holds another.
-             LEFT JOIN LATERAL (SELECT h.id, h.first_name, h.last_name FROM member_name_history h WHERE h.sub = c.sub AND h.confirmed ORDER BY h.id DESC LIMIT 1) k
+             LEFT JOIN LATERAL (SELECT h.id, h.first_name, h.last_name FROM member_name_history h WHERE h.sub = c.sub AND ${STILL_CONFIRMED} ORDER BY h.id DESC LIMIT 1) k
                ON NOT c.closed AND NOT c.names_confirmed
            WHERE s.decision = 'pending' ORDER BY s.created_at, s.id`,
           [historyReader],

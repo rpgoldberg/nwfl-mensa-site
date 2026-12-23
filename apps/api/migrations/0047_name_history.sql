@@ -83,14 +83,17 @@ BEGIN
     NEW.names_confirmed := false;
   ELSIF TG_OP = 'INSERT' THEN
     NEW.names_confirmed := v_says;
+  ELSIF OLD.recheck_requested_at IS NOT NULL AND NEW.recheck_requested_at IS NULL AND NEW.recheck_outcome = 'not_found' THEN
+    -- A fresh check about these names did not find the person: the newest answer counts.
+    NEW.names_confirmed := false;
   ELSIF NEW.recheck_requested_at IS NULL AND NEW.recheck_outcome IS NULL
         AND ((OLD.verification = 'unchecked' AND NEW.verification <> 'unchecked') OR OLD.recheck_requested_at IS NOT NULL OR OLD.recheck_outcome = 'email_mismatch') THEN
     -- The check answered about these names: a first check, a fresh one, or one an approver settled.
     NEW.names_confirmed := v_says;
   ELSIF (NEW.first_name, NEW.last_name) IS DISTINCT FROM (OLD.first_name, OLD.last_name) THEN
-    -- Changed: confirmed only when it is back to names the check confirmed before.
-    NEW.names_confirmed := EXISTS (SELECT 1 FROM member_name_history h
-                                    WHERE h.sub = NEW.sub AND h.confirmed AND h.first_name = NEW.first_name AND h.last_name = NEW.last_name);
+    -- Changed: confirmed only when it is back to names the check confirmed, and as they stood when last left.
+    NEW.names_confirmed := coalesce((SELECT h.confirmed FROM member_name_history h
+                                      WHERE h.sub = NEW.sub AND h.first_name = NEW.first_name AND h.last_name = NEW.last_name ORDER BY h.id DESC LIMIT 1), false);
   ELSE
     NEW.names_confirmed := OLD.names_confirmed;
   END IF;
