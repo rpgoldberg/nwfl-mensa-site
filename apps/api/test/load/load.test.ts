@@ -9,7 +9,7 @@
 // nothing behind. Every person here is made up.
 import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
 import { Code, ConnectError } from '@connectrpc/connect';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { ContentService, ItemVisibility, type ReadFileResponse } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { LOADER, LoadError, type LoadResult, type Mark, applyBundle, marksSha256, parseBundle, runLoad } from '../../src/load/load.js';
 import { redactPdf } from '../../src/pdf/redact.js';
@@ -18,7 +18,8 @@ import { loadLens } from '../../src/redaction/lens.js';
 import { subjectKey } from '../../src/redaction/render.js';
 import { drain } from '../../src/pdf/regenerate.js';
 import { type Api, MEMBER, OFFICER, as, insertId, startApi } from '../helpers/api.js';
-import { APP, APP_PW, live, testPool, urlFor } from '../helpers/pg.js';
+import { APP, APP_PW, live, testPool, urlFor, url } from '../helpers/pg.js';
+import { tlsPg } from '../helpers/tls-pg.js';
 import { extractAll } from '../pdf/extract.js';
 import { ADDRESS, EMAIL, KEPT, MARKS, MEMBERS_ONLY, NAME, PHONE, bundleJson, membersPdf, publicInputHash, publicPdf, sha256, stdinOf } from './bundle.js';
 
@@ -407,7 +408,10 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
 
   describe('the command', () => {
     it('loads from a pipe in production mode, prints ids and counts only, then finds the issue unchanged', async () => {
-      const env = { NODE_ENV: 'production', DATABASE_URL: urlFor(APP, APP_PW, database) };
+      // The database behind TLS, as a production program needs it (db/pool.ts).
+      const server = await tlsPg(url as string);
+      onTestFinished(() => server.close());
+      const env = server.production(urlFor(APP, APP_PW, database));
       const json = JSON.stringify(await bundleJson({ period: '2025-10', volume: 29, number: 5 }));
       const lines: string[] = [];
       expect(await runLoad(['-'], env, stdinOf(json, 'pipe'), (line) => lines.push(line))).toBe(0);

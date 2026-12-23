@@ -1093,7 +1093,7 @@ export const RedactionPolicyService: GenService<{
     output: typeof ApproveRedactionChangeResponseSchema;
   },
   /**
-   * Marks (REDACT R2a). An officer, or the person who wrote the item, marks a
+   * Marks (REDACT R2a). An officer, or a holder of the item's office, marks a
    * passage or a whole item; it applies at once. Removing a mark is proposed by
    * one officer and approved by a different one.
    *

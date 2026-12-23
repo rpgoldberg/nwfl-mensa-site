@@ -4,13 +4,14 @@
 // repeats as before, even once links were attached later. The links command (nwfl-links/1)
 // attaches links to an issue already loaded, and nothing else: no content version, file or mark
 // changes. Every URL is under a reserved example name; every person is made up.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { ContentService, ItemVisibility } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { applyLinksBundle, parseLinksBundle, runAttach } from '../../src/load/attach.js';
 import { LOADER, LoadError, type LoadResult, type Mark, applyBundle, parseBundle } from '../../src/load/load.js';
 import { type IssueLinks, linksSha256 } from '../../src/load/links.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
-import { APP, APP_PW, urlFor, live } from '../helpers/pg.js';
+import { APP, APP_PW, urlFor, live, url } from '../helpers/pg.js';
+import { tlsPg } from '../helpers/tls-pg.js';
 import { linesPdf } from '../pdf/fixtures.js';
 import { EMAIL, LINKS, MARKS, bundleJson, linksBundleJson, mailLink, membersPdf, publicInputHash, publicPdf, sha256, stdinOf, webLink } from './bundle.js';
 
@@ -332,7 +333,10 @@ describe.skipIf(!live)('approved links, through the loader and the links command
       it('attaches from a pipe in production mode, prints ids and counts only, then reports unchanged', async () => {
         const fresh = await issue('2024-10');
         await applyBundle(api.pool, parseBundle(await bundleJson(fresh)));
-        const env = { NODE_ENV: 'production', DATABASE_URL: urlFor(APP, APP_PW, database) };
+        // The database behind TLS, as a production program needs it (db/pool.ts).
+        const server = await tlsPg(url as string);
+        onTestFinished(() => server.close());
+        const env = server.production(urlFor(APP, APP_PW, database));
         const json = JSON.stringify(
           linksBundleJson({
             slug: 'pensa-mensa-2024-10',
