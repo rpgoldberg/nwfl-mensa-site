@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { ANONYMOUS, type Caller } from './caller.js';
 import { internalGroups } from './groups.js';
 import {
+  isSignupReopener,
   requireAdmin,
   requireEditorReader,
   requireGrantor,
@@ -193,5 +194,13 @@ describe('requireSignupReopener (REOPEN: a mistaken rejection)', () => {
       expect(() => requireSignupReopener(caller)).toThrow(expect.objectContaining({ code: Code.PermissionDenied }));
     }
     expect(() => requireSignupReopener(ANONYMOUS)).toThrow(expect.objectContaining({ code: Code.Unauthenticated }));
+  });
+
+  it('isSignupReopener (MEMBERS-PAGE: who reads a profile) gives the same answer as a yes or no', () => {
+    for (const caller of [adminEditor, membershipOfficer, user('nwfl-admin'), user('nwfl-office-membership')]) expect(isSignupReopener(caller)).toBe(true);
+    for (const caller of [approver, webmaster, treasurer, member, rvc, user('nwfl-office-membershipx')]) expect(isSignupReopener(caller)).toBe(false);
+    // Not a yes or no for a machine or no one: refused, as the require form refuses them.
+    expect(() => isSignupReopener(agent)).toThrow(expect.objectContaining({ code: Code.PermissionDenied }));
+    expect(() => isSignupReopener(ANONYMOUS)).toThrow(expect.objectContaining({ code: Code.Unauthenticated }));
   });
 });

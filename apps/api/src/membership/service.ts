@@ -52,10 +52,12 @@
 //   UpdateMyProfile     PROFILE-ID: an approved member changes their first and
 //                       last name; never the number, which no request field
 //                       carries (a request with any other field is refused).
-//                       NAME-LOCK, switched on only: not once the check has
-//                       confirmed the names (standing-policy.ts fullyChecked),
-//                       nor while a fresh check of them is not finished; nor
-//                       does SubmitSignup's fresh check change confirmed ones
+//                       NAME-LOCK, switched on only: not while a fresh check
+//                       of them is not finished. NAME-FREE: names the check
+//                       confirmed are the member's to change, here and in
+//                       SubmitSignup's fresh check; a change made here
+//                       touches nothing the check said, nor the account,
+//                       nor any power
 //   ListSignupRequests  approvers and the Admin: the pending sign-ups with
 //                       what they typed (PROFILE-ID: names and number) and the
 //                       verifier's outcome and date. VET: a duplicate claim
@@ -97,8 +99,13 @@
 //   ListMembers         approvers and the Admin: accounts with member-level
 //                       standing or past it, flagged for the yearly re-check
 //                       once verified more than 12 months ago (the 13th month
-//                       is grace; after it standing lapses by itself)
-//   RemoveMember        approvers and the Admin; a sign-up still open for the
+//                       is grace; after it standing lapses by itself).
+//                       MEMBERS-PAGE: by a name to find and a filter (everyone,
+//                       due for the re-check, guest members)
+//   GetMember           MEMBERS-PAGE: approvers and the Admin, one listed account;
+//                       its profile only for the Admin and the Membership
+//                       Officer, each such read audited
+//   RemoveMember        approvers and the Admin, never themselves; a sign-up still open for the
 //                       account is rejected with it, and keeps what was typed.
 //                       PROFILE-ERASE: a member's profile (first name, last name,
 //                       number) is erased with the removal from every decided
@@ -125,6 +132,9 @@
 //                       pending sign-up is granted only as a guest or as
 //                       one the check did not confirm; a check that names
 //                       the chapter's group makes no affiliate but chapter.
+//   RevokeAffiliate     MEMBERS-PAGE, switched on only: the Admin, never for
+//                       themselves, ends the officer tools a grant gave a
+//                       guest member, who is a guest member again
 //   ListRejectedSignups the Admin and the Membership Officer (REOPEN): the
 //                       rejections whose closed account is still closed,
 //                       newest first, never their own, with what they typed
@@ -162,13 +172,14 @@
 // payload (0009): what happened is in its action and states. The number is
 // never logged and never given back in an error.
 // ============================================================================
+import { createHash } from 'node:crypto';
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, type ConnectRouter, type HandlerContext } from '@connectrpc/connect';
 import { recordAudit, traceId } from '../audit/audit.js';
 import { type Caller, callerOf } from '../auth/caller.js';
 import type { OfficerVerify } from '../auth/config.js';
-import { holdsPower, requireAdmin, requireGrantor, requireMembershipApprover, requireSignupReopener, requireUser } from '../auth/roles.js';
+import { holdsPower, isSignupReopener, requireAdmin, requireGrantor, requireMembershipApprover, requireSignupReopener, requireUser } from '../auth/roles.js';
 import { VERIFICATION_MONTHS } from '../auth/standing.js';
 import { confirmsMember, fullyChecked, groupStanding, standingKind } from '../auth/standing-policy.js';
 import { dbError } from '../db/errors.js';
@@ -181,6 +192,7 @@ import {
   type MemberAccount,
   HandApproval,
   MemberAccountSchema,
+  MemberFilter,
   MemberProfileSchema,
   MemberSchema,
   LocalGroupStanding,
@@ -274,7 +286,6 @@ const INVITE_UNCONFIRMED =
 /** OFFICER-VERIFY fix round 3: a fresh check keeps the number on file (0028: a number is never changed). */
 const NUMBER_KEPT = 'the membership number on your account cannot be changed here';
 /** NAME-LOCK: why a name is not changed. INVALID_ARGUMENT: a site from before the lock says "not saved" to it, and nothing untrue. */
-const NAMES_CONFIRMED = 'the membership check confirmed your names: they cannot be changed here';
 const NAMES_BEING_CHECKED = 'a membership check of your names is not finished: they cannot be changed until it is';
 const DECISIONS: Record<string, SignupDecision> = { pending: SignupDecision.PENDING, approved: SignupDecision.APPROVED, rejected: SignupDecision.REJECTED };
 /**
@@ -293,6 +304,25 @@ const CORRECTION_REASONS: ReadonlyMap<CorrectionReason, string> = new Map([
 const NO_DATA_FOUND = 'P0002';
 /** unique_violation, from 0036's correction: the new number is on another live sign-up. */
 const NUMBER_TAKEN = '23505';
+/** MEMBERS-PAGE: the accounts ListMembers lists and GetMember reads; any other (waiting, removed) is not found. */
+const LISTED = `a.status IN ('member', 'affiliate', 'lapsed')`;
+/**
+ * MEMBERS-PAGE: an account's id for a page address (Member id): the SHA-256 of a fixed prefix and the subject, in
+ * hex. Opaque and stable, never the number nor the subject; the same in SQL (for `a`) and here (memberIdOf).
+ */
+const ID_PREFIX = 'nwfl-member:';
+const MEMBER_ID_SQL = `encode(sha256(convert_to('${ID_PREFIX}' || a.sub, 'UTF8')), 'hex')`;
+const MEMBER_ID = /^[0-9a-f]{64}$/;
+/**
+ * MEMBERS-PAGE: an affiliate by an Admin's grant to a person who signed up (not the admin_grant route, an affiliated
+ * officer with no sign-up), and whether the account was approved as a member before it. One granted straight from
+ * a waiting sign-up was not: RevokeAffiliate then records the grant as its approval.
+ */
+const BY_GRANT_SQL = `a.status = 'affiliate' AND a.route <> 'admin_grant' AND a.verified_on IS NOT NULL`;
+const WAS_MEMBER_SQL = `a.approved_by_sub IS NOT NULL AND a.approved_at IS NOT NULL`;
+const MEMBER_NOT_FOUND = 'member not found';
+const GUEST_STANDINGS: ReadonlySet<LocalGroupStanding> = new Set([LocalGroupStanding.GUEST, LocalGroupStanding.GUEST_UNLISTED]);
+const FILTERS: ReadonlySet<MemberFilter> = new Set([MemberFilter.UNSPECIFIED, MemberFilter.ALL, MemberFilter.RECHECK_DUE, MemberFilter.GUESTS]);
 
 interface AccountRow {
   status: string;
@@ -370,13 +400,12 @@ export function officerCheckOf(row: CheckedRow, chapterGroup: string): OfficerCh
 }
 
 /**
- * NAME-LOCK (switched on only): whether the member's names are held as they are. Confirmed is the test every officer
- * power needs (fullyChecked). While a fresh check is asked for or held for an approver its answer is about the names
- * as sent, so a change then would be vouched for unseen.
+ * NAME-LOCK (switched on only): whether the member's names are held as they are. While a fresh check is asked for or
+ * held for an approver its answer is about the names as sent, so a change then would be vouched for unseen.
+ * NAME-FREE (the owner, 12-22): names the check confirmed are not held; CONFIRMED is never sent.
  */
-function nameLockOf(row: Pick<CheckedRow, 'verification' | 'first_name_matched' | 'rechecking' | 'recheck_outcome'>, on: boolean): NameLock {
+function nameLockOf(row: Pick<CheckedRow, 'rechecking' | 'recheck_outcome'>, on: boolean): NameLock {
   if (!on) return NameLock.UNSPECIFIED;
-  if (fullyChecked({ verification: row.verification, firstNameMatched: row.first_name_matched })) return NameLock.CONFIRMED;
   return row.rechecking || row.recheck_outcome === 'email_mismatch' ? NameLock.BEING_CHECKED : NameLock.UNSPECIFIED;
 }
 
@@ -449,6 +478,64 @@ function subjectOf(subject: string): string {
   return subject;
 }
 
+/** MEMBERS-PAGE: the page id of an account (MEMBER_ID_SQL, the same hash). */
+export function memberIdOf(sub: string): string {
+  return createHash('sha256').update(`${ID_PREFIX}${sub}`, 'utf8').digest('hex');
+}
+
+/** MEMBERS-PAGE: an id as GetMember and RevokeAffiliate take it; anything else is refused, never echoed. */
+function memberId(id: string): string {
+  if (!MEMBER_ID.test(id)) throw invalid('id is not a member id');
+  return id;
+}
+
+/** MEMBERS-PAGE: a name as ListMembers compares it: composed (NFC) and in lower case. */
+const folded = (value: string): string => value.normalize('NFC').toLocaleLowerCase('en-US');
+
+/** MEMBERS-PAGE: a name to find, as typed: composed, trimmed, at most 80 characters, no control character. Never echoed. */
+function queryOf(value: string): string {
+  const query = value.normalize('NFC').trim();
+  if ([...query].length > MAX_NAME) throw invalid(`a name to find is at most ${MAX_NAME} characters`);
+  if (CONTROL.test(query)) throw invalid('a name to find has a hidden character');
+  return folded(query);
+}
+
+/** MEMBERS-PAGE: an account as ListMembers and GetMember read it, with its open sign-up `s`. */
+interface MemberRow extends AccountRow, TypedRow {
+  sub: string;
+  id: string;
+  display_name: string | null;
+  email: string | null;
+  recheck_due: boolean;
+  by_grant: boolean;
+  was_member: boolean;
+  /** The open sign-up is the approved one: its check says the local group. */
+  approved: boolean;
+  verification: string | null;
+  local_group: string | null;
+  first_name_matched: boolean | null;
+}
+
+/** MEMBERS-PAGE: the columns of MemberRow; $1 is today. The number only where $2 says (GetMember's profile reader). */
+const MEMBER_COLUMNS = `a.sub, ${MEMBER_ID_SQL} AS id, s.display_name, s.email, a.status, a.route, a.verified_on::text AS verified_on,
+  coalesce(a.verified_on < $1::date - make_interval(months => ${RECHECK_MONTHS}), true) AS recheck_due,
+  (${BY_GRANT_SQL}) AS by_grant, (${WAS_MEMBER_SQL}) AS was_member, coalesce(s.decision = 'approved', false) AS approved,
+  s.verification, s.local_group, s.first_name_matched,
+  s.first_name, s.last_name, CASE WHEN $2::boolean THEN s.membership_number END AS membership_number`;
+const MEMBER_FROM = `member_account a LEFT JOIN signup_request s ON s.sub = a.sub AND s.reopened_at IS NULL`;
+
+/**
+ * MEMBERS-PAGE: whether a name to find starts the display name or any of its later words (so a full name, or its
+ * end, finds the person); with `typed` (the Admin and the Membership Officer, who read the profile), also the typed
+ * first name, last name or both. Anyone else is matched on the shown name only.
+ */
+function namedBy(row: MemberRow, query: string, typed: boolean): boolean {
+  if (query === '') return true;
+  const shown = (row.display_name ?? '').trim().split(/\s+/u);
+  const names = [...shown.map((_, i) => shown.slice(i).join(' ')), ...(typed ? [row.first_name ?? '', row.last_name ?? '', `${row.first_name ?? ''} ${row.last_name ?? ''}`] : [])];
+  return names.some((name) => name !== '' && folded(name).startsWith(query));
+}
+
 export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) => void {
   const { db } = deps;
   const callerIn = (ctx: HandlerContext): Caller => callerOf(ctx.values);
@@ -508,6 +595,33 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
     localGroup: row.local_group,
   });
 
+  /**
+   * MEMBERS-PAGE: whether RevokeAffiliate ends this account's officer tools (Member granted). Switched on only: an
+   * affiliate by an Admin's grant whose approved sign-up the check placed in another group, and who was approved as a
+   * member first or, granted straight from waiting, is one an approver could approve by hand as a guest (handApproval):
+   * so ending the tools never makes a member of anyone the approvers' rule would hold back.
+   */
+  const revocable = (row: MemberRow): boolean => {
+    if (officerVerify === null || !row.by_grant || !row.approved || row.verification === null) return false;
+    if (groupStanding({ verification: row.verification, localGroup: row.local_group }, officerVerify.chapterGroup) !== 'guest') return false;
+    return row.was_member || handApproval(decidedBy({ route: row.route, verification: row.verification, first_name_matched: row.first_name_matched, local_group: row.local_group }), officerVerify) === HandApproval.AS_GUEST;
+  };
+
+  /** MEMBERS-PAGE: an account as the members page reads it; switched on, with what its reported local group makes it. */
+  const memberOf = (row: MemberRow) =>
+    create(MemberSchema, {
+      subject: row.sub,
+      id: row.id,
+      displayName: row.display_name ?? '',
+      email: row.email ?? '',
+      status: STATUSES[row.status],
+      route: ROUTES[row.route],
+      ...(row.verified_on !== null ? { verifiedOn: protoDate(row.verified_on) } : {}),
+      recheckDue: row.recheck_due,
+      localGroupStanding: row.approved ? localStanding(row.local_group, row.verification ?? '', chapterGroup) : LocalGroupStanding.UNSPECIFIED,
+      granted: revocable(row),
+    });
+
   /** Decides a sign-up. What it typed is kept (0028). */
   const decide = (client: TxClient, id: string, decision: 'approved' | 'rejected', by: string): Promise<unknown> =>
     client.query(`UPDATE signup_request SET decision = $2, decided_at = now(), decided_by_sub = $3 WHERE id = $1`, [id, decision, by]);
@@ -539,7 +653,6 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             if (number !== '' && number !== row.membership_number) throw invalid(NUMBER_KEPT);
             const lastName = nameOf(request.lastName, 'last name');
             const firstName = nameOf(request.firstName, 'first name');
-            if (nameLockOf(row, true) === NameLock.CONFIRMED && (firstName !== row.first_name || lastName !== row.last_name)) throw invalid(NAMES_CONFIRMED);
             await client.query(`UPDATE signup_request SET first_name = $2, last_name = $3, recheck_requested_at = now(), recheck_outcome = NULL WHERE id = $1`, [
               row.id,
               firstName,
@@ -653,7 +766,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
           if (row === undefined) throw precondition('only an approved member has a profile to change');
           const { id } = row;
           const lock = nameLockOf(row, officerVerify !== null);
-          if (lock !== NameLock.UNSPECIFIED) throw invalid(lock === NameLock.CONFIRMED ? NAMES_CONFIRMED : NAMES_BEING_CHECKED);
+          if (lock !== NameLock.UNSPECIFIED) throw invalid(NAMES_BEING_CHECKED);
           await client.query(`UPDATE signup_request SET first_name = $2, last_name = $3 WHERE id = $1`, [id, firstName, lastName]);
           await recordAudit(client, caller, { action: 'profile_update', subjectKind: 'signup_request', subjectId: id });
           return {};
@@ -839,35 +952,49 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
       },
 
       listMembers: async (request, ctx) => {
-        requireMembershipApprover(callerIn(ctx));
-        const { rows } = await db.query<AccountRow & { sub: string; display_name: string | null; email: string | null; recheck_due: boolean }>(
-          `SELECT a.sub, s.display_name, s.email, a.status, a.route, a.verified_on::text AS verified_on,
-             coalesce(a.verified_on < $1::date - make_interval(months => $2), true) AS recheck_due
-           FROM member_account a LEFT JOIN signup_request s ON s.sub = a.sub AND s.reopened_at IS NULL
-           WHERE a.status IN ('member', 'affiliate', 'lapsed')
-             AND (NOT $3 OR coalesce(a.verified_on < $1::date - make_interval(months => $2), true))
+        const caller = callerIn(ctx);
+        requireMembershipApprover(caller);
+        if (!FILTERS.has(request.filter)) throw invalid('choose one of the filters');
+        // MEMBERS-PAGE: guest members are known by the reported local group, read only while switched on.
+        const guests = request.filter === MemberFilter.GUESTS;
+        if (guests && chapterGroup === null) throw precondition('guest members are known only while the officer check is on');
+        const due = request.recheckDueOnly || request.filter === MemberFilter.RECHECK_DUE;
+        const query = queryOf(request.query);
+        const { rows } = await db.query<MemberRow>(
+          `SELECT ${MEMBER_COLUMNS} FROM ${MEMBER_FROM}
+           WHERE ${LISTED} AND (NOT $3 OR coalesce(a.verified_on < $1::date - make_interval(months => ${RECHECK_MONTHS}), true))
            ORDER BY coalesce(s.display_name, ''), a.sub`,
-          [today(), RECHECK_MONTHS, request.recheckDueOnly],
+          [today(), false, due],
         );
-        return {
-          members: rows.map((row) =>
-            create(MemberSchema, {
-              subject: row.sub,
-              displayName: row.display_name ?? '',
-              email: row.email ?? '',
-              status: STATUSES[row.status],
-              route: ROUTES[row.route],
-              ...(row.verified_on !== null ? { verifiedOn: protoDate(row.verified_on) } : {}),
-              recheckDue: row.recheck_due,
-            }),
-          ),
-        };
+        const members = rows.filter((row) => namedBy(row, query, isSignupReopener(caller))).map(memberOf);
+        return { members: guests ? members.filter((member) => GUEST_STANDINGS.has(member.localGroupStanding)) : members };
+      },
+
+      getMember: async (request, ctx) => {
+        const caller = callerIn(ctx);
+        requireMembershipApprover(caller);
+        const id = memberId(request.id);
+        // The profile for the Admin and the Membership Officer alone (REOPEN's rule); never the number to anyone else.
+        const profileReader = isSignupReopener(caller);
+        return tx(async (client) => {
+          const row = (await client.query<MemberRow>(`SELECT ${MEMBER_COLUMNS} FROM ${MEMBER_FROM} WHERE ${LISTED} AND ${MEMBER_ID_SQL} = $3`, [today(), profileReader, id]))
+            .rows[0];
+          // One answer for an account missing, waiting or removed.
+          if (row === undefined) throw new ConnectError(MEMBER_NOT_FOUND, Code.NotFound);
+          const member = memberOf(row);
+          if (!profileReader || !row.approved) return { member };
+          // By ids alone: who read whose profile, and when; never what it holds.
+          await recordAudit(client, caller, { action: 'member_viewed', subjectKind: 'member_account', subjectId: row.sub });
+          return { member, profile: create(MemberProfileSchema, { ...typedFields(row), localGroup: officerVerify !== null ? (row.local_group ?? '') : '' }) };
+        });
       },
 
       removeMember: async (request, ctx) => {
         const caller = callerIn(ctx);
         requireMembershipApprover(caller);
         const sub = subjectOf(request.subject);
+        // MEMBERS-PAGE: as no one confirms or grants themselves.
+        if (sub === caller.subject) throw new ConnectError('no one removes their own account', Code.PermissionDenied);
         return tx(async (client) => {
           const row = (await client.query<{ status: string }>(`SELECT status FROM member_account WHERE sub = $1 FOR UPDATE`, [sub])).rows[0];
           if (row === undefined) throw new ConnectError('account not found', Code.NotFound);
@@ -971,6 +1098,32 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             toState: 'affiliate',
           });
           return { account: accountMessage(rows[0] as AccountRow) };
+        });
+      },
+
+      revokeAffiliate: async (request, ctx) => {
+        const caller = callerIn(ctx);
+        requireAdmin(caller);
+        const id = memberId(request.id);
+        // As no one grants themselves; known from the id alone, before any account is read.
+        if (id === memberIdOf(caller.subject as string)) throw new ConnectError('no one revokes their own officer tools', Code.PermissionDenied);
+        return tx(async (client) => {
+          const row = (await client.query<MemberRow>(`SELECT ${MEMBER_COLUMNS} FROM ${MEMBER_FROM} WHERE ${LISTED} AND ${MEMBER_ID_SQL} = $3 FOR UPDATE OF a`, [today(), false, id]))
+            .rows[0];
+          if (row === undefined) throw new ConnectError(MEMBER_NOT_FOUND, Code.NotFound);
+          // Switched off there is no guest member to know, and the grant that made one needs the check (fix round 3).
+          if (chapterGroup === null) throw precondition('officer tools are ended here only while the officer check is on');
+          if (!revocable(row)) throw precondition('only a guest member an Admin granted officer tools has them ended here');
+          // A guest member again: the date and the route stay, and only the grant goes. One granted straight from a
+          // waiting sign-up was approved by that grant (it decided the sign-up), so the grant is kept as the approval.
+          const { rows } = await client.query<AccountRow>(
+            `UPDATE member_account SET status = 'member', approved_by_sub = coalesce(approved_by_sub, affiliate_granted_by_sub),
+               approved_at = coalesce(approved_at, affiliate_granted_at), affiliate_granted_by_sub = NULL, affiliate_granted_at = NULL, updated_at = now()
+             WHERE sub = $1 RETURNING status, route, verified_on::text AS verified_on`,
+            [row.sub],
+          );
+          await recordAudit(client, caller, { action: 'affiliate_revoked', subjectKind: 'member_account', subjectId: row.sub, fromState: 'affiliate', toState: 'member' });
+          return { account: accountMessage(rows[0] as AccountRow, localStanding(row.local_group, row.verification ?? '', chapterGroup)) };
         });
       },
 

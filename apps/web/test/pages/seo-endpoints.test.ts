@@ -11,9 +11,9 @@ describe('GET /robots.txt', () => {
     expect(canonical.headers.get('content-type')).toBe('text/plain; charset=utf-8');
     expect(await canonical.text()).toContain('Sitemap: https://nwflmensa.us/sitemap.xml');
     const oldDomain = (await robots({ url: new URL('https://nwflorida.us/robots.txt') } as unknown as Ctx)) as Response;
-    expect(await oldDomain.text()).toBe('User-agent: *\nAllow: /calendar.ics\nDisallow: /\n');
+    expect(await oldDomain.text()).toBe('User-agent: *\nAllow: /calendar.ics\nDisallow: /\nDisallow: /prefs\nDisallow: /sign-in\nDisallow: /sign-out\nDisallow: /signed-out\nDisallow: /auth/\nDisallow: /officer-area\nDisallow: /account\nDisallow: /out/\n');
     const newCanary = (await robots({ url: new URL('https://canary.nwflmensa.us/robots.txt') } as unknown as Ctx)) as Response;
-    expect(await newCanary.text()).toBe('User-agent: *\nAllow: /calendar.ics\nDisallow: /\n');
+    expect(await newCanary.text()).toBe('User-agent: *\nAllow: /calendar.ics\nDisallow: /\nDisallow: /prefs\nDisallow: /sign-in\nDisallow: /sign-out\nDisallow: /signed-out\nDisallow: /auth/\nDisallow: /officer-area\nDisallow: /account\nDisallow: /out/\n');
   });
 });
 

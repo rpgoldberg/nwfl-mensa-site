@@ -23,7 +23,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file nwfl/mensa/v1/membership.proto.
  */
 export const file_nwfl_mensa_v1_membership: GenFile = /*@__PURE__*/
-  fileDesc("Ch5ud2ZsL21lbnNhL3YxL21lbWJlcnNoaXAucHJvdG8SDW53ZmwubWVuc2EudjEiYQoJU2lnbnVwVHJ5EiwKBXN0YXRlGAEgASgOMh0ubndmbC5tZW5zYS52MS5TaWdudXBUcnlTdGF0ZRISCgpyZXF1ZXN0X2lkGAIgASgJEhIKCnRyaWVzX2xlZnQYAyABKAUi0wEKDU1lbWJlckFjY291bnQSKwoGc3RhdHVzGAEgASgOMhsubndmbC5tZW5zYS52MS5NZW1iZXJTdGF0dXMSKgoFcm91dGUYAiABKA4yGy5ud2ZsLm1lbnNhLnYxLkFjY291bnRSb3V0ZRIoCgt2ZXJpZmllZF9vbhgDIAEoCzITLm53ZmwubWVuc2EudjEuRGF0ZRI/ChRsb2NhbF9ncm91cF9zdGFuZGluZxgEIAEoDjIhLm53ZmwubWVuc2EudjEuTG9jYWxHcm91cFN0YW5kaW5nIvkECg1TaWdudXBSZXF1ZXN0EhIKCnJlcXVlc3RfaWQYASABKAkSFAoMZGlzcGxheV9uYW1lGAIgASgJEg0KBWVtYWlsGAMgASgJEjEKDHZlcmlmaWNhdGlvbhgEIAEoDjIbLm53ZmwubWVuc2EudjEuVmVyaWZpY2F0aW9uEigKC3ZlcmlmaWVkX29uGAUgASgLMhMubndmbC5tZW5zYS52MS5EYXRlEi4KCmNyZWF0ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEioKBXJvdXRlGAcgASgOMhsubndmbC5tZW5zYS52MS5BY2NvdW50Um91dGUSMgoNZWFybGllcl9jbGFpbRgIIAEoCzIbLm53ZmwubWVuc2EudjEuRWFybGllckNsYWltEhIKCmZpcnN0X25hbWUYCSABKAkSEQoJbGFzdF9uYW1lGAogASgJEhkKEW1lbWJlcnNoaXBfbnVtYmVyGAsgASgJEh8KEmZpcnN0X25hbWVfbWF0Y2hlZBgMIAEoCEgAiAEBEhMKC2xvY2FsX2dyb3VwGA0gASgJEj8KFGxvY2FsX2dyb3VwX3N0YW5kaW5nGA4gASgOMiEubndmbC5tZW5zYS52MS5Mb2NhbEdyb3VwU3RhbmRpbmcSMgoNaGFuZF9hcHByb3ZhbBgPIAEoDjIbLm53ZmwubWVuc2EudjEuSGFuZEFwcHJvdmFsEhMKC2ZyZXNoX2NoZWNrGBAgASgIEhIKCnRyeV9udW1iZXIYESABKAUSFQoNdHJpZXNfYWxsb3dlZBgSIAEoBUIVChNfZmlyc3RfbmFtZV9tYXRjaGVkIqgBCgxFYXJsaWVyQ2xhaW0SFAoMZGlzcGxheV9uYW1lGAEgASgJEjAKDHNpZ25lZF91cF9hdBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGY2xvc2VkGAMgASgIEhIKCmZpcnN0X25hbWUYBCABKAkSEQoJbGFzdF9uYW1lGAUgASgJEhkKEW1lbWJlcnNoaXBfbnVtYmVyGAYgASgJIpkCCg5SZWplY3RlZFNpZ251cBISCgpyZXF1ZXN0X2lkGAEgASgJEhQKDGRpc3BsYXlfbmFtZRgCIAEoCRINCgVlbWFpbBgDIAEoCRIxCgx2ZXJpZmljYXRpb24YBCABKA4yGy5ud2ZsLm1lbnNhLnYxLlZlcmlmaWNhdGlvbhIoCgt2ZXJpZmllZF9vbhgFIAEoCzITLm53ZmwubWVuc2EudjEuRGF0ZRIvCgtyZWplY3RlZF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKZmlyc3RfbmFtZRgHIAEoCRIRCglsYXN0X25hbWUYCCABKAkSGQoRbWVtYmVyc2hpcF9udW1iZXIYCSABKAkikgEKDU1lbWJlclByb2ZpbGUSEgoKZmlyc3RfbmFtZRgBIAEoCRIRCglsYXN0X25hbWUYAiABKAkSGQoRbWVtYmVyc2hpcF9udW1iZXIYAyABKAkSEwoLbG9jYWxfZ3JvdXAYBCABKAkSKgoJbmFtZV9sb2NrGAUgASgOMhcubndmbC5tZW5zYS52MS5OYW1lTG9jayLWAQoGTWVtYmVyEg8KB3N1YmplY3QYASABKAkSFAoMZGlzcGxheV9uYW1lGAIgASgJEg0KBWVtYWlsGAMgASgJEisKBnN0YXR1cxgEIAEoDjIbLm53ZmwubWVuc2EudjEuTWVtYmVyU3RhdHVzEioKBXJvdXRlGAUgASgOMhsubndmbC5tZW5zYS52MS5BY2NvdW50Um91dGUSKAoLdmVyaWZpZWRfb24YBiABKAsyEy5ud2ZsLm1lbnNhLnYxLkRhdGUSEwoLcmVjaGVja19kdWUYByABKAginwIKDFNpZ251cFJlY29yZBISCgpyZXF1ZXN0X2lkGAEgASgJEhQKDGRpc3BsYXlfbmFtZRgCIAEoCRINCgVlbWFpbBgDIAEoCRISCgpmaXJzdF9uYW1lGAQgASgJEhEKCWxhc3RfbmFtZRgFIAEoCRIZChFtZW1iZXJzaGlwX251bWJlchgGIAEoCRIvCghkZWNpc2lvbhgHIAEoDjIdLm53ZmwubWVuc2EudjEuU2lnbnVwRGVjaXNpb24SLgoKZGVjaWRlZF9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMwoOYWNjb3VudF9zdGF0dXMYCSABKA4yGy5ud2ZsLm1lbnNhLnYxLk1lbWJlclN0YXR1cyJpChNTdWJtaXRTaWdudXBSZXF1ZXN0EhEKCWxhc3RfbmFtZRgBIAEoCRIZChFtZW1iZXJzaGlwX251bWJlchgCIAEoCRISCgpmaXJzdF9uYW1lGAMgASgJEhAKCHJldHJ5X29mGAQgASgJIioKFFN1Ym1pdFNpZ251cFJlc3BvbnNlEhIKCnJlcXVlc3RfaWQYASABKAkiFQoTR2V0TXlBY2NvdW50UmVxdWVzdCKKAgoUR2V0TXlBY2NvdW50UmVzcG9uc2USLQoHYWNjb3VudBgBIAEoCzIcLm53ZmwubWVuc2EudjEuTWVtYmVyQWNjb3VudBItCgdwcm9maWxlGAIgASgLMhwubndmbC5tZW5zYS52MS5NZW1iZXJQcm9maWxlEjIKDW9mZmljZXJfdG9vbHMYAyABKA4yGy5ud2ZsLm1lbnNhLnYxLk9mZmljZXJUb29scxIyCg1vZmZpY2VyX2NoZWNrGAQgASgOMhsubndmbC5tZW5zYS52MS5PZmZpY2VyQ2hlY2sSLAoKc2lnbnVwX3RyeRgFIAEoCzIYLm53ZmwubWVuc2EudjEuU2lnbnVwVHJ5Ii0KF0dldFNpZ251cFJlcXVlc3RSZXF1ZXN0EhIKCnJlcXVlc3RfaWQYASABKAkiSwoYR2V0U2lnbnVwUmVxdWVzdFJlc3BvbnNlEi8KCGRlY2lzaW9uGAEgASgOMh0ubndmbC5tZW5zYS52MS5TaWdudXBEZWNpc2lvbiI/ChZVcGRhdGVNeVByb2ZpbGVSZXF1ZXN0EhIKCmZpcnN0X25hbWUYASABKAkSEQoJbGFzdF9uYW1lGAIgASgJIhkKF1VwZGF0ZU15UHJvZmlsZVJlc3BvbnNlIhsKGUxpc3RTaWdudXBSZXF1ZXN0c1JlcXVlc3QiTAoaTGlzdFNpZ251cFJlcXVlc3RzUmVzcG9uc2USLgoIcmVxdWVzdHMYASADKAsyHC5ud2ZsLm1lbnNhLnYxLlNpZ251cFJlcXVlc3QiRQoUQXBwcm92ZVNpZ251cFJlcXVlc3QSEgoKcmVxdWVzdF9pZBgBIAEoCRIZChFjb25maXJtZWRfd2FybmluZxgCIAEoCCJGChVBcHByb3ZlU2lnbnVwUmVzcG9uc2USLQoHYWNjb3VudBgBIAEoCzIcLm53ZmwubWVuc2EudjEuTWVtYmVyQWNjb3VudCIpChNSZWplY3RTaWdudXBSZXF1ZXN0EhIKCnJlcXVlc3RfaWQYASABKAkiFgoUUmVqZWN0U2lnbnVwUmVzcG9uc2UiLgoSTGlzdE1lbWJlcnNSZXF1ZXN0EhgKEHJlY2hlY2tfZHVlX29ubHkYASABKAgiPQoTTGlzdE1lbWJlcnNSZXNwb25zZRImCgdtZW1iZXJzGAEgAygLMhUubndmbC5tZW5zYS52MS5NZW1iZXIiJgoTUmVtb3ZlTWVtYmVyUmVxdWVzdBIPCgdzdWJqZWN0GAEgASgJIhYKFFJlbW92ZU1lbWJlclJlc3BvbnNlIicKFENvbmZpcm1NZW1iZXJSZXF1ZXN0Eg8KB3N1YmplY3QYASABKAkiRgoVQ29uZmlybU1lbWJlclJlc3BvbnNlEi0KB2FjY291bnQYASABKAsyHC5ud2ZsLm1lbnNhLnYxLk1lbWJlckFjY291bnQiKAoVR3JhbnRBZmZpbGlhdGVSZXF1ZXN0Eg8KB3N1YmplY3QYASABKAkiRwoWR3JhbnRBZmZpbGlhdGVSZXNwb25zZRItCgdhY2NvdW50GAEgASgLMhwubndmbC5tZW5zYS52MS5NZW1iZXJBY2NvdW50IhwKGkxpc3RSZWplY3RlZFNpZ251cHNSZXF1ZXN0Ik4KG0xpc3RSZWplY3RlZFNpZ251cHNSZXNwb25zZRIvCghyZXF1ZXN0cxgBIAMoCzIdLm53ZmwubWVuc2EudjEuUmVqZWN0ZWRTaWdudXAiKQoTUmVvcGVuU2lnbnVwUmVxdWVzdBISCgpyZXF1ZXN0X2lkGAEgASgJIhYKFFJlb3BlblNpZ251cFJlc3BvbnNlIhoKGExpc3RTaWdudXBSZWNvcmRzUmVxdWVzdCJJChlMaXN0U2lnbnVwUmVjb3Jkc1Jlc3BvbnNlEiwKB3JlY29yZHMYASADKAsyGy5ud2ZsLm1lbnNhLnYxLlNpZ251cFJlY29yZCIoChJFcmFzZVNpZ251cFJlcXVlc3QSEgoKcmVxdWVzdF9pZBgBIAEoCSI7ChNFcmFzZVNpZ251cFJlc3BvbnNlEg4KBmVyYXNlZBgBIAEoBRIUCgxhY2Nlc3NfZW5kZWQYAiABKAgigAEKHkNvcnJlY3RNZW1iZXJzaGlwTnVtYmVyUmVxdWVzdBISCgpyZXF1ZXN0X2lkGAEgASgJEhkKEW1lbWJlcnNoaXBfbnVtYmVyGAIgASgJEi8KBnJlYXNvbhgDIAEoDjIfLm53ZmwubWVuc2EudjEuQ29ycmVjdGlvblJlYXNvbiIhCh9Db3JyZWN0TWVtYmVyc2hpcE51bWJlclJlc3BvbnNlKrQBCgxNZW1iZXJTdGF0dXMSHQoZTUVNQkVSX1NUQVRVU19VTlNQRUNJRklFRBAAEhkKFU1FTUJFUl9TVEFUVVNfUEVORElORxABEhgKFE1FTUJFUl9TVEFUVVNfTUVNQkVSEAISGwoXTUVNQkVSX1NUQVRVU19BRkZJTElBVEUQAxIYChRNRU1CRVJfU1RBVFVTX0xBUFNFRBAEEhkKFU1FTUJFUl9TVEFUVVNfUkVNT1ZFRBAFKoABCgxBY2NvdW50Um91dGUSHQoZQUNDT1VOVF9ST1VURV9VTlNQRUNJRklFRBAAEhgKFEFDQ09VTlRfUk9VVEVfSU5WSVRFEAESGAoUQUNDT1VOVF9ST1VURV9TSUdOVVAQAhIdChlBQ0NPVU5UX1JPVVRFX0FETUlOX0dSQU5UEAMqhwIKDFZlcmlmaWNhdGlvbhIcChhWRVJJRklDQVRJT05fVU5TUEVDSUZJRUQQABIaChZWRVJJRklDQVRJT05fVU5DSEVDS0VEEAESHwobVkVSSUZJQ0FUSU9OX1ZFUklGSUVEX0xPQ0FMEAISJQohVkVSSUZJQ0FUSU9OX1ZFUklGSUVEX09USEVSX0dST1VQEAMSGgoWVkVSSUZJQ0FUSU9OX05PVF9GT1VORBAEEhYKElZFUklGSUNBVElPTl9FUlJPUhAFEh8KG1ZFUklGSUNBVElPTl9FTUFJTF9NSVNNQVRDSBAGEiAKHFZFUklGSUNBVElPTl9EVVBMSUNBVEVfQ0xBSU0QByqlAQoSTG9jYWxHcm91cFN0YW5kaW5nEiQKIExPQ0FMX0dST1VQX1NUQU5ESU5HX1VOU1BFQ0lGSUVEEAASIAocTE9DQUxfR1JPVVBfU1RBTkRJTkdfQ0hBUFRFUhABEh4KGkxPQ0FMX0dST1VQX1NUQU5ESU5HX0dVRVNUEAISJwojTE9DQUxfR1JPVVBfU1RBTkRJTkdfR1VFU1RfVU5MSVNURUQQAypnCgxPZmZpY2VyVG9vbHMSHQoZT0ZGSUNFUl9UT09MU19VTlNQRUNJRklFRBAAEhYKEk9GRklDRVJfVE9PTFNfT1BFThABEiAKHE9GRklDRVJfVE9PTFNfQVdBSVRJTkdfQ0hFQ0sQAirQAQoMT2ZmaWNlckNoZWNrEh0KGU9GRklDRVJfQ0hFQ0tfVU5TUEVDSUZJRUQQABIhCh1PRkZJQ0VSX0NIRUNLX0NPTkZJUk1fREVUQUlMUxABEhkKFU9GRklDRVJfQ0hFQ0tfUlVOTklORxACEh8KG09GRklDRVJfQ0hFQ0tfTk9UX0NPTkZJUk1FRBADEh0KGU9GRklDRVJfQ0hFQ0tfTkVFRFNfR1JBTlQQBBIjCh9PRkZJQ0VSX0NIRUNLX0FXQUlUSU5HX0FQUFJPVkVSEAUqowEKDlNpZ251cFRyeVN0YXRlEiAKHFNJR05VUF9UUllfU1RBVEVfVU5TUEVDSUZJRUQQABIiCh5TSUdOVVBfVFJZX1NUQVRFX05PVF9DT05GSVJNRUQQARIiCh5TSUdOVVBfVFJZX1NUQVRFX05PX1RSSUVTX0xFRlQQAhInCiNTSUdOVVBfVFJZX1NUQVRFX0NPVUxEX05PVF9DT01QTEVURRADKlsKCE5hbWVMb2NrEhkKFU5BTUVfTE9DS19VTlNQRUNJRklFRBAAEhcKE05BTUVfTE9DS19DT05GSVJNRUQQARIbChdOQU1FX0xPQ0tfQkVJTkdfQ0hFQ0tFRBACKqgBCg5TaWdudXBEZWNpc2lvbhIfChtTSUdOVVBfREVDSVNJT05fVU5TUEVDSUZJRUQQABIbChdTSUdOVVBfREVDSVNJT05fUEVORElORxABEhwKGFNJR05VUF9ERUNJU0lPTl9BUFBST1ZFRBACEhwKGFNJR05VUF9ERUNJU0lPTl9SRUpFQ1RFRBADEhwKGFNJR05VUF9ERUNJU0lPTl9SRU9QRU5FRBAEKoABCgxIYW5kQXBwcm92YWwSHQoZSEFORF9BUFBST1ZBTF9VTlNQRUNJRklFRBAAEhYKEkhBTkRfQVBQUk9WQUxfT1BFThABEhoKFkhBTkRfQVBQUk9WQUxfQVNfR1VFU1QQAhIdChlIQU5EX0FQUFJPVkFMX05FRURTX0NIRUNLEAMqngEKEENvcnJlY3Rpb25SZWFzb24SIQodQ09SUkVDVElPTl9SRUFTT05fVU5TUEVDSUZJRUQQABIhCh1DT1JSRUNUSU9OX1JFQVNPTl9UWVBFRF9XUk9ORxABEiIKHkNPUlJFQ1RJT05fUkVBU09OX0NBUkRfRElGRkVSUxACEiAKHENPUlJFQ1RJT05fUkVBU09OX05FV19OVU1CRVIQAzKzDAoRTWVtYmVyc2hpcFNlcnZpY2USVwoMU3VibWl0U2lnbnVwEiIubndmbC5tZW5zYS52MS5TdWJtaXRTaWdudXBSZXF1ZXN0GiMubndmbC5tZW5zYS52MS5TdWJtaXRTaWdudXBSZXNwb25zZRJcCgxHZXRNeUFjY291bnQSIi5ud2ZsLm1lbnNhLnYxLkdldE15QWNjb3VudFJlcXVlc3QaIy5ud2ZsLm1lbnNhLnYxLkdldE15QWNjb3VudFJlc3BvbnNlIgOQAgESYAoPVXBkYXRlTXlQcm9maWxlEiUubndmbC5tZW5zYS52MS5VcGRhdGVNeVByb2ZpbGVSZXF1ZXN0GiYubndmbC5tZW5zYS52MS5VcGRhdGVNeVByb2ZpbGVSZXNwb25zZRJuChJMaXN0U2lnbnVwUmVxdWVzdHMSKC5ud2ZsLm1lbnNhLnYxLkxpc3RTaWdudXBSZXF1ZXN0c1JlcXVlc3QaKS5ud2ZsLm1lbnNhLnYxLkxpc3RTaWdudXBSZXF1ZXN0c1Jlc3BvbnNlIgOQAgESaAoQR2V0U2lnbnVwUmVxdWVzdBImLm53ZmwubWVuc2EudjEuR2V0U2lnbnVwUmVxdWVzdFJlcXVlc3QaJy5ud2ZsLm1lbnNhLnYxLkdldFNpZ251cFJlcXVlc3RSZXNwb25zZSIDkAIBEloKDUFwcHJvdmVTaWdudXASIy5ud2ZsLm1lbnNhLnYxLkFwcHJvdmVTaWdudXBSZXF1ZXN0GiQubndmbC5tZW5zYS52MS5BcHByb3ZlU2lnbnVwUmVzcG9uc2USVwoMUmVqZWN0U2lnbnVwEiIubndmbC5tZW5zYS52MS5SZWplY3RTaWdudXBSZXF1ZXN0GiMubndmbC5tZW5zYS52MS5SZWplY3RTaWdudXBSZXNwb25zZRJZCgtMaXN0TWVtYmVycxIhLm53ZmwubWVuc2EudjEuTGlzdE1lbWJlcnNSZXF1ZXN0GiIubndmbC5tZW5zYS52MS5MaXN0TWVtYmVyc1Jlc3BvbnNlIgOQAgESVwoMUmVtb3ZlTWVtYmVyEiIubndmbC5tZW5zYS52MS5SZW1vdmVNZW1iZXJSZXF1ZXN0GiMubndmbC5tZW5zYS52MS5SZW1vdmVNZW1iZXJSZXNwb25zZRJaCg1Db25maXJtTWVtYmVyEiMubndmbC5tZW5zYS52MS5Db25maXJtTWVtYmVyUmVxdWVzdBokLm53ZmwubWVuc2EudjEuQ29uZmlybU1lbWJlclJlc3BvbnNlEl0KDkdyYW50QWZmaWxpYXRlEiQubndmbC5tZW5zYS52MS5HcmFudEFmZmlsaWF0ZVJlcXVlc3QaJS5ud2ZsLm1lbnNhLnYxLkdyYW50QWZmaWxpYXRlUmVzcG9uc2UScQoTTGlzdFJlamVjdGVkU2lnbnVwcxIpLm53ZmwubWVuc2EudjEuTGlzdFJlamVjdGVkU2lnbnVwc1JlcXVlc3QaKi5ud2ZsLm1lbnNhLnYxLkxpc3RSZWplY3RlZFNpZ251cHNSZXNwb25zZSIDkAIBElcKDFJlb3BlblNpZ251cBIiLm53ZmwubWVuc2EudjEuUmVvcGVuU2lnbnVwUmVxdWVzdBojLm53ZmwubWVuc2EudjEuUmVvcGVuU2lnbnVwUmVzcG9uc2USawoRTGlzdFNpZ251cFJlY29yZHMSJy5ud2ZsLm1lbnNhLnYxLkxpc3RTaWdudXBSZWNvcmRzUmVxdWVzdBooLm53ZmwubWVuc2EudjEuTGlzdFNpZ251cFJlY29yZHNSZXNwb25zZSIDkAIBElQKC0VyYXNlU2lnbnVwEiEubndmbC5tZW5zYS52MS5FcmFzZVNpZ251cFJlcXVlc3QaIi5ud2ZsLm1lbnNhLnYxLkVyYXNlU2lnbnVwUmVzcG9uc2USeAoXQ29ycmVjdE1lbWJlcnNoaXBOdW1iZXISLS5ud2ZsLm1lbnNhLnYxLkNvcnJlY3RNZW1iZXJzaGlwTnVtYmVyUmVxdWVzdBouLm53ZmwubWVuc2EudjEuQ29ycmVjdE1lbWJlcnNoaXBOdW1iZXJSZXNwb25zZWIGcHJvdG8z", [file_google_protobuf_timestamp, file_nwfl_mensa_v1_common]);
+  fileDesc("Ch5ud2ZsL21lbnNhL3YxL21lbWJlcnNoaXAucHJvdG8SDW53ZmwubWVuc2EudjEiYQoJU2lnbnVwVHJ5EiwKBXN0YXRlGAEgASgOMh0ubndmbC5tZW5zYS52MS5TaWdudXBUcnlTdGF0ZRISCgpyZXF1ZXN0X2lkGAIgASgJEhIKCnRyaWVzX2xlZnQYAyABKAUi0wEKDU1lbWJlckFjY291bnQSKwoGc3RhdHVzGAEgASgOMhsubndmbC5tZW5zYS52MS5NZW1iZXJTdGF0dXMSKgoFcm91dGUYAiABKA4yGy5ud2ZsLm1lbnNhLnYxLkFjY291bnRSb3V0ZRIoCgt2ZXJpZmllZF9vbhgDIAEoCzITLm53ZmwubWVuc2EudjEuRGF0ZRI/ChRsb2NhbF9ncm91cF9zdGFuZGluZxgEIAEoDjIhLm53ZmwubWVuc2EudjEuTG9jYWxHcm91cFN0YW5kaW5nIvkECg1TaWdudXBSZXF1ZXN0EhIKCnJlcXVlc3RfaWQYASABKAkSFAoMZGlzcGxheV9uYW1lGAIgASgJEg0KBWVtYWlsGAMgASgJEjEKDHZlcmlmaWNhdGlvbhgEIAEoDjIbLm53ZmwubWVuc2EudjEuVmVyaWZpY2F0aW9uEigKC3ZlcmlmaWVkX29uGAUgASgLMhMubndmbC5tZW5zYS52MS5EYXRlEi4KCmNyZWF0ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEioKBXJvdXRlGAcgASgOMhsubndmbC5tZW5zYS52MS5BY2NvdW50Um91dGUSMgoNZWFybGllcl9jbGFpbRgIIAEoCzIbLm53ZmwubWVuc2EudjEuRWFybGllckNsYWltEhIKCmZpcnN0X25hbWUYCSABKAkSEQoJbGFzdF9uYW1lGAogASgJEhkKEW1lbWJlcnNoaXBfbnVtYmVyGAsgASgJEh8KEmZpcnN0X25hbWVfbWF0Y2hlZBgMIAEoCEgAiAEBEhMKC2xvY2FsX2dyb3VwGA0gASgJEj8KFGxvY2FsX2dyb3VwX3N0YW5kaW5nGA4gASgOMiEubndmbC5tZW5zYS52MS5Mb2NhbEdyb3VwU3RhbmRpbmcSMgoNaGFuZF9hcHByb3ZhbBgPIAEoDjIbLm53ZmwubWVuc2EudjEuSGFuZEFwcHJvdmFsEhMKC2ZyZXNoX2NoZWNrGBAgASgIEhIKCnRyeV9udW1iZXIYESABKAUSFQoNdHJpZXNfYWxsb3dlZBgSIAEoBUIVChNfZmlyc3RfbmFtZV9tYXRjaGVkIqgBCgxFYXJsaWVyQ2xhaW0SFAoMZGlzcGxheV9uYW1lGAEgASgJEjAKDHNpZ25lZF91cF9hdBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGY2xvc2VkGAMgASgIEhIKCmZpcnN0X25hbWUYBCABKAkSEQoJbGFzdF9uYW1lGAUgASgJEhkKEW1lbWJlcnNoaXBfbnVtYmVyGAYgASgJIpkCCg5SZWplY3RlZFNpZ251cBISCgpyZXF1ZXN0X2lkGAEgASgJEhQKDGRpc3BsYXlfbmFtZRgCIAEoCRINCgVlbWFpbBgDIAEoCRIxCgx2ZXJpZmljYXRpb24YBCABKA4yGy5ud2ZsLm1lbnNhLnYxLlZlcmlmaWNhdGlvbhIoCgt2ZXJpZmllZF9vbhgFIAEoCzITLm53ZmwubWVuc2EudjEuRGF0ZRIvCgtyZWplY3RlZF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKZmlyc3RfbmFtZRgHIAEoCRIRCglsYXN0X25hbWUYCCABKAkSGQoRbWVtYmVyc2hpcF9udW1iZXIYCSABKAkikgEKDU1lbWJlclByb2ZpbGUSEgoKZmlyc3RfbmFtZRgBIAEoCRIRCglsYXN0X25hbWUYAiABKAkSGQoRbWVtYmVyc2hpcF9udW1iZXIYAyABKAkSEwoLbG9jYWxfZ3JvdXAYBCABKAkSKgoJbmFtZV9sb2NrGAUgASgOMhcubndmbC5tZW5zYS52MS5OYW1lTG9jayK0AgoGTWVtYmVyEg8KB3N1YmplY3QYASABKAkSFAoMZGlzcGxheV9uYW1lGAIgASgJEg0KBWVtYWlsGAMgASgJEisKBnN0YXR1cxgEIAEoDjIbLm53ZmwubWVuc2EudjEuTWVtYmVyU3RhdHVzEioKBXJvdXRlGAUgASgOMhsubndmbC5tZW5zYS52MS5BY2NvdW50Um91dGUSKAoLdmVyaWZpZWRfb24YBiABKAsyEy5ud2ZsLm1lbnNhLnYxLkRhdGUSEwoLcmVjaGVja19kdWUYByABKAgSPwoUbG9jYWxfZ3JvdXBfc3RhbmRpbmcYCCABKA4yIS5ud2ZsLm1lbnNhLnYxLkxvY2FsR3JvdXBTdGFuZGluZxIPCgdncmFudGVkGAkgASgIEgoKAmlkGAogASgJIp8CCgxTaWdudXBSZWNvcmQSEgoKcmVxdWVzdF9pZBgBIAEoCRIUCgxkaXNwbGF5X25hbWUYAiABKAkSDQoFZW1haWwYAyABKAkSEgoKZmlyc3RfbmFtZRgEIAEoCRIRCglsYXN0X25hbWUYBSABKAkSGQoRbWVtYmVyc2hpcF9udW1iZXIYBiABKAkSLwoIZGVjaXNpb24YByABKA4yHS5ud2ZsLm1lbnNhLnYxLlNpZ251cERlY2lzaW9uEi4KCmRlY2lkZWRfYXQYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjMKDmFjY291bnRfc3RhdHVzGAkgASgOMhsubndmbC5tZW5zYS52MS5NZW1iZXJTdGF0dXMiaQoTU3VibWl0U2lnbnVwUmVxdWVzdBIRCglsYXN0X25hbWUYASABKAkSGQoRbWVtYmVyc2hpcF9udW1iZXIYAiABKAkSEgoKZmlyc3RfbmFtZRgDIAEoCRIQCghyZXRyeV9vZhgEIAEoCSIqChRTdWJtaXRTaWdudXBSZXNwb25zZRISCgpyZXF1ZXN0X2lkGAEgASgJIhUKE0dldE15QWNjb3VudFJlcXVlc3QiigIKFEdldE15QWNjb3VudFJlc3BvbnNlEi0KB2FjY291bnQYASABKAsyHC5ud2ZsLm1lbnNhLnYxLk1lbWJlckFjY291bnQSLQoHcHJvZmlsZRgCIAEoCzIcLm53ZmwubWVuc2EudjEuTWVtYmVyUHJvZmlsZRIyCg1vZmZpY2VyX3Rvb2xzGAMgASgOMhsubndmbC5tZW5zYS52MS5PZmZpY2VyVG9vbHMSMgoNb2ZmaWNlcl9jaGVjaxgEIAEoDjIbLm53ZmwubWVuc2EudjEuT2ZmaWNlckNoZWNrEiwKCnNpZ251cF90cnkYBSABKAsyGC5ud2ZsLm1lbnNhLnYxLlNpZ251cFRyeSItChdHZXRTaWdudXBSZXF1ZXN0UmVxdWVzdBISCgpyZXF1ZXN0X2lkGAEgASgJIksKGEdldFNpZ251cFJlcXVlc3RSZXNwb25zZRIvCghkZWNpc2lvbhgBIAEoDjIdLm53ZmwubWVuc2EudjEuU2lnbnVwRGVjaXNpb24iPwoWVXBkYXRlTXlQcm9maWxlUmVxdWVzdBISCgpmaXJzdF9uYW1lGAEgASgJEhEKCWxhc3RfbmFtZRgCIAEoCSIZChdVcGRhdGVNeVByb2ZpbGVSZXNwb25zZSIbChlMaXN0U2lnbnVwUmVxdWVzdHNSZXF1ZXN0IkwKGkxpc3RTaWdudXBSZXF1ZXN0c1Jlc3BvbnNlEi4KCHJlcXVlc3RzGAEgAygLMhwubndmbC5tZW5zYS52MS5TaWdudXBSZXF1ZXN0IkUKFEFwcHJvdmVTaWdudXBSZXF1ZXN0EhIKCnJlcXVlc3RfaWQYASABKAkSGQoRY29uZmlybWVkX3dhcm5pbmcYAiABKAgiRgoVQXBwcm92ZVNpZ251cFJlc3BvbnNlEi0KB2FjY291bnQYASABKAsyHC5ud2ZsLm1lbnNhLnYxLk1lbWJlckFjY291bnQiKQoTUmVqZWN0U2lnbnVwUmVxdWVzdBISCgpyZXF1ZXN0X2lkGAEgASgJIhYKFFJlamVjdFNpZ251cFJlc3BvbnNlImoKEkxpc3RNZW1iZXJzUmVxdWVzdBIYChByZWNoZWNrX2R1ZV9vbmx5GAEgASgIEg0KBXF1ZXJ5GAIgASgJEisKBmZpbHRlchgDIAEoDjIbLm53ZmwubWVuc2EudjEuTWVtYmVyRmlsdGVyIj0KE0xpc3RNZW1iZXJzUmVzcG9uc2USJgoHbWVtYmVycxgBIAMoCzIVLm53ZmwubWVuc2EudjEuTWVtYmVyIh4KEEdldE1lbWJlclJlcXVlc3QSCgoCaWQYASABKAkiaQoRR2V0TWVtYmVyUmVzcG9uc2USJQoGbWVtYmVyGAEgASgLMhUubndmbC5tZW5zYS52MS5NZW1iZXISLQoHcHJvZmlsZRgCIAEoCzIcLm53ZmwubWVuc2EudjEuTWVtYmVyUHJvZmlsZSImChNSZW1vdmVNZW1iZXJSZXF1ZXN0Eg8KB3N1YmplY3QYASABKAkiFgoUUmVtb3ZlTWVtYmVyUmVzcG9uc2UiJwoUQ29uZmlybU1lbWJlclJlcXVlc3QSDwoHc3ViamVjdBgBIAEoCSJGChVDb25maXJtTWVtYmVyUmVzcG9uc2USLQoHYWNjb3VudBgBIAEoCzIcLm53ZmwubWVuc2EudjEuTWVtYmVyQWNjb3VudCIoChVHcmFudEFmZmlsaWF0ZVJlcXVlc3QSDwoHc3ViamVjdBgBIAEoCSJHChZHcmFudEFmZmlsaWF0ZVJlc3BvbnNlEi0KB2FjY291bnQYASABKAsyHC5ud2ZsLm1lbnNhLnYxLk1lbWJlckFjY291bnQiJAoWUmV2b2tlQWZmaWxpYXRlUmVxdWVzdBIKCgJpZBgBIAEoCSJIChdSZXZva2VBZmZpbGlhdGVSZXNwb25zZRItCgdhY2NvdW50GAEgASgLMhwubndmbC5tZW5zYS52MS5NZW1iZXJBY2NvdW50IhwKGkxpc3RSZWplY3RlZFNpZ251cHNSZXF1ZXN0Ik4KG0xpc3RSZWplY3RlZFNpZ251cHNSZXNwb25zZRIvCghyZXF1ZXN0cxgBIAMoCzIdLm53ZmwubWVuc2EudjEuUmVqZWN0ZWRTaWdudXAiKQoTUmVvcGVuU2lnbnVwUmVxdWVzdBISCgpyZXF1ZXN0X2lkGAEgASgJIhYKFFJlb3BlblNpZ251cFJlc3BvbnNlIhoKGExpc3RTaWdudXBSZWNvcmRzUmVxdWVzdCJJChlMaXN0U2lnbnVwUmVjb3Jkc1Jlc3BvbnNlEiwKB3JlY29yZHMYASADKAsyGy5ud2ZsLm1lbnNhLnYxLlNpZ251cFJlY29yZCIoChJFcmFzZVNpZ251cFJlcXVlc3QSEgoKcmVxdWVzdF9pZBgBIAEoCSI7ChNFcmFzZVNpZ251cFJlc3BvbnNlEg4KBmVyYXNlZBgBIAEoBRIUCgxhY2Nlc3NfZW5kZWQYAiABKAgigAEKHkNvcnJlY3RNZW1iZXJzaGlwTnVtYmVyUmVxdWVzdBISCgpyZXF1ZXN0X2lkGAEgASgJEhkKEW1lbWJlcnNoaXBfbnVtYmVyGAIgASgJEi8KBnJlYXNvbhgDIAEoDjIfLm53ZmwubWVuc2EudjEuQ29ycmVjdGlvblJlYXNvbiIhCh9Db3JyZWN0TWVtYmVyc2hpcE51bWJlclJlc3BvbnNlKrQBCgxNZW1iZXJTdGF0dXMSHQoZTUVNQkVSX1NUQVRVU19VTlNQRUNJRklFRBAAEhkKFU1FTUJFUl9TVEFUVVNfUEVORElORxABEhgKFE1FTUJFUl9TVEFUVVNfTUVNQkVSEAISGwoXTUVNQkVSX1NUQVRVU19BRkZJTElBVEUQAxIYChRNRU1CRVJfU1RBVFVTX0xBUFNFRBAEEhkKFU1FTUJFUl9TVEFUVVNfUkVNT1ZFRBAFKoABCgxBY2NvdW50Um91dGUSHQoZQUNDT1VOVF9ST1VURV9VTlNQRUNJRklFRBAAEhgKFEFDQ09VTlRfUk9VVEVfSU5WSVRFEAESGAoUQUNDT1VOVF9ST1VURV9TSUdOVVAQAhIdChlBQ0NPVU5UX1JPVVRFX0FETUlOX0dSQU5UEAMqhwIKDFZlcmlmaWNhdGlvbhIcChhWRVJJRklDQVRJT05fVU5TUEVDSUZJRUQQABIaChZWRVJJRklDQVRJT05fVU5DSEVDS0VEEAESHwobVkVSSUZJQ0FUSU9OX1ZFUklGSUVEX0xPQ0FMEAISJQohVkVSSUZJQ0FUSU9OX1ZFUklGSUVEX09USEVSX0dST1VQEAMSGgoWVkVSSUZJQ0FUSU9OX05PVF9GT1VORBAEEhYKElZFUklGSUNBVElPTl9FUlJPUhAFEh8KG1ZFUklGSUNBVElPTl9FTUFJTF9NSVNNQVRDSBAGEiAKHFZFUklGSUNBVElPTl9EVVBMSUNBVEVfQ0xBSU0QByqlAQoSTG9jYWxHcm91cFN0YW5kaW5nEiQKIExPQ0FMX0dST1VQX1NUQU5ESU5HX1VOU1BFQ0lGSUVEEAASIAocTE9DQUxfR1JPVVBfU1RBTkRJTkdfQ0hBUFRFUhABEh4KGkxPQ0FMX0dST1VQX1NUQU5ESU5HX0dVRVNUEAISJwojTE9DQUxfR1JPVVBfU1RBTkRJTkdfR1VFU1RfVU5MSVNURUQQAypnCgxPZmZpY2VyVG9vbHMSHQoZT0ZGSUNFUl9UT09MU19VTlNQRUNJRklFRBAAEhYKEk9GRklDRVJfVE9PTFNfT1BFThABEiAKHE9GRklDRVJfVE9PTFNfQVdBSVRJTkdfQ0hFQ0sQAirQAQoMT2ZmaWNlckNoZWNrEh0KGU9GRklDRVJfQ0hFQ0tfVU5TUEVDSUZJRUQQABIhCh1PRkZJQ0VSX0NIRUNLX0NPTkZJUk1fREVUQUlMUxABEhkKFU9GRklDRVJfQ0hFQ0tfUlVOTklORxACEh8KG09GRklDRVJfQ0hFQ0tfTk9UX0NPTkZJUk1FRBADEh0KGU9GRklDRVJfQ0hFQ0tfTkVFRFNfR1JBTlQQBBIjCh9PRkZJQ0VSX0NIRUNLX0FXQUlUSU5HX0FQUFJPVkVSEAUqowEKDlNpZ251cFRyeVN0YXRlEiAKHFNJR05VUF9UUllfU1RBVEVfVU5TUEVDSUZJRUQQABIiCh5TSUdOVVBfVFJZX1NUQVRFX05PVF9DT05GSVJNRUQQARIiCh5TSUdOVVBfVFJZX1NUQVRFX05PX1RSSUVTX0xFRlQQAhInCiNTSUdOVVBfVFJZX1NUQVRFX0NPVUxEX05PVF9DT01QTEVURRADKlsKCE5hbWVMb2NrEhkKFU5BTUVfTE9DS19VTlNQRUNJRklFRBAAEhcKE05BTUVfTE9DS19DT05GSVJNRUQQARIbChdOQU1FX0xPQ0tfQkVJTkdfQ0hFQ0tFRBACKqgBCg5TaWdudXBEZWNpc2lvbhIfChtTSUdOVVBfREVDSVNJT05fVU5TUEVDSUZJRUQQABIbChdTSUdOVVBfREVDSVNJT05fUEVORElORxABEhwKGFNJR05VUF9ERUNJU0lPTl9BUFBST1ZFRBACEhwKGFNJR05VUF9ERUNJU0lPTl9SRUpFQ1RFRBADEhwKGFNJR05VUF9ERUNJU0lPTl9SRU9QRU5FRBAEKoABCgxIYW5kQXBwcm92YWwSHQoZSEFORF9BUFBST1ZBTF9VTlNQRUNJRklFRBAAEhYKEkhBTkRfQVBQUk9WQUxfT1BFThABEhoKFkhBTkRfQVBQUk9WQUxfQVNfR1VFU1QQAhIdChlIQU5EX0FQUFJPVkFMX05FRURTX0NIRUNLEAMqfQoMTWVtYmVyRmlsdGVyEh0KGU1FTUJFUl9GSUxURVJfVU5TUEVDSUZJRUQQABIVChFNRU1CRVJfRklMVEVSX0FMTBABEh0KGU1FTUJFUl9GSUxURVJfUkVDSEVDS19EVUUQAhIYChRNRU1CRVJfRklMVEVSX0dVRVNUUxADKp4BChBDb3JyZWN0aW9uUmVhc29uEiEKHUNPUlJFQ1RJT05fUkVBU09OX1VOU1BFQ0lGSUVEEAASIQodQ09SUkVDVElPTl9SRUFTT05fVFlQRURfV1JPTkcQARIiCh5DT1JSRUNUSU9OX1JFQVNPTl9DQVJEX0RJRkZFUlMQAhIgChxDT1JSRUNUSU9OX1JFQVNPTl9ORVdfTlVNQkVSEAMy6g0KEU1lbWJlcnNoaXBTZXJ2aWNlElcKDFN1Ym1pdFNpZ251cBIiLm53ZmwubWVuc2EudjEuU3VibWl0U2lnbnVwUmVxdWVzdBojLm53ZmwubWVuc2EudjEuU3VibWl0U2lnbnVwUmVzcG9uc2USXAoMR2V0TXlBY2NvdW50EiIubndmbC5tZW5zYS52MS5HZXRNeUFjY291bnRSZXF1ZXN0GiMubndmbC5tZW5zYS52MS5HZXRNeUFjY291bnRSZXNwb25zZSIDkAIBEmAKD1VwZGF0ZU15UHJvZmlsZRIlLm53ZmwubWVuc2EudjEuVXBkYXRlTXlQcm9maWxlUmVxdWVzdBomLm53ZmwubWVuc2EudjEuVXBkYXRlTXlQcm9maWxlUmVzcG9uc2USbgoSTGlzdFNpZ251cFJlcXVlc3RzEigubndmbC5tZW5zYS52MS5MaXN0U2lnbnVwUmVxdWVzdHNSZXF1ZXN0GikubndmbC5tZW5zYS52MS5MaXN0U2lnbnVwUmVxdWVzdHNSZXNwb25zZSIDkAIBEmgKEEdldFNpZ251cFJlcXVlc3QSJi5ud2ZsLm1lbnNhLnYxLkdldFNpZ251cFJlcXVlc3RSZXF1ZXN0GicubndmbC5tZW5zYS52MS5HZXRTaWdudXBSZXF1ZXN0UmVzcG9uc2UiA5ACARJaCg1BcHByb3ZlU2lnbnVwEiMubndmbC5tZW5zYS52MS5BcHByb3ZlU2lnbnVwUmVxdWVzdBokLm53ZmwubWVuc2EudjEuQXBwcm92ZVNpZ251cFJlc3BvbnNlElcKDFJlamVjdFNpZ251cBIiLm53ZmwubWVuc2EudjEuUmVqZWN0U2lnbnVwUmVxdWVzdBojLm53ZmwubWVuc2EudjEuUmVqZWN0U2lnbnVwUmVzcG9uc2USWQoLTGlzdE1lbWJlcnMSIS5ud2ZsLm1lbnNhLnYxLkxpc3RNZW1iZXJzUmVxdWVzdBoiLm53ZmwubWVuc2EudjEuTGlzdE1lbWJlcnNSZXNwb25zZSIDkAIBElMKCUdldE1lbWJlchIfLm53ZmwubWVuc2EudjEuR2V0TWVtYmVyUmVxdWVzdBogLm53ZmwubWVuc2EudjEuR2V0TWVtYmVyUmVzcG9uc2UiA5ACARJXCgxSZW1vdmVNZW1iZXISIi5ud2ZsLm1lbnNhLnYxLlJlbW92ZU1lbWJlclJlcXVlc3QaIy5ud2ZsLm1lbnNhLnYxLlJlbW92ZU1lbWJlclJlc3BvbnNlEloKDUNvbmZpcm1NZW1iZXISIy5ud2ZsLm1lbnNhLnYxLkNvbmZpcm1NZW1iZXJSZXF1ZXN0GiQubndmbC5tZW5zYS52MS5Db25maXJtTWVtYmVyUmVzcG9uc2USXQoOR3JhbnRBZmZpbGlhdGUSJC5ud2ZsLm1lbnNhLnYxLkdyYW50QWZmaWxpYXRlUmVxdWVzdBolLm53ZmwubWVuc2EudjEuR3JhbnRBZmZpbGlhdGVSZXNwb25zZRJgCg9SZXZva2VBZmZpbGlhdGUSJS5ud2ZsLm1lbnNhLnYxLlJldm9rZUFmZmlsaWF0ZVJlcXVlc3QaJi5ud2ZsLm1lbnNhLnYxLlJldm9rZUFmZmlsaWF0ZVJlc3BvbnNlEnEKE0xpc3RSZWplY3RlZFNpZ251cHMSKS5ud2ZsLm1lbnNhLnYxLkxpc3RSZWplY3RlZFNpZ251cHNSZXF1ZXN0GioubndmbC5tZW5zYS52MS5MaXN0UmVqZWN0ZWRTaWdudXBzUmVzcG9uc2UiA5ACARJXCgxSZW9wZW5TaWdudXASIi5ud2ZsLm1lbnNhLnYxLlJlb3BlblNpZ251cFJlcXVlc3QaIy5ud2ZsLm1lbnNhLnYxLlJlb3BlblNpZ251cFJlc3BvbnNlEmsKEUxpc3RTaWdudXBSZWNvcmRzEicubndmbC5tZW5zYS52MS5MaXN0U2lnbnVwUmVjb3Jkc1JlcXVlc3QaKC5ud2ZsLm1lbnNhLnYxLkxpc3RTaWdudXBSZWNvcmRzUmVzcG9uc2UiA5ACARJUCgtFcmFzZVNpZ251cBIhLm53ZmwubWVuc2EudjEuRXJhc2VTaWdudXBSZXF1ZXN0GiIubndmbC5tZW5zYS52MS5FcmFzZVNpZ251cFJlc3BvbnNlEngKF0NvcnJlY3RNZW1iZXJzaGlwTnVtYmVyEi0ubndmbC5tZW5zYS52MS5Db3JyZWN0TWVtYmVyc2hpcE51bWJlclJlcXVlc3QaLi5ud2ZsLm1lbnNhLnYxLkNvcnJlY3RNZW1iZXJzaGlwTnVtYmVyUmVzcG9uc2ViBnByb3RvMw", [file_google_protobuf_timestamp, file_nwfl_mensa_v1_common]);
 
 /**
  * @generated from message nwfl.mensa.v1.SignupTry
@@ -347,9 +347,10 @@ export const RejectedSignupSchema: GenMessage<RejectedSignup> = /*@__PURE__*/
   messageDesc(file_nwfl_mensa_v1_membership, 4);
 
 /**
- * PROFILE-ID: an approved member's own profile, read by its owner alone. The
- * names are as typed at sign-up until the member changes them; the number is
- * shown, never changed.
+ * PROFILE-ID: an approved member's own profile, read by its owner (and, by
+ * MEMBERS-PAGE GetMember, by the Admin and the Membership Officer). The names
+ * are as typed at sign-up until the member changes them; the number is shown,
+ * never changed.
  *
  * @generated from message nwfl.mensa.v1.MemberProfile
  */
@@ -439,6 +440,34 @@ export type Member = Message<"nwfl.mensa.v1.Member"> & {
    * @generated from field: bool recheck_due = 7;
    */
   recheckDue: boolean;
+
+  /**
+   * MEMBERS-PAGE (switched on): what the reported local group makes them;
+   * unspecified while OFFICER_VERIFY is off, and when none was reported.
+   *
+   * @generated from field: nwfl.mensa.v1.LocalGroupStanding local_group_standing = 8;
+   */
+  localGroupStanding: LocalGroupStanding;
+
+  /**
+   * MEMBERS-PAGE (switched on): true exactly where RevokeAffiliate would end
+   * their officer tools for an Admin other than themselves: a guest member an Admin's grant gave them to, approved
+   * as a member first or granted straight from a waiting sign-up an approver
+   * could have approved by hand as a guest. False while OFFICER_VERIFY is off,
+   * for an affiliate with no sign-up, and for one the check now places in the
+   * chapter's own group.
+   *
+   * @generated from field: bool granted = 9;
+   */
+  granted: boolean;
+
+  /**
+   * MEMBERS-PAGE: the account's id for a page address, as GetMember takes it:
+   * opaque, stable, and never the membership number nor the subject.
+   *
+   * @generated from field: string id = 10;
+   */
+  id: string;
 };
 
 /**
@@ -818,11 +847,28 @@ export const RejectSignupResponseSchema: GenMessage<RejectSignupResponse> = /*@_
  */
 export type ListMembersRequest = Message<"nwfl.mensa.v1.ListMembersRequest"> & {
   /**
-   * Only the accounts due for the yearly re-check.
+   * Only the accounts due for the yearly re-check: as filter RECHECK_DUE, kept
+   * for sites from before the filter.
    *
    * @generated from field: bool recheck_due_only = 1;
    */
   recheckDueOnly: boolean;
+
+  /**
+   * MEMBERS-PAGE: the start of the display name or of any of its later words,
+   * so a full name or its end finds the person; for the Admin and the
+   * Membership Officer, also the start of the typed first name, last name or
+   * both. Any case; at most 80 characters (NFC), no control character. Empty:
+   * everyone. Never matched against the number.
+   *
+   * @generated from field: string query = 2;
+   */
+  query: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.MemberFilter filter = 3;
+   */
+  filter: MemberFilter;
 };
 
 /**
@@ -850,6 +896,50 @@ export const ListMembersResponseSchema: GenMessage<ListMembersResponse> = /*@__P
   messageDesc(file_nwfl_mensa_v1_membership, 23);
 
 /**
+ * @generated from message nwfl.mensa.v1.GetMemberRequest
+ */
+export type GetMemberRequest = Message<"nwfl.mensa.v1.GetMemberRequest"> & {
+  /**
+   * Member id.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetMemberRequest.
+ * Use `create(GetMemberRequestSchema)` to create a new message.
+ */
+export const GetMemberRequestSchema: GenMessage<GetMemberRequest> = /*@__PURE__*/
+  messageDesc(file_nwfl_mensa_v1_membership, 24);
+
+/**
+ * @generated from message nwfl.mensa.v1.GetMemberResponse
+ */
+export type GetMemberResponse = Message<"nwfl.mensa.v1.GetMemberResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.Member member = 1;
+   */
+  member?: Member | undefined;
+
+  /**
+   * For the Admin and the Membership Officer only, when the person's approved
+   * sign-up holds it; name_lock is not set here.
+   *
+   * @generated from field: nwfl.mensa.v1.MemberProfile profile = 2;
+   */
+  profile?: MemberProfile | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetMemberResponse.
+ * Use `create(GetMemberResponseSchema)` to create a new message.
+ */
+export const GetMemberResponseSchema: GenMessage<GetMemberResponse> = /*@__PURE__*/
+  messageDesc(file_nwfl_mensa_v1_membership, 25);
+
+/**
  * @generated from message nwfl.mensa.v1.RemoveMemberRequest
  */
 export type RemoveMemberRequest = Message<"nwfl.mensa.v1.RemoveMemberRequest"> & {
@@ -866,7 +956,7 @@ export type RemoveMemberRequest = Message<"nwfl.mensa.v1.RemoveMemberRequest"> &
  * Use `create(RemoveMemberRequestSchema)` to create a new message.
  */
 export const RemoveMemberRequestSchema: GenMessage<RemoveMemberRequest> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 24);
+  messageDesc(file_nwfl_mensa_v1_membership, 26);
 
 /**
  * @generated from message nwfl.mensa.v1.RemoveMemberResponse
@@ -879,7 +969,7 @@ export type RemoveMemberResponse = Message<"nwfl.mensa.v1.RemoveMemberResponse">
  * Use `create(RemoveMemberResponseSchema)` to create a new message.
  */
 export const RemoveMemberResponseSchema: GenMessage<RemoveMemberResponse> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 25);
+  messageDesc(file_nwfl_mensa_v1_membership, 27);
 
 /**
  * @generated from message nwfl.mensa.v1.ConfirmMemberRequest
@@ -898,7 +988,7 @@ export type ConfirmMemberRequest = Message<"nwfl.mensa.v1.ConfirmMemberRequest">
  * Use `create(ConfirmMemberRequestSchema)` to create a new message.
  */
 export const ConfirmMemberRequestSchema: GenMessage<ConfirmMemberRequest> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 26);
+  messageDesc(file_nwfl_mensa_v1_membership, 28);
 
 /**
  * @generated from message nwfl.mensa.v1.ConfirmMemberResponse
@@ -915,7 +1005,7 @@ export type ConfirmMemberResponse = Message<"nwfl.mensa.v1.ConfirmMemberResponse
  * Use `create(ConfirmMemberResponseSchema)` to create a new message.
  */
 export const ConfirmMemberResponseSchema: GenMessage<ConfirmMemberResponse> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 27);
+  messageDesc(file_nwfl_mensa_v1_membership, 29);
 
 /**
  * @generated from message nwfl.mensa.v1.GrantAffiliateRequest
@@ -934,7 +1024,7 @@ export type GrantAffiliateRequest = Message<"nwfl.mensa.v1.GrantAffiliateRequest
  * Use `create(GrantAffiliateRequestSchema)` to create a new message.
  */
 export const GrantAffiliateRequestSchema: GenMessage<GrantAffiliateRequest> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 28);
+  messageDesc(file_nwfl_mensa_v1_membership, 30);
 
 /**
  * @generated from message nwfl.mensa.v1.GrantAffiliateResponse
@@ -951,7 +1041,43 @@ export type GrantAffiliateResponse = Message<"nwfl.mensa.v1.GrantAffiliateRespon
  * Use `create(GrantAffiliateResponseSchema)` to create a new message.
  */
 export const GrantAffiliateResponseSchema: GenMessage<GrantAffiliateResponse> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 29);
+  messageDesc(file_nwfl_mensa_v1_membership, 31);
+
+/**
+ * @generated from message nwfl.mensa.v1.RevokeAffiliateRequest
+ */
+export type RevokeAffiliateRequest = Message<"nwfl.mensa.v1.RevokeAffiliateRequest"> & {
+  /**
+   * Member id.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.RevokeAffiliateRequest.
+ * Use `create(RevokeAffiliateRequestSchema)` to create a new message.
+ */
+export const RevokeAffiliateRequestSchema: GenMessage<RevokeAffiliateRequest> = /*@__PURE__*/
+  messageDesc(file_nwfl_mensa_v1_membership, 32);
+
+/**
+ * @generated from message nwfl.mensa.v1.RevokeAffiliateResponse
+ */
+export type RevokeAffiliateResponse = Message<"nwfl.mensa.v1.RevokeAffiliateResponse"> & {
+  /**
+   * @generated from field: nwfl.mensa.v1.MemberAccount account = 1;
+   */
+  account?: MemberAccount | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.RevokeAffiliateResponse.
+ * Use `create(RevokeAffiliateResponseSchema)` to create a new message.
+ */
+export const RevokeAffiliateResponseSchema: GenMessage<RevokeAffiliateResponse> = /*@__PURE__*/
+  messageDesc(file_nwfl_mensa_v1_membership, 33);
 
 /**
  * @generated from message nwfl.mensa.v1.ListRejectedSignupsRequest
@@ -964,7 +1090,7 @@ export type ListRejectedSignupsRequest = Message<"nwfl.mensa.v1.ListRejectedSign
  * Use `create(ListRejectedSignupsRequestSchema)` to create a new message.
  */
 export const ListRejectedSignupsRequestSchema: GenMessage<ListRejectedSignupsRequest> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 30);
+  messageDesc(file_nwfl_mensa_v1_membership, 34);
 
 /**
  * @generated from message nwfl.mensa.v1.ListRejectedSignupsResponse
@@ -981,7 +1107,7 @@ export type ListRejectedSignupsResponse = Message<"nwfl.mensa.v1.ListRejectedSig
  * Use `create(ListRejectedSignupsResponseSchema)` to create a new message.
  */
 export const ListRejectedSignupsResponseSchema: GenMessage<ListRejectedSignupsResponse> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 31);
+  messageDesc(file_nwfl_mensa_v1_membership, 35);
 
 /**
  * @generated from message nwfl.mensa.v1.ReopenSignupRequest
@@ -998,7 +1124,7 @@ export type ReopenSignupRequest = Message<"nwfl.mensa.v1.ReopenSignupRequest"> &
  * Use `create(ReopenSignupRequestSchema)` to create a new message.
  */
 export const ReopenSignupRequestSchema: GenMessage<ReopenSignupRequest> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 32);
+  messageDesc(file_nwfl_mensa_v1_membership, 36);
 
 /**
  * @generated from message nwfl.mensa.v1.ReopenSignupResponse
@@ -1011,7 +1137,7 @@ export type ReopenSignupResponse = Message<"nwfl.mensa.v1.ReopenSignupResponse">
  * Use `create(ReopenSignupResponseSchema)` to create a new message.
  */
 export const ReopenSignupResponseSchema: GenMessage<ReopenSignupResponse> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 33);
+  messageDesc(file_nwfl_mensa_v1_membership, 37);
 
 /**
  * @generated from message nwfl.mensa.v1.ListSignupRecordsRequest
@@ -1024,7 +1150,7 @@ export type ListSignupRecordsRequest = Message<"nwfl.mensa.v1.ListSignupRecordsR
  * Use `create(ListSignupRecordsRequestSchema)` to create a new message.
  */
 export const ListSignupRecordsRequestSchema: GenMessage<ListSignupRecordsRequest> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 34);
+  messageDesc(file_nwfl_mensa_v1_membership, 38);
 
 /**
  * @generated from message nwfl.mensa.v1.ListSignupRecordsResponse
@@ -1041,7 +1167,7 @@ export type ListSignupRecordsResponse = Message<"nwfl.mensa.v1.ListSignupRecords
  * Use `create(ListSignupRecordsResponseSchema)` to create a new message.
  */
 export const ListSignupRecordsResponseSchema: GenMessage<ListSignupRecordsResponse> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 35);
+  messageDesc(file_nwfl_mensa_v1_membership, 39);
 
 /**
  * @generated from message nwfl.mensa.v1.EraseSignupRequest
@@ -1058,7 +1184,7 @@ export type EraseSignupRequest = Message<"nwfl.mensa.v1.EraseSignupRequest"> & {
  * Use `create(EraseSignupRequestSchema)` to create a new message.
  */
 export const EraseSignupRequestSchema: GenMessage<EraseSignupRequest> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 36);
+  messageDesc(file_nwfl_mensa_v1_membership, 40);
 
 /**
  * @generated from message nwfl.mensa.v1.EraseSignupResponse
@@ -1084,7 +1210,7 @@ export type EraseSignupResponse = Message<"nwfl.mensa.v1.EraseSignupResponse"> &
  * Use `create(EraseSignupResponseSchema)` to create a new message.
  */
 export const EraseSignupResponseSchema: GenMessage<EraseSignupResponse> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 37);
+  messageDesc(file_nwfl_mensa_v1_membership, 41);
 
 /**
  * @generated from message nwfl.mensa.v1.CorrectMembershipNumberRequest
@@ -1115,7 +1241,7 @@ export type CorrectMembershipNumberRequest = Message<"nwfl.mensa.v1.CorrectMembe
  * Use `create(CorrectMembershipNumberRequestSchema)` to create a new message.
  */
 export const CorrectMembershipNumberRequestSchema: GenMessage<CorrectMembershipNumberRequest> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 38);
+  messageDesc(file_nwfl_mensa_v1_membership, 42);
 
 /**
  * @generated from message nwfl.mensa.v1.CorrectMembershipNumberResponse
@@ -1128,7 +1254,7 @@ export type CorrectMembershipNumberResponse = Message<"nwfl.mensa.v1.CorrectMemb
  * Use `create(CorrectMembershipNumberResponseSchema)` to create a new message.
  */
 export const CorrectMembershipNumberResponseSchema: GenMessage<CorrectMembershipNumberResponse> = /*@__PURE__*/
-  messageDesc(file_nwfl_mensa_v1_membership, 39);
+  messageDesc(file_nwfl_mensa_v1_membership, 43);
 
 /**
  * @generated from enum nwfl.mensa.v1.MemberStatus
@@ -1466,7 +1592,9 @@ export enum NameLock {
   UNSPECIFIED = 0,
 
   /**
-   * The membership check confirmed the number and both names.
+   * The membership check confirmed the number and both names. NAME-FREE: no
+   * longer a lock, and never sent; kept so the contract does not break, and a
+   * site may still meet it from an API of an earlier release.
    *
    * @generated from enum value: NAME_LOCK_CONFIRMED = 1;
    */
@@ -1571,6 +1699,46 @@ export const HandApprovalSchema: GenEnum<HandApproval> = /*@__PURE__*/
   enumDesc(file_nwfl_mensa_v1_membership, 9);
 
 /**
+ * MEMBERS-PAGE: which accounts ListMembers lists.
+ *
+ * @generated from enum nwfl.mensa.v1.MemberFilter
+ */
+export enum MemberFilter {
+  /**
+   * Everyone listed, as ALL.
+   *
+   * @generated from enum value: MEMBER_FILTER_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: MEMBER_FILTER_ALL = 1;
+   */
+  ALL = 1,
+
+  /**
+   * Due for the yearly re-check (Member recheck_due).
+   *
+   * @generated from enum value: MEMBER_FILTER_RECHECK_DUE = 2;
+   */
+  RECHECK_DUE = 2,
+
+  /**
+   * Guest members: their reported local group is not the chapter's own.
+   * Needs OFFICER_VERIFY: switched off, FAILED_PRECONDITION.
+   *
+   * @generated from enum value: MEMBER_FILTER_GUESTS = 3;
+   */
+  GUESTS = 3,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.MemberFilter.
+ */
+export const MemberFilterSchema: GenEnum<MemberFilter> = /*@__PURE__*/
+  enumDesc(file_nwfl_mensa_v1_membership, 10);
+
+/**
  * PROFILE-ERASE: why the Admin corrects a membership number: a fixed choice,
  * never free text, so the audit log never holds a number or a name.
  *
@@ -1608,7 +1776,7 @@ export enum CorrectionReason {
  * Describes the enum nwfl.mensa.v1.CorrectionReason.
  */
 export const CorrectionReasonSchema: GenEnum<CorrectionReason> = /*@__PURE__*/
-  enumDesc(file_nwfl_mensa_v1_membership, 10);
+  enumDesc(file_nwfl_mensa_v1_membership, 11);
 
 /**
  * Accounts and approvals. The subject, display name and email come from the
@@ -1630,8 +1798,8 @@ export const MembershipService: GenService<{
    * (sent, it must be the one on file, else INVALID_ARGUMENT). The account
    * keeps its standing meanwhile, and the answer carries the same request_id.
    * While a fresh check runs, and for everyone else with a sign-up on file:
-   * ALREADY_EXISTS, as before. Names the check already confirmed do not change
-   * here either (NAME-LOCK): sent, they must be the ones on file.
+   * ALREADY_EXISTS, as before. NAME-FREE: names the check confirmed before may
+   * change here too.
    *
    * SIGNUP-RETRY: with retry_of naming the caller's own waiting sign-up, which
    * the check did not confirm (GetMyAccount signup_try NOT_CONFIRMED), that
@@ -1660,8 +1828,9 @@ export const MembershipService: GenService<{
    * membership number has no field here and no other way in: a request that
    * carries any other field is INVALID_ARGUMENT, and nothing changes. Anyone
    * without an approved sign-up: FAILED_PRECONDITION. NAME-LOCK (switched on):
-   * names the check confirmed, or is checking, are INVALID_ARGUMENT too, which
-   * a site from before the lock already says as "not saved".
+   * names a check is still checking are INVALID_ARGUMENT too, which a site from
+   * before the lock already says as "not saved". NAME-FREE: names the check
+   * confirmed may change, and the change touches nothing the check said.
    *
    * @generated from rpc nwfl.mensa.v1.MembershipService.UpdateMyProfile
    */
@@ -1729,6 +1898,23 @@ export const MembershipService: GenService<{
     output: typeof ListMembersResponseSchema;
   },
   /**
+   * MEMBERS-PAGE: one account by its id (Member id), for the callers
+   * ListMembers admits. Its profile (the names, the number, the reported local
+   * group) only for the Admin or the Membership Officer (nwfl-admin,
+   * nwfl-office-membership), and each read that returns it is audited (as
+   * ExportEdition's reads are: the audit row records the read, it changes
+   * nothing read). A missing, waiting or removed account alike: NOT_FOUND.
+   *
+   * @generated from rpc nwfl.mensa.v1.MembershipService.GetMember
+   */
+  getMember: {
+    methodKind: "unary";
+    input: typeof GetMemberRequestSchema;
+    output: typeof GetMemberResponseSchema;
+  },
+  /**
+   * Approvers and the Admin, never on their own account.
+   *
    * @generated from rpc nwfl.mensa.v1.MembershipService.RemoveMember
    */
   removeMember: {
@@ -1764,6 +1950,20 @@ export const MembershipService: GenService<{
     methodKind: "unary";
     input: typeof GrantAffiliateRequestSchema;
     output: typeof GrantAffiliateResponseSchema;
+  },
+  /**
+   * MEMBERS-PAGE (switched on): the Admin only, never on themselves. Ends the
+   * officer tools of a guest member an Admin granted them (Member granted):
+   * they are a guest member again, with member reading, and the grant is
+   * cleared. Anything else, and anything while switched off:
+   * FAILED_PRECONDITION. No such account (or a removed one): NOT_FOUND.
+   *
+   * @generated from rpc nwfl.mensa.v1.MembershipService.RevokeAffiliate
+   */
+  revokeAffiliate: {
+    methodKind: "unary";
+    input: typeof RevokeAffiliateRequestSchema;
+    output: typeof RevokeAffiliateResponseSchema;
   },
   /**
    * REOPEN: the Admin or the Membership Officer only (nwfl-admin, nwfl-office-membership). The

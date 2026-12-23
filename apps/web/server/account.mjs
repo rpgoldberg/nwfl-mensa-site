@@ -61,7 +61,7 @@ const PERSON_ICON =
  */
 export function accountHtml(session, { back, signIn }) {
   if (!session) {
-    const link = signIn ? `<a class="hbtn hbtn--primary hbtn--stack" href="/sign-in?return=${encodeURIComponent(back)}">${PERSON_ICON}<span class="hbtn__word">Sign in <span class="hbtn__more">with a passkey</span></span></a>` : '';
+    const link = signIn ? `<a class="hbtn hbtn--primary hbtn--stack" href="/sign-in?return=${encodeURIComponent(back)}" rel="nofollow">${PERSON_ICON}<span class="hbtn__word">Sign in <span class="hbtn__more">with a passkey</span></span></a>` : '';
     return `<div class="account" data-account="anon">${link}</div>`;
   }
   const name = escapeHtml(session.name);
