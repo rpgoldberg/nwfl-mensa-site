@@ -15,7 +15,7 @@
 //   there did not come through the edge, and every such request shares one bucket: none goes uncounted.
 //
 // Nothing here writes a log line: the visitor's words reach no log of the site's.
-import { isIP } from 'node:net';
+import { UNNAMED_VISITOR, VISITOR_HEADER, addressKey } from '../../server/visitor.mjs';
 import { formatDate } from '../data/format';
 import type { LiveData } from '../data/live';
 import { ContentKind } from '../gen/nwfl/mensa/v1/content_pb.js';
@@ -157,35 +157,7 @@ export function hitView(hit: SearchHit, query: string): HitView | undefined {
   return undefined;
 }
 
-/** The request header in which the site's edge (Cloudflare) names the visitor's address. */
-export const VISITOR_HEADER = 'cf-connecting-ip';
-
-/** The visitor every request is counted against that does not name one address in the edge's header. */
-export const UNNAMED_VISITOR = 'unnamed';
-
-/** The eight parts of an IPv6 address node has checked, as numbers; a dotted IPv4 ending is its last two. */
-function parts(address: string): number[] {
-  const [head = '', tail] = address.split('::');
-  const partsOf = (text: string) =>
-    (text === '' ? [] : text.split(':')).flatMap((part) => {
-      if (!part.includes('.')) return [parseInt(part, 16)];
-      const [a = 0, b = 0, c = 0, d = 0] = part.split('.').map(Number);
-      return [a * 256 + b, c * 256 + d];
-    });
-  const before = partsOf(head);
-  const after = tail === undefined ? [] : partsOf(tail);
-  return [...before, ...Array<number>(8 - before.length - after.length).fill(0), ...after];
-}
-
-/** An IPv6 visitor: an IPv4-mapped address (::ffff:a.b.c.d) as its IPv4 address, any other by its /64. */
-function ipv6Key(address: string): string {
-  const p = parts(address);
-  if (p.slice(0, 5).every((part) => part === 0) && p[5] === 0xffff) return [p[6]! >> 8, p[6]! & 255, p[7]! >> 8, p[7]! & 255].join('.');
-  return p
-    .slice(0, 4)
-    .map((part) => part.toString(16))
-    .join(':');
-}
+export { UNNAMED_VISITOR, VISITOR_HEADER };
 
 /**
  * Who a search is counted against: the one address in the edge's header, an IPv6 address by its /64.
@@ -193,11 +165,7 @@ function ipv6Key(address: string): string {
  * one unnamed visitor: all such searches share a bucket, so none is uncounted (fail closed).
  */
 export function visitorKey(headers: Headers): string {
-  const value = headers.get(VISITOR_HEADER)?.trim() ?? '';
-  const version = isIP(value);
-  if (version === 4) return value;
-  // node takes a zone (fe80::1%eth0), which no address from the edge has.
-  return version === 6 && !value.includes('%') ? ipv6Key(value) : UNNAMED_VISITOR;
+  return addressKey(headers.get(VISITOR_HEADER) ?? undefined);
 }
 
 /** 20 searches at once, and one more every three seconds: 20 a minute. */

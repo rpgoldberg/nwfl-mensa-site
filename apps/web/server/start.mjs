@@ -110,7 +110,7 @@ export async function start({ env, loadHandler, proc, clientDir, oldSite, buildI
   logTraceExport(telemetry, log);
   const server = createSiteServer(handler, {
     telemetry,
-    connections: { max },
+    connections: { max, shares: env['NODE_ENV'] === 'production' },
     pages,
     ...(machine ? { machine } : {}),
     ...(redirects ? { redirects } : {}),

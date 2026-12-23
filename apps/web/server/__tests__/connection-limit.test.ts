@@ -73,9 +73,9 @@ const until = (check: () => unknown) => vi.waitFor(async () => expect(await chec
 const MAX = SPARE_CONNECTIONS + 8; // eight served at once
 
 describe('maxConnections (MAX_CONNECTIONS)', () => {
-  it('is 96 unless set, and takes a whole number from 32 to 4096', () => {
-    expect(DEFAULT_MAX_CONNECTIONS).toBe(96);
-    expect([undefined, ''].map((v) => maxConnections({ MAX_CONNECTIONS: v }))).toEqual([96, 96]);
+  it('is 256 unless set, and takes a whole number from 32 to 4096', () => {
+    expect(DEFAULT_MAX_CONNECTIONS).toBe(256);
+    expect([undefined, ''].map((v) => maxConnections({ MAX_CONNECTIONS: v }))).toEqual([256, 256]);
     expect(['32', '300', '4096'].map((v) => maxConnections({ MAX_CONNECTIONS: v }))).toEqual([32, 300, 4096]);
   });
 
@@ -205,7 +205,7 @@ describe('several requests sent at once on one connection', () => {
 describe('the time limits: no place is held for long', () => {
   it('are ten seconds for the header, thirty for the whole request, two minutes of silence, checked every five seconds', async () => {
     await serve();
-    expect(server).toMatchObject({ headersTimeout: 10_000, requestTimeout: 30_000, timeout: 120_000, keepAliveTimeout: 5000, maxConnections: 96 + SPARE_CONNECTIONS });
+    expect(server).toMatchObject({ headersTimeout: 10_000, requestTimeout: 30_000, timeout: 120_000, keepAliveTimeout: 5000, maxConnections: 256 + SPARE_CONNECTIONS });
   });
 
   it('end a header that never finishes with a 408', async () => {
