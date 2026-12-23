@@ -54,6 +54,10 @@ export function readPath(written) {
   }
   const page = `/${segments.join('/')}`;
   const path = page + slash;
-  if (FILE_ENDING.test(path)) return { path, address: encodePath(path.replace(FILE_ENDINGS, '')) || '/' };
+  if (FILE_ENDING.test(path)) {
+    const named = path.replace(FILE_ENDINGS, '');
+    // Dots alone before the ending name no page.
+    return /\/\.\.?$/.test(named) ? undefined : { path, address: encodePath(named) || '/' };
+  }
   return { path, address: encodePath(path) === written ? written : encodePath(page) };
 }

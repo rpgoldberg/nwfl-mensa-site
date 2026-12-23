@@ -60,15 +60,19 @@ describe('readPath', () => {
   });
 
   it('takes the same characters as written at any place in a path: printable ASCII but # and ?', () => {
-    const allowed = /^\/[!"$->@-~]+$/;
     for (let code = 0; code < 256; code += 1) {
       const c = String.fromCharCode(code);
+      const allowed = code > 0x20 && code < 0x7f && c !== '#' && c !== '?';
       for (const written of [`/${c}`, `/a${c}b`, `/${c}b`, `/a/b${c}`]) {
         // A character that is allowed as written may still be refused for what it means there.
         const meaning = c === '%' || c === '\\' || (c === '/' && written !== '/a/b/' && written !== '/a/b') || (c === '.' && written === '/.');
-        expect(readPath(written) !== undefined, JSON.stringify(written)).toBe(allowed.test(written) && !meaning);
+        expect(readPath(written) !== undefined, JSON.stringify(written)).toBe(allowed && !meaning);
       }
     }
+  });
+
+  it('refuses a file ending on dots alone: no address is left', () => {
+    for (const raw of ['/x/...html', '/...html', '/..html', '/x/..html/index', '/x/%2e%2e.html']) expect(readPath(raw), raw).toBeUndefined();
   });
 
   it('refuses what is left encoded, an encoded slash or backslash, a control character, a dot or empty segment, and broken encoding', () => {
