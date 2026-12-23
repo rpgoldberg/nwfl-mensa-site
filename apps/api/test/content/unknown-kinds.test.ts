@@ -60,6 +60,7 @@ describe('the kinds this api knows', () => {
       'content/link-gate.ts', // an item's office, once loadItem has let it through
       'content/service.ts', // every published read: readable()
       'content/workflow.ts', // loadItem and officerItem refuse a kind they do not know
+      'db/new-id.ts', // whether the caller made a thing with this id; the item itself then comes from officerItem
       'ledger/ledger.ts', // ids only; what each audience is given comes from service.ts's query
       'load/load.ts', // refuses any item that is not a document it loaded itself
       'newsletter/export.ts', // the pieces of an issue: listed kinds
