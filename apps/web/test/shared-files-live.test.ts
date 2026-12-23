@@ -193,7 +193,6 @@ describe.skipIf(!live)('shared copies of files in front of the real API', () => 
     const [asked, other] = [await publish('public'), await publish('public')];
     const [first, second] = [await newMember(), await newMember()];
     const [mine, theirs] = [await truth(asked.file, second), await truth(other.file, first)];
-    // Only the database's owner can change what was recorded.
     const { Client: Owner } = await load<{ Client: new (options: object) => { connect(): Promise<void>; query(sql: string, values?: unknown[]): Promise<{ rowCount: number }>; end(): Promise<void> } }>('api/node_modules/pg/esm/index.mjs');
     const owner = new Owner({ connectionString: helpers.urlFor('postgres', new URL(process.env['NWFL_TEST_DATABASE_URL'] as string).password, api.db) });
     await owner.connect();

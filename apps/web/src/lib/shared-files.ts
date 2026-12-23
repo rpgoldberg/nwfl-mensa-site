@@ -134,7 +134,7 @@ export async function patiently<T>(ask: () => Promise<T>, until: number, stop: (
 
 const room = new FileRoom<Copy>();
 const same = (a: Named, b: Named) => a.sha256 === b.sha256 && a.audience === b.audience;
-/** One copy of one file: a copy of another file is never found, whatever hash the API should name. */
+/** One copy of one file: found only by the file's own id, and with the hash, the audience and the size the API named. */
 const keyOf = (id: string, named: Named) => `${id} ${named.sha256} ${named.audience} ${named.size}`;
 
 /** `work`, or undefined as soon as the reader is gone. */

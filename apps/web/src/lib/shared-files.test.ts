@@ -369,7 +369,7 @@ describe('a file and its name', () => {
   it.each([
     ['longer', 'the text of another file, and more of it'],
     ['as long', 'the members kopy'],
-  ])('is never another file in memory, %s, whose hash the API named for it', async (_what, other) => {
+  ])('is found under its own name only, beside one in memory that is %s and has the hash the API named', async (_what, other) => {
     const text = 'the members copy';
     const OTHER_FILE = '00000000-0000-4000-8000-000000000002';
     const pdf = (words: string, named: string) => ({ kind: 'pdf' as const, filename: 'sample.pdf', size: words.length, sha256: named, audience: 'members' as const });
@@ -423,8 +423,8 @@ describe('an API that stays busy', () => {
   }, 15_000);
 });
 
-describe('a hash the API had wrong', () => {
-  it('keeps no reader from the file: the API puts it right as it reads, and is asked once more', async () => {
+describe('a hash the API puts right as it reads', () => {
+  it('leads every reader to the file, and the API is asked once more', async () => {
     const text = 'the members copy';
     const size = text.length;
     let known = sha256('another copy');
