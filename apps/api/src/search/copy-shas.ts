@@ -14,6 +14,13 @@
 // is served, whether it is there and ready, all in the search's own snapshot;
 // only the hash of bytes already hashed is not worked out twice.
 //
+// If the database is restored or replaced under a running API, its transaction
+// numbers start elsewhere and can run again over ones already seen, so one id
+// and xmin could come to stand for other bytes. No server can be put back or
+// swapped without starting anew, so the time the server started is part of the
+// key as well (WRITTEN), read in the same statement as the row: after a restart,
+// a restore or a failover nothing remembered matches, and all is hashed again.
+//
 // The first search after a start would still hash every copy it meets, and on
 // a slow processor run out of its two seconds. So a warmer (startCopyWarmer,
 // main.ts) hashes the copies served now ahead of any search, a few at a time
@@ -47,20 +54,23 @@ export interface CopyShas {
 
 interface Written {
   id: string;
-  /** The row's xmin. */
+  /** WRITTEN. */
   written: string;
 }
+
+/** Which writing of the row this is, and on which run of which server, over `c` (pdf_copy). */
+const WRITTEN = `extract(epoch FROM pg_postmaster_start_time())::text || '/' || c.xmin::text`;
 
 const keyOf = (row: Written): string => `${row.id}:${row.written}`;
 
 export function copyShas(most = MOST): CopyShas {
   const kept = new Map<string, Buffer>();
   /**
-   * Hashes these rows' bytes and keeps each under the xmin read in the same statement, so a hash is never kept for a
+   * Hashes these rows' bytes and keeps each under the writing read in the same statement, so a hash is never kept for a
    * writing of the row it is not of; a row gone meanwhile is left out.
    */
   const hash = async (db: Query, rows: readonly Written[]): Promise<void> => {
-    const { rows: hashed } = await db.query<Written & { sha: Buffer }>(`SELECT id, xmin::text AS written, sha256(bytes) AS sha FROM pdf_copy WHERE id = ANY($1::uuid[]) AND status = 'ready'`, [rows.map((row) => row.id)]);
+    const { rows: hashed } = await db.query<Written & { sha: Buffer }>(`SELECT c.id, ${WRITTEN} AS written, sha256(c.bytes) AS sha FROM pdf_copy c WHERE c.id = ANY($1::uuid[]) AND c.status = 'ready'`, [rows.map((row) => row.id)]);
     for (const row of hashed) kept.set(keyOf(row), row.sha);
   };
   const drop = (): void => {
@@ -74,7 +84,7 @@ export function copyShas(most = MOST): CopyShas {
       const out = new Map<string, Buffer>();
       if (copies.length === 0) return out;
       const { rows } = await db.query<Written & { file_id: string }>(
-        `SELECT c.id, c.file_id, c.xmin::text AS written
+        `SELECT c.id, c.file_id, ${WRITTEN} AS written
            FROM unnest($1::uuid[], $2::bytea[]) AS w (file_id, input_hash) JOIN pdf_copy c ON c.file_id = w.file_id AND c.input_hash = w.input_hash
           WHERE c.status = 'ready'`,
         [copies.map((copy) => copy.fileId), copies.map((copy) => copy.hash)],
@@ -92,7 +102,7 @@ export function copyShas(most = MOST): CopyShas {
       return out;
     },
     async warm(db, pause) {
-      const { rows } = await db.query<Written>(`SELECT id, xmin::text AS written FROM pdf_copy WHERE status = 'ready' AND NOT stale ORDER BY created_at DESC, id LIMIT $1`, [most]);
+      const { rows } = await db.query<Written>(`SELECT c.id, ${WRITTEN} AS written FROM pdf_copy c WHERE c.status = 'ready' AND NOT c.stale ORDER BY c.created_at DESC, c.id LIMIT $1`, [most]);
       const unknown = rows.filter((row) => !kept.has(keyOf(row)));
       let done = 0;
       for (let at = 0; at < unknown.length; at += HASH_BATCH) {

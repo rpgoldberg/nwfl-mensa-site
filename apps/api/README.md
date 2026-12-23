@@ -1194,8 +1194,10 @@ answers a query with ten hits a page: pages of issues and published items.
 - **Two hundred issues** (`sql.ts`, `copy-shas.ts`). What makes a page a hit
   is asked once a file, not once a page, and the live checks are asked for
   all the files of a page of hits together. A stored copy's bytes are hashed
-  once: the hash is kept in the process under the row's id and its `xmin`,
-  which any write to the row changes, so a copy that changed is hashed again.
+  once: the hash is kept in the process under the row's id, its `xmin` and
+  the time the database server started. Any write to the row changes the
+  `xmin`, and a restore or a failover changes the start, so
+  a copy that changed is hashed again.
   `startCopyWarmer` hashes the copies served now after a start, and new ones
   each minute, ahead of the first search.
 - **Order.** Best match first; equal matches newest first, a loaded

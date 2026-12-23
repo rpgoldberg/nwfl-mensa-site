@@ -17,13 +17,18 @@ const key = (n: number) => ({ fileId: `file-${n}`, hash: Buffer.from(`key-${n}`)
 
 function table(rows: Row[]) {
   const hashed: string[][] = [];
+  const texts: string[] = [];
+  const self = { started: '1' };
+  /** As the database answers: the server's start goes with the row's xmin only when the statement asks for it. */
+  const stamp = (text: string, written: string): string => (text.includes('pg_postmaster_start_time()') ? `${self.started}/${written}` : written);
   const query = (text: string, values: unknown[]): Promise<{ rows: unknown[] }> => {
-    if (text.includes('unnest')) return Promise.resolve({ rows: rows.filter((row) => (values[0] as string[]).includes(row.file_id)).map(({ id, file_id, written }) => ({ id, file_id, written })) });
+    texts.push(text);
+    if (text.includes('unnest')) return Promise.resolve({ rows: rows.filter((row) => (values[0] as string[]).includes(row.file_id)).map(({ id, file_id, written }) => ({ id, file_id, written: stamp(text, written) })) });
     const ids = values[0] as string[];
     hashed.push(ids);
-    return Promise.resolve({ rows: rows.filter((row) => ids.includes(row.id) && row.bytes !== 'gone').map((row) => ({ id: row.id, written: row.written, sha: sha(row.bytes) })) });
+    return Promise.resolve({ rows: rows.filter((row) => ids.includes(row.id) && row.bytes !== 'gone').map((row) => ({ id: row.id, written: stamp(text, row.written), sha: sha(row.bytes) })) });
   };
-  return { db: { query } as unknown as Pick<Db, 'query'>, hashed };
+  return Object.assign(self, { db: { query } as unknown as Pick<Db, 'query'>, hashed, texts });
 }
 const row = (n: number): Row => ({ id: `copy-${n}`, file_id: `file-${n}`, written: '100', bytes: `bytes ${n}` });
 
@@ -45,6 +50,20 @@ describe('the hashes of stored copies', () => {
     rows[0] = { ...row(1), id: 'copy-1b', bytes: 'a third' };
     expect((await shas.of(t.db, [key(1)])).get('file-1')).toEqual(sha('a third'));
     expect(t.hashed).toHaveLength(3);
+  });
+
+  // The transaction numbers of a database put back to an earlier time, or of another one in its place, run again from where
+  // they were: the same id and xmin could then stand for other bytes.
+  it('hashes everything again once another server answers, though the id and the xmin are the same', async () => {
+    const rows = [row(1)];
+    const t = table(rows);
+    const shas = copyShas();
+    await shas.of(t.db, [key(1)]);
+    rows[0] = { ...row(1), bytes: 'the restored bytes' };
+    t.started = '2';
+    expect((await shas.of(t.db, [key(1)])).get('file-1')).toEqual(sha('the restored bytes'));
+    // Told by the database in the very statement that reads the rows: never by an earlier one.
+    expect(t.texts.filter((text) => text.includes('xmin')).every((text) => text.includes('pg_postmaster_start_time()'))).toBe(true);
   });
 
   it('gives nothing for a copy that is not there, remembered or not, and asks nothing for no copies', async () => {
@@ -93,9 +112,9 @@ describe('the copies hashed ahead of any search', () => {
     const lists: unknown[][] = [];
     const db = {
       query: (text: string, values: unknown[]) => {
-        if (!text.includes('NOT stale')) return (t.db.query as (text: string, values: unknown[]) => Promise<unknown>)(text, values);
+        if (!text.includes('NOT c.stale')) return (t.db.query as (text: string, values: unknown[]) => Promise<unknown>)(text, values);
         lists.push(values);
-        return Promise.resolve({ rows: rows.map(({ id, written }) => ({ id, written })) });
+        return Promise.resolve({ rows: rows.map(({ id, written }) => ({ id, written: text.includes('pg_postmaster_start_time()') ? `${t.started}/${written}` : written })) });
       },
     } as unknown as Pick<Db, 'query'>;
     return { db, hashed: t.hashed, lists };
