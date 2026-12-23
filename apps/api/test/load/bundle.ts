@@ -169,3 +169,44 @@ export function stdinOf(text: string | Buffer, kind: 'pipe' | 'socket' | 'file' 
     })(),
   };
 }
+
+/** What an nwfl-issue/3 bundle says; the approval is its own unless a field here says otherwise. */
+export interface V3Options {
+  period?: string;
+  volume?: number;
+  number?: number;
+  office?: string;
+  reference?: string;
+  marks?: Mark[];
+  publicPdf?: Uint8Array;
+  membersPdf?: Uint8Array;
+  links?: IssueLinks;
+  marksSha256?: string;
+  publicInputHash?: string;
+  membersSha256?: string;
+}
+
+/** An nwfl-issue/3 bundle, as the loader reads it from stdin. */
+export async function v3Json(options: V3Options = {}): Promise<Record<string, unknown>> {
+  const period = options.period ?? '2015-03';
+  const members = options.membersPdf ?? (await membersPdf(period));
+  const pub = options.publicPdf ?? (await publicPdf(period));
+  const marks = options.marks ?? MARKS;
+  const { links } = options;
+  const membersSha = sha256(members).toString('hex');
+  return {
+    format: 'nwfl-issue/3',
+    issue: { period, volume: options.volume ?? 19, number: options.number ?? 3 },
+    office: options.office ?? 'editor',
+    approval: {
+      reference: options.reference ?? 'ARCHIVE',
+      marksSha256: options.marksSha256 ?? marksSha256(marks),
+      publicInputHash: options.publicInputHash ?? publicInputHash(pub, marks, links?.public ?? []),
+      membersSha256: options.membersSha256 ?? membersSha,
+      ...(links === undefined ? {} : { linksSha256: linksSha256({ public: sha256(pub).toString('hex'), members: membersSha }, links) }),
+    },
+    pdfs: { public: Buffer.from(pub).toString('base64'), members: Buffer.from(members).toString('base64') },
+    marks: marks.map((mark) => ({ ...mark })),
+    ...(links === undefined ? {} : { links: linksJson(links) }),
+  };
+}

@@ -121,6 +121,8 @@ export const MAX_MARKS = 1000;
 export const FORMAT = 'nwfl-issue/1';
 /** nwfl-issue/1 and each file's approved links, with their hash in the approval. */
 export const FORMAT_V2 = 'nwfl-issue/2';
+/** LOAD-OLD: for the older issues, and for what neither of the others can say (see the header). Links are optional. */
+export const FORMAT_V3 = 'nwfl-issue/3';
 
 /** How many marks, by category; a category with none is left out. */
 export type MarkCounts = Partial<Record<MarkCategory, number>>;
@@ -138,18 +140,18 @@ export interface Issue {
 }
 
 export interface Bundle {
-  format: typeof FORMAT | typeof FORMAT_V2;
+  format: typeof FORMAT | typeof FORMAT_V2 | typeof FORMAT_V3;
   issue: Issue;
   /** The slug of the office the issue is posted as. */
   office: string;
   /**
-   * linksSha256: in nwfl-issue/2 only. revises: the sha256 of the live public original this bundle replaces; with it,
+   * linksSha256: only with links. revises: the sha256 of the live public original this bundle replaces; with it,
    * and only then, how many live marks are gone from the public file and how many added ones are not in it, by category.
    */
   approval: { reference: string; marksSha256: string; publicInputHash: string; membersSha256: string; linksSha256?: string; revises?: string; goneMarks?: MarkCounts; notInPublic?: MarkCounts };
   pdfs: { public: Uint8Array; members: Uint8Array };
   marks: Mark[];
-  /** nwfl-issue/2 only. */
+  /** Always in nwfl-issue/2, never in /1. */
   links?: IssueLinks;
 }
 
@@ -250,9 +252,10 @@ const inWords = (counts: MarkCounts = {}): string =>
 export function parseBundle(input: unknown): Bundle {
   const json = object(input, 'the bundle');
   const format = own(json, 'format');
-  if (format !== FORMAT && format !== FORMAT_V2) throw new LoadError(`the bundle's format must be ${FORMAT} or ${FORMAT_V2}`);
-  const v2 = format === FORMAT_V2;
-  known(json, 'the bundle', ['format', 'issue', 'office', 'approval', 'pdfs', 'marks', ...(v2 ? ['links'] : [])]);
+  if (format !== FORMAT && format !== FORMAT_V2 && format !== FORMAT_V3) throw new LoadError(`the bundle's format must be ${FORMAT}, ${FORMAT_V2} or ${FORMAT_V3}`);
+  const v3 = format === FORMAT_V3;
+  known(json, 'the bundle', ['format', 'issue', 'office', 'approval', 'pdfs', 'marks', ...(format === FORMAT ? [] : ['links'])]);
+  const linked = format === FORMAT_V2 || (v3 && Object.hasOwn(json, 'links'));
 
   const issueJson = object(own(json, 'issue'), 'issue');
   known(issueJson, 'issue', ['period', 'volume', 'number']);
@@ -263,8 +266,8 @@ export function parseBundle(input: unknown): Bundle {
   const office = matching(own(json, 'office'), /^[a-z0-9][a-z0-9-]{0,62}$/, 'office', "an office's slug");
 
   const approvalJson = object(own(json, 'approval'), 'approval');
-  const replaces = Object.hasOwn(approvalJson, 'revises');
-  known(approvalJson, 'approval', ['reference', 'marksSha256', 'publicInputHash', 'membersSha256', 'revises', ...(replaces ? ['goneMarks', 'notInPublic'] : []), ...(v2 ? ['linksSha256'] : [])]);
+  const replaces = !v3 && Object.hasOwn(approvalJson, 'revises');
+  known(approvalJson, 'approval', ['reference', 'marksSha256', 'publicInputHash', 'membersSha256', ...(v3 ? [] : ['revises']), ...(replaces ? ['goneMarks', 'notInPublic'] : []), ...(linked ? ['linksSha256'] : [])]);
   const approval: Bundle['approval'] = {
     // A reply tag (PUBCOPY, ML-H7): no free text, so no name.
     reference: matching(own(approvalJson, 'reference'), REFERENCE, 'approval.reference', 'a reply tag: capital letters, digits and hyphens'),
@@ -272,7 +275,7 @@ export function parseBundle(input: unknown): Bundle {
     publicInputHash: matching(own(approvalJson, 'publicInputHash'), HEX64, 'approval.publicInputHash', '64 lower-case hex digits'),
     // The members PDF has no copy hash to approve: its own sha256 binds it.
     membersSha256: matching(own(approvalJson, 'membersSha256'), HEX64, 'approval.membersSha256', '64 lower-case hex digits'),
-    ...(v2 ? { linksSha256: matching(own(approvalJson, 'linksSha256'), HEX64, 'approval.linksSha256', '64 lower-case hex digits') } : {}),
+    ...(linked ? { linksSha256: matching(own(approvalJson, 'linksSha256'), HEX64, 'approval.linksSha256', '64 lower-case hex digits') } : {}),
     ...(replaces
       ? {
           revises: matching(own(approvalJson, 'revises'), HEX64, 'approval.revises', '64 lower-case hex digits'),
@@ -293,7 +296,7 @@ export function parseBundle(input: unknown): Bundle {
   const marks = marksOf(own(json, 'marks'));
   const computed = marksSha256(marks);
   if (computed !== approval.marksSha256) throw new LoadError(`the marks are not the approved ones: their sha256 is ${computed}`);
-  if (!v2) return { format, issue, office, approval, pdfs, marks };
+  if (!linked) return { format, issue, office, approval, pdfs, marks };
   const links = parseLinks(own(json, 'links'));
   // The links are approved for these two files (CONTRACT item 4): the public PDF's sha256 and the approved members one.
   const linksHash = linksSha256({ public: sha256(pdfs.public).toString('hex'), members }, links);
