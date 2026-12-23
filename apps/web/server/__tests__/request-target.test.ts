@@ -1,8 +1,8 @@
 // A request target is a path on this site, never an authority. An absolute-form target, or a path
 // that reads as one (//[::1, /\[::1), ended the process when the site parsed it against a base URL;
 // //ok/news was read as host "ok" and served as /news. A target that is no path (absolute-form, the
-// asterisk) or a path with a backslash is now refused with 400 and fixed text; a path that starts
-// with // is the literal path it is. The site runs in a child process, so a crash
+// asterisk) is now refused with 400 and fixed text; a path with a backslash, or one that starts
+// with //, is no page's address (path.mjs): 404. The site runs in a child process, so a crash
 // shows as the child's exit; every request goes over a real socket.
 import { spawn, type ChildProcess } from 'node:child_process';
 import net from 'node:net';
@@ -70,8 +70,6 @@ const BAD = [
   ['a broken escape in the authority, absolute-form', 'http://%zz/'],
   ['a well-formed absolute-form target', 'https://evil.example/'],
   ['another scheme', 'ftp://x/'],
-  ['a backslash that reads as an authority', '/\\[::1/'],
-  ['two backslashes that read as an authority', '/\\\\[::1/'],
 ] as const;
 
 describe.each(BAD)('a request target with %s', (_label, prefix) => {
@@ -137,12 +135,12 @@ describe('a refused target is logged', () => {
   }, 15_000);
 });
 
-describe('a path that starts with //', () => {
+describe('a path that starts with //, or holds a backslash', () => {
   const page = (target: string, bearer: boolean) => request('GET', target, bearer);
   const call = (target: string, bearer: boolean) =>
     `POST ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\n${bearer ? 'Authorization: Bearer made-up\r\n' : ''}Content-Length: 0\r\nConnection: close\r\n\r\n`;
 
-  // The handler gets each as it came; Astro collapses the slashes (//ok/news is /ok/news, no page): 404.
+  // The handler is asked for the 404 page, never for the path; a call gets a plain 404.
   it.each([
     ['//ok/news', page, 'news'],
     ['//[::1/news', page, 'news'],
@@ -151,13 +149,16 @@ describe('a path that starts with //', () => {
     ['//ok/<machine path>', call, LIST],
     ['//[::1/<machine path>', call, LIST],
     ['//a:99999/<machine path>', call, LIST],
-  ] as const)('%s is that literal path, never the page or the route after the "authority"', async (label, make, rest) => {
+    ['/\\[::1/news', page, 'news'],
+    ['/\\\\[::1/news', page, 'news'],
+    ['/\\[::1/<machine path>', call, LIST],
+  ] as const)('%s is a 404, never the page or the route after the "authority"', async (label, make, rest) => {
     const target = label.replace(/<machine path>|news$/, '') + rest;
     const site = await startSite();
     for (const bearer of [false, true]) {
       const reply = await raw(site.port, make(target, bearer));
       expect(reply.slice(0, 12), `${target} bearer=${bearer}`).toBe('HTTP/1.1 404');
-      expect(body(reply)).toBe(`handler ${target}`);
+      expect(body(reply)).toBe(make === page ? 'handler /404' : 'Not found');
     }
     await settle();
     expect(site.exited()).toBe(false);
@@ -179,7 +180,7 @@ describe('a renamed page whose path decodes to non-ASCII', () => {
     const site = await startSite();
     const query = await raw(site.port, request('GET', '/newsletter/%3Fa=1', false));
     expect(query.slice(0, 12)).toBe('HTTP/1.1 301');
-    expect(query).toMatch(/\r\nlocation: \/news\/%3Fa%3D1\r\n/i);
+    expect(query).toMatch(/\r\nlocation: \/news\/%3Fa=1\r\n/i);
     const fragment = await raw(site.port, request('GET', '/newsletter/%23top', false));
     expect(fragment.slice(0, 12)).toBe('HTTP/1.1 301');
     expect(fragment).toMatch(/\r\nlocation: \/news\/%23top\r\n/i);

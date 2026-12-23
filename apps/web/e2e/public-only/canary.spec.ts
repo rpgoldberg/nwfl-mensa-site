@@ -99,7 +99,8 @@ test('the reader still has the header controls, with no Sign in, and the site wo
 
 // Every way the challenger found to spell a gated route (.html, encoded
 // letters and dots, doubled slashes, a query), for every W4 route, by GET,
-// HEAD and POST: Astro serves /sign-in for /sign-in.html.
+// HEAD and POST: a 404, or for GET and HEAD a 301 to the route's one address,
+// as any address gets, which is a 404 itself.
 const SPELLINGS = (route: string) => {
   const rest = route.slice(2);
   const first = route.charCodeAt(1).toString(16);
@@ -112,9 +113,12 @@ test('(5) the gate holds however the path is spelled, for every sign-in route an
       // Joined by hand: a leading // would otherwise be read as another host.
       const url = `${baseURL}${path}`;
       const get = await request.get(url, { maxRedirects: 0 });
-      expect(get.status(), `GET ${path}`).toBe(404);
-      expect(await get.text(), `GET ${path}`).toContain('Page not found');
-      expect((await request.head(url, { maxRedirects: 0 })).status(), `HEAD ${path}`).toBe(404);
+      if (get.status() === 301) expect(get.headers()['location'], `GET ${path}`).toBe(path.endsWith('?x=1') ? `${route}?x=1` : route);
+      else {
+        expect(get.status(), `GET ${path}`).toBe(404);
+        expect(await get.text(), `GET ${path}`).toContain('Page not found');
+      }
+      expect((await request.head(url, { maxRedirects: 0 })).status(), `HEAD ${path}`).toBe(get.status());
       expect((await request.post(url, { headers: { Origin: baseURL! }, form: { a: 'b' }, maxRedirects: 0 })).status(), `POST ${path}`).toBe(404);
     }
   }

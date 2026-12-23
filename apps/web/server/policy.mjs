@@ -52,7 +52,7 @@ export function securityHeaders({ formAction = [] }) {
 export const MACHINE_PREFIXES = Object.freeze(['/nwfl.mensa.v1.LinkCheckService/', '/nwfl.mensa.v1.NewsletterService/']);
 
 /**
- * Whether a path, as the site decodes it (siteServer.mjs normalisePath), is under the machine route.
+ * Whether a path, as the site decodes it (path.mjs readPath), is under the machine route.
  *
  * @param {string | undefined} path
  */
