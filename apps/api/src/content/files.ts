@@ -29,6 +29,7 @@ import { subjectKey } from '../redaction/render.js';
 import { type ReadResult, inputsFor, readPdf } from '../pdf/store.js';
 import { calendarSource } from '../events/service.js';
 import { type StructuredLogger, createStructuredLogger } from '../platform/logger.js';
+import { proofPdf } from '../render/proof-jobs.js';
 import { frozenFingerprint } from '../render/proof.js';
 import { EDITION_SELECT, type EditionRow } from './editions.js';
 import { itemHidden } from './redact.js';
@@ -103,16 +104,16 @@ type Part = MessageInitShape<typeof ReadFileResponseSchema>;
 
 const notFound = (): ConnectError => new ConnectError('file not found', Code.NotFound);
 
-export type Hosted = { kind: 'none' } | { kind: 'withheld' } | { kind: 'not_ready' } | { kind: 'pdf'; pdf: Buffer; title: string };
+export type Hosted = { kind: 'none' } | { kind: 'withheld' } | { kind: 'not_ready' } | { kind: 'pdf'; pdf: Uint8Array; title: string };
 
 /**
  * R5b-2: what a stored final gives this audience: 'none' when the file is no final; 'withheld' (answered as missing)
- * unless its edition is published and it is the hosted copy this audience may have; 'not_ready' when it is out of date.
+ * unless its edition is published and it is the hosted copy this audience may have, still kept and within the cap, and then not a byte of it is read; 'not_ready' when it is out of date.
  */
 export async function hostedFinal(db: Db, fileId: string, audience: Audience, logger?: StructuredLogger): Promise<Hosted> {
   const row = (
-    await db.query<{ edition_id: string; copy: string; input_sha256: Buffer; pdf: Buffer | null; status: string; hosted_public: boolean; hosted_members: boolean }>(
-      `SELECT e.id AS edition_id, j.audience AS copy, j.input_sha256, p.pdf, e.status,
+    await db.query<{ job_id: string; edition_id: string; copy: string; input_sha256: Buffer; status: string; hosted_public: boolean; hosted_members: boolean }>(
+      `SELECT j.id AS job_id, e.id AS edition_id, j.audience AS copy, j.input_sha256, e.status,
               e.public_pdf_file_id IS NOT DISTINCT FROM f.id AS hosted_public, e.members_pdf_file_id IS NOT DISTINCT FROM f.id AS hosted_members
          FROM stored_file f JOIN render_job j ON j.file_id = f.id JOIN render_payload p ON p.job_id = j.id JOIN edition e ON e.id = f.edition_id
         WHERE f.id = $1 AND j.kind = 'final'`,
@@ -121,16 +122,18 @@ export async function hostedFinal(db: Db, fileId: string, audience: Audience, lo
   ).rows[0];
   if (row === undefined) return { kind: 'none' };
   const mayHave = row.copy === 'public' ? row.hosted_public : row.hosted_members && audience !== 'public';
-  if (row.status !== 'published' || !mayHave || row.pdf === null) return { kind: 'withheld' };
+  if (row.status !== 'published' || !mayHave) return { kind: 'withheld' };
+  const pdf = await proofPdf(db, row.job_id, MAX_SERVED_BYTES);
+  if (pdf === undefined) return { kind: 'withheld' };
   const edition = (await db.query<EditionRow>(`${EDITION_SELECT} WHERE e.id = $1`, [row.edition_id])).rows[0] as EditionRow;
   const calendar = calendarSource(db, logger ?? createStructuredLogger({ sink: () => {} }));
   if (!row.input_sha256.equals(await frozenFingerprint(db, calendar, edition, row.copy as 'members' | 'public'))) return { kind: 'not_ready' };
-  return { kind: 'pdf', pdf: row.pdf, title: edition.title };
+  return { kind: 'pdf', pdf, title: edition.title };
 }
 
 export function fileHandlers(deps: FileDeps): { readFile: (request: { fileId: string }, ctx: HandlerContext) => AsyncGenerator<Part> } {
   const find = deps.find ?? servableFile;
-  const read = deps.read ?? readPdf;
+  const read = deps.read ?? ((db: Db, fileId: string, audience: string) => readPdf(db, fileId, audience, MAX_SERVED_BYTES));
   return {
     async *readFile(request, ctx): AsyncGenerator<Part> {
       const audience = callerOf(ctx.values).audience;
@@ -160,7 +163,7 @@ export function fileHandlers(deps: FileDeps): { readFile: (request: { fileId: st
 
 /** The head, then the chunks; a file over the cap is not served. */
 // eslint-disable-next-line @typescript-eslint/require-await -- a generator the handlers delegate to (yield*).
-async function* stream(pdf: Buffer | Uint8Array, filename: string, ctx: HandlerContext): AsyncGenerator<Part> {
+async function* stream(pdf: Uint8Array, filename: string, ctx: HandlerContext): AsyncGenerator<Part> {
   if (pdf.length > MAX_SERVED_BYTES) throw notFound();
   yield { part: { case: 'head', value: { filename, mimeType: 'application/pdf', sizeBytes: BigInt(pdf.length) } } };
   for (let at = 0; at < pdf.length; at += CHUNK_BYTES) {

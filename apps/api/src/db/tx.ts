@@ -42,3 +42,11 @@ export async function inTransaction<T>(db: Db, fn: (client: TxClient) => Promise
     throw error;
   }
 }
+
+/** Reads in one snapshot: every query of `fn` sees the database as the first one did, and none writes. */
+export function inSnapshot<T>(db: Db, fn: (client: TxClient) => Promise<T>): Promise<T> {
+  return inTransaction(db, async (tx) => {
+    await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+    return fn(tx);
+  });
+}
