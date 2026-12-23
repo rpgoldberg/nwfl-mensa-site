@@ -7,6 +7,7 @@ import type pg from 'pg';
 import pgLib from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { APP, APP_PW, dropDatabase, failure, freshDatabase, live, migrate, MIGRATOR, MIGRATOR_PW, sqlstate, urlFor } from '../helpers/pg.js';
+import { numberFor } from '../helpers/standing.js';
 
 const CHECK_VIOLATION = '23514';
 const NOT_IN_PREREQUISITE_STATE = '55000';
@@ -377,7 +378,7 @@ describe.skipIf(!live)('schema after A2-FIX', () => {
 
   describe('sign-up inputs are kept on every decision (R33; PROFILE-ID, 0028 reverses the erasure)', () => {
     const insert = (sub: string): Promise<{ id: string }> =>
-      one<{ id: string }>(app, `INSERT INTO signup_request (sub, display_name, last_name, email, membership_number) VALUES ($1, 'Pat', 'Example', 'pat@example.org', '7654321') RETURNING id`, [sub]);
+      one<{ id: string }>(app, `INSERT INTO signup_request (sub, display_name, last_name, email, membership_number) VALUES ($1, 'Pat', 'Example', 'pat@example.org', $2) RETURNING id`, [sub, numberFor(sub)]);
     const decide = (id: string, decision: string, erase: boolean): Promise<string> =>
       sqlstate(
         app,
@@ -389,7 +390,7 @@ describe.skipIf(!live)('schema after A2-FIX', () => {
       const { id } = await insert(`decided-${decision}`);
       expect(await decide(id, decision, true)).toBe(NOT_IN_PREREQUISITE_STATE);
       expect(await decide(id, decision, false)).toBe('ok');
-      expect(await one(app, `SELECT membership_number, last_name FROM signup_request WHERE id = $1`, [id])).toEqual({ membership_number: '7654321', last_name: 'Example' });
+      expect(await one(app, `SELECT membership_number, last_name FROM signup_request WHERE id = $1`, [id])).toEqual({ membership_number: numberFor(`decided-${decision}`), last_name: 'Example' });
     });
 
     it('records who decided and when exactly when a decision is made, from a known list', async () => {

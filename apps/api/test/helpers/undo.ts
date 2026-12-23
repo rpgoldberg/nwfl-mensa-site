@@ -33,6 +33,8 @@ const UNDO: Readonly<Record<number, string>> = {
          ADD CONSTRAINT audit_event_subject_kind_check CHECK (subject_kind IN ('content_item', 'content_version', 'stored_file', 'edition', 'event_series', 'event_occurrence', 'venue', 'office',
            'office_term', 'member_account', 'signup_request', 'redaction_policy', 'redaction_change', 'redaction_mark', 'redaction_mark_removal', 'approval_rule', 'link_list', 'treasurer_report',
            'membership_stats', 'layout_preference')) NOT VALID`,
+  // The function 0050 replaced in place keeps its body.
+  50: `DROP TRIGGER signup_request_one_number ON signup_request; DROP FUNCTION signup_request_one_number(); DROP INDEX signup_request_one_number`,
 };
 
 /** Drops migration `from` and every later one listed. Refuses to run past one it does not know. */

@@ -12,7 +12,7 @@ import { LocalGroupStanding, MemberStatus, MembershipService, NameLock, OfficerC
 import { MembershipVerifierService, VerificationOutcome as O } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { type Api, startApi, givenToChecker } from '../helpers/api.js';
 import { APP, APP_PW, live, urlFor } from '../helpers/pg.js';
-import { type Seeded, seedAccount } from '../helpers/standing.js';
+import { type Seeded, numberFor, seedAccount } from '../helpers/standing.js';
 
 const CHAPTER = 'Northwest Florida Mensa';
 const NEW = { firstName: 'Other', lastName: 'Person' };
@@ -45,12 +45,12 @@ describe.skipIf(!live)('NAME-LOCK', () => {
     await off?.close();
   });
 
-  /** An approved account, its check as given; Pat Madeup, number 5550001 (seedAccount). */
+  /** An approved account, its check as given; Pat Madeup, a number of their own (seedAccount). */
   const seeded = async (api: Api, check: NonNullable<Seeded['check']>, status: Seeded['status'] = 'member') => {
     const i = (n += 1);
     await seedAccount(api.pool, { sub: `sub-nl-${i}`, status, check });
     const id = (await api.pool.query<{ id: string }>(`SELECT id FROM signup_request WHERE sub = $1`, [`sub-nl-${i}`])).rows[0]?.id as string;
-    return { id, member: `member.${i}`, officer: `officer.${i}` };
+    return { id, sub: `sub-nl-${i}`, member: `member.${i}`, officer: `officer.${i}` };
   };
   const m = (api: Api) => api.client(MembershipService);
   const profile = async (api: Api, token: string) => (await m(api).getMyAccount({}, as(token))).profile;
@@ -83,7 +83,7 @@ describe.skipIf(!live)('NAME-LOCK', () => {
       const before = await kept(p.id);
       const account = (await m(on).getMyAccount({}, as(p.member))).account;
       await m(on).updateMyProfile(NEW, as(p.member));
-      expect(await profile(on, p.member)).toMatchObject({ ...NEW, membershipNumber: '5550001', nameLock: NameLock.UNSPECIFIED });
+      expect(await profile(on, p.member)).toMatchObject({ ...NEW, membershipNumber: numberFor(p.sub), nameLock: NameLock.UNSPECIFIED });
       expect(await kept(p.id)).toEqual(before);
       expect((await m(on).getMyAccount({}, as(p.member))).account).toEqual(account);
       expect((await on.pool.query(`SELECT 1 FROM audit_event WHERE subject_id = $1 AND action = 'profile_update'`, [p.id])).rowCount).toBe(1);

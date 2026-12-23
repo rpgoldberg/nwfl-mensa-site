@@ -120,8 +120,14 @@ describe('a record, in words', () => {
       ['Account', 'None'],
     ]);
     expect(recordFacts({ requestId: ID, displayName: 'Kai Example', email: 'kai@example.org', decision: 'approved', status: 'lapsed' })).toEqual([
+      ['Membership number', 'No number on file'],
       ['Decision', 'Approved'],
       ['Account', 'Lapsed'],
+    ]);
+    // Approved, and the account removed or erased since: there is nothing to hold.
+    expect(recordFacts({ requestId: ID, displayName: 'Kai Example', email: 'kai@example.org', decision: 'approved', status: 'removed' })).toEqual([
+      ['Decision', 'Approved'],
+      ['Account', 'Removed'],
     ]);
   });
 

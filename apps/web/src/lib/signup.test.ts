@@ -310,29 +310,29 @@ describe('VET: the queue\'s warnings before approving', () => {
     );
   });
 
-  it('names the earlier claim of a duplicate by its display name and day, and says not to approve until an officer resolves it', () => {
+  it('names the earlier claim of a duplicate by its display name and day, with nobody else on the number now, and asks to confirm with the member', () => {
     // 03:00 UTC on September 16 is still September 15 by the Central calendar.
     expect(checkWarning({ verification: 'duplicate_claim', earlierClaim: { displayName: 'Lee Firstclaim', signedUpAt: new Date('2026-09-16T03:00:00Z') } })).toBe(
-      'Another account already claimed this number (Lee Firstclaim, September 15, 2026). Don’t approve until an officer resolves it.',
+      'Another account claimed this number before (Lee Firstclaim, September 15, 2026). Nobody else waits or is approved with it here now. Confirm with the member that the number is theirs before approving.',
     );
     expect(checkWarning({ verification: 'duplicate_claim', earlierClaim: { displayName: 'Lee Firstclaim' } })).toBe(
-      'Another account already claimed this number (Lee Firstclaim). Don’t approve until an officer resolves it.',
+      'Another account claimed this number before (Lee Firstclaim). Nobody else waits or is approved with it here now. Confirm with the member that the number is theirs before approving.',
     );
-    expect(checkWarning({ verification: 'duplicate_claim' })).toBe('Another account already claimed this number. Don’t approve until an officer resolves it.');
+    expect(checkWarning({ verification: 'duplicate_claim' })).toBe('Another account claimed this number before. Nobody else waits or is approved with it here now. Confirm with the member that the number is theirs before approving.');
   });
 
   it('fix 1 (N2): names an earlier claim since closed only as closed, with its day, never by a name', () => {
     expect(checkWarning({ verification: 'duplicate_claim', earlierClaim: { displayName: '', closed: true, signedUpAt: new Date('2026-09-16T03:00:00Z') } })).toBe(
-      'Another account already claimed this number: an earlier claim (since closed), September 15, 2026. Don’t approve until an officer resolves it.',
+      'Another account claimed this number before: an earlier claim (since closed), September 15, 2026. Nobody else waits or is approved with it here now. Confirm with the member that the number is theirs before approving.',
     );
     expect(checkWarning({ verification: 'duplicate_claim', earlierClaim: { displayName: 'Stale Name', closed: true } })).toBe(
-      'Another account already claimed this number: an earlier claim (since closed). Don’t approve until an officer resolves it.',
+      'Another account claimed this number before: an earlier claim (since closed). Nobody else waits or is approved with it here now. Confirm with the member that the number is theirs before approving.',
     );
   });
 
   it('fix 1: words the confirmation an approval of either warning needs, for each outcome, and none for the others', () => {
     expect(confirmText('email_mismatch')).toBe('I confirmed with the member that this sign-up is theirs.');
-    expect(confirmText('duplicate_claim')).toBe('I resolved the earlier claim on this number.');
+    expect(confirmText('duplicate_claim')).toBe('I confirmed with the member that this number is theirs.');
     expect(confirmText('error')).toBe('The check could not be completed, so I confirmed the membership another way.');
     expect(confirmText('not_found')).toBe('The service did not confirm this person, so I confirmed the membership another way.');
     for (const verification of ['unchecked', 'verified_local', 'verified_other_group'] as const) expect(confirmText(verification)).toBeUndefined();
@@ -515,8 +515,8 @@ describe('the queue\'s words (D4)', () => {
 
   it('says each refusal in plain words', () => {
     expect(Object.keys(SIGNUP_REFUSED).sort()).toEqual(['invalid', 'on_file', 'profile']);
-    expect(Object.keys(DECISION_REFUSED).sort()).toEqual(['awaiting', 'changed', 'closed', 'own', 'unconfirmed']);
-    expect(DECISION_REFUSED.own).toBe('Nothing was changed: no one approves or rejects their own sign-up.');
+    expect(Object.keys(DECISION_REFUSED).sort()).toEqual(['awaiting', 'changed', 'closed', 'own', 'taken', 'unconfirmed']);
+    expect(DECISION_REFUSED.own).toBe('Nothing was changed: no one decides on their own sign-up, or on another with their own membership number.');
   });
 });
 
@@ -689,9 +689,10 @@ describe('pendingFacts and rejectedFacts (QUEUE-C: the label and value pairs of 
     ]);
   });
 
-  it('leaves out a day the API did not send, and any typed detail not held', () => {
+  it('leaves out a day the API did not send, and a name not held, and says that no number is on file', () => {
     expect(pendingFacts({ lastName: 'Fakename', route: 'signup' })).toEqual([
       ['Last name', 'Fakename'],
+      ['Membership number', 'No number on file'],
       ['How they came', 'Signed up on the site'],
     ]);
   });
@@ -710,6 +711,7 @@ describe('pendingFacts and rejectedFacts (QUEUE-C: the label and value pairs of 
     const long = 'A'.repeat(80);
     expect(pendingFacts({ firstName: long, route: 'admin_grant' })).toEqual([
       ['First name', long],
+      ['Membership number', 'No number on file'],
       ['How they came', 'Granted by the Admin or the Webmaster'],
     ]);
   });

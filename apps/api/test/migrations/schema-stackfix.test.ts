@@ -11,6 +11,7 @@ import type pg from 'pg';
 import pgLib from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { APP, APP_PW, dropDatabase, failure, freshDatabase, live, migrate, urlFor } from '../helpers/pg.js';
+import { numberFor } from '../helpers/standing.js';
 
 const HASH = Buffer.alloc(32, 7);
 
@@ -63,7 +64,7 @@ describe.skipIf(!live)('schema after STACK-FIX', () => {
 
   describe('sign-up decisions and the account they lead to', () => {
     const signup = async (sub: string): Promise<void> => {
-      await app.query(`INSERT INTO signup_request (sub, display_name, email, last_name, membership_number) VALUES ($1, 'Pat', 'pat@example.org', 'Example', '1234567')`, [sub]);
+      await app.query(`INSERT INTO signup_request (sub, display_name, email, last_name, membership_number) VALUES ($1, 'Pat', 'pat@example.org', 'Example', $2)`, [sub, numberFor(sub)]);
     };
     const decide = (sub: string, decision: string, by = 'officer-1'): Promise<string> =>
       failure(app, `UPDATE signup_request SET decision = $2, decided_at = now(), decided_by_sub = $3 WHERE sub = $1`, [sub, decision, by]);
@@ -77,7 +78,7 @@ describe.skipIf(!live)('schema after STACK-FIX', () => {
       await app.query(`INSERT INTO member_account (sub, status, route) VALUES ('s-account2', 'pending', 'signup')`);
       expect(await decide('s-account2', 'approved')).toBe('ok');
       expect(await failure(app, `UPDATE member_account SET status = 'member', approved_by_sub = 'officer-1', approved_at = now(), verified_on = current_date WHERE sub = 's-account2'`)).toBe('ok');
-      expect(await one(`SELECT membership_number FROM signup_request WHERE sub = 's-account2'`)).toEqual({ membership_number: '1234567' });
+      expect(await one(`SELECT membership_number FROM signup_request WHERE sub = 's-account2'`)).toEqual({ membership_number: numberFor('s-account2') });
     });
 
     it('keeps a decided sign-up decided: no reopening, no flip, no new decider or time, no number stored again', async () => {
