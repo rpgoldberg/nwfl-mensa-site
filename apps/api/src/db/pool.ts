@@ -2,8 +2,11 @@
 // The ONE place Postgres connections are configured. Production sets
 // DATABASE_URL (or the discrete PG* variables) plus PGSSLMODE=verify-full and
 // PGSSLROOTCERT, the mounted CNPG CA. TLS is a deployment setting, never a code
-// change.
+// change; but with NODE_ENV=production, as the image sets it, nothing less is
+// taken: every program that opens the database (the server, the PDF worker,
+// the issue loader, the links command, the seed) refuses to start.
 // ============================================================================
+import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { ConnectionOptions } from 'node:tls';
 import pg from 'pg';
@@ -51,7 +54,43 @@ export function sslFromEnv(env: Env = process.env): ConnectionOptions | undefine
   throw new Error(`unsupported PGSSLMODE '${mode}' (supported: disable | require | verify-full)`);
 }
 
+/** What a production program needs of its database connection. Fixed words: never a value of a setting. */
+export const DATABASE_TLS_NEEDED =
+  "in production the database connection is verified: set PGSSLMODE=verify-full and PGSSLROOTCERT to the CA's certificate file, and leave ssl settings out of DATABASE_URL";
+
+/** The connection settings are not what production needs; the message is DATABASE_TLS_NEEDED. */
+export class DatabaseSettingsError extends Error {
+  override name = 'DatabaseSettingsError';
+}
+
+/** Whether the file holds a certificate: an empty or wrong one would be found out only at the first connection, or never. */
+function isCertificateFile(file: string | undefined): boolean {
+  if (file === undefined || file === '') return false;
+  try {
+    return new X509Certificate(readFileSync(file)).subject !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether an address says anything about TLS: pg reads the address last, so that would replace the settings here. */
+function setsTls(url: string): boolean {
+  try {
+    return [...new URL(url).searchParams.keys()].some((key) => /^(?:ssl|uselibpqcompat)/i.test(key));
+  } catch {
+    return true;
+  }
+}
+
+function requireVerifiedTls(env: Env): void {
+  const url = env['DATABASE_URL'];
+  if (env['PGSSLMODE'] !== 'verify-full' || !isCertificateFile(env['PGSSLROOTCERT']) || (url !== undefined && setsTls(url))) {
+    throw new DatabaseSettingsError(DATABASE_TLS_NEEDED);
+  }
+}
+
 export function poolConfigFromEnv(env: Env = process.env): pg.PoolConfig {
+  if (env['NODE_ENV'] === 'production') requireVerifiedTls(env);
   const url = env['DATABASE_URL'];
   const ssl = sslFromEnv(env);
   return {
@@ -64,7 +103,7 @@ export function poolConfigFromEnv(env: Env = process.env): pg.PoolConfig {
           password: env['PGPASSWORD'] ?? '',
           database: env['PGDATABASE'] ?? 'nwfl',
         }),
-    // After the URL, so PGSSLMODE beats any sslmode inside it.
+    // An sslmode inside the URL replaces this (pg reads the URL last); in production there is none (requireVerifiedTls).
     ...(ssl !== undefined ? { ssl } : {}),
     max: positive(env['PG_POOL_MAX'], DEFAULT_POOL_MAX),
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,

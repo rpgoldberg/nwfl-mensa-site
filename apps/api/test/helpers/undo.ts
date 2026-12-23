@@ -8,6 +8,15 @@ import type pg from 'pg';
 const UNDO: Readonly<Record<number, string>> = {
   44: `DROP TABLE issue_report_tick`,
   45: `ALTER TABLE edition_item DROP COLUMN choice_section, DROP COLUMN choice_rank, DROP COLUMN choice_size; DROP TABLE layout_preference`,
+  // The functions 0046 replaced in place keep its bodies, and work again once 0046 is back: who may call them changes no row.
+  46: `DROP FUNCTION redaction_system_change(text, text, text, text, text, text);
+       DROP FUNCTION redaction_propose(text, text, text, text, text, text[], text);
+       ALTER FUNCTION redaction_change_cell(text, text, text, text, text, text[], text) RENAME TO redaction_propose;
+       ALTER FUNCTION redaction_propose(text, text, text, text, text, text[], text) SECURITY DEFINER;
+       GRANT EXECUTE ON FUNCTION redaction_propose(text, text, text, text, text, text[], text) TO nwfl;
+       DROP FUNCTION redaction_policy_require_officer(text, text[]);
+       DROP FUNCTION redaction_mark_allowed(uuid, text[]);
+       DROP INDEX audit_event_signoff_refused`,
 };
 
 /** Drops migration `from` and every later one listed. Refuses to run past one it does not know. */
