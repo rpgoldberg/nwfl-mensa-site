@@ -213,7 +213,7 @@ test.describe('the approvers\' queue (D4)', () => {
     // OFFICER-VERIFY, as the API switched on says it: another group's member approved as a guest, in words.
     const guest = cards.filter({ hasText: 'Lou Unlisted' });
     await expect(guest.getByRole('button', { name: 'Approve' })).toHaveCount(1);
-    await expect(guest).toContainText('Approving gives them guest member access: the public pages, and the events as members see them.');
+    await expect(guest).toContainText('If you approve, they can read everything our own members read. That includes older newsletters with members’ printed names, phone numbers and home addresses.');
     // An invited sign-up the check did not confirm: no Approve, only Reject, and words saying why.
     const unconfirmed = cards.filter({ hasText: 'Indy Unconfirmed' });
     await expect(unconfirmed.getByRole('button', { name: 'Approve' })).toHaveCount(0);

@@ -371,7 +371,7 @@ export function eventRoutes(deps: EventDeps): (router: ConnectRouter) => void {
   const { db, logger } = deps;
   const { loadVenues, loadSeries, loadStored, ruleOf, calendar } = calendarSource(db, logger);
 
-  // OFFICER-VERIFY: a guest member reads events as a member (standing-policy.ts), everything else as the public.
+  // The events' own audience, when the caller has one (caller.ts eventsAudience).
   const audienceOf = (ctx: HandlerContext): Audience => {
     const caller = callerOf(ctx.values);
     return caller.eventsAudience ?? caller.audience;
