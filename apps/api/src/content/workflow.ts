@@ -79,6 +79,7 @@ import { asLf, refuseHidden } from './save-text.js';
 import { deriveForApproval, normalizeTree, referencedFiles, toProtoDocument } from './tree.js';
 import { bylineFor, itemHidden, slugFor } from './redact.js';
 import { loadLens } from '../redaction/lens.js';
+import { TENANT } from '../redaction/policy.js';
 import { recordItems } from '../ledger/ledger.js';
 import { type Rule, readRule } from '../approval/service.js';
 import { type Lens, subjectKey } from '../redaction/render.js';
@@ -684,6 +685,38 @@ async function versionMessage(row: VersionRow, lens: Lens, viewer: Viewer, facts
 }
 
 /**
+ * Whether this caller is given an item, and the one place that says so: an officer's read of it, a list's rows, its count
+ * and its page borders all ask here. Its kind is one this api knows, and the lens for the caller's audience leaves it one
+ * of its versions (or it has none).
+ */
+function itemGiven(item: { id: string; kind: string }, versions: ReadonlyArray<{ id: string; on_behalf_of: string | null }>, lens: Lens): boolean {
+  return Object.hasOwn(KINDS, item.kind) && (versions.length === 0 || versions.some((version) => !itemHidden({ id: item.id, on_behalf_of: version.on_behalf_of }, version.id, lens)));
+}
+
+/** An item a list found, with what itemGiven asks about. */
+interface Listed {
+  id: string;
+  kind: string;
+  live_id: string | null;
+  live_behalf: string | null;
+  working_id: string | null;
+  working_behalf: string | null;
+  /** It has an active mark: only then can the lens hide it by one, and only then are its texts read. */
+  marked: boolean;
+}
+
+/** The ids of the listed items this caller is given, in order: what a list's count and its pages rest on. */
+async function givenIds(client: TxClient, listed: readonly Listed[], caller: Caller): Promise<string[]> {
+  const versionsOf = (item: Listed) => [
+    ...(item.live_id === null ? [] : [{ id: item.live_id, on_behalf_of: item.live_behalf }]),
+    ...(item.working_id === null ? [] : [{ id: item.working_id, on_behalf_of: item.working_behalf }]),
+  ];
+  const marked = listed.filter((item) => item.marked);
+  const lens = await loadLens(client, caller.audience, { items: marked.map((item) => item.id), versions: marked.flatMap(versionsOf).map((version) => version.id) });
+  return listed.filter((item) => itemGiven(item, versionsOf(item), lens)).map((item) => item.id);
+}
+
+/**
  * An item as officers see it: the live version and the working one, members passages kept, through
  * the lens for the caller's audience. A version the lens drops (a passage mark it no longer carries)
  * is left out; undefined when the lens hides the item, or both versions.
@@ -721,7 +754,7 @@ async function officerItems(client: TxClient, itemIds: readonly string[], caller
   };
   const kept = items
     .map((item) => ({ item, live: shown(item, item.live_version_id), working: shown(item, item.working_version_id) }))
-    .filter(({ item, live, working }) => live !== undefined || working !== undefined || (item.live_version_id === null && item.working_version_id === null));
+    .filter(({ item }) => itemGiven(item, [item.live_version_id, item.working_version_id].flatMap((id) => (id === null ? [] : [versions.get(id) as VersionRow])), lens));
   const officeOf = new Map(items.map((item) => [item.id, { slug: item.office_slug, title: item.office_title }]));
   const subject = caller.subject as string; // officer reads and writes are for a signed-in person
   const facts = await versionFacts(
@@ -1219,26 +1252,30 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
              AND ($2::uuid IS NULL OR i.office_id = $2)
              AND ($3::uuid IS NULL OR (CASE WHEN w.status = ANY($1) THEN w.edition_id ELSE l.edition_id END) = $3)
              AND (NOT $5::boolean OR (o.active AND ($6::boolean OR o.slug = ANY($7::text[]))))${list.where}`;
-        const values = [
-          statuses,
-          request.officeId === '' ? null : request.officeId,
-          request.editionId === '' ? null : request.editionId,
-          itemStates,
-          request.mine,
-          roles.admin,
-          roles.offices,
-        ];
-        const { rows } = await client.query<{ id: string }>(
-          `SELECT i.id ${from}
+        const { rows } = await client.query<Listed>(
+          `SELECT i.id, i.kind, l.id AS live_id, l.on_behalf_of AS live_behalf, w.id AS working_id, w.on_behalf_of AS working_behalf,
+             EXISTS (SELECT 1 FROM redaction_mark m WHERE m.tenant_id = '${TENANT}' AND m.content_item_id = i.id AND m.status = 'active') AS marked ${from}
              LEFT JOIN LATERAL (SELECT max(a.at) AS at FROM audit_event a WHERE a.item_id = i.id AND a.action NOT LIKE '%\\_read' ESCAPE '\\') c ON true
            ${where}
-           ORDER BY ${list.first}COALESCE(GREATEST(c.at, w.updated_at), i.updated_at) DESC, i.id
-           LIMIT $8 OFFSET $9`,
-          [...values, size, size === null ? 0 : size * (Math.max(request.page, 1) - 1)],
+           ORDER BY ${list.first}COALESCE(GREATEST(c.at, w.updated_at), i.updated_at) DESC, i.id`,
+          [
+            statuses,
+            request.officeId === '' ? null : request.officeId,
+            request.editionId === '' ? null : request.editionId,
+            itemStates,
+            request.mine,
+            roles.admin,
+            roles.offices,
+          ],
         );
-        const total = list.where === '' ? 0 : ((await client.query<{ n: number }>(`SELECT count(*)::int AS n ${from} ${where}`, values)).rows[0] as { n: number }).n;
-        const items = await officerItems(client, rows.map((row) => row.id), caller, { lock: false });
-        return { items: rows.map((row) => items.get(row.id)).filter((item) => item !== undefined), total, list: request.list };
+        // The lens first, then the page and the count: every page but the last is full, and the count is of what the pages hold.
+        const given = await givenIds(client, rows, caller);
+        const first = size === null ? 0 : size * (Math.max(request.page, 1) - 1);
+        const page = size === null ? given : given.slice(first, first + size);
+        const items = await officerItems(client, page, caller, { lock: false });
+        // An item marked between the two reads is out of the page, and out of the count with it.
+        const total = list.where === '' ? 0 : given.length - (page.length - items.size);
+        return { items: page.map((id) => items.get(id)).filter((item) => item !== undefined), total, list: request.list };
       });
     },
 

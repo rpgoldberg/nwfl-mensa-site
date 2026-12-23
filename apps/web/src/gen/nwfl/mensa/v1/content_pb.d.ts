@@ -972,7 +972,7 @@ export declare type ListWorkingItemsResponse = Message<"nwfl.mensa.v1.ListWorkin
   items: ContentItem[];
 
   /**
-   * How many items the request names, on every page together; set only with a list.
+   * How many of the items the request names this caller is given, on every page together; set only with a list.
    *
    * @generated from field: int32 total = 2;
    */
