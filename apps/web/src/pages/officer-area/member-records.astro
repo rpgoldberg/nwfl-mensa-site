@@ -1,7 +1,7 @@
 ---
 // PROFILE-ERASE: the Admin's member records. The decided sign-ups, newest first, one card each: the
 // name and email from the person's sign-in, what they typed if it is still held, the decision and
-// its day, and the account's standing. Two things are done here, each by the Admin alone:
+// its day, the account's standing and (NAME-HISTORY) an approved member's earlier names. Two things are done here, each by the Admin alone:
 //
 //   Erase this record   when the person asks (the privacy page's promise). A confirmation step first
 //                       names everything that will be erased, says it cannot be undone and, for an
@@ -18,6 +18,7 @@
 // Admin: the plain not-found page, and it is never linked for them. It works with no script: each step
 // is a link or a form post, answered with a page or a 303 back here. Astro's origin check refuses a
 // cross-site post first; the body is capped and must be a form (src/lib/form.ts).
+import EarlierNames from '../../components/EarlierNames.astro';
 import PasswordNote from '../../components/PasswordNote.astro';
 import Unavailable from '../../components/Unavailable.astro';
 import Base from '../../layouts/Base.astro';
@@ -246,6 +247,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
             <dl class="facts facts--grid">
               {recordFacts(r).map(([label, value]) => <div><dt>{label}</dt><dd>{value}</dd></div>)}
             </dl>
+            <EarlierNames names={r.earlierNames} />
             <div class="btns">
               {canCorrect(r) && <a class="button button--secondary" href={`${HERE}?correct=${r.requestId}`} aria-describedby={`record-${i}`}>Correct the number</a>}
               <form method="post" action={HERE}>

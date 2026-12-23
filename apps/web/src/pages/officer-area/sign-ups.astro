@@ -3,7 +3,8 @@
 // email from the person's sign-in account, what they typed (PROFILE-ID: first name, last name and
 // membership number), how they came (invited by an officer, or signed up on the site), and the
 // membership check's outcome and day. A duplicate claim also shows what the earlier claim typed, so the
-// approver can compare (none for a claim since closed, VET fix 1). Approve, or Reject after a
+// approver can compare (none for a claim since closed, VET fix 1), its email beside its name, and whether its
+// name was changed after the check confirmed another (NAME-HISTORY). Approve, or Reject after a
 // confirmation step (only the Admin or the Membership Officer can reopen it, below). No one decides
 // their own sign-up: the API refuses it, and the page says so. A sign-up the check found in another
 // local group is not approved as a member (R33): it has no Approve button, and the API refuses it too.
@@ -76,6 +77,7 @@ import {
   freshCheckOf,
   isMembershipApprover,
   isSignupReopener,
+  nameChangedText,
   parseDecisionForm,
   pendingFacts,
   refusedText,
@@ -243,10 +245,13 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
             {warning && <p class="notice" role="note" id={`signup-warning-${i}`}><strong>Before approving:</strong> {warning}</p>}
             {r.earlierClaim && !r.earlierClaim.closed && typedFacts(r.earlierClaim).length > 0 && (
               <section class="earlier-claim" aria-labelledby={`signup-earlier-${i}`}>
-                <h3 id={`signup-earlier-${i}`}>The earlier claim{r.earlierClaim.displayName ? ` (${r.earlierClaim.displayName})` : ''}</h3>
+                <h3 id={`signup-earlier-${i}`}>The earlier claim</h3>
+                {/* A person chooses their display name: the email tells the two apart. */}
+                {r.earlierClaim.displayName && <p class="earlier-claim__who"><b>{r.earlierClaim.displayName}</b><br />{r.earlierClaim.email}</p>}
                 <dl class="facts facts--grid">
                   {typedFacts(r.earlierClaim).map(([label, value]) => <div><dt>{label}</dt><dd>{value}</dd></div>)}
                 </dl>
+                {nameChangedText(r.earlierClaim) && <p class="earlier-claim__changed">{nameChangedText(r.earlierClaim)}</p>}
               </section>
             )}
             <div class="signup-decide">
