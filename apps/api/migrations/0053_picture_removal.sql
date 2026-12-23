@@ -1,4 +1,4 @@
--- 0099_picture_removal.sql: one picture is taken down so that somebody can rely on it, and the store is cleared at night.
+-- 0053_picture_removal.sql: one picture is taken down so that somebody can rely on it, and the store is cleared at night.
 --
 -- 1. picture_take_down is written again, with another signature: it says why, by a word from a list. The set's
 --    office, the Admin and the Webmaster may take down any picture of the set, for any of the reasons; whoever holds
