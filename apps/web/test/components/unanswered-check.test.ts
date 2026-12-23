@@ -249,6 +249,34 @@ describe('an answer that came after an approval by hand', () => {
   });
 });
 
+// A person whose account ended signed up again with the same sign-in.
+describe('a sign-in that had an account here before', () => {
+  it.each<[string, PendingSignup['earlierAccount'], string]>([
+    ['a member', { approved: true, decidedAt: new Date('2026-11-02T18:00:00Z'), endedAt: new Date('2026-12-01T18:00:00Z') }, 'This sign-in had an account here before. It was approved on November 2, 2026 and ended on December 1, 2026. The site does not keep the reason.'],
+    ['an account by a grant alone', { approved: true, endedAt: new Date('2026-12-01T18:00:00Z') }, 'This sign-in had an account here before. It ended on December 1, 2026. The site does not keep the reason.'],
+    ['no dates on file', { approved: true }, 'This sign-in had an account here before. The site does not keep the reason why it ended.'],
+    ['a member, and then one not approved', { approved: true, decidedAt: new Date('2026-11-02T18:00:00Z'), endedAt: new Date('2026-12-01T18:00:00Z'), notApprovedAt: new Date('2026-12-05T18:00:00Z') }, 'This sign-in had an account here before. It was approved on November 2, 2026 and ended on December 1, 2026. The site does not keep the reason. A sign-up after that was not approved, on December 5, 2026.'],
+    ['one not approved', { approved: false, notApprovedAt: new Date('2026-11-02T18:00:00Z') }, 'An earlier sign-up from this sign-in was not approved, on November 2, 2026. Its details were erased.'],
+  ])('%s: the card gives the dates and the decision, and Approve stays', async (_what, earlierAccount, said) => {
+    const { text, main } = await open({ requests: [{ ...SIGNUP, verification: 'verified_local', route: 'invite', earlierAccount } as PendingSignup] });
+    expect(text).toContain(`Signed up before: ${said} If this person was an officer before: approving makes them a member. The officer tools stay off until the Admin gives them back.`);
+    expect(text).not.toContain('Invited by an officer');
+    expect(text).toContain(earlierAccount?.endedAt ? 'How they came Came back: had an account until December 2026' : earlierAccount?.approved ? 'How they came Came back: had an account before' : 'How they came Signed up again');
+    expect(buttons(main)).toEqual(['Approve', 'Reject']);
+  });
+
+  it('says nothing of it on any other card', async () => {
+    expect((await open({ requests: [{ ...SIGNUP, verification: 'verified_local' }] })).text).not.toContain('Signed up before');
+  });
+});
+
+describe('a number another member has', () => {
+  it('says how to ask whether it is the same person with a new sign-in, before anything is erased', async () => {
+    const { text } = await open({ requests: [{ ...SIGNUP, verification: 'duplicate_claim', numberTaken: true, earlierClaim: { displayName: 'Ann First', email: 'first@example.org', membershipNumber: '000033001', verification: 'verified_local', approved: true } }] });
+    expect(text).toContain('If this may be the same person with a new sign-in, ask the member first, at the email address on the old record and not at a new one: somebody else could be asking.');
+  });
+});
+
 // Three people on one number: every card shows the two others. A screen reader lists the parts of a page by their names,
 // so each says whose claim it is and on whose card, never by the display name alone.
 describe('several cards with other claims', () => {

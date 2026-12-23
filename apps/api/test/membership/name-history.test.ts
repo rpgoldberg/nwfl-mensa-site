@@ -22,7 +22,7 @@ const ADMIN = as('admin-token');
 const OFFICER_SEAT = as('approver-token');
 const PLAIN_APPROVER = as('nh-approver-token');
 const VERIFIER = as('verifier-token');
-const PRIVACY_SENTENCE = "If you change your name, we keep the earlier names. The site's Admin and the Membership Officer can see them.";
+const PRIVACY_SENTENCE = "You can correct your name there. We then keep the earlier names. The site's Admin and the Membership Officer can see them.";
 
 const person = (n: number): VerifiedToken => ({ client: 'site', subject: `sub-nh-${n}`, groups: ['nwfl-users'], scopes: [], name: `Signin Sample ${n}`, email: `nh${n}@example.org` });
 
@@ -275,12 +275,13 @@ describe.skipIf(!live)('NAME-HISTORY: the names a member had before', () => {
     });
   });
 
-  it('AFTER: a removed person has no earlier names; the same sign-in cannot sign up again, and the audit still tells, without a name, that the account existed', async () => {
+  it('AFTER: a removed person has no earlier names, nor when they sign up again, and the audit still tells, without a name, that the account existed', async () => {
     const m = await newMember('Gail', 'Goneafter');
     await m.rename('Gale', 'Goneafter');
     await membership.removeMember({ subject: m.sub }, PLAIN_APPROVER);
     expect(await kept(m.sub)).toEqual([]);
-    expect(await code(membership.submitSignup({ firstName: 'Gale', lastName: 'Goneafter', membershipNumber: m.number }, m.me))).toBe(Code.AlreadyExists);
+    // Signed up again with the same sign-in, they start with none.
+    await membership.submitSignup({ firstName: 'Gale', lastName: 'Goneafter', membershipNumber: m.number }, m.me);
     expect(await kept(m.sub)).toEqual([]);
     const { rows } = await api.pool.query<{ action: string }>(`SELECT action, to_jsonb(a)::text AS whole FROM audit_event a WHERE subject_id IN ($1, $2) ORDER BY id`, [m.sub, m.requestId]);
     expect(rows.map((r) => r.action)).toEqual(expect.arrayContaining(['signup', 'profile_update', 'remove']));

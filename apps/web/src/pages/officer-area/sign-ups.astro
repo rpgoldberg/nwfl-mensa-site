@@ -91,6 +91,7 @@ import {
   doneFromQuery,
   donePath,
   doneText,
+  earlierAccountText,
   freshCheckOf,
   isMembershipApprover,
   isSignupReopener,
@@ -292,6 +293,7 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
             ) : (
               <p class="notice" role="note" id={`signup-others-${i}`}><strong>One number, one member:</strong> {shared.waiting}</p>
             ))}
+            {earlierAccountText(r.earlierAccount) && <p class="notice" role="note"><strong>Signed up before:</strong> {earlierAccountText(r.earlierAccount)}</p>}
             <EarlierClaim claim={r.earlierClaim} of={r} />
             {r.otherClaims?.map((claim) => <EarlierClaim claim={claim} of={r} other />)}
             <div class="signup-decide">

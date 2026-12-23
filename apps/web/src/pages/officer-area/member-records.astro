@@ -7,7 +7,7 @@
 //                       names everything that will be erased, says it cannot be undone and, for an
 //                       approved member, that their member access ends with it. The API then erases
 //                       the name, the email, the names and the number of every decided sign-up of
-//                       that person; the date and the decision stay. The account at the
+//                       that person; ERASURE_KEEPS says what stays. The account at the
 //                       sign-in service is not the site's to erase: the step and the outcome say
 //                       that the Admin removes it there, and to note its email first.
 //   Correct the number  for an approved member whose number is wrong. A form with a labelled field (the
@@ -35,14 +35,21 @@ import {
   CORRECTION_REASONS,
   CORRECT_REFUSED,
   type CorrectErrors,
+  ERASE_ASK,
   ERASE_REFUSED,
+  ERASURE_KEEPS,
   RECORDS_PATH,
   type RecordForm,
+  SIGN_IN_STEP,
+  TOOLS_REFUSED,
   canCorrect,
   doneFromQuery,
   doneText,
   endsAccess,
   eraseList,
+  erasesPresent,
+  otherRecordTitle,
+  otherRecordsOf,
   parseRecordForm,
   recordFacts,
   reasonText,
@@ -84,7 +91,7 @@ if (Astro.request.method === 'POST') {
     if (parsed.requestId === undefined) problem = 'form';
     else correcting = { requestId: parsed.requestId, errors: parsed.errors, values: parsed.values };
     Astro.response.status = 400;
-  } else if (parsed.value.action === 'erase' ? !parsed.value.confirmed : parsed.value.step === 'review') {
+  } else if (parsed.value.action === 'correct' ? parsed.value.step === 'review' : !parsed.value.confirmed) {
     step = parsed.value;
   } else if (api === undefined) {
     problem = 'unavailable';
@@ -97,10 +104,14 @@ if (Astro.request.method === 'POST') {
         const { erased, accessEnded } = await api.eraseSignup(reader, form.requestId);
         return Astro.redirect(`${HERE}?done=${erased === 0 ? 'already' : accessEnded ? 'erased-access' : 'erased'}`, 303);
       }
+      if (form.action === 'tools') {
+        await api.giveOfficerToolsBack(reader, form.requestId);
+        return Astro.redirect(`${HERE}?done=tools`, 303);
+      }
       await api.correctMembershipNumber(reader, form.requestId, { membershipNumber: form.membershipNumber, reason: form.reason });
       return Astro.redirect(`${HERE}?done=corrected`, 303);
     } catch (error) {
-      if (error instanceof DecisionRefused) refused = ERASE_REFUSED[error.reason === 'own' ? 'own' : 'closed'];
+      if (error instanceof DecisionRefused) refused = (form.action === 'tools' ? TOOLS_REFUSED : ERASE_REFUSED)[error.reason === 'own' ? 'own' : 'closed'];
       else if (error instanceof CorrectionRefused) refused = CORRECT_REFUSED[error.reason];
       else {
         unsure = unconfirmed(error, { href: HERE, label: 'Look at the member records' }, form.action === 'erase' ? 'erased' : 'corrected');
@@ -129,17 +140,20 @@ if (problem === 'unavailable' || unsure !== undefined) markUnavailable(Astro.res
 
 const find = (id: string | undefined): SignupRecord | undefined => records?.find((r) => r.requestId === id);
 const erasing = step?.action === 'erase' ? find(step.requestId) : undefined;
+const eraseAlso = erasing ? otherRecordsOf(erasing, records ?? []) : [];
+const asked = step?.action === 'tools' ? find(step.requestId) : undefined;
+const giving = asked?.officerToolsHeld ? asked : undefined;
 const review = step?.action === 'correct' ? step : undefined;
 const reviewed = review && find(review.requestId);
 // Only a record the API lists, and only one whose number can be corrected.
 const formFor = correcting && find(correcting.requestId);
 const correctable = formFor !== undefined && canCorrect(formFor) ? formFor : undefined;
 // A step for a record no longer in the list: nothing to show but the list as it is now.
-if (records !== undefined && ((step !== undefined && !erasing && !(reviewed && canCorrect(reviewed))) || (correcting !== undefined && !correctable))) {
+if (records !== undefined && ((step !== undefined && !erasing && !giving && !(reviewed && canCorrect(reviewed))) || (correcting !== undefined && !correctable))) {
   problem ??= 'form';
   if (Astro.request.method === 'POST') Astro.response.status = 400;
 }
-const showing = erasing ? 'erase' : reviewed && canCorrect(reviewed) ? 'review' : correctable ? 'correct' : 'list';
+const showing = erasing ? 'erase' : giving ? 'tools' : reviewed && canCorrect(reviewed) ? 'review' : correctable ? 'correct' : 'list';
 const done = Astro.request.method === 'GET' && showing === 'list' ? doneFromQuery(Astro.url.searchParams) : undefined;
 const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Boolean).join(' ') || undefined;
 ---
@@ -162,14 +176,40 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
       <ul aria-labelledby="erase-what">
         {eraseList(erasing).map((line) => <li>{line}</li>)}
       </ul>
-      <p><b>This cannot be undone. On this site, only the date and the decision are kept.{endsAccess(erasing) && ' Their member access ends as well.'}</b></p>
-      <p class="notice" role="note">Their sign-in account is kept apart from this record. It still holds their name and email address until you remove it too, in the sign-in service. Write down their email address now, to find it there: <b>{erasing.email}</b></p>
+      {erasesPresent(erasing, eraseAlso) && <p class="notice" role="note"><strong>More than this record:</strong> {erasesPresent(erasing, eraseAlso)}</p>}
+      {eraseAlso.map((other, i) => (
+        <>
+          <p id={`erase-also-${i}`}>{otherRecordTitle(other)}</p>
+          <ul aria-labelledby={`erase-also-${i}`}>{eraseList(other).map((line) => <li>{line}</li>)}</ul>
+        </>
+      ))}
+      <p><b>This cannot be undone. {ERASURE_KEEPS}{endsAccess(erasing) && ' Their member access ends as well.'}</b></p>
+      <p class="notice" role="note"><strong>Before you erase:</strong> {ERASE_ASK}</p>
+      <p class="notice" role="note">Their sign-in account is kept apart from this record. After this, in the sign-in service, {SIGN_IN_STEP} Write down their email address now, to find it there: <b>{erasing.email}</b></p>
       <form method="post" action={HERE}>
         <input type="hidden" name="action" value="erase" />
         <input type="hidden" name="request" value={erasing.requestId} />
         <input type="hidden" name="confirmed" value="yes" />
         <div class="btns">
           <button class="button" type="submit">Yes, erase it</button>
+          <a class="button button--secondary" href={HERE}>Cancel</a>
+        </div>
+      </form>
+    </section>
+  )}
+
+  {showing === 'tools' && giving && (
+    <section class="card record-step" aria-labelledby="confirm-title">
+      <h2 id="confirm-title">Give the officer tools back?</h2>
+      <p>{giving.displayName} ({giving.email}).</p>
+      <p>This person came back after their account ended. They are a member, and their officer tools are off.</p>
+      <p class="notice" role="note"><strong>Before you do:</strong> Every officer group their sign-in has in the sign-in service then counts again, at once. Look there first, and take away the groups they should not have.</p>
+      <form method="post" action={HERE}>
+        <input type="hidden" name="action" value="tools" />
+        <input type="hidden" name="request" value={giving.requestId} />
+        <input type="hidden" name="confirmed" value="yes" />
+        <div class="btns">
+          <button class="button" type="submit">Yes, give them back</button>
           <a class="button button--secondary" href={HERE}>Cancel</a>
         </div>
       </form>
@@ -261,6 +301,13 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
             <EarlierNames names={r.earlierNames} />
             <div class="btns">
               {canCorrect(r) && <a class="button button--secondary" href={`${HERE}?correct=${r.requestId}`} aria-describedby={`record-${i}`}>Correct the number</a>}
+              {r.officerToolsHeld && (
+                <form method="post" action={HERE}>
+                  <input type="hidden" name="action" value="tools" />
+                  <input type="hidden" name="request" value={r.requestId} />
+                  <button class="button button--secondary" type="submit" aria-describedby={`record-${i}`}>Give the officer tools back</button>
+                </form>
+              )}
               <form method="post" action={HERE}>
                 <input type="hidden" name="action" value="erase" />
                 <input type="hidden" name="request" value={r.requestId} />
