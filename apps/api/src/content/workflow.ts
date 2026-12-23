@@ -44,6 +44,10 @@
 // officer, the Admin or the Webmaster (EDITOR E1). The preview is the working
 // version as the public and members will get it: approval's derivation, then
 // the published read's body decision and lens, for each audience.
+// A piece of a kind this api does not know (enums.ts KINDS) is not there for it:
+// no queue lists it and no step can be taken on it (loadItem, itemGiven), so an
+// api rolled back past the release that brought a kind never has anyone approve
+// what it cannot show them.
 // The database enforces the transitions as well (0007); these checks give the
 // caller a precise answer first.
 // ============================================================================
@@ -185,6 +189,9 @@ export function requireId(value: string, field: string): string {
   return value;
 }
 
+/** Whether this api knows the kind: it can show a piece of it whole. */
+const knownKind = (kind: string): boolean => Object.hasOwn(KINDS, kind);
+
 /** `lock: false` for a read that must not wait on (or hold up) a writer: the preview. */
 export async function loadItem(client: TxClient, itemId: string, lock = true): Promise<ItemRow> {
   const { rows } = await client.query<ItemRow>(
@@ -193,7 +200,7 @@ export async function loadItem(client: TxClient, itemId: string, lock = true): P
     [requireId(itemId, 'item_id')],
   );
   const row = rows[0];
-  if (row === undefined) throw notFound();
+  if (row === undefined || !knownKind(row.kind)) throw notFound();
   return row;
 }
 

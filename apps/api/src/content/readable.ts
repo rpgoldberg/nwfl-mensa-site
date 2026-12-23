@@ -15,19 +15,31 @@
 //      only its title and summary, and only for a newsletter article, which
 //      /news lists to the public with a box in place of its text (D1). A
 //      members-only piece of any other kind is not named to the public at all.
+//   4. The piece is of a kind on LISTED_KINDS, whoever asks. It is a list of
+//      what may be shown, not of what may not: a kind that a later release
+//      adds is left out by every api that was not told of it, so rolling the
+//      api back shows nothing of it, not even a title. The newsletter's
+//      reads and the link checker's take the same list (LISTED_KIND).
 // ============================================================================
 import type { Audience } from '../auth/caller.js';
 
 /** The kinds whose members-only pieces the public is told of, by title and summary (D1). */
 const TEASED = `'article'`;
 
+/** The kinds a list, a page, the search or an issue may show. Adding one here is what shows it. */
+export const LISTED_KINDS = ['article', 'president_report', 'announcement', 'minutes', 'treasurer_summary', 'document', 'page'] as const;
+
+/** Rule 4 as SQL, over `i` (content_item). */
+export const LISTED_KIND = `i.kind IN (${LISTED_KINDS.map((kind) => `'${kind}'`).join(', ')})`;
+
 const OFFICERS_ONLY = `v.visibility <> 'officers'`;
 
 /** The rule as SQL, over `i` (content_item) and `v` (its version read). */
 export function readable(audience: Audience): string {
-  if (audience === 'officers') return 'v.target_website';
-  if (audience === 'members') return `v.target_website AND ${OFFICERS_ONLY}`;
-  return `v.target_website AND ${OFFICERS_ONLY} AND (v.visibility = 'public' OR i.kind = ${TEASED})`;
+  const listed = `${LISTED_KIND} AND v.target_website`;
+  if (audience === 'officers') return listed;
+  if (audience === 'members') return `${listed} AND ${OFFICERS_ONLY}`;
+  return `${listed} AND ${OFFICERS_ONLY} AND (v.visibility = 'public' OR i.kind = ${TEASED})`;
 }
 
 /**

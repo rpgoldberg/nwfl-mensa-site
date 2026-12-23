@@ -39,6 +39,7 @@ import { LinkCheckService } from '../gen/nwfl/mensa/v1/link_check_pb.js';
 import { MAX_URL_LENGTH, parseLink } from '../links/urls.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import { actualLinks, currentAnswers, loginWalled, neverFetched } from './item-links.js';
+import { LISTED_KIND } from './readable.js';
 import { normalizeTree } from './tree.js';
 
 export interface LinkCheckDeps {
@@ -93,7 +94,7 @@ export async function awaitingVerdicts(client: TxClient, deps: { logger: Structu
   const { rows } = await client.query<{ item_id: string; office_id: string; office_slug: string; office_title: string; version_id: string; on_behalf_of: string | null; body_ast: unknown; edition_id: string | null }>(
     `SELECT i.id AS item_id, i.office_id, o.slug AS office_slug, o.title AS office_title, v.id AS version_id, v.on_behalf_of, v.body_ast, v.edition_id
      FROM content_item i JOIN content_version v ON v.id = i.working_version_id JOIN office o ON o.id = i.office_id
-     WHERE v.status IN ('ready', 'cleared') ORDER BY i.id`,
+     WHERE ${LISTED_KIND} AND v.status IN ('ready', 'cleared') ORDER BY i.id`,
   );
   const awaiting = new Map<string, string[]>();
   for (const row of rows) {
