@@ -94,17 +94,26 @@ beforeAll(async () => {
 });
 
 describe(`${PKG}: services`, () => {
-  it('declares the nine services and nothing else', () => {
+  it('declares the ten services and nothing else', () => {
     expect(services().map((s) => s.name).sort()).toEqual(
-      ['ApprovalRuleService', 'ContentService', 'EventService', 'LinkCheckService', 'MembershipService', 'MembershipVerifierService', 'NewsletterService', 'RedactionPolicyService', 'SearchService'].sort(),
+      ['ApprovalRuleService', 'ContentService', 'EventService', 'LinkCheckService', 'MembershipService', 'MembershipVerifierService', 'NewsletterService', 'PictureService', 'RedactionPolicyService', 'SearchService'].sort(),
     );
   });
 
   // Two exceptions: ReadFile streams a file of at most 10 MiB in 64 KiB chunks and stops at the drain deadline
   // (content/files.ts); NEWS-RENDER R5a's ReadProof streams a proof of at most 20 MiB the same way (content/proofs.ts).
-  it('keeps every RPC unary but ReadFile and ReadProof: no stream holds a drain open', () => {
+  // Event pictures: ReadPicture and PreviewPicture stream one copy the same way, and AddPicture takes a file of at most
+  // 20 MiB within its minute (grpc/picture-calls.ts).
+  it('keeps every RPC unary but the ones that carry a file: no stream holds a drain open', () => {
+    const streams: Record<string, string> = {
+      'ContentService.ReadFile': 'server_streaming',
+      'ContentService.ReadProof': 'server_streaming',
+      'PictureService.ReadPicture': 'server_streaming',
+      'PictureService.PreviewPicture': 'server_streaming',
+      'PictureService.AddPicture': 'client_streaming',
+    };
     expect(methods().length).toBeGreaterThan(0);
-    for (const m of methods()) expect(m.methodKind, rpc(m)).toBe(['ContentService.ReadFile', 'ContentService.ReadProof'].includes(rpc(m)) ? 'server_streaming' : 'unary');
+    for (const m of methods()) expect(m.methodKind, rpc(m)).toBe(streams[rpc(m)] ?? 'unary');
   });
 
   // EDITOR E1: Preview names a read too (ContentService.PreviewWorkingItem). ARCHIVE-SEARCH S3: so does Search.
@@ -162,6 +171,34 @@ describe(`${PKG}: the approval rule (SOLO-APPROVE)`, () => {
     const get = service('ApprovalRuleService')?.methods.find((m) => m.name === 'GetApprovalRules');
     const setting = get?.output.fields.map(fieldMessage).find((m) => m !== undefined);
     expect(fieldNames(setting)).toEqual(['scope', 'rule', 'set_at', 'revision']);
+  });
+});
+
+describe(`${PKG}: event pictures`, () => {
+  it("has the rule's read and the Admin's one write", () => {
+    expect(service('PictureService')?.methods.map((m) => [m.name, m.idempotency === Idempotency.NO_SIDE_EFFECTS])).toEqual([
+      ['GetPictureRule', true],
+      ['SetPictureRule', false],
+      ['AddPicture', false],
+      ['GetPictureSet', true],
+      ['SavePictureSet', false],
+      ['PreviewPicture', true],
+      ['GetPlacedPicture', true],
+      ['ReadPicture', true],
+    ]);
+  });
+
+  it('takes no audience from a reader, and gives a page neither who took a picture nor what was answered about it', () => {
+    const of = (name: string) => service('PictureService')?.methods.find((m) => m.name === name);
+    expect(fieldNames(of('ReadPicture')?.input)).toEqual(['picture_id', 'size', 'known_sha256']);
+    expect(fieldNames(of('GetPlacedPicture')?.input)).toEqual(['place', 'series_id']);
+    expect(fieldNames(of('GetPlacedPicture')?.output.fields.map(fieldMessage).find((m) => m !== undefined))).toEqual(['picture_id', 'caption', 'alt_text', 'taken_month', 'crop', 'members_only', 'copies']);
+  });
+
+  it('lets nobody open the picture sets, nor says who set the rule', () => {
+    const [get, set] = service('PictureService')?.methods ?? [];
+    expect(fieldNames(set?.input)).toEqual(['people', 'names']);
+    expect(fieldNames(get?.output.fields.map(fieldMessage).find((m) => m !== undefined))).toEqual(['people', 'names', 'set_at', 'sets_open']);
   });
 });
 

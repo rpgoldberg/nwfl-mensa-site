@@ -7,6 +7,7 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import { ApprovalRule, ApprovalRuleService, ApprovalScope } from '../../src/gen/nwfl/mensa/v1/approval_pb.js';
+import { PictureNamesRule, PicturePeopleRule, PictureService, PictureSize } from '../../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
 import { ContentKind, ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
@@ -86,6 +87,7 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
   let off: Api;
   let item: string;
   let publications: string;
+  let pictureSet: string;
 
   beforeAll(async () => {
     api = await startApi('nwfl_officer_verify', { verifier, officerVerify: true });
@@ -106,6 +108,7 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     item = (await publishItem(api.pool, { slug: 'report', officeId: publications, title: 'Report', body: { blocks: [paragraph(text('Call 850-555-0143.'))] } })).itemId;
     await publishItem(api.pool, { slug: 'board-only', officeId: publications, visibility: 'officers', title: 'Board only', body: { blocks: [paragraph(text('For the board.'))] } });
     await publishItem(api.pool, { slug: 'members-note', officeId: publications, visibility: 'members', title: 'Members note', body: { blocks: [paragraph(membersSpan('Members only line.'))] } });
+    pictureSet = (await api.client(ContentService).createItem({ kind: ContentKind.PICTURE_SET, officeId: publications, slug: 'ov-pictures', title: 'Pictures' }, as('verified'))).item!.id;
   });
 
   afterAll(async () => {
@@ -118,6 +121,11 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
   const redaction = () => api.client(RedactionPolicyService);
   const membership = () => api.client(MembershipService);
   const approval = () => api.client(ApprovalRuleService);
+  const pictures = () => api.client(PictureService);
+  // eslint-disable-next-line @typescript-eslint/require-await -- one message, already made
+  async function* headOf(itemId: string) {
+    yield { part: { case: 'head' as const, value: { itemId, sizeBytes: 10n, sha256: new Uint8Array(32) } } };
+  }
   const series = () => ({
     slug: 'ov-lunch',
     title: 'Lunch',
@@ -147,6 +155,14 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     ['ApprovalRuleService.GetApprovalRules', (who) => approval().getApprovalRules({}, as(who))],
     ['ApprovalRuleService.ListApprovalRuleChanges', (who) => approval().listApprovalRuleChanges({}, as(who))],
     ['ApprovalRuleService.SetApprovalRule', (who) => approval().setApprovalRule({ scope: ApprovalScope.CONTENT, rule: ApprovalRule.ONE_APPROVER, reason: 'away' }, as(who))],
+    // pictures/rule.ts: requireEditorReader, requireAdmin.
+    ['PictureService.GetPictureRule', (who) => pictures().getPictureRule({}, as(who))],
+    ['PictureService.SetPictureRule', (who) => pictures().setPictureRule({ people: PicturePeopleRule.AGREED_ONLY, names: PictureNamesRule.NONE }, as(who))],
+    // pictures/officers.ts and reader.ts: requireOffice, requireEditorReader.
+    ['PictureService.AddPicture', (who) => pictures().addPicture(headOf(pictureSet), as(who))],
+    ['PictureService.GetPictureSet', (who) => pictures().getPictureSet({ itemId: pictureSet }, as(who))],
+    ['PictureService.SavePictureSet', (who) => pictures().savePictureSet({ itemId: pictureSet }, as(who))],
+    ['PictureService.PreviewPicture', async (who) => { for await (const _ of pictures().previewPicture({ pictureId: OTHER, size: PictureSize.WEBP_512 }, as(who))) void _; }],
     // events/writes.ts: requireOfficer, requireOwner (requireOffice, or the Admin).
     ['EventService.SaveVenue', (who) => events().saveVenue({ venue: { kind: VenueKind.BUSINESS, name: `Grill ${who}`, businessAddress: '1 Example Way', area: Area.BAY } }, as(who))],
     ['EventService.SaveSeries', (who) => events().saveSeries({ series: { ...series(), slug: `ov-lunch-${who}` } }, as(who))],

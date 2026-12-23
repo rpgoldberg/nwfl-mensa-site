@@ -1,0 +1,349 @@
+// Event pictures. A picture set is a content item (content.proto,
+// CONTENT_KIND_PICTURE_SET) and takes the same steps as every other piece;
+// here are its pictures, the group's answers to two questions about them, and
+// what the pages show. No request says who is asking: that is in the token.
+syntax = "proto3";
+
+package nwfl.mensa.v1;
+
+import "google/protobuf/timestamp.proto";
+import "nwfl/mensa/v1/common.proto";
+
+service PictureService {
+  // Officers, the Admin and the Webmaster: what the rule allows now.
+  rpc GetPictureRule(GetPictureRuleRequest) returns (GetPictureRuleResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // The Admin only, recorded. A stricter answer also stops, at once, pictures
+  // that are already published against it. It never opens the picture sets.
+  rpc SetPictureRule(SetPictureRuleRequest) returns (SetPictureRuleResponse);
+
+  // The set's office, or the Admin: sends one picture into the set's draft, at
+  // its end, with no question answered yet. A set being edited goes back to
+  // draft, and a published one gets a new version, as SaveDraft does. The head
+  // comes first; what it states is checked before a chunk is read. The file
+  // itself is never kept: only clean copies of it are.
+  rpc AddPicture(stream AddPictureRequest) returns (AddPictureResponse);
+  // Officers, the Admin and the Webmaster: the set's pictures with everything
+  // said about them, and what is still missing.
+  rpc GetPictureSet(GetPictureSetRequest) returns (GetPictureSetResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // The set's office, or the Admin: the draft's pictures as they are to be, in
+  // order. A picture left out is taken out of the draft.
+  rpc SavePictureSet(SavePictureSetRequest) returns (SavePictureSetResponse);
+  // Officers, the Admin and the Webmaster: a picture of a set they can read,
+  // published or not. One that was taken down is NOT_FOUND.
+  rpc PreviewPicture(PreviewPictureRequest) returns (stream PreviewPictureResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Anyone: the picture a page shows at a place, as this reader may see it. No
+  // picture is no error: the page shows without one.
+  rpc GetPlacedPicture(GetPlacedPictureRequest) returns (GetPlacedPictureResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Anyone: a picture's bytes. A picture that is not for this reader is
+  // NOT_FOUND, exactly as one that does not exist.
+  rpc ReadPicture(ReadPictureRequest) returns (stream ReadPictureResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+// When a picture that shows a recognisable person may be shown.
+enum PicturePeopleRule {
+  PICTURE_PEOPLE_RULE_UNSPECIFIED = 0;
+  // Only when everyone recognisable in it said yes (the start).
+  PICTURE_PEOPLE_RULE_AGREED_ONLY = 1;
+  // Without asking first.
+  PICTURE_PEOPLE_RULE_NOT_NEEDED = 2;
+  // To signed-in members only, until everyone in it said yes.
+  PICTURE_PEOPLE_RULE_MEMBERS_UNTIL_AGREED = 3;
+}
+
+// Names in the text under a public picture.
+enum PictureNamesRule {
+  PICTURE_NAMES_RULE_UNSPECIFIED = 0;
+  // None (the start).
+  PICTURE_NAMES_RULE_NONE = 1;
+  // First names, when that person said yes to the name too.
+  PICTURE_NAMES_RULE_FIRST_NAMES_AGREED = 2;
+}
+
+message PictureRule {
+  PicturePeopleRule people = 1;
+  PictureNamesRule names = 2;
+  // When the Admin last changed it; unset while it is still the start's.
+  google.protobuf.Timestamp set_at = 3;
+  // Whether picture sets are open: while not, no set can be sent for approval
+  // and no picture is shown. Nobody opens them from the site.
+  bool sets_open = 4;
+}
+
+message GetPictureRuleRequest {}
+
+message GetPictureRuleResponse {
+  PictureRule rule = 1;
+}
+
+message SetPictureRuleRequest {
+  PicturePeopleRule people = 1;
+  PictureNamesRule names = 2;
+}
+
+message SetPictureRuleResponse {
+  PictureRule rule = 1;
+}
+
+// UNSPECIFIED means "not sure" in every answer below: such a picture waits.
+
+// Recognisable people in it.
+enum PicturePeople {
+  PICTURE_PEOPLE_UNSPECIFIED = 0;
+  PICTURE_PEOPLE_NOBODY = 1;
+  // Everyone recognisable in it said yes.
+  PICTURE_PEOPLE_ALL_AGREED = 2;
+  // Not everyone did, or was asked.
+  PICTURE_PEOPLE_NOT_ALL_AGREED = 3;
+}
+
+enum PictureConsentHow {
+  PICTURE_CONSENT_HOW_UNSPECIFIED = 0;
+  PICTURE_CONSENT_HOW_IN_PERSON = 1;
+  PICTURE_CONSENT_HOW_BY_EMAIL = 2;
+}
+
+// Names in the caption or the description.
+enum PictureNames {
+  PICTURE_NAMES_UNSPECIFIED = 0;
+  PICTURE_NAMES_NONE = 1;
+  // First names only, of people who said yes to that too.
+  PICTURE_NAMES_FIRST_NAMES_AGREED = 2;
+}
+
+enum PictureAnswer {
+  PICTURE_ANSWER_UNSPECIFIED = 0;
+  PICTURE_ANSWER_NO = 1;
+  PICTURE_ANSWER_YES = 2;
+}
+
+enum PictureRights {
+  PICTURE_RIGHTS_UNSPECIFIED = 0;
+  // The officer who sends it took it.
+  PICTURE_RIGHTS_OWN = 1;
+  // Someone else did, and agreed to its use here: credit says who.
+  PICTURE_RIGHTS_AGREED = 2;
+}
+
+// The point a page keeps in view when it crops. UNSPECIFIED is the center.
+enum PictureCrop {
+  PICTURE_CROP_UNSPECIFIED = 0;
+  PICTURE_CROP_TOP_LEFT = 1;
+  PICTURE_CROP_TOP = 2;
+  PICTURE_CROP_TOP_RIGHT = 3;
+  PICTURE_CROP_LEFT = 4;
+  PICTURE_CROP_CENTER = 5;
+  PICTURE_CROP_RIGHT = 6;
+  PICTURE_CROP_BOTTOM_LEFT = 7;
+  PICTURE_CROP_BOTTOM = 8;
+  PICTURE_CROP_BOTTOM_RIGHT = 9;
+}
+
+// Who the picture is meant for. It must be said.
+enum PictureShownTo {
+  PICTURE_SHOWN_TO_UNSPECIFIED = 0;
+  PICTURE_SHOWN_TO_EVERYONE = 1;
+  PICTURE_SHOWN_TO_MEMBERS = 2;
+}
+
+enum PicturePlace {
+  PICTURE_PLACE_UNSPECIFIED = 0;
+  PICTURE_PLACE_HOME = 1;
+  PICTURE_PLACE_ABOUT_FIRST = 2;
+  PICTURE_PLACE_ABOUT_SECOND = 3;
+  PICTURE_PLACE_JOIN = 4;
+  // The page of a regular event, named by series_id.
+  PICTURE_PLACE_EVENT = 5;
+}
+
+// The sizes a page may ask for: the longest edge in pixels, never enlarged.
+enum PictureSize {
+  PICTURE_SIZE_UNSPECIFIED = 0;
+  PICTURE_SIZE_WEBP_512 = 1;
+  PICTURE_SIZE_WEBP_1024 = 2;
+  PICTURE_SIZE_WEBP_1600 = 3;
+  PICTURE_SIZE_JPEG_1024 = 4;
+}
+
+message PlaceChoice {
+  PicturePlace place = 1;
+  // With EVENT, and only then.
+  string series_id = 2;
+}
+
+message PictureFacts {
+  // At most 200 characters each.
+  string caption = 1;
+  // What the picture shows, for people who cannot see it.
+  string alt_text = 2;
+  // Its day is not read.
+  Date taken_month = 3;
+  // The regular event it shows, if one.
+  string series_id = 4;
+  PicturePeople people = 5;
+  PictureConsentHow consent_how = 6;
+  Date consent_on = 7;
+  string consent_office_id = 8;
+  PictureNames names = 9;
+  PictureAnswer child = 10;
+  PictureAnswer taken_at_home = 11;
+  // A name badge, a screen, a paper, a house number, a street sign, a car plate.
+  PictureAnswer private_details = 12;
+  PictureRights rights = 13;
+  // At most 120 characters. For officers; no page is given it.
+  string credit = 14;
+  PictureCrop crop = 15;
+  PictureShownTo shown_to = 16;
+}
+
+message SetPicture {
+  string picture_id = 1;
+  PictureFacts facts = 2;
+  repeated PlaceChoice places = 3;
+  // Of its largest copy; 0 while the store does not have it.
+  int32 width = 4;
+  int32 height = 5;
+  // Taken down: it is shown to nobody and cannot come back.
+  bool removed = 6;
+  // What this picture still lacks, in sentences.
+  repeated string problems = 7;
+}
+
+message PictureSetVersion {
+  string version_id = 1;
+  VersionStamp stamp = 2;
+  repeated SetPicture pictures = 3;
+  // What the set as a whole still lacks, in sentences.
+  repeated string problems = 4;
+}
+
+// Sent back as SavePictureSetRequest.base, so a stale form overwrites nobody.
+message VersionStamp {
+  google.protobuf.Timestamp updated_at = 1;
+}
+
+message AddPictureRequest {
+  message Head {
+    string item_id = 1;
+    // 1 byte to 20 MiB.
+    int64 size_bytes = 2;
+    // Of the file as it is sent.
+    bytes sha256 = 3;
+  }
+  oneof part {
+    Head head = 1;
+    // At most 64 KiB.
+    bytes chunk = 2;
+  }
+}
+
+message AddPictureResponse {
+  string picture_id = 1;
+  PictureSetVersion working = 2;
+}
+
+message GetPictureSetRequest {
+  string item_id = 1;
+}
+
+message GetPictureSetResponse {
+  PictureSetVersion live = 1;
+  PictureSetVersion working = 2;
+}
+
+message SavePictureSetRequest {
+  message Entry {
+    string picture_id = 1;
+    PictureFacts facts = 2;
+    repeated PlaceChoice places = 3;
+  }
+  string item_id = 1;
+  // The version the form opened: the working one, else the live one. No longer
+  // current: refused, FAILED_PRECONDITION, and nothing is written.
+  VersionStamp base = 2;
+  // At most 20, in the order they are to be shown.
+  repeated Entry pictures = 3;
+}
+
+message SavePictureSetResponse {
+  PictureSetVersion working = 1;
+}
+
+message PictureInfo {
+  string mime_type = 1;
+  int32 width = 2;
+  int32 height = 3;
+  int64 size_bytes = 4;
+  // The page's ETag.
+  bytes sha256 = 5;
+  // Not for the public: no cache may keep it.
+  bool members_only = 6;
+  // The reader has these very bytes already (known_sha256): no chunk follows.
+  bool unchanged = 7;
+}
+
+message PreviewPictureRequest {
+  string picture_id = 1;
+  PictureSize size = 2;
+}
+
+message PreviewPictureResponse {
+  oneof part {
+    // First, once.
+    PictureInfo info = 1;
+    // At most 64 KiB.
+    bytes chunk = 2;
+  }
+}
+
+message GetPlacedPictureRequest {
+  PicturePlace place = 1;
+  // With EVENT, and only then.
+  string series_id = 2;
+}
+
+message PlacedPicture {
+  message Copy {
+    PictureSize size = 1;
+    int32 width = 2;
+    int32 height = 3;
+  }
+  string picture_id = 1;
+  string caption = 2;
+  string alt_text = 3;
+  Date taken_month = 4;
+  PictureCrop crop = 5;
+  bool members_only = 6;
+  repeated Copy copies = 7;
+}
+
+message GetPlacedPictureResponse {
+  // Unset: the place has no picture for this reader.
+  PlacedPicture picture = 1;
+}
+
+message ReadPictureRequest {
+  string picture_id = 1;
+  PictureSize size = 2;
+  // The sha256 of the bytes the reader already has, if any.
+  bytes known_sha256 = 3;
+}
+
+message ReadPictureResponse {
+  oneof part {
+    // First, once.
+    PictureInfo info = 1;
+    // At most 64 KiB.
+    bytes chunk = 2;
+  }
+}

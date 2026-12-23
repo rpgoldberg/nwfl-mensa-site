@@ -20,7 +20,8 @@
 //       either. A grant built at run time, or one the text misses, fails the catalog test instead.
 //   (c) the protos: no RPC request carries a bytes field, nested or not, but the frozen exemptions;
 //       the store's messages are exempt because this api only sends them, so what the server's own routes register
-//       is of nwfl.mensa.v1 or the health service, and nothing else;
+//       is of nwfl.mensa.v1 or the health service, and nothing else. However a file is written, the server does not start
+//       with a service that is not on its list (test/grpc/served-services.test.ts);
 //       and every RPC's request tree (each field's name, number, type and label, recursively) matches
 //       the committed snapshot untrusted-pdf.requests.json, so any new RPC or request field is reviewed.
 //   (d) the lift: UNTRUSTED_PDF_READY (src/pdf/untrusted.ts) may be true only when both LIFT_TESTS
@@ -70,6 +71,10 @@ const REQUEST_BYTES_EXEMPT: ReadonlyMap<string, string> = new Map([
   // servedProblems and pictureProblems below hold that, and these two entries stand only as long as they do.
   ['media.pictures.v1.PutPictureRequest.Head.sha256', 'the sha256 of the picture this api sends on to the store; it is the caller here, never the server'],
   ['media.pictures.v1.PutPictureRequest.chunk', "a picture on its way out to the store, which decodes it in its own process; this api is the caller, never the server, and keeps none of it"],
+  // PictureService: what an officer sends, and what a reader has already.
+  ['nwfl.mensa.v1.AddPictureRequest.Head.sha256', 'the sha256 of the picture being sent; compared with the pictures already in the set, recorded, and passed to the store (pictures/officers.ts)'],
+  ['nwfl.mensa.v1.AddPictureRequest.chunk', 'a picture on its way in: passed on to the store as it comes and never gathered, saved or read here (pictures/upload.ts, store.ts); the picture code cannot reach the parser (pictureProblems)'],
+  ['nwfl.mensa.v1.ReadPictureRequest.known_sha256', 'the sha256 of the copy the reader has; compared with the recorded one (pictures/reader.ts)'],
 ]);
 /** The two tests that lift the gate, pinned HERE (not in untrusted.ts), each with the title one real test must start with. */
 export const LIFT_TESTS = [
@@ -150,8 +155,8 @@ export function sourceProblems(files: ReadonlyArray<{ file: string; source: stri
   return found;
 }
 
-/** The files that call the picture store. None yet. */
-const PICTURE_STORE_CLIENTS: ReadonlySet<string> = new Set([]);
+/** The one file that calls the picture store. Frozen. */
+const PICTURE_STORE_CLIENTS: ReadonlySet<string> = new Set(['src/pictures/store.ts']);
 
 /** Where a picture's bytes may be: the picture code, and the generated code of the picture store. */
 const PICTURES = /^src\/(?:pictures\/|gen\/media\/pictures\/)/;
@@ -476,6 +481,9 @@ describe('UNTRUSTED-PDF-GATE: each check catches what it guards', () => {
     const file = 'src/grpc/store-server.ts';
     const source = "import { PictureStoreService } from '../gen/media/pictures/v1/picture_store_pb.js';\nexport const routes = (router) => router.service(PictureStoreService, keepChunks);";
     expect(pictureProblems([{ file, source }])).toEqual([violation(`${file} imports the picture store's code, and only PICTURE_STORE_CLIENTS may`, `${file}:1`)]);
+    // Its client may import it, and serve nothing.
+    const client = 'src/pictures/store.ts';
+    expect(pictureProblems([{ file: client, source }])).toEqual([violation(`${client} calls the picture store and registers a service: it is a client only`, `${client}:2`)]);
   });
 
   it('(c) flags a server that answers for a service that is not ours', () => {

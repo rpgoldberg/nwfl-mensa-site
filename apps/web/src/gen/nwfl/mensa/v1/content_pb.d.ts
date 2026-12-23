@@ -4608,6 +4608,13 @@ export enum ContentKind {
    * @generated from enum value: CONTENT_KIND_PAGE = 7;
    */
   PAGE = 7,
+
+  /**
+   * Event pictures: 1 to 20 pictures approved together. Its body stays empty.
+   *
+   * @generated from enum value: CONTENT_KIND_PICTURE_SET = 8;
+   */
+  PICTURE_SET = 8,
 }
 
 /**
