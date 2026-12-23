@@ -27,6 +27,9 @@
 //     slow senders on the internet side can fill nothing, one edge client's
 //     slow calls cannot take the other's slots, and the site keeps its whole
 //     budget even on a connection the mesh proxy shares;
+//   - inside the site's budget, the calls that carry a file have places of
+//     their own, fewer still without a token, and end when their reader takes
+//     nothing (file-calls.ts);
 //   - READ_MAX_BYTES per message, checked on the envelope before buffering;
 //   - RECEIVE_DEADLINE_MS for the request body: a sender that has not
 //     finished by then has its stream cancelled, freeing what was buffered;
@@ -44,6 +47,7 @@ import { connectNodeAdapter } from '@connectrpc/connect-node';
 import http2 from 'node:http2';
 import { DEFAULT_EDGE_CLIENT_IDS, MACHINE_SERVICES, type TokenVerifier, isEdgePeer, rejectAllTokens } from '../auth/caller.js';
 import type { StructuredLogger } from '../platform/logger.js';
+import { FILE_CALLS, FILE_IDLE_MS, FileCall, MAX_ANONYMOUS_FILE_CALLS, MAX_FILE_CALLS } from './file-calls.js';
 import { codeName } from './interceptors.js';
 import { REQUEST_INFO, type RequestInfo, requestId } from './request.js';
 
@@ -68,6 +72,8 @@ export const MAX_EDGE_STREAMS = 3 * MAX_EDGE_STREAMS_PER_CLIENT;
 export const MAX_CONCURRENT_STREAMS = MAX_ACTIVE_STREAMS + MAX_EDGE_STREAMS;
 export const RECEIVE_DEADLINE_MS = 10_000;
 export const MAX_SESSION_MEMORY_MB = 16;
+/** How long a refused call's request may still be on its way before its stream is closed. */
+const REFUSED_REST_MS = 50;
 
 const STATUS_UNIMPLEMENTED = String(Code.Unimplemented);
 const STATUS_RESOURCE_EXHAUSTED = String(Code.ResourceExhausted);
@@ -116,6 +122,10 @@ export interface GrpcServerOptions {
   receiveDeadlineMs?: number;
   maxActiveStreams?: number;
   maxEdgeStreamsPerClient?: number;
+  /** The calls that carry a file: at once, at once without a token, and how long a reader may take nothing. */
+  maxFileCalls?: number;
+  maxAnonymousFileCalls?: number;
+  fileIdleMs?: number;
   /** Mesh identities of the edge (cloudflared), as the caller gate reads them. */
   edgeClientIds?: readonly string[];
   /** The caller gate's verifier: an edge stream's token is checked with it before admission. Without one, every edge stream is refused. */
@@ -152,6 +162,9 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
   const receiveDeadlineMs = options.receiveDeadlineMs ?? RECEIVE_DEADLINE_MS;
   const maxActiveStreams = options.maxActiveStreams ?? MAX_ACTIVE_STREAMS;
   const maxEdgeStreamsPerClient = options.maxEdgeStreamsPerClient ?? MAX_EDGE_STREAMS_PER_CLIENT;
+  const maxFileCalls = options.maxFileCalls ?? MAX_FILE_CALLS;
+  const maxAnonymousFileCalls = options.maxAnonymousFileCalls ?? MAX_ANONYMOUS_FILE_CALLS;
+  const fileIdleMs = options.fileIdleMs ?? FILE_IDLE_MS;
   const edgeIds = new Set(options.edgeClientIds ?? DEFAULT_EDGE_CLIENT_IDS);
   const verifier = options.verifier ?? rejectAllTokens;
   const limit: Record<Budget, number> = { site: maxActiveStreams, agent: maxEdgeStreamsPerClient, verifier: maxEdgeStreamsPerClient, linkcheck: maxEdgeStreamsPerClient };
@@ -163,6 +176,8 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
   });
   // Active streams per budget.
   const active: Record<Budget, number> = { site: 0, agent: 0, verifier: 0, linkcheck: 0 };
+  // File calls whose place is held: all of them, and those without a token.
+  const files = { all: 0, anonymous: 0 };
 
   const handler: NodeHandler = (request, response) => {
     const info: RequestInfo = { id: requestId(request.headers), reached: false };
@@ -199,8 +214,11 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
         request.stream.close(http2.constants.NGHTTP2_CANCEL);
       }
     }, receiveDeadlineMs);
+    let rest: NodeJS.Timeout | undefined;
     request.stream.once('close', () => {
+      clearTimeout(rest);
       if (counted !== undefined) active[counted] -= 1;
+      info.file?.close();
       clearTimeout(deadline);
       if (info.reached || logger === undefined) return;
       const code = timedOut ? 'deadline_exceeded' : status !== undefined ? codeName(Number(status)) : undefined;
@@ -210,14 +228,44 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
       response.writeHead(200, { 'content-type': 'application/grpc', 'grpc-status': grpcStatus });
       response.end();
     };
+    /** Refuses a call its budget has no place for. It counts against nothing, and its whole answer is its headers (gRPC's trailers-only form). */
+    const refuseFull = (): void => {
+      status = STATUS_RESOURCE_EXHAUSTED;
+      response.setHeader('content-type', 'application/grpc');
+      response.setHeader('grpc-status', status);
+      response.setHeader('grpc-message', fixedMessage(Code.ResourceExhausted));
+      response.end();
+      // The rest of the request, on its way, is let by; one that does not come in REFUSED_REST_MS is not waited for.
+      request.resume();
+      rest = setTimeout(() => request.stream.close(http2.constants.NGHTTP2_NO_ERROR), REFUSED_REST_MS);
+    };
+    /** A place for a call that carries a file, or false when they are all held. */
+    const admitFile = (): boolean => {
+      const anonymous = request.headers['authorization'] === undefined ? 1 : 0;
+      if (files.all >= maxFileCalls || (anonymous === 1 && files.anonymous >= maxAnonymousFileCalls)) return false;
+      files.all += 1;
+      files.anonymous += anonymous;
+      info.file = new FileCall(
+        fileIdleMs,
+        () => {
+          logger?.info({ rpc, code: codeName(Code.Canceled), request_id: info.id, reader_idle: true }, 'rpc');
+          request.stream.close(http2.constants.NGHTTP2_CANCEL);
+        },
+        () => {
+          files.all -= 1;
+          files.anonymous -= anonymous;
+        },
+      );
+      return true;
+    };
     const admit = (budget: Budget): void => {
       if (request.stream.closed || request.stream.destroyed) return;
-      counted = budget;
-      active[budget] += 1;
-      if (active[budget] > limit[budget]) {
-        refuse(STATUS_RESOURCE_EXHAUSTED);
+      if (active[budget] >= limit[budget] || (FILE_CALLS.has(rpc) && !admitFile())) {
+        refuseFull();
         return;
       }
+      counted = budget;
+      active[budget] += 1;
       connect(request, response);
     };
 
