@@ -314,7 +314,8 @@ export const FRESH_CHECK_ASKED = 'Thank you. A new membership check has been ask
 export const FRESH_CHECK_REFUSED: Record<'invalid' | 'on_file' | 'profile' | 'too_many', string> = {
   invalid: 'The new check was not asked for. Check your names, and try again.',
   on_file: 'A new check could not be asked for: one is already under way, or none is needed. Nothing was changed.',
-  profile: 'A new check could not be asked for. Please contact the Membership Officer.',
+  // The first check may still answer, and it is about the names of the sign-up (the API refuses any others meanwhile).
+  profile: "The new check was not asked for. Your name is being checked, so you cannot change it just now. You can ask now with the names you signed up with. If they are wrong, please ask the club's Membership Officer.",
   too_many: 'The new check was not asked for. You have already changed your name 5 times today. You can ask again with the name shown below, or change it tomorrow.',
 };
 

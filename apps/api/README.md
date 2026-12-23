@@ -341,6 +341,10 @@ by the handler for a precise answer, and by the database (`0007`).
   (`MarkLateCheckSeen`). It changes neither the sign-up nor the account, and
   goes with the person's record. When the name was changed after the approval,
   the list says so (`name_changed`): the answer is about the name before.
+  A report names the sign-up, not the question it answers. So while that first
+  answer may still come, a fresh check is taken for the names of the sign-up
+  only (`openQuestion`), and a report answers a fresh check only once the
+  checker was given it (`givenSinceAsked`).
 - **A decision is on what its card showed** (`src/membership/seen-card.ts`):
   each open sign-up is listed with `seen`, a digest of the whole card and of
   what its decision rests on. ApproveSignup, RejectSignup and GrantAffiliate

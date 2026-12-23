@@ -16,7 +16,7 @@ import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import { dbStanding } from '../../src/auth/standing.js';
 import { HandApproval, LocalGroupStanding, MemberStatus, MembershipService, OfficerCheck, OfficerTools, Verification } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MembershipVerifierService, VerificationOutcome as O } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
-import { type Api, NOW, startApi, seenOf } from '../helpers/api.js';
+import { type Api, NOW, startApi, seenOf, givenToChecker } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
 import { accountId, seedAccount } from '../helpers/standing.js';
 
@@ -82,7 +82,10 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
     await on.pool.query(`UPDATE signup_request SET created_at = created_at - interval '25 hours' WHERE id = $1`, [id]);
     return seenOf(on, id, as('approver'));
   };
-  const report = (id: string, outcome: O, extra: Extra = {}) => v().reportVerification({ requestId: id, outcome, ...extra }, as('verifier'));
+  const report = async (id: string, outcome: O, extra: Extra = {}) => {
+    await givenToChecker(on, id);
+    return v().reportVerification({ requestId: id, outcome, ...extra }, as('verifier'));
+  };
   const approve = (id: string) => code(m().approveSignup({ requestId: id, confirmedWarning: true }, as('approver')));
   const kindOf = (sub: string) => dbStanding(on.pool, () => NOW, CHAPTER).standingOf(sub);
   const mine = (token: string) => m().getMyAccount({}, as(token));

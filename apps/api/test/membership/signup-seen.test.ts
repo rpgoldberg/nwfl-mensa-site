@@ -12,7 +12,7 @@ import type { VerifiedToken } from '../../src/auth/caller.js';
 import { HandApproval, MembershipService, SignupRequestSchema, Verification } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MembershipVerifierService, VerificationOutcome as O } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { withSeen } from '../../src/membership/seen-card.js';
-import { type Api, PEOPLE, as, startApi } from '../helpers/api.js';
+import { type Api, PEOPLE, as, startApi, givenToChecker } from '../helpers/api.js';
 import { live, url, withClient } from '../helpers/pg.js';
 import { seedAccount } from '../helpers/standing.js';
 
@@ -42,7 +42,10 @@ function kitOf(api: () => Api) {
     return { id, sub: who.subject, token, me: as(token), last: `Seen${n}` };
   };
   const aDayLater = (p: Person) => api().pool.query(`UPDATE signup_request SET created_at = created_at - interval '24 hours 1 minute' WHERE id = $1`, [p.id]);
-  const report = (p: Person, outcome: O, more: { localGroup?: string; firstNameMatched?: boolean; conflictingRequestId?: string } = {}) => v().reportVerification({ requestId: p.id, outcome, ...more }, VERIFIER);
+  const report = async (p: Person, outcome: O, more: { localGroup?: string; firstNameMatched?: boolean; conflictingRequestId?: string } = {}) => {
+    await givenToChecker(api(), p.id);
+    return v().reportVerification({ requestId: p.id, outcome, ...more }, VERIFIER);
+  };
   const card = async (p: Person, who = APPROVER) => (await m().listSignupRequests({}, who)).requests.find((r) => r.requestId === p.id);
   const seenOf = async (p: Person, who = APPROVER) => (await card(p, who))?.seen as string;
   /** Everything a decision could write. */

@@ -198,6 +198,112 @@ describe.skipIf(!live)('A sign-up the membership check has not answered', () => 
     });
   });
 
+  // The checker names a sign-up in its answer, not which question it answers. So while the first question, about the names of
+  // the sign-up, may still be answered, a fresh check asks about those names only; and an answer belongs to a fresh check
+  // only once the checker has been given that one.
+  describe('ASKED AGAIN, the first question still open', () => {
+    const FULL = { outcome: VerificationOutcome.VERIFIED_LOCAL, localGroup: CHAPTER, firstNameMatched: true };
+    /** The checker takes its whole list, as it does; ten at a time, so the others waiting are answered first. */
+    const given = async (id: string) => {
+      for (;;) {
+        const { pending } = await v(on).listPendingVerifications({}, VERIFIER);
+        if (pending.some((r) => r.requestId === id)) return;
+        expect(pending.length).toBeGreaterThan(0);
+        for (const r of pending) await v(on).reportVerification({ requestId: r.requestId, outcome: VerificationOutcome.ERROR }, VERIFIER);
+      }
+    };
+    /** Approved by hand unanswered, whether or not the checker had been given the sign-up; an officer, so the tools wait. */
+    const waiting = async (wasGiven = true) => {
+      const p = await signUp(on);
+      if (wasGiven) await given(p.id);
+      await aDayLater(on, p.id);
+      await m(on).approveSignup({ requestId: p.id, confirmedWarning: true, seen: await seenOf(on, p.id) }, APPROVER);
+      const token = Object.keys(PEOPLE).find((t) => PEOPLE[t]?.subject === p.sub) as string;
+      PEOPLE[token] = { ...(PEOPLE[token] as VerifiedToken), groups: ['nwfl-users', 'nwfl-officers'] };
+      return p;
+    };
+    type Waiting = Awaited<ReturnType<typeof waiting>>;
+    const ask = (p: Waiting, firstName: string, lastName = p.last) => code(m(on).submitSignup({ firstName, lastName, membershipNumber: '' }, p.me));
+    const answer = (p: Waiting, report: object = FULL) => code(v(on).reportVerification({ requestId: p.id, ...report }, VERIFIER));
+    const tools = async (p: Waiting) => (await m(on).getMyAccount({}, p.me)).officerTools;
+    const confirmedName = async (p: Waiting) => (await on.pool.query<{ c: boolean }>(`SELECT names_confirmed AS c FROM signup_request WHERE id = $1`, [p.id])).rows[0]?.c;
+
+    it('another name is refused, in the words for a name being checked, whether sent at once or saved on the profile first; the answer about the old name opens nothing', async () => {
+      for (const savedFirst of [false, true]) {
+        const p = await waiting();
+        if (savedFirst) await m(on).updateMyProfile({ firstName: 'Zed', lastName: p.last }, p.me);
+        const before = await stored(on, p);
+        await expect(m(on).submitSignup({ firstName: 'Zed', lastName: p.last, membershipNumber: '' }, p.me)).rejects.toMatchObject({ code: Code.FailedPrecondition, rawMessage: 'a membership check of your names is not finished: they cannot be changed until it is' });
+        expect(await ask(p, 'Ann', 'Zero')).toBe(Code.FailedPrecondition);
+        expect(await stored(on, p)).toEqual(before);
+        expect(await answer(p)).toBe('ok');
+        expect(await late(on, p.id)).toMatchObject({ verification: Verification.VERIFIED_LOCAL, nameChanged: savedFirst });
+        expect([await tools(p), await confirmedName(p)]).toEqual([OfficerTools.AWAITING_CHECK, false]);
+        // Answered: any name may be asked about now, and its own answer opens the tools.
+        expect(await ask(p, 'Zed')).toBe('ok');
+        await given(p.id);
+        expect(await answer(p)).toBe('ok');
+        expect([await tools(p), await confirmedName(p)]).toEqual([OfficerTools.OPEN, true]);
+      }
+    });
+
+    it('with the names of the sign-up it may be asked, also from a changed profile', async () => {
+      const p = await waiting();
+      await m(on).updateMyProfile({ firstName: 'Zed', lastName: p.last }, p.me);
+      expect(await ask(p, 'Ann')).toBe('ok');
+      await given(p.id);
+      expect(await answer(p)).toBe('ok');
+      expect([await tools(p), await confirmedName(p)]).toEqual([OfficerTools.OPEN, true]);
+    });
+
+    it('an answer that comes before the checker was given the fresh question is the late one to the first; after it, it is the fresh one', async () => {
+      const p = await waiting();
+      expect(await ask(p, 'Ann')).toBe('ok');
+      expect(await answer(p)).toBe('ok');
+      expect(await late(on, p.id)).toMatchObject({ verification: Verification.VERIFIED_LOCAL });
+      expect(await tools(p)).toBe(OfficerTools.AWAITING_CHECK);
+      // Another answer to the first question is refused, and the fresh one still waits for its own.
+      expect(await answer(p, { outcome: VerificationOutcome.NOT_FOUND })).toBe(Code.FailedPrecondition);
+      await given(p.id);
+      expect(await answer(p)).toBe('ok');
+      expect(await tools(p)).toBe(OfficerTools.OPEN);
+    });
+
+    it('the first answer got lost: asked once more with the same names and answered, then with any', async () => {
+      const p = await waiting();
+      expect(await ask(p, 'Zed')).toBe(Code.FailedPrecondition);
+      expect(await ask(p, 'Ann')).toBe('ok');
+      await given(p.id);
+      expect(await answer(p, { outcome: VerificationOutcome.NOT_FOUND })).toBe('ok');
+      expect(await ask(p, 'Zed')).toBe('ok');
+    });
+
+    it('declined by an approver, any name may be asked about', async () => {
+      const p = await waiting();
+      expect(await ask(p, 'Ann')).toBe('ok');
+      await given(p.id);
+      expect(await answer(p, { ...FULL, outcome: VerificationOutcome.EMAIL_MISMATCH })).toBe('ok');
+      await m(on).rejectSignup({ requestId: p.id, seen: await seenOf(on, p.id) }, APPROVER);
+      expect(await ask(p, 'Zed')).toBe('ok');
+    });
+
+    it('never given to the checker, there is no open question: any name may be asked about', async () => {
+      expect(await ask(await waiting(false), 'Zed')).toBe('ok');
+    });
+
+    it('a question and the first answer at the same moment, 40 times: another name is never confirmed by it', async () => {
+      for (let i = 0; i < 40; i += 1) {
+        const p = await waiting();
+        const [asked, answered] = i % 2 === 0 ? await Promise.all([ask(p, 'Zed'), answer(p)]) : (await Promise.all([answer(p), ask(p, 'Zed')])).reverse();
+        // Whichever comes first: the answer is kept as the late one, and the question is refused or waits for its own.
+        expect(answered).toBe('ok');
+        expect(['ok', Code.FailedPrecondition]).toContain(asked);
+        expect((await late(on, p.id))?.verification).toBe(Verification.VERIFIED_LOCAL);
+        expect([await tools(p), await confirmedName(p)]).toEqual([OfficerTools.AWAITING_CHECK, false]);
+      }
+    }, 120_000);
+  });
+
   describe('SEEN', () => {
     it('an approver takes it off the list, once; the answer stays on file with who saw it', async () => {
       const p = await approvedUnanswered(on);

@@ -36,7 +36,9 @@ service MembershipVerifierService {
   // A report for a sign-up an approver approved while its check had not
   // answered (OFFICER_VERIFY on) lands too: it is kept beside the sign-up and
   // shown to the approvers, and changes neither the sign-up nor the account.
-  // Its claim is kept, and released with the account.
+  // Its claim is kept, and released with the account. A report answers an
+  // approved member's fresh check only once ListPendingVerifications has listed
+  // that check; one that comes before is no answer to it.
   //
   // VET fix 1: a report refused with FAILED_PRECONDITION or NOT_FOUND records
   // nothing here. The verifier must then not keep a claim for it: a sign-up

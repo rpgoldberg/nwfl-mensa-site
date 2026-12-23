@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import { AccountRoute, LocalGroupStanding, MemberFilter, MemberStatus, MembershipService } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MembershipVerifierService, VerificationOutcome } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
-import { type Api, dump, startApi } from '../helpers/api.js';
+import { type Api, dump, startApi, givenToChecker } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
 import { accountId } from '../helpers/standing.js';
 
@@ -481,6 +481,7 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
       expect(await code(m(on).grantAffiliate({ subject: sub }, as('admin')))).toBe('ok');
       expect((await m(on).getMember({ id: idOf(sub) }, as('admin'))).member?.granted).toBe(true);
       expect(await code(m(on).submitSignup({ membershipNumber: number, lastName: 'Madeup', firstName: 'Pat' }, as(token)))).toBe('ok');
+      await givenToChecker(on, requestId);
       expect(await code(verify.reportVerification({ requestId, outcome: VerificationOutcome.VERIFIED_LOCAL, firstNameMatched: true, localGroup: CHAPTER }, as('machine')))).toBe('ok');
       const got = (await m(on).getMember({ id: idOf(sub) }, as('admin'))).member;
       expect(got).toMatchObject({ granted: false, localGroupStanding: LocalGroupStanding.CHAPTER });

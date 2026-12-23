@@ -21,6 +21,34 @@ export const ASKED_ABOUT = `LEFT JOIN LATERAL (SELECT h.id, h.first_name, h.last
 /** Whether the names on file are others than those. */
 export const NAME_CHANGED = `(o.id IS NOT NULL AND (o.first_name, o.last_name) IS DISTINCT FROM (s.first_name, s.last_name))`;
 
+/** The audit rows of the sign-up whose id is `id` (SQL). Their ids are in the order the calls that wrote them were let through. */
+const audited = (id: string, action: string): string => `audit_event e WHERE e.subject_kind = 'signup_request' AND e.subject_id = ${id}::text AND e.action = '${action}'`;
+
+/**
+ * Whether the checker was given the sign-up since a fresh check was asked for: only then can an answer belong to that
+ * one. The list writes its audit row in the transaction it reads the sign-ups in, before it answers, and asking writes
+ * its own, so a listing that holds the question has the higher id.
+ */
+export const givenSinceAsked = (id: string): string =>
+  `EXISTS (SELECT 1 FROM ${audited(id, 'verification_listed')} AND e.id > coalesce((SELECT max(e.id) FROM ${audited(id, 'recheck_requested')}), 0))`;
+
+/**
+ * The names the first question to the checker was about, while its answer may still come: the sign-up was given to the
+ * checker and approved by hand without an answer, none is kept as a late one, and no fresh check was answered since. An
+ * answer names the sign-up and not the question, so until then a fresh check asks about these names only. The caller
+ * holds the row's lock. First name null: a sign-up from before it was asked for.
+ */
+export async function openQuestion(client: TxClient, id: string): Promise<{ first: string | null; last: string | null } | undefined> {
+  const { rows } = await client.query<{ first: string | null; last: string | null }>(
+    `SELECT CASE WHEN o.id IS NULL THEN s.first_name ELSE o.first_name END AS first, CASE WHEN o.id IS NULL THEN s.last_name ELSE o.last_name END AS last
+     FROM signup_request s ${ASKED_ABOUT}
+     WHERE s.id = $1 AND s.verification = 'unchecked' AND s.decision = 'approved' AND NOT EXISTS (SELECT 1 FROM signup_late_check l WHERE l.request_id = s.id)
+       AND EXISTS (SELECT 1 FROM ${audited('s.id', 'verification_listed')}) AND NOT EXISTS (SELECT 1 FROM ${audited('s.id', 'recheck_report')})`,
+    [id],
+  );
+  return rows[0];
+}
+
 export interface LateAnswer {
   outcome: string;
   /** Today, YYYY-MM-DD. */

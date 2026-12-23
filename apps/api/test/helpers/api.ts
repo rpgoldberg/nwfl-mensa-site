@@ -238,3 +238,15 @@ export async function linksCheckedOk(api: Pick<Api, 'client'>): Promise<void> {
 export async function seenOf(api: Pick<Api, 'client'>, requestId: string, who = as('approver-token')): Promise<string> {
   return (await api.client(MembershipService).listSignupRequests({}, who)).requests.find((r) => r.requestId === requestId)?.seen ?? '';
 }
+
+/**
+ * The checker is given a sign-up whose fresh check was asked for, as ListPendingVerifications records it: an answer
+ * belongs to a fresh check only after that. Nothing is written for any other sign-up.
+ */
+export async function givenToChecker(api: Pick<Api, 'pool'>, requestId: string): Promise<void> {
+  await api.pool.query(
+    `INSERT INTO audit_event (actor_kind, actor_sub, actor_groups, action, subject_kind, subject_id)
+     SELECT 'verifier', 'svc-nwfl-verifier', '{}', 'verification_listed', 'signup_request', id::text FROM signup_request WHERE id = $1 AND recheck_requested_at IS NOT NULL`,
+    [requestId],
+  );
+}

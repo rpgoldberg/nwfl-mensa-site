@@ -231,7 +231,7 @@ import {
 } from '../gen/nwfl/mensa/v1/membership_pb.js';
 import { approveAccount } from './approve.js';
 import { type EarlierRow, earlierClaimOf, earlierColumns, earlierJoin } from './earlier-claim.js';
-import { ASKED_ABOUT, AWAITING_CHECK, NAME_CHANGED } from './late-check.js';
+import { ASKED_ABOUT, AWAITING_CHECK, NAME_CHANGED, openQuestion } from './late-check.js';
 import { handApproval, localStanding } from './local-group.js';
 import { earlierNamesOf, requireChangeLeft } from './name-history.js';
 import { cleanName, nameProblem } from './names.js';
@@ -845,6 +845,9 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             if (number !== '' && number !== row.membership_number) throw invalid(NUMBER_KEPT);
             const lastName = nameOf(request.lastName, 'last name');
             const firstName = nameOf(request.firstName, 'first name');
+            // The answer to the first question may still come, and would be taken for this one's: the names it is about only.
+            const open = await openQuestion(client, row.id);
+            if (open !== undefined && ((open.first !== null && open.first !== firstName) || open.last !== lastName)) throw precondition(NAMES_BEING_CHECKED);
             // NAME-HISTORY: other names are a change, and count as one.
             if (firstName !== row.first_name || lastName !== row.last_name) await requireChangeLeft(client, sub);
             await client.query(`UPDATE signup_request SET first_name = $2, last_name = $3, recheck_requested_at = now(), recheck_outcome = NULL WHERE id = $1`, [

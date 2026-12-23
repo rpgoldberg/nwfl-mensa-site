@@ -44,7 +44,10 @@
 //                             tools by itself); anything else only notes the outcome
 //                             (recheck_outcome): the earlier answers stand,
 //                             so a failed fresh check changes no one's
-//                             standing. It never decides. VET: a duplicate claim
+//                             standing. It never decides. It is an
+//                             answer to the fresh check only once the
+//                             checker was given that one (late-check.ts
+//                             givenSinceAsked). VET: a duplicate claim
 //                             may name the earlier sign-up, which must exist
 //                             and be another; no other outcome may name one.
 //                             SIGNOUT (C): the same report again (outcome,
@@ -76,7 +79,7 @@ import type { OfficerVerify } from '../auth/config.js';
 import { confirmsMember } from '../auth/standing-policy.js';
 import { LocalGroupStanding } from '../gen/nwfl/mensa/v1/membership_pb.js';
 import { approveAccount } from './approve.js';
-import { keepLateAnswer } from './late-check.js';
+import { givenSinceAsked, keepLateAnswer } from './late-check.js';
 import { localStanding } from './local-group.js';
 
 export interface VerifierDeps {
@@ -116,6 +119,8 @@ const RECHECK = `recheck_requested_at IS NOT NULL AND decision = 'approved' AND 
 // The same, for the list: with a number to check, and an account that still stands.
 const RECHECK_LISTED = `${RECHECK} AND membership_number IS NOT NULL
   AND EXISTS (SELECT 1 FROM member_account a WHERE a.sub = signup_request.sub AND a.status IN ('member', 'affiliate'))`;
+// And one an answer can belong to: the checker was given it since it was asked for.
+const RECHECK_ANSWERED = `${RECHECK} AND ${givenSinceAsked('signup_request.id')}`;
 
 /** OFFICER-VERIFY (switched on): the sign-up decided and the account a member from the report's date, as the verifier. */
 async function approveByReport(client: TxClient, caller: Caller, reported: { id: string; sub: string; verified_on: string }): Promise<void> {
@@ -215,9 +220,9 @@ export function verifierRoutes(deps: VerifierDeps): (router: ConnectRouter) => v
               replaces
                 ? `UPDATE signup_request SET verification = $2, verified_on = $3, conflicting_request_id = NULL, first_name_matched = $4, local_group = $5,
                      recheck_requested_at = NULL, recheck_outcome = NULL
-                   WHERE id = $1 AND ${RECHECK} RETURNING id`
+                   WHERE id = $1 AND ${RECHECK_ANSWERED} RETURNING id`
                 : `UPDATE signup_request SET recheck_outcome = $2, recheck_first_name_matched = $3, recheck_local_group = $4, recheck_requested_at = NULL
-                   WHERE id = $1 AND ${RECHECK} RETURNING id`,
+                   WHERE id = $1 AND ${RECHECK_ANSWERED} RETURNING id`,
               replaces ? [request.requestId, outcome, todayIn(deps.now()), firstNameMatched, localGroup] : [request.requestId, outcome, firstNameMatched, localGroup],
             );
             if (again.length > 0) {
@@ -226,7 +231,7 @@ export function verifierRoutes(deps: VerifierDeps): (router: ConnectRouter) => v
             }
           }
           if (reported === undefined && officerVerify !== null) {
-            // Approved by hand while its check had not answered. Kept for the approvers; nothing else changes.
+            // Approved by hand while its check had not answered (a fresh check the checker was not given yet is no question it answers). Kept for the approvers; nothing else changes.
             const late = await keepLateAnswer(client, request.requestId, { outcome, on: todayIn(deps.now()), conflicting, firstNameMatched, localGroup });
             if (late === 'kept') {
               await recordAudit(client, caller, { action: 'verification_report_late', subjectKind: 'signup_request', subjectId: request.requestId, fromState: 'unchecked', toState: outcome });

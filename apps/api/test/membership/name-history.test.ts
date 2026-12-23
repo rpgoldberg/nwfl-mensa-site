@@ -13,7 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { VerifiedToken } from '../../src/auth/caller.js';
 import { MembershipService } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MembershipVerifierService, VerificationOutcome } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
-import { type Api, PEOPLE, as, dump, startApi } from '../helpers/api.js';
+import { type Api, PEOPLE, as, dump, startApi, givenToChecker } from '../helpers/api.js';
 import { live, url, withClient } from '../helpers/pg.js';
 import { seedAccount } from '../helpers/standing.js';
 
@@ -231,6 +231,8 @@ describe.skipIf(!live)('NAME-HISTORY: the names a member had before', () => {
         await refused.rename('Fay', 'Refused');
         // A fresh check about the confirmed name, answered as the verifier's report does (service.ts, verifier.ts).
         await api.pool.query(`UPDATE signup_request SET recheck_requested_at = now() WHERE id = $1`, [refused.requestId]);
+        await api.pool.query(`INSERT INTO audit_event (actor_kind, actor_sub, actor_groups, action, subject_kind, subject_id) VALUES ('user', $1, '{}', 'recheck_requested', 'signup_request', $2)`, [refused.sub, refused.requestId]);
+        await givenToChecker(api, refused.requestId);
         await verifier.reportVerification({ requestId: refused.requestId, outcome: VerificationOutcome.NOT_FOUND }, VERIFIER);
         const { read } = await claim(refused);
         expect((await read(ADMIN)).slice(2)).toEqual([false, '', '']);

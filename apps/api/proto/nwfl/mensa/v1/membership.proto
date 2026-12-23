@@ -412,7 +412,9 @@ service MembershipService {
   // Three fresh checks, then an approver has it (officer_check
   // NO_CHECKS_LEFT). While a fresh check runs, with none left, and for everyone else with a sign-up on file:
   // ALREADY_EXISTS, as before. NAME-FREE: names the check confirmed before may
-  // change here too.
+  // change here too. For a sign-up approved before its first check answered,
+  // whose answer may still come, only the names of the sign-up are asked about:
+  // any others are FAILED_PRECONDITION until a check has answered.
   //
   // SIGNUP-RETRY: with retry_of naming the caller's own waiting sign-up, which
   // the check did not confirm (GetMyAccount signup_try NOT_CONFIRMED), that
