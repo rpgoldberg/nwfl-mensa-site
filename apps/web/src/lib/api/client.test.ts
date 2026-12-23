@@ -789,3 +789,32 @@ describe('grpcReads.readPicture', () => {
     await expect(unavailableReads().readPicture(PICTURE, '1024', undefined, { room: open })).rejects.toBeInstanceOf(ApiUnavailable);
   });
 });
+
+describe('the connection of pictures', () => {
+  it('is their own: a page reads on whatever becomes of it', async () => {
+    let pending: (() => void) | undefined;
+    const sessions: Record<'page' | 'picture', Set<unknown>> = { page: new Set(), picture: new Set() };
+    const adapter = connectNodeAdapter({
+      grpc: true, grpcWeb: false, connect: false,
+      routes: (router) => {
+        router.service(ContentService, { getRoster: async () => (await new Promise<void>((resolve) => (pending = resolve)), { offices: [] }) });
+        router.service(PictureService, { async *readPicture() { yield* []; await new Promise(() => {}); } });
+      },
+    });
+    const server = http2.createServer((req, res) => {
+      const { session } = req.stream;
+      sessions[req.url.includes('PictureService') ? 'picture' : 'page'].add(session);
+      void adapter(req, res);
+      if (req.url.includes('PictureService')) setTimeout(() => session!.destroy(), 20);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    closers.push(() => new Promise((resolve) => (server.close(() => resolve()), [...sessions.page, ...sessions.picture].forEach((session) => (session as http2.ServerHttp2Session).destroy()))));
+    const reads = grpcReads({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, timeoutMs: 5000 }, () => {});
+    const page = reads.getRoster();
+    await vi.waitFor(() => expect(pending).toBeDefined());
+    await expect(reads.readPicture(SERIES, '1024', undefined, { room: () => true })).rejects.toBeInstanceOf(ApiUnavailable);
+    pending!();
+    expect(await page).toEqual([]);
+    expect([...sessions.picture].some((session) => sessions.page.has(session))).toBe(false);
+  });
+});

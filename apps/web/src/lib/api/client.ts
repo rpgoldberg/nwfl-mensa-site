@@ -182,13 +182,15 @@ const codeName = (code: Code) => Code[code].replace(/([a-z])([A-Z])/g, '$1_$2').
 
 const protoDate = (iso: string) => ({ year: Number(iso.slice(0, 4)), month: Number(iso.slice(5, 7)), day: Number(iso.slice(8, 10)) });
 
-/** The reads over one HTTP/2 connection to the API. `log` takes one JSON line. */
+/** The reads over one HTTP/2 connection to the API, and pictures over another. `log` takes one JSON line. */
 export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiReads {
-  const transport = createGrpcTransport({ baseUrl: config.baseUrl, defaultTimeoutMs: config.timeoutMs, readMaxBytes: READ_MAX_BYTES, interceptors: [traceInterceptor] });
+  const connection = () => createGrpcTransport({ baseUrl: config.baseUrl, defaultTimeoutMs: config.timeoutMs, readMaxBytes: READ_MAX_BYTES, interceptors: [traceInterceptor] });
+  const transport = connection();
   const events = createClient(EventService, transport);
   const content = createClient(ContentService, transport);
   const searches = createClient(SearchService, transport);
-  const pictures = createClient(PictureService, transport);
+  // Pictures use a connection of their own.
+  const pictures = createClient(PictureService, connection());
 
   const call = async <T>(rpc: string, run: () => Promise<T>, notFound = false, bearer = false): Promise<T> => {
     try {
