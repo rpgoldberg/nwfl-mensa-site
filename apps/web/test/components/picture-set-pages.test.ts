@@ -63,10 +63,10 @@ async function ask(page: Page, path: string, { params = {}, form, session = SECR
   try {
     const res = await container.renderToResponse(page, { request, params, locals: { session: session ?? undefined } as never, routeType: 'page' });
     const html = await res.text();
-    return { status: res.status, location: res.headers.get('location') ?? '', cache: res.headers.get('cache-control'), html, text: html.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ') };
+    return { status: res.status, location: res.headers.get('location') ?? '', cache: res.headers.get('cache-control'), cookies: res.headers.getSetCookie(), html, text: html.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ') };
   } catch (error) {
     // The container has no 404 page to go on to.
-    if (/route \/404/.test(String(error))) return { status: 404, location: '', cache: '', html: '', text: '' };
+    if (/route \/404/.test(String(error))) return { status: 404, location: '', cache: '', cookies: [] as string[], html: '', text: '' };
     throw error;
   }
 }
@@ -241,6 +241,18 @@ describe('the questions', () => {
     for (const theirs of ['Lunch, October', 'Four people eat', 'Secretary', `/${B}/512`]) expect(out.html, theirs).not.toContain(theirs);
     expect(site.saved).toEqual([]);
     expect((await picture(B, { form: { alt: 'x'.repeat(17 * 1024) }, session: null })).status).toBe(413);
+  });
+  it('gives answers back to the very request that sent them, and to nothing after it: not stored, in no cache, in no cookie', async () => {
+    const typed = { ...said, caption: 'Typed after the session ended' };
+    const out = await picture(B, { form: typed, session: null });
+    expect(out.html).toContain(typed.caption);
+    expect([out.cache, out.cookies, out.location]).toEqual(['private, no-store', [], '']);
+    expect(site.saved).toEqual([]);
+    expect((await picture(B, { session: null })).location, 'asked for again').toContain('/sign-in?return=');
+    for (const later of [await picture(B), await picture(B, { form: { base: BASE, alt: 'Another person' }, session: null })]) {
+      expect(later.html).toContain('id="caption"');
+      expect(later.html).not.toContain(typed.caption);
+    }
   });
   it('keeps an event and an office that are no longer listed as choices', async () => {
     const gone = '44444444-4444-4444-8444-444444444444';
