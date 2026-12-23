@@ -31,6 +31,7 @@ import { type Api, MEMBER, OFFICER, as, dump, insertId, startApi } from '../help
 import { animatedPng, heic, jpeg, png } from '../helpers/made-up-pictures.js';
 import { openSets } from '../helpers/picture-sets.js';
 import { FakePictureStore } from '../helpers/picture-store.js';
+import { type Forwarder, COMMIT, forwarder } from '../helpers/forwarder.js';
 import { grantRemovals } from '../helpers/picture-grants.js';
 import { live, url, withClient } from '../helpers/pg.js';
 
@@ -132,15 +133,16 @@ describe.skipIf(!live)('PictureService: pictures', () => {
   const fake = new FakePictureStore();
   const real = pictureStore(createRouterTransport(fake.routes('nwfl')), { pauseMs: 1 });
   /** What the store is asked, and a stand-in for it. */
-  const asked = { reads: 0, puts: 0 };
+  const asked = { reads: 0, puts: 0, deletes: 0 };
   let instead: Partial<PictureStore> = {};
   const store: PictureStore = {
     put: (...args) => ((asked.puts += 1), (instead.put ?? real.put)(...args)),
     read: (...args) => ((asked.reads += 1), (instead.read ?? real.read)(...args)),
-    delete: (...args) => (instead.delete ?? real.delete)(...args),
+    delete: (...args) => ((asked.deletes += 1), (instead.delete ?? real.delete)(...args)),
     list: (...args) => real.list(...args),
   };
   let api: Api;
+  let through: Forwarder;
   let content: Client<typeof ContentService>;
   let pictures: Client<typeof PictureService>;
   let office: string;
@@ -201,7 +203,7 @@ describe.skipIf(!live)('PictureService: pictures', () => {
   };
 
   beforeAll(async () => {
-    api = await startApi('nwfl_pictures', { pictures: store });
+    api = await startApi('nwfl_pictures', { pictures: store, through: (through = await forwarder()) });
     await grantRemovals(api.db);
     content = api.client(ContentService);
     pictures = api.client(PictureService);
@@ -215,12 +217,13 @@ describe.skipIf(!live)('PictureService: pictures', () => {
   beforeEach(async () => {
     Object.assign(fake, { unavailable: false, wrongSizes: false, timesOut: false, heic: true, slowMs: 0, loseNextAnswer: undefined });
     instead = {};
-    asked.reads = 0;
-    asked.puts = 0;
+    through.loseAnswerTo = undefined;
+    Object.assign(asked, { reads: 0, puts: 0, deletes: 0 });
     await openSets(api.db);
   });
   afterAll(async () => {
     await api?.close();
+    await through?.close();
   });
 
   describe('ADD', () => {
@@ -346,7 +349,43 @@ describe.skipIf(!live)('PictureService: pictures', () => {
       const from = api.logs.length;
       instead = { ...instead, delete: () => Promise.reject(new StoreError('UNAVAILABLE', false)) };
       expect((await refusal(add(item))).rawMessage).toBe('This picture is too large after preparing. Please send a smaller one.');
-      expect(api.logs.slice(from).some((line) => line['msg'] === 'a refused picture is still in the store' && line['reason'] === 'UNAVAILABLE')).toBe(true);
+      expect(api.logs.slice(from).some((line) => line['msg'] === 'a refused picture may still be in the store' && line['reason'] === 'UNAVAILABLE')).toBe(true);
+    });
+
+    it.each(['WRONG_ANSWER', 'TIMED_OUT', 'LEFT', 'UNAVAILABLE'] as const)('leaves nothing in the store when the put ends as %s though the store took it', async (reason) => {
+      const item = await newSet();
+      const before = fake.objects.size;
+      instead = { put: async (...args) => real.put(...args).then(() => Promise.reject(new StoreError(reason, false))) };
+      await refusal(add(item));
+      expect([asked.deletes, fake.objects.size]).toEqual([1, before]);
+    });
+
+    it.each(['UNDECODABLE', 'STOPPED_BY_DELETE', 'ALREADY_EXISTS'] as const)('asks for nothing to be deleted when the store itself refused it: %s', async (reason) => {
+      instead = { put: () => Promise.reject(new StoreError(reason, true)) };
+      await refusal(add(await newSet()));
+      expect(asked.deletes).toBe(0);
+    });
+
+    it('leaves nothing in the store when the picture could not be put into the draft', async () => {
+      const item = await newSet();
+      const before = fake.objects.size;
+      instead = { put: async (...args) => { const stored = await real.put(...args); through.loseAnswerTo = 'INSERT INTO picture_rendition'; return stored; } };
+      expect((await refusal(add(item))).code).toBe(Code.Unavailable);
+      through.loseAnswerTo = undefined;
+      expect([asked.deletes, fake.objects.size]).toEqual([1, before]);
+      expect((await working(item)).pictures).toEqual([]);
+    });
+
+    it('deletes nothing when the database did not say whether the picture was saved, and logs its id', async () => {
+      const item = await newSet();
+      const from = api.logs.length;
+      instead = { put: async (...args) => { const stored = await real.put(...args); through.loseAnswerTo = COMMIT; return stored; } };
+      expect((await refusal(add(item))).code).toBe(Code.Unknown);
+      through.loseAnswerTo = undefined;
+      expect(asked.deletes).toBe(0);
+      const { pictures: [kept] } = await working(item);
+      expect(api.logs.slice(from).filter((line) => line['msg'] === 'a picture may be in the store without being in its set').map((line) => line['picture_id'])).toEqual([kept!.pictureId]);
+      expect((await preview(kept!.pictureId)).bytes.length).toBeGreaterThan(0);
     });
 
     it('is not asked of the store twice when it fails', async () => {
@@ -376,12 +415,15 @@ describe.skipIf(!live)('PictureService: pictures', () => {
     it('takes one of two equal files sent at once', async () => {
       const item = await newSet();
       const bytes = fresh();
+      const before = fake.objects.size;
       // Neither reaches the store before both have been let through.
       let through = 0;
       instead = { put: async (...args) => ((through += 1), await vi.waitFor(() => expect(through).toBe(2)), real.put(...args)) };
       const both = await Promise.allSettled([add(item, bytes), add(item, bytes, ADMIN)]);
       expect(both.map((one) => one.status).sort()).toEqual(['fulfilled', 'rejected']);
       expect((await working(item)).pictures).toHaveLength(1);
+      // The other's copies are gone from the store: five and a manifest are left.
+      expect([asked.deletes, fake.objects.size]).toEqual([1, before + 6]);
     });
 
     it("records whoever sends a picture or saves the set as an editor of the version", async () => {

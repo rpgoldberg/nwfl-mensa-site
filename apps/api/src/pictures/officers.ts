@@ -10,8 +10,9 @@
 //                  comes (upload.ts); then, with the set locked again, the five
 //                  copies recorded and the picture put at the end of the draft
 //                  with every question open, for members only until said otherwise.
-//                  When a part fails, the record is left as it is: its id is spent,
-//                  and the clearing takes it (picture_set_clear).
+//                  When a part fails, the store is asked at once to delete what it
+//                  may have kept. The record is left as it is: its id is spent, and
+//                  the clearing takes it (picture_set_clear).
 //                  The same file twice in a draft is refused, so sending again
 //                  after a lost answer adds nothing twice.
 //   GetPictureSet  officers, the Admin and the Webmaster, through their lens
@@ -31,6 +32,7 @@ import { type Caller, callerOf } from '../auth/caller.js';
 import { requireEditorReader, requireOffice, requireUser } from '../auth/roles.js';
 import { STALE_BASE, type ItemRow, type VersionRow, addEditor, loadItem, loadItemAs, loadVersion, microsOf, notFound, openDraft, requireWholeView, timestampOfMicros } from '../content/workflow.js';
 import { itemHidden } from '../content/redact.js';
+import { CommitUnanswered } from '../db/checkout.js';
 import { dbError } from '../db/errors.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
 import { type PictureService, type PictureSetVersion, PictureSetVersionSchema } from '../gen/nwfl/mensa/v1/pictures_pb.js';
@@ -40,7 +42,7 @@ import { subjectKey } from '../redaction/render.js';
 import { type EntryRow, FACT_COLUMNS, type PlaceRow, entryValues, factsMessage, placeMessage, placeOf } from './facts.js';
 import type { ReaderDeps } from './reader.js';
 import { PICTURE_SET, PROBLEM_WORDS } from './set.js';
-import { StoreError, type Stored } from './store.js';
+import { StoreError, type StoreReason, type Stored } from './store.js';
 import { incoming, uploadError } from './upload.js';
 
 const MAX_PICTURES = 20;
@@ -103,6 +105,9 @@ async function versionOf(client: TxClient, caller: Caller, itemId: string, versi
   });
 }
 
+/** How a put may end with the picture in the store all the same. The other reasons are the store's own word that it kept nothing of this one. */
+const MAY_BE_KEPT: ReadonlySet<StoreReason> = new Set(['COPY_TOO_LARGE', 'WRONG_ANSWER', 'TIMED_OUT', 'LEFT', 'UNAVAILABLE']);
+
 export function officerHandlers(deps: ReaderDeps) {
   const { db, logger, store } = deps;
   const tx = async <T>(fn: (client: TxClient) => Promise<T>): Promise<T> => {
@@ -113,9 +118,14 @@ export function officerHandlers(deps: ReaderDeps) {
     }
   };
 
-  /** The five copies, and the picture at the end of the draft. */
+  /** Takes a refused picture out of the store again. If the store cannot now, the record under its id, never stored, is what is left to find it by. */
+  const unkeep = async (id: string): Promise<void> => {
+    await store.delete(id).catch((error: unknown) => logger.warn({ picture_id: id, reason: StoreError.from(error).reason }, 'a refused picture may still be in the store'));
+  };
+
+  /** The five copies, and the picture at the end of the draft. Its errors are the database's own: the caller tells them apart. */
   const enter = (caller: Caller, itemId: string, id: string, sha256: Uint8Array, stored: Stored) =>
-    tx(async (client) => {
+    inTransaction(db, async (client) => {
       const { item, base, onBehalfOf } = await editable(client, caller, itemId);
       const { version, from } = await openDraft(client, caller, item, base);
       await refuseTwiceOrFull(client, version.id, sha256);
@@ -183,13 +193,17 @@ export function officerHandlers(deps: ReaderDeps) {
         const left = ctx.signal.aborted || ours?.code === Code.Canceled;
         const reason = left ? 'SENDER_LEFT' : ours === undefined ? refused.reason : 'SENDER_WRONG';
         logger.info({ picture_id: id, size_bytes: Number(head.sizeBytes), reason }, 'a picture was not stored');
-        // The store took it, and no reader could be given it: it goes again. Its record stays, as that of every picture not stored.
-        if (refused.reason === 'COPY_TOO_LARGE') {
-          await store.delete(id).catch((failed: unknown) => logger.warn({ picture_id: id, reason: StoreError.from(failed).reason }, 'a refused picture is still in the store'));
-        }
+        if (MAY_BE_KEPT.has(refused.reason)) await unkeep(id);
         throw left ? uploadError(new StoreError('LEFT', true)) : (ours ?? uploadError(refused));
       }
-      return { pictureId: id, working: await enter(caller, head.itemId, id, head.sha256, stored) };
+      try {
+        return { pictureId: id, working: await enter(caller, head.itemId, id, head.sha256, stored) };
+      } catch (error) {
+        // Nobody knows whether it is in the set, and what is deleted never comes back: so it stays.
+        if (error instanceof CommitUnanswered) logger.warn({ picture_id: id }, 'a picture may be in the store without being in its set');
+        else await unkeep(id);
+        throw dbError(error);
+      }
     },
 
     getPictureSet: async (request, ctx) => {
