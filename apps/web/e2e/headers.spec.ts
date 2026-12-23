@@ -263,11 +263,11 @@ test('a reader-control post bigger than the form is refused with 413, declared o
   expect(await bigPost(100 * 1024, true)).toBe(413);
 });
 
-test('an encoded path out of /_astro/ is refused, never served as a page cached for a year', async ({ request }) => {
+test('an encoded path out of /_astro/ is not found, never served as a page cached for a year', async ({ request }) => {
   for (const path of ['/_astro/..%2fabout', '/_astro/..%2fabout.html', '/_astro/%2e%2e%2fjoin.html']) {
     const res = await request.get(path);
-    expect(res.status(), path).toBe(400);
-    expect(res.headers()['cache-control'], path).not.toMatch(/immutable/);
+    expect(res.status(), path).toBe(404);
+    expect(res.headers()['cache-control'], path).toBe('no-store');
     expect(await res.text(), path).not.toContain('<h1>About us</h1>');
   }
 });
@@ -389,15 +389,15 @@ test.describe('the leaving page (LINKS L4)', () => {
     });
   }
 
-  test('a path variant that serves the leaving page keeps its no-referrer and is never stored, the 303 included', async () => {
+  test('no path variant serves the leaving page: not found, or sent to its one address, never stored, never the way out', async () => {
     const id = LINKS.web.id;
-    for (const [cookie, status] of [['', 200], [`${LINKS_COOKIE}=direct`, 303]] as const) {
-      for (const path of [`//out/${id}`, `///out/${id}`, `/./out/${id}`, `/%6Fut/${id}`, `//%6Fut/${id}`]) {
+    for (const cookie of ['', `${LINKS_COOKIE}=direct`]) {
+      for (const [path, status] of [[`//out/${id}`, 404], [`///out/${id}`, 404], [`/./out/${id}`, 404], [`/%6Fut/${id}`, 301], [`/out/${id}.html`, 301], [`//%6Fut/${id}`, 404]] as const) {
         const res = await rawGet(path, cookie ? { cookie } : {});
         expect(res.statusCode, `${cookie} ${path}`).toBe(status);
-        expect(res.headers['referrer-policy'], `${cookie} ${path}`).toBe('no-referrer');
-        expect(res.headers['cache-control'], `${cookie} ${path}`).toBe('private, no-store');
-        if (status === 303) expect(res.headers['location'], path).toBe(LINKS.web.url);
+        expect(res.headers['cache-control'], `${cookie} ${path}`).toMatch(/no-store/);
+        expect(res.headers['location'], path).toBe(status === 301 ? out(id) : undefined);
+        if (status === 301) expect(res.headers['referrer-policy'], `${cookie} ${path}`).toBe('no-referrer');
       }
     }
   });

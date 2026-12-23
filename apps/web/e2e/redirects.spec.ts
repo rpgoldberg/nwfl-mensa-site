@@ -120,9 +120,8 @@ test('sitemap.xml lists the public pages on the canonical host', async ({ reques
 });
 
 test('the 404 page itself answers 404, never 410', async ({ request }) => {
-  for (const path of ['/404', '/404.html']) {
-    const res = await request.get(path, { maxRedirects: 0 });
-    expect(res.status(), path).toBe(404);
-    expect(await res.text(), path).toContain('Page not found');
-  }
+  const res = await request.get('/404', { maxRedirects: 0 });
+  expect(res.status()).toBe(404);
+  expect(await res.text()).toContain('Page not found');
+  expect(go(await request.get('/404.html', { maxRedirects: 0 }))).toEqual([301, '/404']);
 });
