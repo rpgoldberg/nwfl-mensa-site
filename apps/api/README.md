@@ -444,6 +444,16 @@ To correct an issue:
 A bundle is loaded once. After what it loaded was taken down or replaced, it is
 refused, so running an old bundle again puts nothing back.
 
+Limits, both on purpose:
+
+- A correction that cuts out a section holding a marked passage the public
+  policy withholds (a phone number, an email, an address) is refused. Two
+  officers take that mark off first; the bundle then marks the passage again and
+  counts it in `approval.notInPublic`.
+- Once an officer edited an issue, or pressed Restore on one taken down, the
+  loader never replaces it. A withdrawn issue stays down until a person deals
+  with it by hand.
+
 The marks are file marks (`0020_file_marks.sql`): each is anchored in the
 PDFs whose text layer holds its quote, so the issue is listed for everyone
 while the PDF engine withholds the marked passages. The public gets the
