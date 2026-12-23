@@ -5,12 +5,13 @@
 // Prerendered pages are served from memory with the reader's text size and
 // theme stamped on <html>, as the layout does for on-request pages.
 import { AsyncResource } from 'node:async_hooks';
-import http from 'node:http';
+/** @import http from 'node:http' */
 import { performance } from 'node:perf_hooks';
 import { stampAccount } from './account.mjs';
 import { runWithAnswer } from './answer.mjs';
 import { logEntry } from './log.mjs';
 import { accessPath } from './log-path.mjs';
+import { limitedServer } from './connection-limit.mjs';
 import { cacheControl, cdnCacheControl, isHostOnlyCookie, isLeavingPage, isMachinePath, referrerPolicy, securityHeaders } from './policy.mjs';
 import { isCanonicalHost } from './public-hosts.mjs';
 import { readPrefs, stampHtml } from './prefs.mjs';
@@ -543,9 +544,11 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
 }
 
 /**
+ * The site's server: the policy above behind the limit on open connections (connection-limit.mjs).
+ *
  * @param {Handler} handler
- * @param {SiteOptions} [opts]
+ * @param {SiteOptions & { connections?: import('./connection-limit.mjs').Limits }} [opts]
  */
-export function createSiteServer(handler, opts) {
-  return http.createServer(withSitePolicy(handler, opts));
+export function createSiteServer(handler, { connections, ...opts } = {}) {
+  return limitedServer(withSitePolicy(handler, opts), connections);
 }
