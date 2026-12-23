@@ -36,10 +36,17 @@ export const LIVE: Readonly<Record<string, (c: RouteContext) => string[]>> = {
   '/read/[id]': (c) => (c.fileIds ?? []).map((id) => `/read/${id}`),
   // LINKS L4: the leaving page, for each link id the test knows, and one that is no link.
   '/out/[id]': (c) => ['/out/aaaaaaaaaaaaaaaaaaaaaaaaaa', ...(c.linkIds ?? []).map((id) => `/out/${id}`)],
+  // A picture's address: one that is no picture; the picture tests read real ones.
+  '/pictures/[id]/[size]': () => ['/pictures/0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20/1024'],
+  // The site's own words, with the pictures the API gives for them.
+  '/about': () => ['/about'],
+  '/join': () => ['/join'],
   '/finances': () => ['/finances'],
   '/minutes': () => ['/minutes'],
   // The newsletter's issues, once the issue loader has published one; the bundled sample until then.
   '/news': () => ['/news'],
+  // A year with issues, one with another, and one with none.
+  '/news/[year]': () => ['/news/2026', '/news/2025', '/news/2007'],
   '/officers': () => ['/officers'],
   // ARCHIVE-SEARCH S4: the form, and a search; test/search-contract.test.ts holds what the page may read.
   '/search': () => ['/search', '/search?q=picnic'],
@@ -120,13 +127,11 @@ export const STATIC: Readonly<Record<string, readonly string[]>> = {
   '/404': ['/404', '/no-such-page'],
   // LAUNCH-FIX-1: the error page, built at deploy time; the server answers its own address 500.
   '/500': ['/500'],
-  '/about': ['/about'],
   '/auth/callback': ['/auth/callback', '/auth/callback?code=x&state=y'],
   '/gone': ['/gone'],
   '/governance': ['/governance'],
   '/help': ['/help'],
   '/home-screen': ['/home-screen'],
-  '/join': ['/join'],
   '/more': ['/more'],
   '/prefs': ['/prefs'],
   '/privacy': ['/privacy'],

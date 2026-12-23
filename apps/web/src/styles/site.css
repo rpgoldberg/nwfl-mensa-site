@@ -843,6 +843,42 @@ main > .cols { max-width: none; }
 .cols .card { margin: 0; }
 @container page (min-width: 56rem) { .cols.side { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); } }
 
+/* An event picture. Its frame has the picture's shape from an empty drawing, so its space is there before the picture is,
+   and stays when it cannot be shown: the words that describe it then stand in it. */
+.shot { margin: 0; display: grid; gap: var(--space-2); min-width: 0; }
+.shot__frame { display: block; position: relative; }
+.shot__frame svg { display: block; width: 100%; height: auto; }
+.shot img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+  background: var(--surface);
+  color: var(--ink);
+}
+.shot figcaption { font-size: max(var(--fs-small), 16px); color: var(--muted); overflow-wrap: anywhere; }
+.shot__when { display: block; font-weight: 700; }
+/* Upright, it is at most about 36 rem high: 3 by 4 is 27 rem wide, 9 by 16 is 20. */
+.shot--tall .shot__frame { width: min(100%, 27rem); }
+.shot--taller .shot__frame { width: min(100%, 20rem); }
+/* Cropped to one shape, around the point the officer chose. */
+.crop-top-left img { object-position: left top; }
+.crop-top img { object-position: center top; }
+.crop-top-right img { object-position: right top; }
+.crop-left img { object-position: left center; }
+.crop-center img { object-position: center; }
+.crop-right img { object-position: right center; }
+.crop-bottom-left img { object-position: left bottom; }
+.crop-bottom img { object-position: center bottom; }
+.crop-bottom-right img { object-position: right bottom; }
+/* Between the words of a page it is 40 rem wide at most, as its `sizes` says. */
+.facts + .shot, .prose .shot { max-width: 40rem; }
+.facts + .shot { margin: var(--space-4) 0; }
+
 /* The newsletter's card: a drawn cover beside the issue, the buttons below. */
 .issue { grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: var(--space-4); }
 /* Every line below the cover and the words spans both columns: in the cover's column a long one (the members rule)
@@ -899,13 +935,42 @@ main > .cols { max-width: none; }
 
 /* Newsletter: past issues by year. */
 .yr h3 { margin: var(--space-5) 0 var(--space-2); }
+.yr:first-of-type { margin-top: var(--space-4); }
 .issues { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
-.issues li {
-  display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-3);
+.issues > li {
+  display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3);
   padding: var(--space-2) var(--space-3);
   border: var(--border) solid var(--line-soft); border-radius: var(--radius); background: var(--surface);
 }
-.issues li.missing { border-style: dashed; background: transparent; }
+.issues > li.missing { border-style: dashed; background: transparent; }
+/* A line a search result opened is shown, not just scrolled to. */
+.issues > li, .extras > li { scroll-margin-top: var(--space-4); }
+.issues > li:target, .extras > li:target { outline: 3px solid var(--focus); outline-offset: var(--space-2); }
+.issue-month { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; }
+/* The volume and number under the links in every row, however long the month's name is. */
+.issues > li > .muted, .extras > li > .muted, .issues .members-rule { flex-basis: 100%; }
+/* The extras of an issue or a month, set in under it. */
+.extras { list-style: none; margin: 0; padding: 0 0 0 var(--space-4); flex-basis: 100%; border-left: 0.25rem solid var(--line-soft); }
+.extras > li { display: flex; flex-wrap: wrap; column-gap: var(--space-3); }
+.extras a { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; }
+.extras .pdf-files a { font-weight: 400; }
+.not-all { margin: var(--space-4) 0 0; }
+.not-all a { font-weight: 700; }
+/* A plain link to each year's page: large boxes, as many to a row as fit. */
+.years ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); gap: var(--space-2); }
+.years a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--target);
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-weight: 700;
+}
+.years a[aria-current="page"] { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+/* As far from the files as a title is, whose link is a full-size target with room of its own around it. */
+.issues .volume { margin-bottom: calc((var(--target) - 1lh) / 2); }
 /* An issue's PDF: a full-size target, like every other link a reader taps. */
 .issues a { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; }
 
@@ -914,6 +979,7 @@ main > .cols { max-width: none; }
 .copy-notice a { font-weight: 700; text-decoration: underline; }
 .copy-notice--members { font-weight: 700; }
 main > .copy-notice, main > .members-rule { margin: var(--space-4) 0 0; }
+main > .copy-notice + * { margin-top: var(--space-4); }
 /* The file itself, beside the reader's button: small in look, a full-size target all the same. */
 .pdf-files { display: flex; flex-wrap: wrap; column-gap: var(--space-4); margin: 0; flex-basis: 100%; }
 .pdf-files a { display: inline-flex; align-items: center; min-height: var(--target); font-size: var(--fs-small); font-weight: 400; }

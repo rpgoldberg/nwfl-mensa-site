@@ -11,6 +11,10 @@ updates:
     target-branch: develop
     schedule:
       interval: weekly
+    # A new version is proposed once it is seven days old. This is for version updates only: security
+    # updates come at once.
+    cooldown:
+      default-days: 7
     groups:
       npm-minor-patch:
         # apps/web/scripts/make-icons.mjs names Playwright's version by hand, so its update is never ready as
@@ -41,6 +45,9 @@ updates:
     target-branch: develop
     schedule:
       interval: weekly
+    # Seven days, as for npm.
+    cooldown:
+      default-days: 7
     groups:
       actions-minor-patch:
         update-types:

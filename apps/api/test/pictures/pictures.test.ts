@@ -360,6 +360,37 @@ describe.skipIf(!live)('PictureService: pictures', () => {
       expect([asked.deletes, fake.objects.size]).toEqual([1, before]);
     });
 
+    it('leaves nothing in the store when the sender leaves just after the store took the picture', async () => {
+      const item = await newSet();
+      const before = fake.objects.size;
+      const away = new AbortController();
+      let took = 0;
+      instead = {
+        put: async (upload, pieces, signal) => {
+          await real.put(upload, pieces);
+          took = fake.objects.size;
+          away.abort();
+          await vi.waitFor(() => expect(signal!.aborted).toBe(true));
+          throw new ConnectError('the call was canceled', Code.Canceled);
+        },
+      };
+      expect((await refusal(pictures.addPicture(parts(item, fresh()), { ...PUB, signal: away.signal }))).code).toBe(Code.Canceled);
+      await vi.waitFor(() => expect(fake.objects.size).toBe(before));
+      expect(took).toBe(before + 6);
+      expect((await working(item)).pictures).toEqual([]);
+    });
+
+    it("tells the officer of the database's own refusal in the site's words, and leaves nothing in the store", async () => {
+      const item = await newSet();
+      const before = fake.objects.size;
+      // Removed while the store works: the database then takes no copies of it.
+      instead = { put: async (...args) => { const stored = await real.put(...args); await takeDown(args[0].id); return stored; } };
+      const error = await refusal(add(item));
+      expect([error.code, error.rawMessage]).toEqual([Code.FailedPrecondition, 'not allowed in this state']);
+      expect(fake.objects.size).toBe(before);
+      expect((await working(item)).pictures).toEqual([]);
+    });
+
     it.each(['UNDECODABLE', 'STOPPED_BY_DELETE', 'ALREADY_EXISTS'] as const)('asks for nothing to be deleted when the store itself refused it: %s', async (reason) => {
       instead = { put: () => Promise.reject(new StoreError(reason, true)) };
       await refusal(add(await newSet()));

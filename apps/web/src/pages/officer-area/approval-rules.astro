@@ -12,6 +12,7 @@
 // switch is hidden from everyone else, and it is never linked for them either. Astro's origin
 // check refuses a cross-site post first; the form body is capped as /prefs caps its own.
 import OneApproverNote from '../../components/OneApproverNote.astro';
+import LookFirst from '../../components/LookFirst.astro';
 import PasswordNote from '../../components/PasswordNote.astro';
 import Unavailable from '../../components/Unavailable.astro';
 import Base from '../../layouts/Base.astro';
@@ -37,6 +38,7 @@ import { ApprovalSettingMoved, OfficerSignInAgain, officerApi, officerReader } f
 import { markUnavailable } from '../../lib/api/page';
 import { runtimeDeps } from '../../lib/auth/flow';
 import { readForm } from '../../lib/form';
+import { unconfirmed } from '../../lib/not-confirmed';
 import { page } from '../../lib/site';
 
 export const prerender = false;
@@ -56,6 +58,8 @@ const { reader } = officerReader(session, runtimeDeps());
 let review: RuleForm | undefined;
 let invalid: { scope: Scope | undefined; errors: FormErrors; values: { rule: string; reason: string } } | undefined;
 let problem: 'sign-in' | 'unavailable' | 'moved' | undefined;
+/** A change that may have been made: the page below is read after it. */
+let unsure: ReturnType<typeof unconfirmed>;
 
 if (Astro.request.method === 'POST') {
   const read = await readForm(Astro.request, MAX_FORM_BYTES);
@@ -76,7 +80,8 @@ if (Astro.request.method === 'POST') {
       const saved = await api.setApprovalRule(reader, { scope, rule, reason, expectedRevision: revision });
       return Astro.redirect(`${HERE}?done=${scope}&changed=${saved.changed ? 1 : 0}&rev=${encodeURIComponent(saved.revision)}`, 303);
     } catch (error) {
-      problem = error instanceof OfficerSignInAgain ? 'sign-in' : error instanceof ApprovalSettingMoved ? 'moved' : 'unavailable';
+      unsure = unconfirmed(error, { href: HERE, label: 'Look at the setting' });
+      if (unsure === undefined) problem = error instanceof OfficerSignInAgain ? 'sign-in' : error instanceof ApprovalSettingMoved ? 'moved' : 'unavailable';
       if (problem === 'moved') Astro.response.status = 409;
     }
   }
@@ -93,7 +98,7 @@ if (api !== undefined && reader !== undefined) {
   problem ??= 'sign-in';
 }
 if (problem === 'sign-in') Astro.response.headers.set('Cache-Control', 'no-store');
-else if (settings === undefined || problem === 'unavailable') markUnavailable(Astro.response);
+else if (settings === undefined || problem === 'unavailable' || unsure !== undefined) markUnavailable(Astro.response);
 
 // WEB-SMALL-1 fix round 1: said only when the setting read now is the one the save left.
 const done = Astro.request.method === 'GET' ? doneFromQuery(Astro.url.searchParams, settings) : undefined;
@@ -110,6 +115,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
   {problem === 'sign-in' && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>, then make the change again.</p>}
   {problem === 'sign-in' && <PasswordNote />}
   {problem === 'moved' && <p class="notice" role="alert">Nothing was changed: this setting was changed after you looked at it. It is shown below as it is now. Make the change again if you still want it.</p>}
+  {unsure && <p class="notice" role="alert">{unsure.notice} <LookFirst look={unsure.look} /></p>}
   {problem === 'unavailable' || (settings === undefined && problem === undefined) ? <Unavailable what="The approval setting" /> : null}
 
   {review ? (

@@ -29,10 +29,12 @@ import { type Timestamp, timestampDate } from '@bufbuild/protobuf/wkt';
 import { type ContentItem, ContentKind, FileAudience, FileRole, ItemState, ItemVisibility, type StoredFile } from '../gen/nwfl/mensa/v1/content_pb.js';
 import { Area, EventCategory, type EventOccurrence, EventVisibility, OccurrenceStatus, type Venue, VenueKind } from '../gen/nwfl/mensa/v1/event_pb.js';
 import { TermStatus } from '../gen/nwfl/mensa/v1/roster_pb.js';
-import { ApiNotFound, type ApiReads, ApiTokenRefused, ApiUnavailable, type FileRead, type LinkRead, type Reader, type SearchRead, sendable } from '../lib/api/client';
-import { type CalendarEvent, type CalendarVenue, type EventCategoryName, type EventStatus, centralParts, eventPath } from '../lib/calendar';
+import { ApiNotFound, type ApiReads, ApiTokenRefused, ApiUnavailable, type FileRead, type LinkRead, type PictureOptions, type PictureRead, type PictureSizeName, type Reader, type SearchRead, type Years, sendable } from '../lib/api/client';
+import { type PagePicture, type PicturePage, pagePictures } from '../lib/page-pictures';
+import { type CalendarEvent, type CalendarVenue, type EventCategoryName, type EventStatus, centralParts, eventPath, todayCentral } from '../lib/calendar';
 import { type View, documentHtml, hasMembers, hasRedacted, withheldHtml } from '../lib/document';
 import { LINK_ID } from '../lib/out';
+import { currentIssue, monthName, readTitle } from './issues';
 import { type Issue, type Office, newestFirst } from './site-data';
 
 /** A published item as a page shows it. */
@@ -72,14 +74,25 @@ export interface ReaderList {
   tokenRefused: boolean;
 }
 
+/** The issues of some years, as one reader may have them. */
+export interface IssueList {
+  issues: Issue[];
+  /** The API answered as for a member: the list holds the issues for members only too. */
+  member: boolean;
+  /** The API refused the reader's token: this is the public's view. */
+  tokenRefused: boolean;
+}
+
 /** /news as one reader may have it (A14). */
 export interface News {
-  /** The issues, newest first; each with its members copy only in a member's view. */
+  /** The newest issues and extras, newest first; each with its members copy, and one for members only, only in a member's view. */
   issues: Issue[];
   /** The newsletter's published articles, at most ARTICLES_PAGE. */
   items: NewsItemView[];
   /** A reader's token went, and the API answered with it. */
   signedIn: boolean;
+  /** And it answered as for a member. */
+  member: boolean;
   /** The API refused the reader's token: this is the public's view, and the page says to sign in again. */
   tokenRefused: boolean;
   /**
@@ -123,8 +136,10 @@ export interface LiveData {
   presidentReport(as?: Reader, options?: { signIn?: string | undefined } & Refusable): Promise<NewsItemView | undefined>;
   /** Home's: the latest ANNOUNCEMENTS_SHOWN announcements the reader may read, as for minutes(). */
   announcements(as?: Reader, options?: { signIn?: string | undefined } & Refusable): Promise<NewsItemView[]>;
-  /** The newsletter's published issues, newest first, each with its public PDF. */
-  issues(): Promise<Issue[]>;
+  /** The newsletter's newest issues and extras, newest first, the current one among them, as the reader may have them. */
+  issues(as?: Reader, options?: Refusable): Promise<Issue[]>;
+  /** Every issue and extra of these years, newest first, as the reader may have them. */
+  issuesOf(years: Years, as?: Reader): Promise<IssueList>;
   /** /news: the issues and the articles, as the reader may have them, or as the public with no reader. `signIn`: where Sign in is, for the public box. */
   news(as?: Reader, options?: { signIn?: string | undefined }): Promise<News>;
   /** A PDF as the public, or the reader, may have it; not found for anything that is not a file id. */
@@ -136,6 +151,10 @@ export interface LiveData {
    * decides which index answers; nothing here reads, keeps or filters the text. `page` is 1-based.
    */
   search(query: string, page: number, as?: Reader): Promise<SearchAnswer>;
+  /** An event picture's copy, as the API answers for this reader (src/lib/pictures.ts asks again as a visitor when their token is refused). */
+  picture(id: string, size: PictureSizeName, as: Reader | undefined, options: PictureOptions): Promise<PictureRead>;
+  /** The pictures a page shows this reader, one entry for each of its places; never rejects for an API that does not answer. */
+  pagePictures(page: PicturePage, as?: Reader, seriesId?: string): Promise<(PagePicture | undefined)[]>;
 }
 
 /** search()'s answer: the API's, marked tokenRefused when the API refused the reader's token and the public's answer is given instead (as news()). */
@@ -144,6 +163,8 @@ export type SearchAnswer = SearchRead & { tokenRefused?: true };
 export interface LiveOptions {
   /** D1: list members items to the public by title and summary, with the box. Off: they are not listed at all. On in production (index.ts). */
   membersTeasers?: boolean;
+  /** Takes one JSON line. */
+  log?: (line: string) => void;
 }
 
 export const AREAS: Record<Area, string> = {
@@ -263,24 +284,10 @@ function membersPdfs(files: readonly StoredFile[]): FileLink[] {
     .map((f) => ({ href: `/documents/${f.id}.pdf`, label: f.filename, members: true as const }));
 }
 
-
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-/** The issue loader's title (apps/api README, "Loading a newsletter issue"): two months of one year, except December (below). */
-const ISSUE_TITLE = new RegExp(`^Pensa Mensa, (${MONTHS.join('|')})-(${MONTHS.join('|')}) ([0-9]{4})$`);
-/** Its title for a December period (apps/api load.ts issueContract): each month with its own year. */
-const DECEMBER_TITLE = /^Pensa Mensa, December ([0-9]{4})-January ([0-9]{4})$/;
-
-/** The period ("YYYY-MM") a loader's title names, or undefined for any other title. */
-function issuePeriod(title: string): string | undefined {
-  const december = DECEMBER_TITLE.exec(title);
-  if (december !== null) return String(Number(december[1]) + 1) === december[2] ? `${december[1]}-12` : undefined;
-  const [, first, second, year] = ISSUE_TITLE.exec(title) ?? [];
-  const month = MONTHS.indexOf(first ?? '');
-  return month < 0 || MONTHS[month + 1] !== second ? undefined : `${year}-${pad(month + 1)}`;
-}
-
-/** The API's largest page. The documents come by issue date (lib/api/client.ts), so it holds the newest issues, the current one first, however many older ones are loaded. */
-const ISSUES_PAGE = 50;
+/** The documents come by issue date (lib/api/client.ts), so these are the newest issues and extras, however many older ones are loaded. */
+const NEWEST_ISSUES = 24;
+/** A year's issues and extras, a page at a time: a year holds some twelve of each. The API takes over a second for 50. */
+const YEAR_PAGE = 49;
 /** Minutes are read a page of 50 at a time (the API's largest page), at most MAX_PAGES pages: every piece for years to come. */
 const MINUTES_PAGE = 50;
 /** Home's announcements: the newest three. */
@@ -298,21 +305,28 @@ const isMinutes = (item: ContentItem) => item.kind === ContentKind.MINUTES && it
 export const ARTICLES_PAGE = 10;
 
 /**
- * An issue of Pensa Mensa as the issue loader publishes it: a public DOCUMENT whose title names
- * its months, with its public PDF. The title and summary are shown as the API gave them; the
- * slug is never read, since the API may put the item's id there. Anything else is not an issue.
+ * An issue of Pensa Mensa, or an extra of one, as the issue loader publishes it: a DOCUMENT the API gives a
+ * month (or whose title names one), public with its public PDF, or for members only with the members PDF alone, which only
+ * a member's view lists (`members`). The title and summary are shown as the API gave them; the slug is never
+ * read, since the API may put the item's id there. Anything else is not an issue.
  */
 function issueView(item: ContentItem, members = false): Issue | undefined {
   const live = item.live;
-  if (item.kind !== ContentKind.DOCUMENT || live?.visibility !== ItemVisibility.PUBLIC) return undefined;
-  const period = issuePeriod(live.title);
+  if (item.kind !== ContentKind.DOCUMENT || live === undefined) return undefined;
+  // The API says the month and whether it is an extra, whatever an officer made of the title. One that does not yet: the loader's title says it.
+  const title = readTitle(live.title);
+  const period = item.issueMonth || title?.period;
   if (period === undefined) return undefined;
-  const pdf = publicPdfs(live.files)[0];
-  if (pdf === undefined) return undefined;
-  const issue: Issue = { period, label: live.title, summary: live.summary, pdf: pdf.href, source: 'pipeline' };
+  const extra = item.issueMonth === '' ? title?.extra : item.issueExtra ? (title?.extra ?? 'Extra') : undefined;
+  // Never a link without words.
+  const words = { period, label: live.title.trim() === '' ? `Pensa Mensa, ${monthName(period)}` : live.title, summary: live.summary };
+  const rest = { source: 'pipeline' as const, ...(extra === undefined ? {} : { extra }) };
   // The issue loader's members copy: audience members, role primary (apps/api/src/load/load.ts).
   const copy = members ? membersPdfs(live.files)[0] : undefined;
-  return copy === undefined ? issue : { ...issue, membersPdf: copy.href };
+  const membersPdf = copy === undefined ? {} : { membersPdf: copy.href };
+  if (live.visibility === ItemVisibility.MEMBERS) return copy === undefined ? undefined : { ...words, ...rest, ...membersPdf, membersOnly: true };
+  const pdf = live.visibility === ItemVisibility.PUBLIC ? publicPdfs(live.files)[0] : undefined;
+  return pdf === undefined ? undefined : { ...words, pdf: pdf.href, ...rest, ...membersPdf };
 }
 
 const issueList = (items: readonly ContentItem[], members: boolean) =>
@@ -366,15 +380,32 @@ function newsItemViews(items: readonly ContentItem[], answer: Answer, signIn: st
 /** D4: the reader whose token may go, only with the nwfl enrolee claim; anything but true is no. */
 const withEnroleeClaim = (reader: Reader | undefined): Reader | undefined => (reader?.enrolee === true ? reader : undefined);
 
-export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOptions = {}): LiveData {
+export function liveData(reads: ApiReads, { membersTeasers = false, log = () => {} }: LiveOptions = {}): LiveData {
+  const placed = pagePictures((...args) => reads.getPlacedPicture(...args), { log });
   /** The articles, or undefined when the API could not give them: the issues, there before A14, never wait on them. */
   const articles = (as: Reader | undefined) =>
     reads.listPublishedItems(ContentKind.ARTICLE, ARTICLES_PAGE, as).catch((error: unknown) => {
       if (error instanceof ApiUnavailable) return undefined;
       throw error;
     });
+  /** The newest documents. A whole page with no issue out yet on it (extras, or issues dated later): then the ones behind it too. */
+  const newest = async (as: Reader | undefined): Promise<ContentItem[]> => {
+    const items = await reads.listPublishedItems(ContentKind.DOCUMENT, NEWEST_ISSUES, as);
+    const found = items.length < NEWEST_ISSUES || currentIssue(issueList(items, as !== undefined), todayCentral(new Date())) !== undefined;
+    return found ? items : reads.listPublishedItems(ContentKind.DOCUMENT, YEAR_PAGE, as, MAX_PAGES);
+  };
+  /** Read as the reader, with the token only where it may go; a refused one is asked again, once, as the public. */
+  const asReader = async <T>(given: Reader | undefined, read: (as: Reader | undefined) => Promise<T>): Promise<{ value: T; signedIn: boolean; tokenRefused: boolean }> => {
+    const as = withEnroleeClaim(sendable(given));
+    try {
+      return { value: await read(as), signedIn: as !== undefined, tokenRefused: false };
+    } catch (error) {
+      if (as === undefined || !(error instanceof ApiTokenRefused)) throw error;
+      return { value: await read(undefined), signedIn: false, tokenRefused: true };
+    }
+  };
   /** Both news lists, as the reader, or as the public. */
-  const newsLists = (as: Reader | undefined) => Promise.all([reads.listPublishedItems(ContentKind.DOCUMENT, ISSUES_PAGE, as), articles(as)]);
+  const newsLists = (as: Reader | undefined) => Promise.all([newest(as), articles(as)]);
 
   /**
    * One kind's pieces as the reader may have them (PUBLISH-TRUTH P3), read as /news reads: the token only with the nwfl
@@ -429,9 +460,11 @@ export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOption
         throw error;
       }
       if (found === undefined || !isPublicEvent(found)) return undefined;
-      const event = toEvent(found);
-      const [series, roster] = await Promise.all([event.seriesId ? reads.listSeries() : Promise.resolve([]), reads.getRoster()]);
-      const own = series.find((s) => s.id === event.seriesId);
+      const base = toEvent(found);
+      const [series, roster] = await Promise.all([base.seriesId ? reads.listSeries() : Promise.resolve([]), reads.getRoster()]);
+      const own = series.find((s) => s.id === base.seriesId);
+      const category = own && CATEGORIES[own.category];
+      const event = category === undefined ? base : { ...base, category };
       const office = event.venue?.kind === 'home' ? event.venue.hostOfficeId : event.ownerOfficeId || own?.hostOfficeId;
       return { event, cadence: own?.cadenceLabel ?? '', about: own?.description ?? '', contact: roster.find((o) => o.id === office)?.roleAlias || undefined };
     },
@@ -465,7 +498,16 @@ export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOption
       if (list.tokenRefused) onTokenRefused?.();
       return list.items.slice(0, ANNOUNCEMENTS_SHOWN);
     },
-    issues: async () => issueList(await reads.listPublishedItems(ContentKind.DOCUMENT, ISSUES_PAGE), false),
+    issues: async (given, { onTokenRefused } = {}) => {
+      const { value, signedIn, tokenRefused } = await asReader(given, newest);
+      if (tokenRefused) onTokenRefused?.();
+      return issueList(value, signedIn);
+    },
+    issuesOf: async (years, given) => {
+      const { value, signedIn, tokenRefused } = await asReader(given, (as) => reads.listPublishedItems(ContentKind.DOCUMENT, YEAR_PAGE, as, MAX_PAGES, years));
+      const inYears = (issue: Issue) => Number(issue.period.slice(0, 4)) >= (years.from ?? 0) && Number(issue.period.slice(0, 4)) <= (years.to ?? Infinity);
+      return { issues: issueList(value, signedIn).filter(inYears), member: signedIn && answeredAsMember([value]), tokenRefused };
+    },
 
     news: async (given, { signIn } = {}) => {
       // A bearer the client would not send is no reader: the call goes as the public's, and is shaped so (S5a-1).
@@ -488,6 +530,7 @@ export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOption
         issues: issueList(documents, signedIn),
         items: newsItemViews(listed ?? [], answer, signIn, membersTeasers),
         signedIn,
+        member: answer.member,
         tokenRefused,
         // With no reader, articles that cannot be read are left out, as before /news showed any (NOTE-1).
         itemsUnavailable: listed === undefined && as !== undefined,
@@ -536,5 +579,8 @@ export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOption
         return { ...(await reads.search(query, page)), tokenRefused: true };
       }
     },
+
+    picture: (id, size, given, options) => reads.readPicture(id, size, withEnroleeClaim(sendable(given)), options),
+    pagePictures: (page, given, seriesId) => placed(page, withEnroleeClaim(sendable(given)), seriesId),
   };
 }

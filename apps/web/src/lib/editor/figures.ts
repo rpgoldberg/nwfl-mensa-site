@@ -10,6 +10,7 @@
 import { ApiNotFound, type Reader } from '../api/client';
 import { type EditorApi, EditorRefused, type FreezeHashes, type MembershipFigures, NotAllowed, SignInAgain, type TreasurerFigures } from '../api/editor';
 import { readerAudience } from './issue';
+import { type Look, unconfirmed } from '../not-confirmed';
 
 type Field = (name: string) => string | undefined;
 
@@ -139,7 +140,7 @@ export function planMembership(field: Field): { ok: true; stats: MembershipFigur
 export type FigureSave = { form: 'treasurer'; report: TreasurerFigures } | { form: 'membership'; stats: MembershipFigures };
 export type FigureOutcome =
   | { redirect: string }
-  | { status: number; notice?: string; signIn?: true; gone?: true; unavailable?: true; errors?: { period: string } };
+  | { status: number; notice?: string; look?: Look; signIn?: true; gone?: true; unavailable?: true; errors?: { period: string } };
 
 const CORRECT = 'Nothing was saved: please correct the boxes marked below.';
 
@@ -163,7 +164,7 @@ export async function runFigureSave(api: EditorApi, reader: Reader | undefined, 
     // S-4: the save rule's refusal of the period (a hidden character, too long) goes on the period's own field.
     if (error instanceof EditorRefused && error.reason.startsWith('The period ')) return { status: 400, notice: CORRECT, errors: { period: sentence(error.reason) } };
     if (error instanceof EditorRefused) return { status: 409, notice: `Nothing was saved: ${sentence(error.reason)}` };
-    return { status: 503, unavailable: true, notice: 'Nothing was saved: the site could not reach its records just now. Try again in a few minutes.' };
+    return unconfirmed(error, { href: FIGURE_LINKS[save.form](editionId), label: 'Look at the figures' }) ?? { status: 503, unavailable: true, notice: 'Nothing was saved: the site could not reach its records just now. Try again in a few minutes.' };
   }
 }
 

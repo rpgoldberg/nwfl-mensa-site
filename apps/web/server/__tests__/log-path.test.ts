@@ -15,6 +15,11 @@ describe('accessPath: the path an access line holds', () => {
   const rows: [string, number | undefined, { path: string; path_len?: number; path_cut?: true }][] = [
     // A route's words and its ids, as they were.
     [`/news/${U}`, 200, { path: `/news/${U}` }],
+    // A year of the newsletter, on an answer that found it, and nowhere else.
+    ['/news/2015', 200, { path: '/news/2015' }],
+    ['/news/2015', 404, { path: '/news/*', path_len: 10 }],
+    ['/news/4321', 200, { path: '/news/*', path_len: 10 }],
+    ['/read/2015', 200, { path: '/read/*', path_len: 10 }],
     [`/officer-area/approvals/${U}/publish`, 303, { path: `/officer-area/approvals/${U}/publish` }],
     [`/officer-area/events/${U}_2026-12-15`, 200, { path: `/officer-area/events/${U}_2026-12-15` }],
     [`/events/${U}.ics`, 200, { path: `/events/${U}.ics` }],
@@ -31,6 +36,11 @@ describe('accessPath: the path an access line holds', () => {
     [`/read/${LINK}`, 200, { path: '/read/*', path_len: 32 }],
     [`/out/${LINK}x`, 200, { path: '/out/*', path_len: 32 }],
     [`/out/${LINK.toUpperCase()}`, 200, { path: '/out/*', path_len: 31 }],
+    // A picture's size after its id, one of four words, and nowhere else.
+    [`/pictures/${U}/1024`, 200, { path: `/pictures/${U}/1024` }],
+    [`/pictures/${U}/1024-jpeg`, 503, { path: `/pictures/${U}/1024-jpeg` }],
+    [`/pictures/${U}/2048`, 404, { path: `/pictures/${U}/*`, path_len: 51 }],
+    [`/news/${U}/1024`, 404, { path: `/news/${U}/*`, path_len: 47 }],
     // A UUID in capitals is a UUID.
     [`/news/${U.toUpperCase()}`, 200, { path: `/news/${U.toUpperCase()}` }],
     // An occurrence is a UUID and a calendar date; anything else after the UUID is masked.
@@ -185,7 +195,7 @@ describe('ROUTE_WORDS: the words a logged path may keep', () => {
       .filter((r) => r.includes('['));
     expect(params.length).toBeGreaterThan(10);
     expect(Object.keys(PARAM_ROUTES).sort()).toEqual([...new Set(params)].sort());
-    for (const shape of Object.values(PARAM_ROUTES)) expect(['uuid', 'occurrence', 'link']).toContain(shape);
+    for (const shape of Object.values(PARAM_ROUTES)) expect(['uuid', 'occurrence', 'link', 'year']).toContain(shape);
   });
 
   it('holds no word that is an address, a run of five digits or a space', () => {

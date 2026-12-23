@@ -21,8 +21,8 @@ describe('SECTIONS (R1)', () => {
     }
   });
 
-  it('prerenders About, Join and Governance only', () => {
-    expect(SECTIONS.filter((s) => s.prerender).map((s) => s.path)).toEqual(['/about', '/join', '/governance']);
+  it('prerenders Governance only', () => {
+    expect(SECTIONS.filter((s) => s.prerender).map((s) => s.path)).toEqual(['/governance']);
   });
 
   it('heads the calendar and the newsletter with their nav words, Events and News', () => {

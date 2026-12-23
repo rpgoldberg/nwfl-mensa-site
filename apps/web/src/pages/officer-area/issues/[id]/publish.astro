@@ -4,6 +4,7 @@
 // publishes (PublishEdition); the API checks again (frozen under the sign-off, both finals stored, gate-passed,
 // current, none being made). After it, the page links the published issue in the site's reader (/read/<file>),
 // which anyone may open. Not signed in: sign in first (303). Nobody else: 403. Private, no-store.
+import LookFirst from '../../../../components/LookFirst.astro';
 import PasswordNote from '../../../../components/PasswordNote.astro';
 import Unavailable from '../../../../components/Unavailable.astro';
 import Base from '../../../../layouts/Base.astro';
@@ -76,7 +77,7 @@ const done = doneLine(Astro.url.searchParams);
     </>
   )}
   {problem === 'unavailable' && <Unavailable what="This issue" />}
-  {outcome?.notice && <p class="notice" role="alert">{outcome.notice}</p>}
+  {outcome?.notice && <p class="notice" role="alert">{outcome.notice} <LookFirst look={outcome.look} /></p>}
   {done && !outcome && <p class="notice" role="status">{done}</p>}
   {check && edition && (
     <>

@@ -33,6 +33,7 @@ import { traceInterceptor } from '../../../server/trace.mjs';
 import { timestampDate } from '@bufbuild/protobuf/wkt';
 import { type ContentItem, ContentKind, ContentService, LinkTargetKind, LinkTargetStatus, PublishedItemOrder, type ReadFileResponse } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { type EventOccurrence, type EventSeries, EventService } from '../../gen/nwfl/mensa/v1/event_pb.js';
+import { PicturePlace, PictureService, PictureSize, type PlacedPicture } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
 import type { Office } from '../../gen/nwfl/mensa/v1/roster_pb.js';
 import { type SearchHit, SearchService } from '../../gen/nwfl/mensa/v1/search_pb.js';
 
@@ -120,10 +121,53 @@ export class ApiNotFound extends Error {
   }
 }
 
+/** The sizes of an event picture, by their name in its address (src/pages/pictures). */
+export const PICTURE_SIZES = ['512', '1024', '1600', '1024-jpeg'] as const;
+export type PictureSizeName = (typeof PICTURE_SIZES)[number];
+const PICTURE_SIZE: Record<PictureSizeName, PictureSize> = { 512: PictureSize.WEBP_512, 1024: PictureSize.WEBP_1024, 1600: PictureSize.WEBP_1600, '1024-jpeg': PictureSize.JPEG_1024 };
+/** The places on the pages that show a picture (src/lib/page-pictures.ts). */
+export type PlaceName = 'home' | 'about-first' | 'about-second' | 'join' | 'event';
+const PLACE: Record<PlaceName, PicturePlace> = { home: PicturePlace.HOME, 'about-first': PicturePlace.ABOUT_FIRST, 'about-second': PicturePlace.ABOUT_SECOND, join: PicturePlace.JOIN, event: PicturePlace.EVENT };
+/** The longest a page waits to hear which picture it shows. */
+export const PLACED_TIMEOUT_MS = 700;
+/** The API gives out no larger copy. */
+const PICTURE_MAX_BYTES = 4 * 1024 * 1024;
+/** How long one copy may take from the API. */
+export const PICTURE_TIMEOUT_MS = 15_000;
+
+export interface PictureInfo {
+  type: string;
+  size: number;
+  /** Of its bytes, in hexadecimal. */
+  sha256: string;
+  membersOnly: boolean;
+}
+
+/**
+ * A picture as the reader may have it now. `unchanged`: they have these bytes already. `no_room`: there was no memory for
+ * them, and the call was let go. `busy`: the API has no place just now. `left`: the reader went away. Not theirs, taken
+ * down and unknown are all `not_found`.
+ */
+export type PictureRead = { kind: 'picture'; info: PictureInfo; bytes: Buffer } | { kind: 'unchanged' | 'no_room'; info: PictureInfo } | { kind: 'not_found' | 'busy' | 'left' };
+
+export interface PictureOptions {
+  /** The sha256 of the bytes the reader has, if any. */
+  known?: string | undefined;
+  signal?: AbortSignal | undefined;
+  /** Whether so many bytes may be taken in: asked once, before the first. */
+  room: (bytes: number) => boolean;
+}
+
 /** API_URL (http: or https:, the bare origin) and API_TIMEOUT_MS (1 to 60000, default 3000): server/api-setup.mjs, shared with the machine route. */
 export { apiSetup } from '../../../server/api-setup.mjs';
 
 /** What the site reads, and nothing it could write with. */
+/** Years of the newsletter's issues, by the first month of each; an end left out is open. */
+export interface Years {
+  from?: number;
+  to?: number;
+}
+
 export interface ApiReads {
   listOccurrences(from: string, to: string): Promise<EventOccurrence[]>;
   /** Rejects with ApiNotFound when the API has no such event. */
@@ -132,27 +176,38 @@ export interface ApiReads {
   getRoster(): Promise<Office[]>;
   /**
    * With a reader, as them (A14); a refused token rejects with ApiTokenRefused. `pages` (PUBLISH-TRUTH P5): how many
-   * pages to read at most, each after the last by its page token; one when not given.
+   * pages to read at most, each after the last by its page token; one when not given. `years`: only the
+   * newsletter's issues and extras of these years, both included; an API that does not know it leaves none out.
    */
-  listPublishedItems(kind: ContentKind, pageSize: number, as?: Reader, pages?: number): Promise<ContentItem[]>;
+  listPublishedItems(kind: ContentKind, pageSize: number, as?: Reader, pages?: number, years?: Years): Promise<ContentItem[]>;
   /** With a reader, as them (A14); a refused token rejects with ApiTokenRefused. */
   readFile(id: string, as?: Reader): Promise<FileRead>;
   /** LINKS L4. With a reader, as them; a refused token rejects with ApiTokenRefused. */
   getLinkTarget(id: string, as?: Reader): Promise<LinkRead>;
   /** ARCHIVE-SEARCH. `page` is 1-based. With a reader, as them; a refused token rejects with ApiTokenRefused. */
   search(query: string, page: number, as?: Reader): Promise<SearchRead>;
+  /** A picture's copy, whole. With a reader, as them; a refused token rejects with ApiTokenRefused. */
+  readPicture(id: string, size: PictureSizeName, as: Reader | undefined, options: PictureOptions): Promise<PictureRead>;
+  /**
+   * The picture at a place for the public, or the reader; `seriesId` for an event's, '' otherwise. Logs nothing: the
+   * page goes on without one, and page-pictures.ts says so once. A refused token rejects with ApiTokenRefused.
+   */
+  getPlacedPicture(place: PlaceName, seriesId: string, as?: Reader): Promise<PlacedPicture | undefined>;
 }
 
 const codeName = (code: Code) => Code[code].replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
 
 const protoDate = (iso: string) => ({ year: Number(iso.slice(0, 4)), month: Number(iso.slice(5, 7)), day: Number(iso.slice(8, 10)) });
 
-/** The reads over one HTTP/2 connection to the API. `log` takes one JSON line. */
+/** The reads over one HTTP/2 connection to the API, and pictures over another. `log` takes one JSON line. */
 export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiReads {
-  const transport = createGrpcTransport({ baseUrl: config.baseUrl, defaultTimeoutMs: config.timeoutMs, readMaxBytes: READ_MAX_BYTES, interceptors: [traceInterceptor] });
+  const connection = () => createGrpcTransport({ baseUrl: config.baseUrl, defaultTimeoutMs: config.timeoutMs, readMaxBytes: READ_MAX_BYTES, interceptors: [traceInterceptor] });
+  const transport = connection();
   const events = createClient(EventService, transport);
   const content = createClient(ContentService, transport);
   const searches = createClient(SearchService, transport);
+  // Pictures use a connection of their own.
+  const pictures = createClient(PictureService, connection());
 
   const call = async <T>(rpc: string, run: () => Promise<T>, notFound = false, bearer = false): Promise<T> => {
     try {
@@ -236,6 +291,65 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
     }
   };
 
+  const readPicture = async (id: string, size: PictureSizeName, as: Reader | undefined, { known, signal, room }: PictureOptions): Promise<PictureRead> => {
+    const headers = authorization(as);
+    const wrong = (why: string) => new ConnectError(why, Code.DataLoss);
+    try {
+      return await call(
+        'ReadPicture',
+        async (): Promise<PictureRead> => {
+          try {
+            const messages = pictures.readPicture(
+              { pictureId: id, size: PICTURE_SIZE[size], knownSha256: Buffer.from(known ?? '', 'hex') },
+              { ...(signal ? { signal } : {}), timeoutMs: PICTURE_TIMEOUT_MS, ...(headers ? { headers } : {}) },
+            );
+            let info: PictureInfo | undefined;
+            let bytes = Buffer.alloc(0);
+            let at = 0;
+            // Returning before its end lets the call go.
+            for await (const { part } of messages) {
+              if (info === undefined) {
+                if (part.case !== 'info') throw wrong('the answer did not start with its info');
+                const { mimeType, sizeBytes, sha256, membersOnly, unchanged } = part.value;
+                if (!/^image\/(?:webp|jpeg)$/.test(mimeType) || sizeBytes < 1n || sizeBytes > BigInt(PICTURE_MAX_BYTES) || sha256.length !== 32 || (unchanged && known === undefined)) throw wrong('the info is no picture’s');
+                info = { type: mimeType, size: Number(sizeBytes), sha256: Buffer.from(sha256).toString('hex'), membersOnly };
+                if (unchanged) return { kind: 'unchanged', info };
+                if (!room(info.size)) return { kind: 'no_room', info };
+                bytes = Buffer.alloc(info.size);
+                continue;
+              }
+              if (part.case !== 'chunk' || at + part.value.length > info.size) throw wrong('not the bytes the info said');
+              bytes.set(part.value, at);
+              at += part.value.length;
+            }
+            if (info === undefined || at !== info.size) throw wrong('the answer ended early');
+            return { kind: 'picture', info, bytes };
+          } catch (error) {
+            // Neither is a failure: the reader went away, or waits their turn.
+            if (signal?.aborted === true) return { kind: 'left' };
+            if (ConnectError.from(error).code === Code.ResourceExhausted) return { kind: 'busy' };
+            throw error;
+          }
+        },
+        true,
+        headers !== undefined,
+      );
+    } catch (error) {
+      if (error instanceof ApiNotFound) return { kind: 'not_found' };
+      throw error;
+    }
+  };
+
+  const getPlacedPicture = async (place: PlaceName, seriesId: string, as?: Reader): Promise<PlacedPicture | undefined> => {
+    const headers = authorization(as);
+    try {
+      return (await pictures.getPlacedPicture({ place: PLACE[place], seriesId }, { timeoutMs: PLACED_TIMEOUT_MS, ...(headers ? { headers } : {}) })).picture;
+    } catch (error) {
+      if (headers !== undefined && ConnectError.from(error).code === Code.Unauthenticated) throw new ApiTokenRefused('GetPlacedPicture');
+      throw new ApiUnavailable('GetPlacedPicture');
+    }
+  };
+
   const getLinkTarget = async (id: string, as?: Reader): Promise<LinkRead> => {
     const headers = authorization(as);
     try {
@@ -294,6 +408,8 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
 
   return {
     readFile,
+    readPicture,
+    getPlacedPicture,
     getLinkTarget,
     search,
     listOccurrences: (from, to) =>
@@ -301,7 +417,7 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
     getOccurrence: (id) => call('GetOccurrence', async () => (await events.getOccurrence({ id })).occurrence, true),
     listSeries: () => call('ListSeries', async () => (await events.listSeries({ includeInactive: false })).series),
     getRoster: () => call('GetRoster', async () => (await content.getRoster({})).offices),
-    listPublishedItems: (kind, pageSize, as, pages = 1) => {
+    listPublishedItems: (kind, pageSize, as, pages = 1, years = {}) => {
       const headers = authorization(as);
       // The documents hold the newsletter's issues, and an older issue is loaded long after it was printed: asked for by
       // issue date, the current one is always on the first page. An API that does not know the order leaves it as it was.
@@ -312,11 +428,13 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
           const items: ContentItem[] = [];
           let pageToken = '';
           for (let page = 0; page < pages; page++) {
-            const got = await content.listPublishedItems({ kind, pageSize, pageToken, order }, headers ? { headers } : {});
+            const got = await content.listPublishedItems({ kind, pageSize, pageToken, order, issueYearFrom: years.from ?? 0, issueYearTo: years.to ?? 0 }, headers ? { headers } : {});
             items.push(...got.items);
             pageToken = got.nextPageToken;
             if (pageToken === '') break;
           }
+          // The list of some years is whole or it is none: a page never shows a part of it as all there is.
+          if (pageToken !== '' && (years.from !== undefined || years.to !== undefined)) throw new Error('more than the pages asked for');
           return items;
         },
         false,
@@ -338,5 +456,7 @@ export function unavailableReads(): ApiReads {
     readFile: fail('ReadFile'),
     getLinkTarget: fail('GetLinkTarget'),
     search: fail('Search'),
+    readPicture: fail('ReadPicture'),
+    getPlacedPicture: fail('GetPlacedPicture'),
   };
 }

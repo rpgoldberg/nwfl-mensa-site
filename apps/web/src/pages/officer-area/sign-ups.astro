@@ -66,6 +66,7 @@
 // script: each step is a form post, answered with a page or a 303 back here. Astro's origin check
 // refuses a cross-site post first; the body is capped and must be a form (src/lib/form.ts).
 import EarlierClaim from '../../components/EarlierClaim.astro';
+import LookFirst from '../../components/LookFirst.astro';
 import PasswordNote from '../../components/PasswordNote.astro';
 import Unavailable from '../../components/Unavailable.astro';
 import Base from '../../layouts/Base.astro';
@@ -73,6 +74,7 @@ import { DecisionRefused, MembershipSignInAgain, type LateCheck, type PendingSig
 import { markUnavailable, signInFirst } from '../../lib/api/page';
 import { runtimeDeps } from '../../lib/auth/flow';
 import { readForm } from '../../lib/form';
+import { unconfirmed } from '../../lib/not-confirmed';
 import {
   CHECK_AWAITED,
   DECISION_REFUSED,
@@ -114,6 +116,9 @@ const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
 /** Three short fields. */
 const MAX_FORM_BYTES = 4 * 1024;
 
+/** What each step does, when it could not be confirmed. */
+const STEP_DONE = { approve: 'approved', reject: 'rejected', reopen: 'reopened', seen: 'saved' } as const;
+
 const session = Astro.locals.session;
 // Never stored by a shared cache (fix 1, src/lib/api/page.ts signInFirst).
 if (!session) return signInFirst(SIGN_IN);
@@ -129,6 +134,8 @@ let confirming: DecisionForm | undefined;
 /** A decision the API refused, with its form: VET fix 1 tells a missing confirmation from a closed sign-up once the queue is read. */
 let refusedBy: { reason: 'own' | 'closed' | 'changed'; form: DecisionForm } | undefined;
 let problem: 'sign-in' | 'unavailable' | 'form' | undefined;
+/** A change that may have been made: the page below is read after it. */
+let unsure: ReturnType<typeof unconfirmed>;
 
 if (Astro.request.method === 'POST') {
   const read = await readForm(Astro.request, MAX_FORM_BYTES);
@@ -159,7 +166,8 @@ if (Astro.request.method === 'POST') {
         refusedBy = { reason: error.reason, form: parsed.value };
         Astro.response.status = 409;
       } else {
-        problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
+        unsure = unconfirmed(error, { href: HERE, label: 'Look at the sign-ups', note: 'One that no longer waits there was decided.' }, STEP_DONE[parsed.value.decision]);
+        if (unsure === undefined) problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
       }
     }
   }
@@ -190,7 +198,7 @@ if (api !== undefined && reader !== undefined) {
 } else {
   problem ??= api === undefined ? 'unavailable' : 'sign-in';
 }
-if (problem === 'unavailable') markUnavailable(Astro.response);
+if (problem === 'unavailable' || unsure !== undefined) markUnavailable(Astro.response);
 // The step before a rejection is on the card as it was shown too: changed since, that is said first.
 if (confirming?.decision === 'reject' && confirming.shown !== undefined) {
   const card = requests?.find((r) => r.requestId === confirming?.requestId);
@@ -223,6 +231,7 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
   {problem === 'form' && <p class="notice" role="alert">Nothing was changed: send the form again from the list below.</p>}
   {problem === 'sign-in' && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>, then try again.</p>}
   {problem === 'sign-in' && <PasswordNote />}
+  {unsure && <p class="notice" role="alert">{unsure.notice} <LookFirst look={unsure.look} /></p>}
   {problem === 'unavailable' && <Unavailable what="The sign-up list" />}
 
   {reopening ? (

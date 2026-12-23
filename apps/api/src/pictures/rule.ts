@@ -58,11 +58,14 @@ export function ruleHandlers({ db }: { db: Db }) {
         const [people, names] = [PEOPLE.get(request.people), NAMES.get(request.names)];
         if (people === undefined || names === undefined) throw new ConnectError('answer both: people in pictures, and names under them', Code.InvalidArgument);
         try {
-          await inTransaction(db, (client) => client.query(`SELECT picture_rule_set($1, $2, $3, $4, $5)`, [people, names, caller.subject, [...caller.groups], traceId()]));
+          // Read before it is saved: nothing after that can fail and say that it was not.
+          return await inTransaction(db, async (client) => {
+            await client.query(`SELECT picture_rule_set($1, $2, $3, $4, $5)`, [people, names, caller.subject, [...caller.groups], traceId()]);
+            return { rule: await readPictureRule(client) };
+          });
         } catch (error) {
           throw dbError(error);
         }
-        return { rule: await readPictureRule(db) };
       },
   } satisfies Partial<ServiceImpl<typeof PictureService>>;
 }

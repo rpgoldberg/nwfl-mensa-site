@@ -463,6 +463,16 @@ export declare type SaveSeriesRequest = Message<"nwfl.mensa.v1.SaveSeriesRequest
    * @generated from field: optional bool active = 2;
    */
   active?: boolean | undefined;
+
+  /**
+   * For a new one only: the id it gets, a version 4 UUID made by the page that
+   * holds the form. Sent again with the same id, nothing is written and the
+   * answer is what is stored (already). An id in use that is not the caller's
+   * own is FAILED_PRECONDITION. Empty: the database gives one.
+   *
+   * @generated from field: string new_id = 3;
+   */
+  newId: string;
 };
 
 /**
@@ -479,6 +489,13 @@ export declare type SaveSeriesResponse = Message<"nwfl.mensa.v1.SaveSeriesRespon
    * @generated from field: nwfl.mensa.v1.EventSeries series = 1;
    */
   series?: EventSeries | undefined;
+
+  /**
+   * The id of new_id was used by this caller before: nothing was written now.
+   *
+   * @generated from field: bool already = 2;
+   */
+  already: boolean;
 };
 
 /**
@@ -506,6 +523,16 @@ export declare type SaveOccurrenceRequest = Message<"nwfl.mensa.v1.SaveOccurrenc
    * @generated from field: bool venue_decided_later = 2;
    */
   venueDecidedLater: boolean;
+
+  /**
+   * For a new one only: the id it gets, a version 4 UUID made by the page that
+   * holds the form. Sent again with the same id, nothing is written and the
+   * answer is what is stored (already). An id in use that is not the caller's
+   * own is FAILED_PRECONDITION. Empty: the database gives one.
+   *
+   * @generated from field: string new_id = 3;
+   */
+  newId: string;
 };
 
 /**
@@ -522,6 +549,13 @@ export declare type SaveOccurrenceResponse = Message<"nwfl.mensa.v1.SaveOccurren
    * @generated from field: nwfl.mensa.v1.EventOccurrence occurrence = 1;
    */
   occurrence?: EventOccurrence | undefined;
+
+  /**
+   * The id of new_id was used by this caller before: nothing was written now.
+   *
+   * @generated from field: bool already = 2;
+   */
+  already: boolean;
 };
 
 /**
