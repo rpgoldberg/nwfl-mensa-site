@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { type WrappedPdfiumModule, init } from '@embedpdf/pdfium';
 import { type BoxKind, LABEL_EMS, MIN_LABEL_PT, isLabel, labelFor } from './labels.js';
 import type { Box, PageChar, Region, TextObject } from './match.js';
+import { stripJpeg } from './jpeg.js';
 
 type Module = WrappedPdfiumModule;
 
@@ -161,6 +162,17 @@ export class Document {
   }
 }
 
+/** A JPEG without its notes; anything else, or one that cannot be read, as it is. */
+export function withoutNotes(data: Uint8Array, dropped: Uint8Array[] = []): Uint8Array {
+  if (data[0] !== 0xff || data[1] !== 0xd8) return data;
+  try {
+    return stripJpeg(data, dropped);
+  } catch {
+    dropped.length = 0;
+    return data;
+  }
+}
+
 export class Page {
   /** Each text object in a form XObject, as labelReading found it: the matrix from its space to the page's. */
   private readonly formMatrix = new Map<number, Matrix>();
@@ -195,14 +207,20 @@ export class Page {
 
   /** Whether a picture (from 0, in pictureContents' order) is a stencil: one bit a pixel and no colours of its own, painted through in the colour set on the page. */
   isStencil(n: number): boolean {
+    const object = this.imageObjects().reverse()[n]?.object;
+    const known = object === undefined ? undefined : this.metadata(object);
+    return known === undefined || (known.bits === 1 && known.space === 0);
+  }
+
+  /** A picture's bits a pixel and colour space (0 is none known); nothing when PDFium cannot tell. */
+  private metadata(object: number): { bits: number; space: number } | undefined {
     const m = this.m;
-    // FPDF_IMAGEOBJ_METADATA: width, height, two resolutions, bits a pixel, colour space (0 is none known), marked content.
+    // FPDF_IMAGEOBJ_METADATA: width, height, two resolutions, bits a pixel, colour space, marked content.
     const at = rt(m).wasmExports.malloc(28);
     try {
-      const object = this.imageObjects().reverse()[n]?.object;
-      if (object === undefined || !m.FPDFImageObj_GetImageMetadata(object, this.handle, at)) return true;
-      const [bits, space] = new Uint32Array(rt(m).HEAPU8.buffer, at + 16, 2);
-      return bits === 1 && space === 0;
+      if (!m.FPDFImageObj_GetImageMetadata(object, this.handle, at)) return undefined;
+      const [bits = 0, space = 0] = new Uint32Array(rt(m).HEAPU8.buffer, at + 16, 2);
+      return { bits, space };
     } finally {
       rt(m).wasmExports.free(at);
     }
@@ -220,7 +238,8 @@ export class Page {
 
   /**
    * Every picture the page draws, at any depth, in the order it draws them: its bounds, its size ("96x48"), and its content as a SHA-256 of its
-   * size in pixels and its data (a JPEG or the like as it is stored, any other unpacked, so another packing is the same picture).
+   * size in pixels and its data, so the same picture packed another way is the same: a JPEG as it is stored but for its notes, one
+   * with one bit a dot by its dots (a fax too), any other unpacked.
    */
   pictureContents(): Array<{ box: Box; sha256: string; size: string }> {
     const m = this.m;
@@ -234,7 +253,10 @@ export class Page {
           m.FPDFImageObj_GetImagePixelSize(object, at, at + 4);
           m.FPDFImageObj_GetImageDataDecoded(object, at + 8, size);
           const [width = 0, height = 0] = new Uint32Array(rt(m).HEAPU8.slice(at, at + 8).buffer);
-          return { box, size: `${width}x${height}`, sha256: createHash('sha256').update(rt(m).HEAPU8.subarray(at, at + 8 + size)).digest('hex') };
+          const hash = createHash('sha256').update(rt(m).HEAPU8.subarray(at, at + 8));
+          const dots = this.metadata(object)?.bits === 1 ? this.pixelsOf(object) : null;
+          const data = dots?.rgba ?? rt(m).HEAPU8.subarray(at + 8, at + 8 + size);
+          return { box, size: `${width}x${height}`, sha256: hash.update(withoutNotes(data)).digest('hex') };
         } finally {
           rt(m).wasmExports.free(at);
         }
@@ -246,9 +268,13 @@ export class Page {
    * green, blue and alpha. Its own pixels: no matrix, clip or soft mask is applied. Null when PDFium cannot decode it.
    */
   picturePixels(n: number): { width: number; height: number; rgba: Uint8Array } | null {
-    const m = this.m;
     const object = this.imageObjects().reverse()[n]?.object;
-    const bitmap = object === undefined ? 0 : m.FPDFImageObj_GetBitmap(object);
+    return object === undefined ? null : this.pixelsOf(object);
+  }
+
+  private pixelsOf(object: number): { width: number; height: number; rgba: Uint8Array } | null {
+    const m = this.m;
+    const bitmap = m.FPDFImageObj_GetBitmap(object);
     if (bitmap === 0) return null;
     try {
       const [width, height, stride] = [m.FPDFBitmap_GetWidth(bitmap), m.FPDFBitmap_GetHeight(bitmap), m.FPDFBitmap_GetStride(bitmap)];

@@ -519,6 +519,10 @@ it brings along: its masks, its alternates, the soft mask it is drawn under. It
 may stay where the members PDF draws it and nobody claims it, as a logo does on
 another page (`src/load/pictures.ts`).
 
+A picture is compared by its pixels' data, not by its packing: a JPEG without its
+notes is the same picture, and so is a fax written as plain dots. Notes that the
+members picture does not have are refused.
+
 What the loader cannot see, so people look at the pages before a bundle is made:
 
 - whether a painted area covers all it should, and what a painted scan shows;

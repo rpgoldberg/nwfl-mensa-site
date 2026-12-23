@@ -1,6 +1,7 @@
 // Every picture stored in a bundle's two PDFs, wherever it hides (src/load/pictures.ts): the public PDF stores
 // none that the members PDF has not, and none that was taken out or painted, nor its masks. No database; all made up.
 import { PDFDocument, PDFName, type PDFPage, type PDFRef, StandardFonts } from '@cantoo/pdf-lib';
+import jpeg from 'jpeg-js';
 import { describe, expect, it } from 'vitest';
 import { type Cut, checkFiles, readPages } from '../../src/load/files.js';
 import { StoredPictures } from '../../src/load/pictures.js';
@@ -205,6 +206,83 @@ describe('a picture the members PDF does not have', () => {
     expect(await check(await scan(37), await scan(37, 37), cuts)).toBe('loaded');
     expect(await check(await scan(37), await scan(38, 37), cuts)).toBe(STILL);
     expect(await check(await scan(37), await scan(38, 39), cuts)).toBe(NEW);
+  });
+});
+
+describe('a picture written anew with the same pixels', () => {
+  const photo = (seed: number): Uint8Array => jpeg.encode({ width: SIDE, height: SIDE, data: Buffer.from(Uint8Array.from({ length: SIDE * SIDE * 4 }, (_v, i) => (i % 4 === 3 ? 255 : (i * seed) % 200))) }, 90).data;
+  /** A JPEG with one more segment after its first: a note, or what its colours need. */
+  const withSegment = (data: Uint8Array, marker: number, text: string): Uint8Array => {
+    const body = Buffer.from(text, 'latin1');
+    return Buffer.concat([data.subarray(0, 2), Buffer.from([0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 255]), body, data.subarray(2)]);
+  };
+  const photoPage = (data: Uint8Array, drawn = true) => pdf((doc, one) => {
+    const ref = doc.context.register(doc.context.stream(data, { ...IMAGE, ColorSpace: 'DeviceRGB', Filter: 'DCTDecode' }));
+    if (!drawn) return;
+    one.node.setXObject(PDFName.of('P'), ref);
+    draw(doc, one, at(60, 'P'));
+  });
+  const NOTED = 'LoadError: the public PDF stores a picture with notes that the members PDF does not have';
+
+  it('is the same without the notes a photo carries; notes of its own are refused', async () => {
+    const plain = photo(3);
+    const [exif, remark] = [withSegment(plain, 0xe1, 'Exif made up'), withSegment(plain, 0xfe, 'made up')];
+    expect(await check(await photoPage(exif), await photoPage(plain), [])).toBe('loaded');
+    expect(await check(await photoPage(remark), await photoPage(plain), [])).toBe('loaded');
+    expect(await check(await photoPage(exif), await photoPage(exif), [])).toBe('loaded');
+    expect(await check(await photoPage(plain), await photoPage(exif), [])).toBe(NOTED);
+    expect(await check(await photoPage(exif), await photoPage(remark), [])).toBe(NOTED);
+    // Some of them may stay, and what lies past the end of a photo is a note too.
+    expect(await check(await photoPage(withSegment(exif, 0xfe, 'made up')), await photoPage(remark), [])).toBe('loaded');
+    expect(await check(await photoPage(plain), await photoPage(Buffer.concat([plain, Buffer.from('made up')])), [])).toBe(NOTED);
+    // Taken out, it may not stay without its notes either.
+    expect(await check(await photoPage(exif), await photoPage(plain, false))).toBe(STILL);
+  });
+
+  it('is another one when what its colours need, or its pixels, differ', async () => {
+    const plain = photo(3);
+    const OTHER = 'LoadError: page 1 of the public PDF has 1 picture that the members page does not have';
+    expect(await check(await photoPage(plain), await photoPage(photo(5)), [])).toBe(OTHER);
+    expect(await check(await photoPage(withSegment(plain, 0xe2, 'ICC_PROFILE\0made up')), await photoPage(plain), [])).toBe(OTHER);
+    expect(await check(await photoPage(withSegment(plain, 0xe2, 'other')), await photoPage(plain), [])).toBe('loaded');
+    expect(await check(await photoPage(withSegment(plain, 0xee, 'Adobe made up')), await photoPage(plain), [])).toBe(OTHER);
+  });
+
+  /** Ten dots by two, coded as a fax (Group 4): a row of white, and one with dots 2 to 4 black. By T.6: V0; then horizontal, white 2, black 3, V0. */
+  const FAX = Uint8Array.from([0b1_001_0111, 0b10_1_00000, 0b00000001, 0b00000000, 0b00010000]);
+  /** The same as plain bits, white is 1, with `pad` in the six bits past each row. */
+  const bits = (second = [0b11000111, 0b11000000], pad = 0) => Uint8Array.from([0xff, 0xc0 | pad, second[0]!, second[1]! | pad]);
+  const small = (more: object) => ({ ...IMAGE, Width: 10, Height: 2, BitsPerComponent: 1, ...more });
+  const fax = (doc: Doc, more: object = {}) => doc.context.register(doc.context.stream(FAX, small({ Filter: 'CCITTFaxDecode', DecodeParms: { K: -1, Columns: 10, Rows: 2 }, ...more })));
+  const plainBits = (doc: Doc, data = bits(), more: object = {}) => doc.context.register(doc.context.flateStream(data, small(more)));
+  const page = (picture: (doc: Doc) => PDFRef | undefined, stored?: (doc: Doc) => PDFRef) => pdf((doc, one) => {
+    const ref = picture(doc);
+    stored?.(doc);
+    if (ref === undefined) return;
+    one.node.setXObject(PDFName.of('P'), ref);
+    draw(doc, one, at(60, 'P'));
+  });
+
+  it('is the same for a fax written as plain dots, on a page', async () => {
+    const members = await page((doc) => fax(doc));
+    expect(await check(members, await page((doc) => plainBits(doc)), [])).toBe('loaded');
+    expect(await check(members, await page((doc) => plainBits(doc, bits(undefined, 0x3f))), [])).toBe('loaded');
+    expect(await check(members, await page((doc) => plainBits(doc, bits([0b11001111, 0b11000000]))), [])).toMatch(/page 1 of the public PDF has 1 picture that/);
+  });
+
+  it('is the same for a fax written as plain dots, as a mask', async () => {
+    const masked = (mask: (doc: Doc) => PDFRef) => page((doc) => image(doc, pixels(11), { Mask: mask(doc) }));
+    const stencil = { ImageMask: true, ColorSpace: null };
+    const members = await masked((doc) => fax(doc, stencil));
+    expect(await check(members, await masked((doc) => plainBits(doc, bits(), stencil)), [])).toBe('loaded');
+    expect(await check(members, await masked((doc) => plainBits(doc, bits([0b11001111, 0b11000000]), stencil)), [])).toBe(NEW);
+    expect(await check(members, await page(() => undefined, (doc) => plainBits(doc, bits(), stencil)))).toBe(STILL);
+  });
+
+  it('is compared as stored when a fax cannot be read', async () => {
+    const broken = (doc: Doc) => fax(doc, { Width: 0 });
+    expect(await check(await page(() => undefined, broken), await page(() => undefined, broken), [])).toBe('loaded');
+    expect(await check(await page(() => undefined, broken), await page(() => undefined, (doc) => plainBits(doc)), [])).toBe(NEW);
   });
 });
 
