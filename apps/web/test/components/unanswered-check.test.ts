@@ -248,3 +248,21 @@ describe('an answer that came after an approval by hand', () => {
     expect((await open({}, { decision: 'seen', request: ID })).text).toContain('Nothing was changed: another approver has already cleared this answer.');
   });
 });
+
+// Three people on one number: every card shows the two others. A screen reader lists the parts of a page by their names,
+// so each says whose claim it is and on whose card, never by the display name alone.
+describe('several cards with other claims', () => {
+  it('gives every claim a name of its own, two people of one display name among them', async () => {
+    const who = (n: number) => ({ displayName: n === 3 ? 'Sam Same' : 'Pat Same', email: `p${n}@example.org`, membershipNumber: '000033001', verification: 'not_found' as const });
+    const other = (...of: number[]) => ({ otherClaims: of.map(who) });
+    const card = (n: number, more: object): PendingSignup => ({ ...SIGNUP, ...who(n), requestId: `6a1f0c8e-1b2c-4d3e-8f40-5a6b7c8d9e0${n}`, ...more });
+    const { main } = await open({ requests: [card(1, { ...other(3), earlierClaim: who(2) }), card(2, other(1, 3)), card(3, { ...other(2), earlierClaim: who(1) })] });
+    const names = [...main.matchAll(/<section class="earlier-claim" aria-label="([^"]*)"/g)].map((m) => m[1]);
+    expect(names).toHaveLength(6);
+    expect(new Set(names).size).toBe(6);
+    expect(names[0]).toBe('The earlier claim on the number of Pat Same, p1@example.org: Pat Same, p2@example.org');
+    expect(names[1]).toBe('Another claim on the number of Pat Same, p1@example.org: Sam Same, p3@example.org');
+    // What everybody reads stays short.
+    expect([...main.matchAll(/<h3[^>]*>([^<]*)<\/h3>/g)].map((m) => m[1])).toEqual(expect.arrayContaining(['The earlier claim', 'Another claim on this number']));
+  });
+});

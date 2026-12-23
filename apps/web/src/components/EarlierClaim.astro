@@ -8,18 +8,20 @@ import { claimFacts, nameChangedText, typedFacts } from '../lib/signup';
 
 interface Props {
   claim: EarlierClaim | undefined;
-  /** The heading's id, one to a claim. */
-  id: string;
-  /** The earlier claim the check named; or any other claim on the same number. */
-  heading?: string;
+  /** Whose card it is on. */
+  of: { displayName: string; email: string };
+  /** Not the earlier claim the check named, but any other on the same number. */
+  other?: true;
 }
-const { claim, id, heading = 'The earlier claim' } = Astro.props;
+const { claim, of, other } = Astro.props;
 const shown = claim && !claim.closed && (claim.displayName !== '' || typedFacts(claim).length > 0) ? claim : undefined;
 const changed = shown && nameChangedText(shown);
+// One name to a claim on the page, for a screen reader's list of its parts: whose claim, and on whose card.
+const label = `${other ? 'Another claim' : 'The earlier claim'} on the number of ${of.displayName}, ${of.email}${shown?.displayName ? `: ${[shown.displayName, shown.email].filter(Boolean).join(', ')}` : ''}`;
 ---
 {shown && (
-  <section class="earlier-claim" aria-labelledby={id}>
-    <h3 id={id}>{heading}</h3>
+  <section class="earlier-claim" aria-label={label}>
+    <h3>{other ? 'Another claim on this number' : 'The earlier claim'}</h3>
     {shown.displayName && <p class="earlier-claim__who"><b>{shown.displayName}</b><br />{shown.email}</p>}
     <dl class="facts facts--grid">
       {[...typedFacts(shown), ...claimFacts(shown)].map(([label, value]) => <div><dt>{label}</dt><dd>{value}</dd></div>)}

@@ -283,8 +283,8 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
             ) : (
               <p class="notice" role="note" id={`signup-others-${i}`}><strong>One number, one member:</strong> {shared.waiting}</p>
             ))}
-            <EarlierClaim claim={r.earlierClaim} id={`signup-earlier-${i}`} />
-            {r.otherClaims?.map((claim, j) => <EarlierClaim claim={claim} id={`signup-other-${i}-${j}`} heading="Another claim on this number" />)}
+            <EarlierClaim claim={r.earlierClaim} of={r} />
+            {r.otherClaims?.map((claim) => <EarlierClaim claim={claim} of={r} other />)}
             <div class="signup-decide">
               {othersBox && approvableByHand(r) && (
                 <div class="choice confirm-warning">
@@ -336,7 +336,7 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
             <div class="facts__wide"><dt>Membership check</dt><dd>{checkText(r.verification, r.reportedOn)}</dd></div>
           </dl>
           {r.nameChanged && <p class="notice" role="note">{LATE_CHECK_NAME_CHANGED}</p>}
-          <EarlierClaim claim={r.earlierClaim} id={`late-earlier-${i}`} />
+          <EarlierClaim claim={r.earlierClaim} of={r} />
           {lateCheckAsk(r) && <p class="notice" role="note">{lateCheckAsk(r)}</p>}
           <form method="post" action={HERE}>
             <input type="hidden" name="decision" value="seen" />

@@ -204,7 +204,9 @@ test.describe('the approvers\' queue (D4)', () => {
       }
     }
     await expect(page.locator('.lead')).toHaveText('People who signed up and are waiting for member access. Approve a sign-up to give the account member access, or reject it.');
-    await expect(page.locator('main')).not.toContainText(/erase|never shown/i);
+    // What they typed is shown and kept, so nothing says it is not. A record is erased on another page only.
+    await expect(page.locator('main')).not.toContainText(/never shown|(is|are|then|be) erased/i);
+    await expect(page.locator('main').getByRole('button', { name: /erase/i })).toHaveCount(0);
     // Found in another local group: no Approve, only Reject, and words saying why.
     const other = cards.filter({ hasText: 'Harper Placeholder' });
     await expect(other.getByRole('button', { name: 'Approve' })).toHaveCount(0);

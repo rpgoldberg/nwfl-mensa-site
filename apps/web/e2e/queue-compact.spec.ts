@@ -160,6 +160,8 @@ test.describe('QUEUE-C: a compact approvers\' queue', () => {
         for (const dt of document.querySelectorAll('.earlier-claim dt')) if (dt.textContent === 'Membership check') dt.parentElement?.remove();
         // The answers that came after an approval, a list of their own.
         document.querySelector('section[aria-labelledby="late-title"]')?.remove();
+        // The note about a number another member has, longer than the warning and the box it took the place of.
+        for (const el of document.querySelectorAll('[id^="signup-taken-"]')) el.remove();
         // NAME-HISTORY: whose the earlier claim is, with its email, and that its name was changed.
         for (const el of document.querySelectorAll('.earlier-claim__who, .earlier-claim__changed')) el.remove();
         return document.documentElement.scrollHeight;
