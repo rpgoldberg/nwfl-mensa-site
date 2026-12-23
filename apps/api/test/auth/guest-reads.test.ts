@@ -216,14 +216,22 @@ describe.skipIf(!live)('Guest members: an approved guest reads what members read
     if (method.name === 'GetEditionIssue' || method.name === 'BuildProof') request['audience'] = Audience.MEMBERS;
     return request;
   };
+  /** The one message of a call that takes a stream. */
+  async function* sent(request: Record<string, unknown>) {
+    yield await Promise.resolve(request);
+  }
   const callOf = (service: DescService, method: DescMethod, who: Who, request: Record<string, unknown>) =>
-    outcome(() => (api.client(service) as unknown as Record<string, (request: unknown, options: unknown) => Promise<unknown>>)[method.localName]!(request, as(who)));
+    outcome(() =>
+      (api.client(service) as unknown as Record<string, (request: unknown, options: unknown) => Promise<unknown>>)[method.localName]!(method.methodKind === 'client_streaming' ? sent(request) : request, as(who)),
+    );
 
   it.each(swept)('%s: a guest, whatever roles their token names, gets what a member with no role gets', async (name, service, method) => {
     for (const request of [{}, filled(method)]) {
       const member = await callOf(service, method, 'member', request);
       for (const who of ['guest', 'guestHolder', 'guestPartial'] as const) expect(await callOf(service, method, who, request), who).toBe(member);
       if (!OPEN_TO_MEMBERS.includes(name)) expect(member).not.toMatch(/^ok /);
+      // A stream's refusal has to be the server's own, not a call that never left.
+      if (method.methodKind === 'client_streaming') expect(member).toBe('NotFound: item not found');
     }
   });
 
