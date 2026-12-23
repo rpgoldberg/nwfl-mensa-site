@@ -180,6 +180,15 @@ describe.skipIf(!live)('A decision on a sign-up holds for the sign-up as it was 
       }
     });
 
+    it('the account it opens has another state, though the card shows the same', async () => {
+      const p = await signUp();
+      await report(p, O.NOT_FOUND);
+      const [seen, shown] = [await seenOf(p), await card(p)];
+      await on.pool.query(`UPDATE member_account SET status = 'removed', removed_at = now() WHERE sub = $1`, [p.sub]);
+      expect({ ...(await card(p)), seen: '' }).toEqual({ ...shown, seen: '' });
+      await allRefused(p, seen, 'the account was removed');
+    });
+
     it('the first day ended: the page had no box to tick yet', async () => {
       const p = await signUp();
       const seen = await seenOf(p);
