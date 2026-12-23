@@ -26,7 +26,7 @@ interface Job {
   needs?: unknown;
   'timeout-minutes'?: number;
   strategy?: { 'fail-fast'?: unknown; matrix: { browser: string[]; shard: number[]; include: { browser: string; projects: string }[] } };
-  steps: { if?: unknown; run?: string; uses?: string; env?: Record<string, unknown>; with?: Record<string, unknown>; 'continue-on-error'?: unknown }[];
+  steps: { if?: unknown; 'timeout-minutes'?: number; run?: string; uses?: string; env?: Record<string, unknown>; with?: Record<string, unknown>; 'continue-on-error'?: unknown }[];
 }
 
 /** One job as GitHub reads it. */
@@ -119,29 +119,29 @@ describe('web workflow', () => {
     expect(include.map((entry) => entry.browser)).toEqual(browser);
     const projects = include.flatMap((entry) => entry.projects.split(' ').map((option) => option.replace(/^--project=/, '')));
     expect(projects.sort()).toEqual((config.projects ?? []).map((project) => project.name).sort());
-    const run = part.steps.find((step) => step.run?.startsWith('npm run e2e '))!;
-    expect(run.run).toBe('npm run e2e -- $PROJECTS --shard="$SHARD/$SHARDS"');
+    const run = part.steps.find((step) => step.run?.includes('npm run e2e '))!;
+    expect(run.run).toBe('sh scripts/capped.sh npm run e2e -- $PROJECTS --shard="$SHARD/$SHARDS"');
     expect(run.env).toEqual({ PROJECTS: '${{ matrix.projects }}', SHARD: '${{ matrix.shard }}', SHARDS: shard.length, PLAYWRIGHT_JSON_OUTPUT_FILE: '${{ runner.temp }}/e2e/main.${{ matrix.browser }}-${{ matrix.shard }}.json' });
-    inOrder(job('e2e-part'), ['run: npx playwright install --with-deps \\$\\{\\{ matrix\\.browser \\}\\}$', 'run: npm run build$', 'run: npm run e2e -- ']);
+    inOrder(job('e2e-part'), ['run: sh scripts/install-browsers.sh \\$\\{\\{ matrix\\.browser \\}\\}$', 'run: npm run build$', 'run: sh scripts/capped.sh npm run e2e -- ']);
   });
 
   it('runs the leak test and the officers\u2019 editor against the real API, on the full build, before the public-only build replaces it, and the canary last', () => {
     const real = job('e2e-real');
-    expect(real.match(/playwright install/g)).toHaveLength(1);
+    expect(real.match(/run: .*install-browsers/g)).toHaveLength(1);
     inOrder(real, [
-      'run: npx playwright install --with-deps chromium webkit$',
+      'run: sh scripts/install-browsers.sh chromium webkit$',
       'run: npm run build$',
       'run: npm ci --ignore-scripts && npm run build\\n {8}working-directory: apps/api$',
       'run: sh \\.\\./api/scripts/test-db\\.sh start >> "\\$GITHUB_ENV"$',
-      'run: npm run e2e:redaction$',
-      'run: npm run e2e:editor-real$',
+      'run: sh scripts/capped.sh npm run e2e:redaction$',
+      'run: sh scripts/capped.sh npm run e2e:editor-real$',
       // The throwaway database goes, by the id it was started with, whatever happened.
       '- if: always\\(\\) && env\\.NWFL_TEST_PG_CONTAINER != \'\'\\n {8}run: sh \\.\\./api/scripts/test-db\\.sh stop "\\$NWFL_TEST_PG_CONTAINER"$',
       'run: npm run build:public-only$',
-      'run: npm run e2e:public-only$',
+      'run: sh scripts/capped.sh npm run e2e:public-only$',
     ]);
     const { steps } = parsed('e2e-real');
-    for (const suite of ['redaction', 'editor-real', 'public-only']) expect(steps.find((step) => step.run === `npm run e2e:${suite}`)?.env, suite).toEqual({ PLAYWRIGHT_JSON_OUTPUT_FILE: `\${{ runner.temp }}/e2e/${suite}.json` });
+    for (const suite of ['redaction', 'editor-real', 'public-only']) expect(steps.find((step) => step.run === `sh scripts/capped.sh npm run e2e:${suite}`)?.env, suite).toEqual({ PLAYWRIGHT_JSON_OUTPUT_FILE: `\${{ runner.temp }}/e2e/${suite}.json` });
   });
 
   it('gives every part a time limit, and Playwright a shorter one of its own on CI, so that a hang ends with its test named', async () => {
@@ -152,6 +152,12 @@ describe('web workflow', () => {
     for (const limit of [config.globalTimeout!, ...limits]) expect(limit).toBeGreaterThan(0);
     expect(parsed('e2e-real')['timeout-minutes']! * minutes).toBeGreaterThan(limits.reduce((sum, limit) => sum + limit, 0));
     expect(parsed('e2e')['timeout-minutes']).toBeLessThanOrEqual(10);
+    // A slow package mirror must not eat the part's time: the script tries again, and this limit is behind it.
+    for (const name of ['e2e-part', 'e2e-real']) expect(parsed(name).steps.find((step) => step.run?.startsWith('sh scripts/install-browsers.sh '))?.['timeout-minutes'], name).toBe(10);
+  });
+
+  it('runs no more browsers at once than half of the runner\u2019s four cores, whatever the machine', () => {
+    expect(config.workers).toBe(2);
   });
 
   it('keeps the report and traces of a failed part under a name of its own, and hands every part\u2019s list to the last job', () => {
