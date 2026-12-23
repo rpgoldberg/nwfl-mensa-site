@@ -9,6 +9,7 @@
 import { rosterAsOf } from '../content/service.js';
 import type { Office } from '../gen/nwfl/mensa/v1/roster_pb.js';
 import type { EditionRow } from '../content/editions.js';
+import { LISTED_KIND } from '../content/readable.js';
 import { itemHidden, slugFor } from '../content/redact.js';
 import { type Tree, deriveForApproval, filterForPublic, normalizeTree } from '../content/tree.js';
 import type { Db } from '../db/pool.js';
@@ -91,7 +92,7 @@ export function inPrintOrder<T extends PinnedRow>(rows: readonly T[], lens: Lens
 export const PINNABLE = `FROM content_item i JOIN content_version v ON v.id = i.live_version_id
      LEFT JOIN edition_layout l ON l.edition_id = $1 AND l.item_id = i.id
      LEFT JOIN standing_piece s ON s.item_id = i.id
-   WHERE i.state = 'published' AND ((v.target_newsletter AND v.edition_id = $1) OR (s.item_id IS NOT NULL AND v.visibility <> 'officers'))`;
+   WHERE i.state = 'published' AND ${LISTED_KIND} AND ((v.target_newsletter AND v.edition_id = $1) OR (s.item_id IS NOT NULL AND v.visibility <> 'officers'))`;
 const placeOf = (column: 'section' | 'position' | 'size'): string => `CASE WHEN l.item_id IS NOT NULL THEN l.${column} ELSE s.${column} END`;
 /** The place a pin keeps (R2), over PINNABLE: its place in the edition's layout, else its standing place, else none. */
 export const PLACE_NAMED = `${placeOf('section')} AS section, ${placeOf('position')} AS position, ${placeOf('size')} AS size`;
@@ -117,12 +118,12 @@ export async function editionItems(db: Queryable, edition: EditionRow, asFrozen 
         `SELECT ${columns}, lv.visibility AS live_visibility
          FROM edition_item ei JOIN content_item i ON i.id = ei.item_id JOIN content_version v ON v.id = ei.version_id
            JOIN content_version lv ON lv.id = i.live_version_id
-         WHERE ei.edition_id = $1 AND ei.taken_down_at IS NULL AND i.state = 'published' AND v.status IN ('approved', 'superseded') ${PRINT_ORDER}`,
+         WHERE ei.edition_id = $1 AND ei.taken_down_at IS NULL AND i.state = 'published' AND ${LISTED_KIND} AND v.status IN ('approved', 'superseded') ${PRINT_ORDER}`,
         [edition.id, KIND_ORDER],
       )
     : await db.query<PinnedRow>(
         `SELECT ${columns}, v.visibility AS live_visibility FROM content_item i JOIN content_version v ON v.id = i.live_version_id
-         WHERE i.state = 'published' AND v.status = 'approved' AND v.target_newsletter AND v.edition_id = $1 ${PRINT_ORDER}`,
+         WHERE i.state = 'published' AND ${LISTED_KIND} AND v.status = 'approved' AND v.target_newsletter AND v.edition_id = $1 ${PRINT_ORDER}`,
         [edition.id, KIND_ORDER],
       );
   return rows;
@@ -144,12 +145,12 @@ export async function proofItems(db: Queryable, edition: EditionRow): Promise<Pi
     editionItems(db, edition),
     db.query<PinnedRow>(
       `SELECT ${columns} FROM content_item i JOIN content_version v ON v.id = i.working_version_id
-       WHERE v.status IN ('ready', 'cleared') AND v.edition_id = $1 AND v.target_newsletter AND i.state <> 'withdrawn'`,
+       WHERE v.status IN ('ready', 'cleared') AND v.edition_id = $1 AND v.target_newsletter AND i.state <> 'withdrawn' AND ${LISTED_KIND}`,
       [edition.id],
     ),
     db.query<PinnedRow>(
       `SELECT ${columns} FROM standing_piece s JOIN content_item i ON i.id = s.item_id JOIN content_version v ON v.id = i.live_version_id
-       WHERE i.state = 'published' AND v.visibility <> 'officers' ORDER BY s.section, s.position`,
+       WHERE i.state = 'published' AND ${LISTED_KIND} AND v.visibility <> 'officers' ORDER BY s.section, s.position`,
     ),
   ]);
   const shown = new Map<string, PinnedRow>();
