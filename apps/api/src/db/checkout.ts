@@ -1,0 +1,99 @@
+// ============================================================================
+// The ONE place a connection is checked out of a pool (test/gates/checkout.test.ts
+// finds any other).
+//
+// A pool listens for the errors of its idle connections only. One that is
+// checked out and ends (a restart, a failover, a server timeout, a cut network)
+// emits 'error' on the client itself, also between two statements, and an
+// 'error' nobody listens for ends the process. So a checkout listens for as
+// long as it lasts: what was running fails with ConnectionLost, every later
+// statement fails at once with the same, and release() destroys the client, so
+// it never goes back into the pool. The pool logs the code (pool.ts guardPool).
+// ============================================================================
+import type pg from 'pg';
+
+export interface TxClient {
+  query<R extends pg.QueryResultRow = pg.QueryResultRow>(text: string, values?: unknown[]): Promise<{ rows: R[]; rowCount: number | null }>;
+  release(destroy?: boolean): void;
+}
+
+export interface Checkout extends TxClient {
+  /** The loss of this connection, once it is known. */
+  lost(): ConnectionLost | undefined;
+}
+
+/** The connection a call was using is gone. `code` is safe to log; the cause's message may name the server, so it is not. */
+export class ConnectionLost extends Error {
+  override name = 'ConnectionLost';
+  constructor(
+    readonly code: string,
+    cause?: unknown,
+    message = 'the database connection was lost',
+  ) {
+    super(message, { cause });
+  }
+}
+
+/** COMMIT was sent and no answer came: the change may have been made or not. Never read as either. */
+export class CommitUnanswered extends ConnectionLost {
+  override name = 'CommitUnanswered';
+  constructor(lost: ConnectionLost) {
+    super(lost.code, lost, 'the database gave no answer to COMMIT: the change may have been made or not');
+  }
+}
+
+/** SQLSTATEs that end a connection or refuse a new one: class 08, a shutdown or crash, a start under way, the idle limits, no room. */
+const LOST_STATE = /^(?:08[0-9A-Z]{3}|57P0[1235]|25P03|53300)$/;
+const LOST_SOCKET = new Set(['ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'EPIPE', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN']);
+/** The driver's own errors have no code, only these words (pg 8, client.js and pg-pool). */
+const LOST_WORDS = new Map([
+  ['Connection terminated unexpectedly', 'CONNECTION_ENDED'],
+  ['Connection terminated', 'CONNECTION_ENDED'],
+  ['Client has encountered a connection error and is not queryable', 'CONNECTION_ENDED'],
+  ['Client was closed and is not queryable', 'CONNECTION_ENDED'],
+  ['Connection terminated due to connection timeout', 'CONNECT_TIMEOUT'],
+  ['timeout exceeded when trying to connect', 'CONNECT_TIMEOUT'],
+  ['timeout expired', 'CONNECT_TIMEOUT'],
+  // No reply within query_timeout: the connection may still be open, but what it will answer next is not known.
+  ['Query read timeout', 'QUERY_TIMEOUT'],
+]);
+
+/** The code of a lost or refused connection; undefined for every other failure, a refused statement above all. */
+export function lostCode(error: unknown): string | undefined {
+  if (error instanceof ConnectionLost) return error.code;
+  if (!(error instanceof Error)) return undefined;
+  const { code } = error as { code?: unknown };
+  if (typeof code === 'string') return LOST_STATE.test(code) || LOST_SOCKET.has(code) ? code : undefined;
+  return LOST_WORDS.get(error.message);
+}
+
+/** What a checkout needs of a pool: a pg.Pool, or a stand-in in a test. */
+export interface CanConnect {
+  connect?(): Promise<{ query(text: string, values?: unknown[]): Promise<unknown>; release(destroy?: boolean | Error): void }>;
+}
+
+/** Checks a client out, guarded until its release(). Fails as the pool does when no connection can be had. */
+export async function checkout(db: Required<CanConnect>): Promise<Checkout> {
+  const client = await db.connect();
+  const events = client as unknown as Partial<Pick<pg.PoolClient, 'on' | 'removeListener'>>;
+  let lost: ConnectionLost | undefined;
+  const lose = (error: unknown): ConnectionLost => (lost ??= new ConnectionLost(lostCode(error) ?? 'CONNECTION_ENDED', error));
+  // Every 'error' of a client means that its connection is over; a refused statement only rejects its query.
+  events.on?.('error', lose);
+  return {
+    query: async <R extends pg.QueryResultRow>(text: string, values?: unknown[]) => {
+      if (lost !== undefined) throw lost;
+      try {
+        return (await client.query(text, values)) as { rows: R[]; rowCount: number | null };
+      } catch (error) {
+        throw lostCode(error) === undefined ? error : lose(error);
+      }
+    },
+    release: (destroy) => {
+      // The pool listens again from inside release(), so there is no moment without a listener.
+      client.release(lost ?? destroy);
+      events.removeListener?.('error', lose);
+    },
+    lost: () => lost,
+  };
+}

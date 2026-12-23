@@ -173,7 +173,8 @@ describe('probeDatabase', () => {
       expect(hung.releases).toEqual([true]);
       const failing = pool(() => Promise.reject(Object.assign(new Error('x'), { code: '57P01' })));
       expect(await probeDatabase(failing.db)).toMatchObject({ reachable: false, code: '57P01' });
-      expect(failing.releases).toEqual([true]);
+      // With the loss that ended it, which the pool logs by its code; any such value destroys the client.
+      expect(failing.releases).toEqual([expect.objectContaining({ name: 'ConnectionLost', code: '57P01' })]);
     });
 
     it('destroys a client that arrives after the probe gave up', async () => {

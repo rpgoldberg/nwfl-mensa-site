@@ -27,6 +27,7 @@
 // It prints ids and counts only, never a URL, and a driver error by its code only.
 // ============================================================================
 import { type Db, DatabaseSettingsError, type Env, createPool } from '../db/pool.js';
+import { notKnown } from '../db/errors.js';
 import { inTransaction } from '../db/tx.js';
 import { HEX64, LoadError, REFERENCE, type Stdin, known, matching, object, own, readBundleJson } from './input.js';
 import { type IssueLinks, LINK_FILES, attachLinks, hasLinks, linksSha256, parseLinks, refuseWithheldTargets, storedLinks, withheldQuotes } from './links.js';
@@ -147,6 +148,11 @@ export async function runAttach(argv: string[], env: Env, stdin: Stdin, say: (li
   } catch (error) {
     if (error instanceof LoadError) {
       say(`links refused, nothing applied: ${error.message}`);
+      return 1;
+    }
+    const open = notKnown('links', error);
+    if (open !== undefined) {
+      say(open);
       return 1;
     }
     // The driver's code only: its message can echo a value it refused.
