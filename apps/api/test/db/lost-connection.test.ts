@@ -2,19 +2,21 @@
 // answer and one line with the code, nothing is half done, nothing is said to be done that may not be, and the API
 // answers the next call. An 'error' nobody listens for would fail this file by itself (vitest: uncaught exception).
 import net, { type AddressInfo } from 'node:net';
-import { Code } from '@connectrpc/connect';
-import type { Client } from '@connectrpc/connect';
+import { type Client, Code, type UnaryRequest, type UnaryResponse, createContextValues } from '@connectrpc/connect';
 import pg from 'pg';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { checkout } from '../../src/db/checkout.js';
 import { COMMIT_UNKNOWN, UNAVAILABLE } from '../../src/db/errors.js';
 import { guardPool } from '../../src/db/pool.js';
 import { inTransaction } from '../../src/db/tx.js';
 import { ContentKind, ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { SearchService } from '../../src/gen/nwfl/mensa/v1/search_pb.js';
+import { accessLogInterceptor } from '../../src/grpc/interceptors.js';
+import { createStructuredLogger } from '../../src/platform/logger.js';
 import { runBackfill } from '../../src/search/backfill.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
 import { type Forwarder, forwarder } from '../helpers/forwarder.js';
+import { captureLogs } from '../helpers/servers.js';
 import { asSuper, live, url, withClient } from '../helpers/pg.js';
 
 const PUB = as('pub-token');
@@ -159,6 +161,31 @@ describe.skipIf(!live)('a database connection that ends while it is used', () =>
       // Looking first, as the words say, shows it; doing it again is refused, not doubled.
       expect(await failure(create('lost-after-commit'))).toMatchObject({ code: Code.AlreadyExists });
     });
+  });
+});
+
+describe.skipIf(!live)('a step that swallows a refused statement', () => {
+  it('gets no result from its COMMIT, which the database answers with ROLLBACK: INTERNAL, one line, nothing saved', async () => {
+    const made = await startApi('nwfl_swallow');
+    onTestFinished(() => made.close());
+    const { lines, sink } = captureLogs();
+    const step = (savepoint: boolean) =>
+      inTransaction(made.pool, async (tx) => {
+        await tx.query(`INSERT INTO office (slug, title, kind) VALUES ('kept', 'Kept', 'appointed')`);
+        if (savepoint) await tx.query('SAVEPOINT refused');
+        await tx.query(`INSERT INTO office (slug, title, kind) VALUES ('kept', 'Again', 'appointed')`).catch(() => undefined);
+        if (savepoint) await tx.query('ROLLBACK TO SAVEPOINT refused');
+        return 'done';
+      });
+    const offices = async () => (await made.pool.query<{ title: string }>(`SELECT title FROM office WHERE slug = 'kept'`)).rows;
+    const request = { service: { typeName: 'S' }, method: { name: 'M' }, contextValues: createContextValues() } as unknown as UnaryRequest;
+    const call = accessLogInterceptor(createStructuredLogger({ sink }))(() => step(false) as unknown as Promise<UnaryResponse>);
+    await expect(call(request)).rejects.toMatchObject({ code: Code.Internal, rawMessage: 'internal error' });
+    expect(lines).toEqual([expect.objectContaining({ level: 'error', code: 'internal', error: 'RolledBack' })]);
+    expect(await offices()).toEqual([]);
+    // The control: past a savepoint the rest stands, and COMMIT is a COMMIT.
+    expect(await step(true)).toBe('done');
+    expect(await offices()).toEqual([{ title: 'Kept' }]);
   });
 });
 

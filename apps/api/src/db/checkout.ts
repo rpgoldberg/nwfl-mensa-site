@@ -13,7 +13,7 @@
 import type pg from 'pg';
 
 export interface TxClient {
-  query<R extends pg.QueryResultRow = pg.QueryResultRow>(text: string, values?: unknown[]): Promise<{ rows: R[]; rowCount: number | null }>;
+  query<R extends pg.QueryResultRow = pg.QueryResultRow>(text: string, values?: unknown[]): Promise<{ rows: R[]; rowCount: number | null; command?: string }>;
   release(destroy?: boolean): void;
 }
 
@@ -39,6 +39,18 @@ export class CommitUnanswered extends ConnectionLost {
   override name = 'CommitUnanswered';
   constructor(lost: ConnectionLost) {
     super(lost.code, lost, 'the database gave no answer to COMMIT: the change may have been made or not');
+  }
+}
+
+/**
+ * The database answered COMMIT with ROLLBACK: a statement had been refused and the step went on as if it had not
+ * (only a savepoint allows that). Nothing was saved. It is a fault of this code, so no caller is told more than that.
+ */
+export class RolledBack extends Error {
+  override name = 'RolledBack';
+  readonly code = 'ROLLED_BACK';
+  constructor() {
+    super('the transaction was rolled back at its COMMIT: a step went on after a refused statement');
   }
 }
 
@@ -84,7 +96,7 @@ export async function checkout(db: Required<CanConnect>): Promise<Checkout> {
     query: async <R extends pg.QueryResultRow>(text: string, values?: unknown[]) => {
       if (lost !== undefined) throw lost;
       try {
-        return (await client.query(text, values)) as { rows: R[]; rowCount: number | null };
+        return (await client.query(text, values)) as { rows: R[]; rowCount: number | null; command?: string };
       } catch (error) {
         throw lostCode(error) === undefined ? error : lose(error);
       }
