@@ -743,7 +743,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
       await client.query<Omit<DecidableRow, 'usedUp'> & CheckedRow>(
         `SELECT ${CHECKED_COLUMNS}, s.id, s.sub, s.decision, s.verification, s.verified_on::text AS verified_on, a.route, s.first_name_matched, s.local_group,
            $3::boolean AND ${AWAITING_CHECK} AS awaiting, $3::boolean AND coalesce(${HELD_FOR_APPROVER}, false) AS held, s.recheck_first_name_matched, s.recheck_local_group
-         FROM signup_request s LEFT JOIN member_account a ON a.sub = s.sub WHERE s.id = $1 FOR UPDATE OF s`,
+         FROM signup_request s LEFT JOIN member_account a ON a.sub = s.sub WHERE s.id = $1 FOR NO KEY UPDATE OF s`,
         [id, today(), officerVerify !== null],
       )
     ).rows[0];
@@ -1175,10 +1175,12 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         if (sub === caller.subject) throw new ConnectError('no one removes their own account', Code.PermissionDenied);
         return tx(async (client) => {
           // Sign-ups before accounts, as an approval takes them.
-          await client.query(`SELECT 1 FROM signup_request WHERE sub = $1 ORDER BY id FOR UPDATE`, [sub]);
+          const others = await lockClaims(client, { sub });
           const row = (await client.query<{ status: string }>(`SELECT status FROM member_account WHERE sub = $1 FOR UPDATE`, [sub])).rows[0];
           if (row === undefined) throw new ConnectError('account not found', Code.NotFound);
           if (row.status === 'removed') throw precondition('this account is already removed');
+          // Removing somebody who waits decides their sign-up.
+          if (row.status === 'pending') requireNotOwnNumber(others, caller.subject);
           // PROFILE-ERASE: the profiles the removal erases (0036's trigger, in the same statement), for their audit
           // rows: a member's, on every decided sign-up of theirs, a reopened one too. A person never approved keeps them.
           const { rows: profiles } = await client.query<{ id: string; state: string }>(

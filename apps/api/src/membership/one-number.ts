@@ -35,14 +35,15 @@ const OWN_NUMBER = 'no one decides a claim on their own membership number';
 const INDEX = 'signup_request_one_number';
 
 /**
- * Locks the open sign-ups of `by` (one by its id, or a person's by their subject) and every other on their numbers, by
- * id, and answers the others. Taken before any other lock of the decision.
+ * Locks the sign-ups of `by` (one by its id, or all of a person's by their subject) and every other open one on the
+ * numbers they hold open, by id, and answers the others. Taken before any other lock of the decision. Not FOR UPDATE: a
+ * report that names an earlier sign-up holds it by its key, and the two would wait for each other.
  */
 export async function lockClaims(client: TxClient, by: { id: string } | { sub: string }): Promise<OtherClaim[]> {
-  const [mine, value] = 'id' in by ? ['s.id = $1::uuid', by.id] : [`s.sub = $1 AND s.decision IN ('pending', 'approved')`, by.sub];
+  const [own, open, value] = 'id' in by ? ['c.id = $1::uuid', 's.id = $1::uuid', by.id] : ['c.sub = $1', `s.sub = $1 AND s.decision IN ('pending', 'approved')`, by.sub];
   const { rows } = await client.query<OtherClaim & { other: boolean }>(
-    `SELECT c.id, c.sub, c.decision, NOT EXISTS (SELECT 1 FROM signup_request s WHERE ${mine} AND s.id = c.id) AS other FROM signup_request c
-      WHERE EXISTS (SELECT 1 FROM signup_request s WHERE ${mine} AND (s.id = c.id OR ${SAME_NUMBER})) ORDER BY c.id FOR UPDATE OF c`,
+    `SELECT c.id, c.sub, c.decision, NOT (${own}) AS other FROM signup_request c
+      WHERE ${own} OR EXISTS (SELECT 1 FROM signup_request s WHERE ${open} AND ${SAME_NUMBER}) ORDER BY c.id FOR NO KEY UPDATE OF c`,
     [value],
   );
   return rows.filter((row) => row.other).map(({ id, sub, decision }) => ({ id, sub, decision }));

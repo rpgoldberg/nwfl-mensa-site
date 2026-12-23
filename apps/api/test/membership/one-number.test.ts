@@ -265,6 +265,7 @@ describe.skipIf(!live).each([['on', true], ['off', false]] as const)('one number
       const seen = await seenOf(api, rival.id, mine.me);
       expect(await code(m().approveSignup({ requestId: rival.id, seen }, mine.me))).toBe('PermissionDenied');
       expect(await code(m().rejectSignup({ requestId: rival.id }, mine.me))).toBe('PermissionDenied');
+      expect(await code(m().removeMember({ subject: rival.sub }, mine.me))).toBe('PermissionDenied');
       expect(await state(rival)).toBe('pending/pending');
       expect(await code(m().rejectSignup({ requestId: rival.id }, APPROVER))).toBe('ok');
     });
@@ -330,6 +331,49 @@ describe.skipIf(!live).each([['on', true], ['off', false]] as const)('one number
   });
 
   describe('AT ONCE', () => {
+    it('a decision does not wait for a report that names the earlier claim: it needs that sign-up only to exist', async () => {
+      const number = newNumber();
+      const [earlier, later] = [await signUp(number), await signUp(number)];
+      await report(earlier);
+      await report(later);
+      await beside(async (client) => {
+        await client.query('BEGIN');
+        // What the report's foreign key takes on the earlier sign-up.
+        await client.query('SELECT 1 FROM signup_request WHERE id = $1 FOR KEY SHARE', [earlier.id]);
+        const decided = code(approve(earlier, { rejectOtherClaims: true }));
+        const first = await Promise.race([decided, new Promise((resolve) => setTimeout(() => resolve('waits'), 3000))]);
+        await client.query('COMMIT');
+        await decided;
+        expect(first).toBe('ok');
+      });
+    });
+
+    it.each(['approve the earlier', 'approve the later', 'reject the earlier'] as const)('%s, beside the report that the number was claimed before, 40 times: neither is told to try again for a lock', async (what) => {
+      for (let i = 0; i < 40; i += 1) {
+        const number = newNumber();
+        const [earlier, later] = [await signUp(number), await signUp(number)];
+        await report(earlier);
+        await api.pool.query(`UPDATE signup_request SET created_at = created_at - interval '25 hours' WHERE id = $1`, [later.id]);
+        const one = what === 'approve the later' ? later : earlier;
+        const seen = await seenOf(api, one.id);
+        const decide = () => (what === 'reject the earlier' ? m().rejectSignup({ requestId: one.id, seen }, APPROVER) : approve(one, { seen, rejectOtherClaims: true })).then(() => 'ok', (error: unknown) => ConnectError.from(error).rawMessage);
+        const answer = () => report(later, { outcome: O.DUPLICATE_CLAIM, conflictingRequestId: earlier.id }).then(() => 'ok', (error: unknown) => ConnectError.from(error).rawMessage);
+        const said = i % 2 === 0 ? await Promise.all([decide(), answer()]) : await Promise.all([answer(), decide()]);
+        expect(said).not.toContain('conflict, try again');
+        const { rows } = await api.pool.query<{ held: number }>(`SELECT count(*)::int AS held FROM signup_request WHERE decision = 'approved' AND membership_number = $1`, [number]);
+        expect(rows[0]?.held).toBeLessThanOrEqual(1);
+      }
+    }, 120_000);
+
+    it('a grant beside the reopening or the removal of the same person not approved before: no deadlock', async () => {
+      for (let i = 0; i < 30; i += 1) {
+        const p = await signUp(newNumber());
+        await m().rejectSignup({ requestId: p.id }, APPROVER);
+        const said = await Promise.all([m().grantAffiliate({ subject: p.sub }, ADMIN), i % 2 === 0 ? m().reopenSignup({ requestId: p.id }, ADMIN) : m().removeMember({ subject: p.sub }, APPROVER)].map((call) => (call as Promise<unknown>).then(() => 'ok', (error: unknown) => ConnectError.from(error).rawMessage)));
+        expect(said).not.toContain('conflict, try again');
+      }
+    }, 60_000);
+
     // An approval this one cannot see when it looks, on a page from before the digest: the database refuses.
     it.each(['trigger', 'index'] as const)('refused by the %s, the words are those of the service', async (by) => {
       const number = newNumber();
