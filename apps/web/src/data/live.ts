@@ -29,7 +29,7 @@ import { type Timestamp, timestampDate } from '@bufbuild/protobuf/wkt';
 import { type ContentItem, ContentKind, FileAudience, FileRole, ItemState, ItemVisibility, type StoredFile } from '../gen/nwfl/mensa/v1/content_pb.js';
 import { Area, EventCategory, type EventOccurrence, EventVisibility, OccurrenceStatus, type Venue, VenueKind } from '../gen/nwfl/mensa/v1/event_pb.js';
 import { TermStatus } from '../gen/nwfl/mensa/v1/roster_pb.js';
-import { ApiNotFound, type ApiReads, ApiTokenRefused, ApiUnavailable, type FileRead, type LinkRead, type Reader, type SearchRead, sendable } from '../lib/api/client';
+import { ApiNotFound, type ApiReads, ApiTokenRefused, ApiUnavailable, type FileRead, type HeadRead, type LinkRead, type Reader, type SearchRead, sendable } from '../lib/api/client';
 import { type CalendarEvent, type CalendarVenue, type EventCategoryName, type EventStatus, centralParts, eventPath } from '../lib/calendar';
 import { type View, documentHtml, hasMembers, hasRedacted, withheldHtml } from '../lib/document';
 import { LINK_ID } from '../lib/out';
@@ -127,6 +127,8 @@ export interface LiveData {
    * someone signed in, whether or not their token goes, so that they never wait behind signed-out readers.
    */
   file(id: string, as?: Reader, signedIn?: boolean): Promise<FileRead>;
+  /** Which copy file() would give now, none of it read. 'unnamed': an older API, which cannot say. */
+  fileHead(id: string, as?: Reader): Promise<HeadRead | { kind: 'unnamed' }>;
   /** LINKS L4: where a link in a PDF leads, as for file(); not found for anything that is not a link id. */
   link(id: string, as?: Reader): Promise<LinkRead>;
   /**
@@ -493,6 +495,18 @@ export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOption
       } catch (error) {
         if (!(error instanceof ApiTokenRefused)) throw error;
         return reads.readFile(id, undefined, 'signed-in-public');
+      }
+    },
+
+    fileHead: async (id, given) => {
+      if (!UUID.test(id)) return { kind: 'not_found' };
+      const as = withEnroleeClaim(sendable(given));
+      if (as === undefined) return reads.fileHead(id);
+      try {
+        return await reads.fileHead(id, as);
+      } catch (error) {
+        if (!(error instanceof ApiTokenRefused)) throw error;
+        return reads.fileHead(id);
       }
     },
 

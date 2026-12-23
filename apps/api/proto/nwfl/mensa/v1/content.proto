@@ -376,6 +376,14 @@ service ContentService {
   rpc ReadFile(ReadFileRequest) returns (stream ReadFileResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // What ReadFile would begin with for this caller now, decided the same way,
+  // with none of the file's bytes read: which copy, by its hash and the
+  // audience answered for. The site asks it for every request, and keeps one
+  // copy in memory for all the readers who are given that same copy. A
+  // withheld file is answered exactly as a missing one, as ReadFile does.
+  rpc GetFileHead(GetFileHeadRequest) returns (GetFileHeadResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // NEWS-RENDER R5a: queues a proof of one copy (MEMBERS or PUBLIC) of the
   // edition, for the worker to render (the Editor or the Admin; no caller is
   // given a copy wider than their own). An open edition's proof shows its
@@ -1171,6 +1179,10 @@ message FileHead {
   string filename = 1;
   string mime_type = 2;
   int64 size_bytes = 3;
+  // The sha256 of exactly the bytes served, and the audience they were chosen
+  // for (the caller's). Both or neither: a proof's head has neither.
+  bytes sha256 = 4;
+  FileAudience audience = 5;
 }
 
 // The copy for this audience is still being made; ask again shortly.
@@ -1181,6 +1193,17 @@ message ReadFileResponse {
     FileHead head = 1;
     FileNotReady not_ready = 2;
     bytes chunk = 3;
+  }
+}
+
+message GetFileHeadRequest {
+  string file_id = 1;
+}
+
+message GetFileHeadResponse {
+  oneof answer {
+    FileHead head = 1;
+    FileNotReady not_ready = 2;
   }
 }
 

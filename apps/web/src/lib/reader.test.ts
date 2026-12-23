@@ -3,8 +3,8 @@
 // hidden, or a members copy. It reads the file's head only, never its bytes, and never a URL from the
 // query: the paths it gives are the same-origin /documents/<id>.pdf for that id, and its Download.
 import { describe, expect, it } from 'vitest';
-import type { FileRead, Reader } from './api/client';
-import { ApiUnavailable } from './api/client';
+import type { FileRead, HeadRead, Reader } from './api/client';
+import { ApiBusy, ApiUnavailable } from './api/client';
 import { MEMBERS_COPY, NEEDS_SCRIPT, PUBLIC_COPY, PUBLIC_TAG, PUBLIC_TAG_NOTE, picturesSorted, readPaths, readView, readerPath } from './reader';
 
 const FILE = '3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7';
@@ -23,7 +23,10 @@ function pdf(log: string[], who: string): FileRead {
   return { kind: 'pdf', filename: 'pensa-mensa-2026-10.pdf', size: 6, body };
 }
 
-/** The API as the site reads it: the reader's answer, and the public's. */
+/** An older API: it names no copies, so a file is read to learn its head. */
+const unnamed = () => Promise.resolve({ kind: 'unnamed' as const });
+
+/** An older API as the site reads it: the reader's answer, and the public's. */
 function api(mine: FileRead['kind'], publics: FileRead['kind'], log: string[] = []) {
   const asked: (string | undefined)[] = [];
   const answer = (kind: FileRead['kind'], who: string): FileRead => (kind === 'pdf' ? pdf(log, who) : ({ kind } as FileRead));
@@ -31,6 +34,7 @@ function api(mine: FileRead['kind'], publics: FileRead['kind'], log: string[] = 
     asked,
     log,
     live: {
+      fileHead: unnamed,
       file: (id: string, as?: Reader) => {
         expect(id).toBe(FILE);
         asked.push(as?.bearer);
@@ -87,8 +91,8 @@ describe('readView', () => {
     const asked: unknown[][] = [];
     const file = (...call: unknown[]): Promise<FileRead> => (asked.push(call.slice(1)), Promise.resolve({ kind: 'not_ready' }));
     const pdf = (...call: unknown[]): Promise<FileRead> => (asked.push(call.slice(1)), Promise.resolve({ kind: 'pdf', filename: 'x.pdf', size: 1, body: new ReadableStream() }));
-    await readView({ file: pdf }, FILE, member);
-    await readView({ file }, FILE, undefined);
+    await readView({ file: pdf, fileHead: unnamed }, FILE, member);
+    await readView({ file, fileHead: unnamed }, FILE, undefined);
     expect(asked).toEqual([[member, true], [undefined, true], [undefined, false]]);
   });
 
@@ -99,6 +103,7 @@ describe('readView', () => {
 
   it("a signed-in reader served other bytes than the public's for the same file (a member's or an officer's copy): not the public copy", async () => {
     const two = (theirs: Partial<{ filename: string; size: number }>) => ({
+      fileHead: unnamed,
       file: (_id: string, as?: Reader): Promise<FileRead> =>
         Promise.resolve({ kind: 'pdf', filename: 'pensa-mensa.pdf', size: 6, body: new ReadableStream(), ...(as === undefined ? theirs : {}) }),
     });
@@ -126,13 +131,51 @@ describe('readView', () => {
   });
 
   it('lets the API being unavailable through, for the page to say so', async () => {
-    const live = { file: () => Promise.reject(new ApiUnavailable('ReadFile')) };
-    await expect(readView(live, FILE, undefined)).rejects.toBeInstanceOf(ApiUnavailable);
+    const file = () => Promise.reject(new ApiUnavailable('ReadFile'));
+    await expect(readView({ file, fileHead: unnamed }, FILE, undefined)).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(readView({ file, fileHead: file }, FILE, undefined)).rejects.toBeInstanceOf(ApiUnavailable);
   });
 
   it('a body that fails as it is let go changes nothing', async () => {
     const broken: FileRead = { kind: 'pdf', filename: 'x.pdf', size: 1, body: new ReadableStream({ cancel: () => Promise.reject(new Error('gone')) }) };
-    expect(await readView({ file: () => Promise.resolve(broken) }, FILE, undefined)).toMatchObject({ kind: 'ok', copy: 'public' });
+    expect(await readView({ file: () => Promise.resolve(broken), fileHead: unnamed }, FILE, undefined)).toMatchObject({ kind: 'ok', copy: 'public' });
+  });
+});
+
+describe('readView with an API that names its copies', () => {
+  const NAME = { kind: 'pdf', filename: 'pensa-mensa.pdf', size: 6 } as const;
+  const heads = (mine: HeadRead, publics: HeadRead | Error) => {
+    const asked: (string | undefined)[] = [];
+    return {
+      asked,
+      live: {
+        file: () => Promise.reject(new Error('no file is read for the page')),
+        fileHead: (_id: string, as?: Reader) => {
+          asked.push(as?.bearer);
+          const answer = as === undefined ? publics : mine;
+          return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+        },
+      },
+    };
+  };
+  const members = { ...NAME, sha256: 'aa'.repeat(32), audience: 'members', token: true } as const;
+  const publics = { ...NAME, sha256: 'bb'.repeat(32), audience: 'public', token: false } as const;
+
+  it('reads no file, and asks once for a visitor and twice for somebody signed in', async () => {
+    const a = heads(members, publics);
+    expect(await readView(a.live, FILE, undefined)).toMatchObject({ kind: 'ok', copy: 'public' });
+    expect(await readView(a.live, FILE, member)).toMatchObject({ kind: 'ok', filename: 'pensa-mensa.pdf' });
+    expect(a.asked).toEqual([undefined, 'member.token', undefined]);
+  });
+
+  it("calls a copy public only when its bytes are the public's, not when only its name and size are", async () => {
+    expect(await readView(heads(members, publics).live, FILE, member)).toMatchObject({ copy: 'members' });
+    expect(await readView(heads({ ...members, sha256: publics.sha256 }, publics).live, FILE, member)).toMatchObject({ copy: 'public' });
+    for (const other of [{ kind: 'not_found' }, { kind: 'not_ready' }, new ApiBusy('GetFileHead')] as const) expect(await readView(heads(members, other).live, FILE, member)).toMatchObject({ kind: 'ok', copy: 'members' });
+  });
+
+  it('says not found and not ready as the API does', async () => {
+    for (const kind of ['not_found', 'not_ready'] as const) for (const reader of [undefined, member]) expect(await readView(heads({ kind }, { kind }).live, FILE, reader)).toEqual({ kind });
   });
 });
 

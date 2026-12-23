@@ -65,6 +65,10 @@ const GAP = 16;
 
 export const OPENING = 'Opening the issue';
 export const FAILED = 'The issue could not be shown here. Use Open in another app, or Download.';
+/** The site has no place for one more reader just now (src/lib/pdf-answer.ts BUSY_TEXT): every way to the file would say the same. */
+export const BUSY = 'Many people are reading right now. Please try again in a minute.';
+/** The site cannot give the file just now, for another reason. */
+export const NOT_NOW = 'The issue could not be opened just now. Please try again in a minute.';
 /** The most pages drawn here: each is a box and a watched element, made at once as the file opens. */
 export const MAX_PAGES = 1000;
 export const TOO_LONG = 'This issue is too long to show here. You can open it in another app, or download it.';
@@ -261,6 +265,7 @@ export function sameOriginPath(url, origin) {
  *   matchMedia(query: string): { matches: boolean, addEventListener(type: string, listener: () => void): void },
  *   IntersectionObserver: new (callback: (entries: { target: any, isIntersecting: boolean }[]) => void, options: { rootMargin: string }) => { observe(el: any): void },
  *   requestAnimationFrame(fn: () => void): unknown, scrollBy(x: number, y: number): void,
+ *   fetch(url: string, init: { method: string }): Promise<{ ok: boolean }>,
  *   setTimeout?: (fn: () => void, ms: number) => unknown, performance?: { now(): number },
  *   addEventListener(type: string, listener: (event: Event) => void, options?: AddEventListenerOptions): void }} ViewerWindow
  */
@@ -287,7 +292,7 @@ export async function wireViewer(doc, win, pdfjs) {
   const part = (name) => /** @type {any} */ (root.querySelector(`[data-viewer-${name}]`));
   const names = [
     'nojs', 'bar', 'zoom-out', 'zoom', 'zoom-list', 'zoom-in', 'hand', 'fit-width', 'fit-page', 'tone', 'first', 'prev', 'page', 'count', 'next', 'last',
-    'find', 'find-bar', 'find-input', 'find-count', 'find-note', 'find-prev', 'find-next', 'find-close', 'more', 'more-list', 'zoom-now', 'status', 'pages', 'pan', 'pan-track',
+    'find', 'find-bar', 'find-input', 'find-count', 'find-note', 'find-prev', 'find-next', 'find-close', 'more', 'more-list', 'zoom-now', 'status', 'again', 'pages', 'pan', 'pan-track',
   ];
   const ui = Object.fromEntries(names.map((name) => [name, part(name)]));
   if (names.some((name) => !ui[name])) return undefined;
@@ -308,27 +313,55 @@ export async function wireViewer(doc, win, pdfjs) {
     return undefined;
   }
   pdfjs.GlobalWorkerOptions.workerSrc = worker;
-  say(OPENING);
+  let tried = false;
+  /** Once the reader asks to try again. The focus is back on the button if they had pressed it before. */
+  const askedAgain = () =>
+    /** @type {Promise<void>} */ (new Promise((resolve) => {
+      const again = ui['again'];
+      again.hidden = false;
+      if (tried) again.focus();
+      again.addEventListener('click', () => {
+        tried = true;
+        again.hidden = true;
+        say(OPENING);
+        resolve();
+      }, { once: true });
+    }));
+  /** Why the site did not give the file: the headers alone need no place, so if it gives those, it was only busy. */
+  const why = () =>
+    win.fetch(url, { method: 'HEAD' }).then(
+      ({ ok }) => (ok ? BUSY : NOT_NOW),
+      () => NOT_NOW,
+    );
+  /** @type {any} */
   let pdf;
+  /** @type {{ width: number, height: number } | undefined} */
   let size;
-  try {
-    // useWasm false: the CSP has no 'wasm-unsafe-eval', so pdf.js uses its JavaScript decoders, and a
-    // page with JPEG 2000 or JBIG2 images may show those images poorly here (Open in another app and
-    // Download still have them as they are).
-    const task = pdfjs.getDocument({ url, isEvalSupported: false, useWasm: false, enableXfa: false, maxImageSize: MAX_IMAGE_PIXELS, verbosity: 0 });
-    pdf = await task.promise;
-    if (pdf.numPages > MAX_PAGES) {
-      // Let the file go: the worker keeps nothing of it.
-      void task.destroy().catch(() => undefined);
-      say(TOO_LONG);
-      return undefined;
+  say(OPENING);
+  while (size === undefined) {
+    try {
+      // useWasm false: the CSP has no 'wasm-unsafe-eval', so pdf.js uses its JavaScript decoders, and a
+      // page with JPEG 2000 or JBIG2 images may show those images poorly here (Open in another app and
+      // Download still have them as they are).
+      const task = pdfjs.getDocument({ url, isEvalSupported: false, useWasm: false, enableXfa: false, maxImageSize: MAX_IMAGE_PIXELS, verbosity: 0 });
+      pdf = await task.promise;
+      if (pdf.numPages > MAX_PAGES) {
+        // Let the file go: the worker keeps nothing of it.
+        void task.destroy().catch(() => undefined);
+        say(TOO_LONG);
+        return undefined;
+      }
+      const first = await pdf.getPage(1);
+      const base = first.getViewport({ scale: CSS_UNITS });
+      size = { width: base.width, height: base.height };
+    } catch (error) {
+      if (/** @type {{ status?: number }} */ (error)?.status !== 503) {
+        say(FAILED);
+        return undefined;
+      }
+      say(await why());
+      await askedAgain();
     }
-    const first = await pdf.getPage(1);
-    const base = first.getViewport({ scale: CSS_UNITS });
-    size = { width: base.width, height: base.height };
-  } catch {
-    say(FAILED);
-    return undefined;
   }
   const count = /** @type {number} */ (pdf.numPages);
   const bar = ui['bar'];

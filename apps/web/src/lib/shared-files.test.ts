@@ -1,0 +1,280 @@
+// One copy of a file in memory for everybody who is served that same copy, and never for anybody else: the API is
+// asked about every request, and only the copy it names for that request is looked for in memory. The API here is a
+// stand-in whose answers change under way, and which waits at any point a test names. Names and words are made up.
+import { createHash } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiBusy, ApiUnavailable, type AudienceRead, type FileRead, type HeadRead, type Reader } from './api/client';
+import { serveFile } from './files';
+import { sharedFiles } from './shared-files';
+
+const FILE = '00000000-0000-4000-8000-000000000001';
+const MEMBER: Reader = { bearer: 'member-token', enrolee: true };
+const OTHER: Reader = { bearer: 'other-token', enrolee: true };
+const COPY = { public: 'the public copy', members: 'the members copy', officers: 'the original', corrected: 'the amended copy' };
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+const settle = async () => {
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+type Answer = { audience: AudienceRead; text: string } | 'not_found' | 'not_ready' | 'busy' | 'down';
+
+/** The API: what each bearer (or none) is served now; every call seen; and calls held at a gate. */
+function api(rights: Record<string, Answer>) {
+  const calls: string[] = [];
+  const gates: { at: string; open: () => void }[] = [];
+  const held = new Set<string>();
+  let wrongBytes = 0;
+  const gate = (at: string) => (held.has(at) ? new Promise<void>((resolve) => gates.push({ at, open: resolve })) : Promise.resolve());
+  const now = (as?: Reader): Exclude<Answer, 'busy' | 'down'> => {
+    const answer = rights[as?.bearer ?? 'nobody'] ?? 'not_found';
+    if (answer === 'busy') throw new ApiBusy('GetFileHead');
+    if (answer === 'down') throw new ApiUnavailable('GetFileHead');
+    return answer;
+  };
+  const name = (as?: Reader) => as?.bearer ?? 'nobody';
+  const live = {
+    fileHead: async (_id: string, as?: Reader): Promise<HeadRead> => {
+      calls.push(`head ${name(as)}`);
+      const answer = now(as);
+      await gate(`head ${name(as)}`);
+      if (typeof answer === 'string') return { kind: answer };
+      return { kind: 'pdf', filename: 'sample.pdf', size: answer.text.length, sha256: sha256(answer.text), audience: answer.audience, token: as !== undefined };
+    },
+    file: async (_id: string, as?: Reader): Promise<FileRead> => {
+      calls.push(`read ${name(as)}`);
+      const answer = now(as);
+      if (typeof answer === 'string') return { kind: answer };
+      const text = wrongBytes-- > 0 ? answer.text.toUpperCase() : answer.text;
+      const body = new ReadableStream<Uint8Array>(
+        {
+          async pull(c) {
+            await gate(`bytes ${name(as)}`);
+            c.enqueue(Buffer.from(text));
+            c.close();
+          },
+          cancel: () => void calls.push(`let go ${name(as)}`),
+        },
+        { highWaterMark: 0 },
+      );
+      return { kind: 'pdf', filename: 'sample.pdf', size: text.length, sha256: sha256(answer.text), audience: answer.audience, body };
+    },
+  };
+  return {
+    live,
+    calls,
+    rights,
+    reads: () => calls.filter((call) => call.startsWith('read')),
+    hold: (at: string) => void held.add(at),
+    release: async (at: string) => {
+      held.delete(at);
+      for (const g of gates.splice(0)) {
+        if (g.at === at) g.open();
+        else gates.push(g);
+      }
+      await settle();
+    },
+    corrupt: (times: number) => void (wrongBytes = times),
+  };
+}
+
+const ALL = { nobody: { audience: 'public', text: COPY.public }, 'member-token': { audience: 'members', text: COPY.members }, 'other-token': { audience: 'members', text: COPY.members } } as const;
+const open = (of: ReturnType<typeof api>, as?: Reader) => serveFile(of.live, FILE, as, as === undefined ? { visitor: '192.0.2.1' } : { person: as.bearer });
+const text = async (answer: Response | Promise<Response>) => (await answer).text();
+
+beforeEach(() => void vi.spyOn(console, 'log').mockImplementation(() => undefined));
+afterEach(() => {
+  sharedFiles.forget();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('a copy in memory and who may have it', () => {
+  it('is read from the API once for everybody served that copy, and the right is asked for each', async () => {
+    const of = api({ ...ALL });
+    expect(await Promise.all(Array.from({ length: 30 }, () => text(open(of, MEMBER))))).toEqual(Array(30).fill(COPY.members));
+    expect(await text(open(of, OTHER))).toBe(COPY.members);
+    expect(of.reads()).toEqual(['read member-token']);
+    expect(of.calls.filter((call) => call === 'head other-token').length).toBeGreaterThan(0);
+  });
+
+  it("never gives a visitor the members copy: a member's reading, at rest, or still on its way", async () => {
+    const of = api({ ...ALL });
+    expect(await text(open(of, MEMBER))).toBe(COPY.members);
+    expect(await text(open(of))).toBe(COPY.public);
+    expect(await text(open(of, MEMBER))).toBe(COPY.members);
+    sharedFiles.forget();
+    of.hold('bytes member-token');
+    const member = open(of, MEMBER);
+    await settle();
+    expect(await text(open(of))).toBe(COPY.public);
+    await of.release('bytes member-token');
+    expect(await text(member)).toBe(COPY.members);
+  });
+
+  it('never gives a visitor a members file they may not have, however many members read it', async () => {
+    const of = api({ ...ALL, nobody: 'not_found' });
+    expect(await text(open(of, MEMBER))).toBe(COPY.members);
+    expect((await open(of)).status).toBe(404);
+  });
+
+  it('gives a visitor nothing, and says so in the log, if the API ever named a copy for members to a call without a token', async () => {
+    const of = api({ ...ALL, nobody: ALL['member-token'] });
+    expect(await text(open(of, MEMBER))).toBe(COPY.members);
+    const answer = await open(of);
+    expect(answer.status).toBe(503);
+    expect(await answer.text()).not.toContain(COPY.members);
+    expect(vi.mocked(console.log).mock.calls.join()).toContain('a copy not for the public was named without a token');
+  });
+
+  it('keeps the copies of two audiences apart even when their bytes are the same', async () => {
+    const same = COPY.public;
+    const of = api({ nobody: { audience: 'public', text: same }, 'member-token': { audience: 'members', text: same } });
+    await text(open(of, MEMBER));
+    await text(open(of));
+    expect(of.reads()).toEqual(['read member-token', 'read nobody']);
+  });
+});
+
+describe('a change while people read', () => {
+  /** What `as` gets when the API's answer changes at one point of their request. */
+  const CHANGES: [string, Answer, number, string | undefined][] = [
+    ['withdrawn', 'not_found', 404, undefined],
+    ['being made again', 'not_ready', 503, undefined],
+    ['corrected', { audience: 'members', text: COPY.corrected }, 200, COPY.corrected],
+    ['a role taken away', { audience: 'public', text: COPY.public }, 200, COPY.public],
+  ];
+
+  it.each(CHANGES)('%s after the last reader left: the next one gets what the API says now', async (_what, now, status, words) => {
+    const of = api({ ...ALL });
+    await text(open(of, MEMBER));
+    of.rights['member-token'] = now;
+    const answer = await open(of, MEMBER);
+    expect(answer.status).toBe(status);
+    if (words !== undefined) expect(await answer.text()).toBe(words);
+  });
+
+  it.each(CHANGES)('%s between the head and the read of the first reader', async (_what, now, status, words) => {
+    const of = api({ ...ALL });
+    of.hold('head member-token');
+    const reader = open(of, MEMBER);
+    await settle();
+    of.rights['member-token'] = now;
+    await of.release('head member-token');
+    const answer = await reader;
+    expect(answer.status).toBe(status);
+    if (words !== undefined) expect(await answer.text()).toBe(words);
+  });
+
+  it.each(CHANGES)("%s while a second reader waits for the first one's copy: the second gets what the API says now", async (_what, now, status, words) => {
+    const of = api({ ...ALL });
+    of.hold('bytes member-token');
+    const first = open(of, MEMBER);
+    await settle();
+    const second = open(of, OTHER);
+    await settle();
+    of.rights['other-token'] = now;
+    await of.release('bytes member-token');
+    expect(await text(first)).toBe(COPY.members);
+    const answer = await second;
+    expect(answer.status).toBe(status);
+    if (words !== undefined) expect(await answer.text()).toBe(words);
+  });
+
+  it.each(CHANGES)('%s while a reader waits for a place', async (_what, now, status, words) => {
+    const of = api({ ...ALL });
+    const full = sharedFiles.fill();
+    const reader = open(of, MEMBER);
+    await settle();
+    expect(of.reads()).toEqual([]);
+    of.rights['member-token'] = now;
+    full.end();
+    const answer = await reader;
+    expect(answer.status).toBe(status);
+    if (words !== undefined) expect(await answer.text()).toBe(words);
+  });
+});
+
+describe('a copy on its way', () => {
+  it('goes on for the others when the reader who began it leaves', async () => {
+    const of = api({ ...ALL });
+    of.hold('bytes member-token');
+    const leaving = new AbortController();
+    const first = serveFile(of.live, FILE, MEMBER, { person: 'first', gone: leaving.signal });
+    await settle();
+    const second = open(of, OTHER);
+    await settle();
+    leaving.abort();
+    await settle();
+    expect(of.calls).not.toContain('let go member-token');
+    await of.release('bytes member-token');
+    expect(await text(second)).toBe(COPY.members);
+    expect((await first).status).toBe(503);
+    expect(of.reads()).toEqual(['read member-token']);
+  });
+
+  it('is let go when nobody waits for it any more, and nothing is held', async () => {
+    const of = api({ ...ALL });
+    of.hold('bytes member-token');
+    const leaving = new AbortController();
+    const first = serveFile(of.live, FILE, MEMBER, { person: 'first', gone: leaving.signal });
+    await settle();
+    leaving.abort();
+    await settle();
+    expect(of.calls).toContain('let go member-token');
+    expect(sharedFiles.held()).toEqual({ bytes: 0, copies: 0, readers: 0, waiting: 0 });
+    await first;
+  });
+
+  it('is never given out when its bytes are not the ones the API named: read again once, then unavailable', async () => {
+    const once = api({ ...ALL });
+    once.corrupt(1);
+    expect(await text(open(once, MEMBER))).toBe(COPY.members);
+    expect(once.reads()).toHaveLength(2);
+    sharedFiles.forget();
+    const always = api({ ...ALL });
+    always.corrupt(9);
+    const answer = await open(always, MEMBER);
+    expect(answer.status).toBe(503);
+    expect(await answer.text()).toContain('temporarily unavailable');
+    expect(always.reads()).toHaveLength(2);
+  });
+
+  it('is read once more for everybody who waited for it when its bytes were wrong', async () => {
+    const of = api({ ...ALL });
+    of.corrupt(1);
+    of.hold('bytes member-token');
+    const all = Array.from({ length: 5 }, () => open(of, MEMBER));
+    await settle();
+    await of.release('bytes member-token');
+    expect(await Promise.all(all.map(text))).toEqual(Array(5).fill(COPY.members));
+    expect(of.reads()).toHaveLength(2);
+  });
+
+  it.each([
+    ['another copy', { audience: 'members', text: COPY.corrected }, COPY.corrected],
+    ['the same bytes, for another audience', { audience: 'public', text: COPY.members }, COPY.members],
+  ] as [string, Answer, string][])('is let go unread when the API sends %s than it named', async (_what, now, words) => {
+    const of = api({ ...ALL });
+    of.hold('head member-token');
+    const reader = open(of, MEMBER);
+    await settle();
+    of.rights['member-token'] = now;
+    await of.release('head member-token');
+    expect(await text(reader)).toBe(words);
+    expect(of.calls).toEqual(['head member-token', 'read member-token', 'let go member-token', 'head member-token', 'read member-token']);
+  });
+
+  it('is not given to a reader who is served the same bytes for another audience by the time it is there', async () => {
+    const of = api({ ...ALL });
+    of.hold('bytes member-token');
+    const first = open(of, MEMBER);
+    await settle();
+    const second = open(of, OTHER);
+    await settle();
+    of.rights['other-token'] = { audience: 'public', text: COPY.members };
+    await of.release('bytes member-token');
+    expect(await text(first)).toBe(COPY.members);
+    expect(await text(second)).toBe(COPY.members);
+    expect(of.reads()).toEqual(['read member-token', 'read other-token']);
+  });
+});

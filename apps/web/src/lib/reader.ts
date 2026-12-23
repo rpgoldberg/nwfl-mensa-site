@@ -9,7 +9,7 @@
 // can say so. Every path it gives is built from the id, a
 // file id or nothing; no URL ever comes from the query.
 import type { LiveData } from '../data/live';
-import { ApiBusy, type FileRead, type Reader } from './api/client';
+import { ApiBusy, type FileRead, type HeadRead, type Reader } from './api/client';
 
 export const PUBLIC_COPY = 'Public copy: some personal details are hidden for privacy. Members can sign in for the full issue.';
 /** A member's view, on an issue the API gave this reader as a public copy alone: its own short line, in its card or row. */
@@ -63,23 +63,29 @@ async function letGo(read: FileRead): Promise<void> {
  * The API being unavailable is let through (ApiUnavailable), for the page to say so. `signedIn`: someone is
  * signed in, whether or not `as` is there to send (LiveData.file).
  */
-export async function readView(live: Pick<LiveData, 'file'> | undefined, id: string | undefined, as: Reader | undefined, signedIn = as !== undefined): Promise<ReadView> {
+export async function readView(live: Pick<LiveData, 'file' | 'fileHead'> | undefined, id: string | undefined, as: Reader | undefined, signedIn = as !== undefined): Promise<ReadView> {
   if (live === undefined || id === undefined || !FILE_ID.test(id)) return { kind: 'not_found' };
-  const mine = await live.file(id, as, signedIn);
-  await letGo(mine);
+  /** Its head; an older API has none to ask for, and the file is let go at its own. */
+  const headOf = async (reader: Reader | undefined, who: boolean): Promise<FileRead | HeadRead> => {
+    const head = await live.fileHead(id, reader);
+    if (head.kind !== 'unnamed') return head;
+    const file = await live.file(id, reader, who);
+    await letGo(file);
+    return file;
+  };
+  const mine = await headOf(as, signedIn);
   if (mine.kind !== 'pdf') return { kind: mine.kind };
   let copy: Copy = 'public';
   if (as !== undefined) {
     // The public's copy of the same file, by its head: the reader's is the public's only when the public
-    // has it too, under the same name and at the same size. Otherwise it is a members copy, or a member's
+    // has it too, under the same name, at the same size and with the same hash. Otherwise it is a members copy, or a member's
     // or an officer's own copy of a public file, with more in it than the public's: never "public".
     // With no room at the API for that look, the page still opens, and the copy is not called public.
-    const publics = await live.file(id, undefined, true).catch((error: unknown) => {
+    const publics = await headOf(undefined, true).catch((error: unknown) => {
       if (error instanceof ApiBusy) return undefined;
       throw error;
     });
-    if (publics) await letGo(publics);
-    if (publics?.kind !== 'pdf' || publics.size !== mine.size || publics.filename !== mine.filename) copy = 'members';
+    if (publics?.kind !== 'pdf' || publics.size !== mine.size || publics.sha256 !== mine.sha256 || publics.filename !== mine.filename) copy = 'members';
   }
   return { kind: 'ok', copy, filename: mine.filename, ...readPaths(id) };
 }

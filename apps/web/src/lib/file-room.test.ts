@@ -1,0 +1,239 @@
+// Who may take how much of the memory that files being read may take, and who waits for whom.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type Asker, FileRoom, REST_MS, ROOM, type Stay } from './file-room';
+
+const MIB = 1024 * 1024;
+const LARGE = 9.5 * MIB;
+const SMALL = Math.floor(0.95 * MIB);
+class Copy {
+  whole = true;
+  dropped = 0;
+  drop() {
+    this.dropped++;
+  }
+}
+const person = (n: number | string): Asker => ({ who: `person ${n}`, signedIn: true });
+const address = (n: number | string): Asker => ({ who: `address ${n}`, signedIn: false });
+const make = () => new Copy();
+let room: FileRoom<Copy>;
+const now = (asker: Asker, key: string, size: number) => room.enter(asker, key, size, make, 0);
+const later = (asker: Asker, key: string, size: number, gone?: AbortSignal) => {
+  const seen: { stay?: Stay<Copy> | undefined; over: boolean } = { over: false };
+  void room.enter(asker, key, size, make, 45_000, gone).then((stay) => Object.assign(seen, { stay, over: true }));
+  return seen;
+};
+const tick = () => vi.advanceTimersByTimeAsync(0);
+/** Everybody of `who` who gets in at once. */
+async function crowd(who: Asker[], key: (n: number) => string, size: number): Promise<Stay<Copy>[]> {
+  const stays = await Promise.all(who.map((asker, n) => now(asker, key(n), size)));
+  return stays.filter((stay): stay is Stay<Copy> => stay !== undefined);
+}
+const many = (count: number, of: (n: number) => Asker) => Array.from({ length: count }, (_, n) => of(n));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  room = new FileRoom<Copy>();
+});
+afterEach(() => void vi.useRealTimers());
+
+describe('the memory', () => {
+  it('counts a copy once, and each reader at what their connection can hold', async () => {
+    await now(person(1), 'a', LARGE);
+    expect(room.held().bytes).toBe(LARGE + ROOM.connection);
+    await now(person(2), 'a', LARGE);
+    expect(room.held()).toEqual({ bytes: LARGE + 2 * ROOM.connection, copies: 1, readers: 2, waiting: 0 });
+  });
+
+  it('has room for fifteen people at once on both copies of the largest issue there is', async () => {
+    const people = [...many(8, person), ...many(7, address)];
+    expect(await crowd(people, (n) => (n < 8 ? 'members' : 'public'), LARGE)).toHaveLength(15);
+  });
+
+  it('never holds more than all, whoever comes', async () => {
+    for (let n = 0; n < 200; n++) await now(n % 2 ? person(n) : address(n), `f${n % 7}`, n % 3 ? LARGE : SMALL);
+    expect(room.held().bytes).toBeLessThanOrEqual(ROOM.all);
+    expect(room.held().bytes).toBeGreaterThan(ROOM.all - LARGE - ROOM.connection);
+  });
+
+  it('comes back whole, once, however often somebody leaves', async () => {
+    const stays = await crowd([...many(5, person), ...many(5, address)], (n) => `f${n % 2}`, SMALL);
+    for (const stay of [...stays, ...stays]) stay.leave();
+    await vi.advanceTimersByTimeAsync(REST_MS);
+    expect(room.held()).toEqual({ bytes: 0, copies: 0, readers: 0, waiting: 0 });
+    // All of it is there again: for signed-in readers and for the others.
+    expect((await crowd(many(40, address), () => 'a', LARGE)).length).toBe(10);
+    expect((await crowd(many(40, person), () => 'a', LARGE)).length).toBeGreaterThan(5);
+  });
+});
+
+describe('a share each', () => {
+  it('lets one person take four large files, one address five, and everybody else as before', async () => {
+    expect(await crowd(many(24, () => person('one')), () => 'a', LARGE)).toHaveLength(4);
+    expect(await crowd(many(48, () => address('one')), () => 'b', LARGE)).toHaveLength(5);
+    expect(await now(person('two'), 'a', LARGE)).toBeDefined();
+    expect(await now(address('two'), 'b', LARGE)).toBeDefined();
+  });
+
+  it('has them wait in a line of their own: nobody else waits behind it', async () => {
+    await crowd(many(4, () => person('one')), () => 'a', LARGE);
+    const waiting = later(person('one'), 'a', LARGE);
+    await tick();
+    expect(room.held().waiting).toBe(1);
+    expect(await now(person('two'), 'a', LARGE)).toBeDefined();
+    expect(waiting.over).toBe(false);
+  });
+
+  it('lets ten people at one address read a large issue in two rounds', async () => {
+    const all = many(10, () => address('room')).map((asker) => later(asker, 'a', LARGE));
+    await tick();
+    const first = all.filter((one) => one.stay);
+    expect(first).toHaveLength(5);
+    for (const one of first) one.stay?.leave();
+    await tick();
+    expect(all.filter((one) => one.stay)).toHaveLength(10);
+  });
+
+  it('refuses past eight waiting for one person and twenty for one address, at once, and nobody else', async () => {
+    await crowd(many(4, () => person('one')), () => 'a', LARGE);
+    await crowd(many(5, () => address('one')), () => 'b', LARGE);
+    const people = many(12, () => person('one')).map((asker) => later(asker, 'a', LARGE));
+    const visitors = many(25, () => address('one')).map((asker) => later(asker, 'b', LARGE));
+    await tick();
+    expect(people.filter((one) => one.over)).toHaveLength(4);
+    expect(visitors.filter((one) => one.over)).toHaveLength(5);
+    expect(await now(person('two'), 'a', LARGE)).toBeDefined();
+  });
+
+  it('is not one for all visitors when nobody can be told from anybody', async () => {
+    const unknown = { ...address('unnamed'), shareless: true };
+    expect(await crowd(many(30, () => unknown), () => 'a', LARGE)).toHaveLength(10);
+    const waiting = many(30, () => unknown).map((asker) => later(asker, 'a', LARGE));
+    await tick();
+    expect(waiting.filter((one) => one.over)).toHaveLength(0);
+  });
+});
+
+describe('the parts', () => {
+  it('leaves signed-in readers room for large files when visitors from many addresses fill theirs', async () => {
+    expect(await crowd(many(100, address), () => 'public', LARGE)).toHaveLength(10);
+    expect((await crowd(many(10, person), () => 'members', LARGE)).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('keeps places for small files, for signed-in readers and for visitors apart, when large ones fill the rest', async () => {
+    await crowd([...many(100, address), ...many(100, person)], (n) => (n < 100 ? 'public' : 'members'), LARGE);
+    expect(await now(person('large'), 'members', LARGE)).toBeUndefined();
+    const visitors = await crowd(many(20, (n) => address(`small ${n}`)), () => 'small public', SMALL);
+    expect(visitors.length).toBeGreaterThanOrEqual(3);
+    // Whatever visitors took of theirs, members have their own.
+    expect((await crowd(many(20, (n) => person(`small ${n}`)), () => 'small members', SMALL)).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('keeps nothing free for small files that they have taken already', async () => {
+    await crowd(many(8, person), () => 'small', SMALL);
+    const taken = room.held().bytes;
+    const large = await crowd(many(100, (n) => person(`l${n}`)), () => 'large', LARGE);
+    expect(taken + LARGE + large.length * ROOM.connection).toBeGreaterThan(ROOM.all - ROOM.small.each - ROOM.connection);
+  });
+});
+
+describe('waiting', () => {
+  it('lets signed-in readers in first, and each kind in the order they came', async () => {
+    const end = room.fill();
+    const order: string[] = [];
+    for (const asker of [address(1), person(1), address(2), person(2)]) void room.enter(asker, 'a', LARGE, make, 45_000).then(() => order.push(asker.who));
+    await tick();
+    expect(room.held().waiting).toBe(4);
+    end();
+    await tick();
+    expect(order).toEqual(['person 1', 'person 2', 'address 1', 'address 2']);
+  });
+
+  it('is over after the time given, with no place and nothing held', async () => {
+    const end = room.fill();
+    const one = later(person(1), 'a', LARGE);
+    await vi.advanceTimersByTimeAsync(44_999);
+    expect(one.over).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(one).toEqual({ over: true, stay: undefined });
+    end();
+    expect(room.held()).toEqual({ bytes: 0, copies: 0, readers: 0, waiting: 0 });
+  });
+
+  it('is over at once for a reader who leaves, or had left before', async () => {
+    const end = room.fill();
+    const gone = new AbortController();
+    const one = later(person(1), 'a', LARGE, gone.signal);
+    await tick();
+    gone.abort();
+    await tick();
+    expect(one).toEqual({ over: true, stay: undefined });
+    end();
+    expect(await room.enter(person(1), 'a', LARGE, make, 45_000, gone.signal)).toBeUndefined();
+    expect(room.held()).toEqual({ bytes: 0, copies: 0, readers: 0, waiting: 0 });
+  });
+
+  it('holds nothing: people waiting for different files never keep each other out', async () => {
+    const end = room.fill();
+    const all = Array.from({ length: 12 }, (_, n) => later(person(n), `file ${n}`, LARGE));
+    await tick();
+    end();
+    for (let round = 0; round < 12; round++) {
+      await tick();
+      const reading = all.filter((one) => one.stay);
+      expect(reading.length + all.filter((one) => one.over && !one.stay).length).toBeGreaterThan(0);
+      for (const one of reading) {
+        one.stay?.leave();
+        one.stay = undefined;
+      }
+    }
+    expect(all.every((one) => one.over)).toBe(true);
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(12);
+  });
+
+  it('is for at most two hundred', async () => {
+    room.fill();
+    const all = many(201, person).map((asker) => later(asker, 'a', LARGE));
+    await tick();
+    expect(all.filter((one) => one.over)).toHaveLength(1);
+  });
+});
+
+describe('a copy nobody reads any more', () => {
+  it('rests fifteen seconds, and is the same copy for whoever comes meanwhile', async () => {
+    const first = (await now(person(1), 'a', LARGE)) as Stay<Copy>;
+    first.leave();
+    await vi.advanceTimersByTimeAsync(REST_MS - 1);
+    const again = (await now(person(2), 'a', LARGE)) as Stay<Copy>;
+    expect(again).toMatchObject({ copy: first.copy, first: false });
+    await vi.advanceTimersByTimeAsync(10 * REST_MS);
+    expect(first.copy.dropped).toBe(0);
+    again.leave();
+    await vi.advanceTimersByTimeAsync(REST_MS);
+    expect(first.copy.dropped).toBe(1);
+    expect(room.held().bytes).toBe(0);
+  });
+
+  it('goes at once when its memory is wanted, the oldest first, and only as many as it takes', async () => {
+    const copies: Copy[] = [];
+    for (let n = 0; n < 8; n++) {
+      const stay = (await now(person(n), `f${n}`, LARGE)) as Stay<Copy>;
+      copies.push(stay.copy);
+      stay.leave();
+    }
+    expect(copies.map((copy) => copy.dropped)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(await now(person('next'), 'new', LARGE)).toBeDefined();
+    expect(copies.map((copy) => copy.dropped)).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it('goes at once when it never was whole, and when it is not to be given out again', async () => {
+    const part = (await now(person(1), 'a', LARGE)) as Stay<Copy>;
+    part.copy.whole = false;
+    part.leave();
+    expect(part.copy.dropped).toBe(1);
+    const old = (await now(person(1), 'b', LARGE)) as Stay<Copy>;
+    room.discard(old.copy);
+    expect((await now(person(2), 'b', LARGE))?.copy).not.toBe(old.copy);
+    old.leave();
+    expect(old.copy.dropped).toBe(1);
+  });
+});
