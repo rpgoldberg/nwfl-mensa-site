@@ -120,7 +120,7 @@ describe.skipIf(!live)('A decision on a sign-up holds for the sign-up as it was 
   });
 
   it('covers every field a card has, a later one too', () => {
-    const values: Record<string, unknown> = { verifiedOn: { year: 2026, month: 10, day: 1 }, createdAt: { seconds: 1n }, earlierClaim: { displayName: 'Ann First' } };
+    const values: Record<string, unknown> = { verifiedOn: { year: 2026, month: 10, day: 1 }, createdAt: { seconds: 1n }, earlierClaim: { displayName: 'Ann First' }, otherClaims: [{ displayName: 'Ann First' }] };
     const of = (field: string | null) => {
       const about = SignupRequestSchema.fields.find((f) => f.localName === field);
       const value = field === null ? {} : { [field]: values[field] ?? (about?.fieldKind === 'enum' ? 2 : about?.scalar === ScalarType.BOOL ? true : about?.scalar === ScalarType.INT32 ? 7 : 'x') };

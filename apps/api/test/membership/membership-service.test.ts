@@ -95,8 +95,8 @@ describe.skipIf(!live)('MembershipService', () => {
     it('W-SIGNUP D2: stores an invited person\'s sign-up with the invite route, still pending, still needing the number', async () => {
       const INVITEE = as('invitee-token');
       await expect(membership.submitSignup({ lastName: LAST }, INVITEE)).rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage: 'a membership number is needed' });
-      const { requestId } = await membership.submitSignup({ lastName: LAST, membershipNumber: NUMBER }, INVITEE);
-      expect(await signupRow('sub-invitee')).toMatchObject({ id: requestId, display_name: 'Taylor Example', membership_number: NUMBER, decision: 'pending' });
+      const { requestId } = await membership.submitSignup({ lastName: LAST, membershipNumber: `2${NUMBER}` }, INVITEE);
+      expect(await signupRow('sub-invitee')).toMatchObject({ id: requestId, display_name: 'Taylor Example', membership_number: `2${NUMBER}`, decision: 'pending' });
       expect(await account('sub-invitee')).toMatchObject({ status: 'pending', route: 'invite' });
       expect((await membership.getMyAccount({}, INVITEE)).account).toMatchObject({ status: MemberStatus.PENDING, route: AccountRoute.INVITE });
     });
@@ -178,7 +178,7 @@ describe.skipIf(!live)('MembershipService', () => {
       expect(requests.map((r) => [r.lastName, r.membershipNumber])).toEqual([
         [LAST, NUMBER],
         [LAST, '9'],
-        [LAST, NUMBER],
+        [LAST, `2${NUMBER}`],
         // The race's own row, written by hand with no typed values.
         ['', ''],
       ]);
@@ -268,7 +268,7 @@ describe.skipIf(!live)('MembershipService', () => {
     });
 
     it('does not approve an other-group match as a member: it is rejected or granted as an affiliate', async () => {
-      await membership.submitSignup({ lastName: LAST, membershipNumber: NUMBER }, as('affiliate-token'));
+      await membership.submitSignup({ lastName: LAST, membershipNumber: `1${NUMBER}` }, as('affiliate-token'));
       const row = await signupRow(accountId('sub-affiliate'));
       await report(row?.id as string, 'verified_other_group');
       await expect(membership.approveSignup({ requestId: row?.id as string }, APPROVER)).rejects.toMatchObject({ code: Code.FailedPrecondition });

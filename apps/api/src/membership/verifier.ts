@@ -81,6 +81,7 @@ import { LocalGroupStanding } from '../gen/nwfl/mensa/v1/membership_pb.js';
 import { approveAccount } from './approve.js';
 import { givenSinceAsked, keepLateAnswer } from './late-check.js';
 import { localStanding } from './local-group.js';
+import { approveIfFree } from './one-number.js';
 
 export interface VerifierDeps {
   db: Db;
@@ -268,7 +269,8 @@ export function verifierRoutes(deps: VerifierDeps): (router: ConnectRouter) => v
             firstNameMatched === true &&
             reported.route === 'invite' &&
             localStanding(localGroup, outcome, officerVerify.chapterGroup) === LocalGroupStanding.CHAPTER;
-          if (full) await approveByReport(client, caller, reported);
+          // Nobody is approved onto a number another holds: the answer is on file, and the approvers have the sign-up.
+          if (full) await approveIfFree(client, reported.id, () => approveByReport(client, caller, reported));
           return {};
         });
       },

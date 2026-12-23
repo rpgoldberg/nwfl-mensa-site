@@ -86,7 +86,7 @@ describe("the approvers' queue, two claims on one number", () => {
 
   it("never names the earlier claim without its email, in the warning and at its details", async () => {
     const { text } = await claim(FIRST);
-    expect(text).toContain('Another account already claimed this number (Ann Signin, first@example.org).');
+    expect(text).toContain('Another account claimed this number before (Ann Signin, first@example.org).');
     expect(text).toContain('The earlier claim Ann Signin first@example.org First name Zed');
     expect(text.replaceAll('Ann Signin, first@example.org', '').replaceAll('Ann Signin first@example.org', '')).not.toContain('Ann Signin');
   });

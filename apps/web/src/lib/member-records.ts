@@ -6,7 +6,7 @@
 // (digitsOf), and the reason as one of the three choices (fix 1, F5): no free text, so the record of a
 // correction never holds a number or a name. The API and the database check again.
 import type { CorrectionCode, EarlierName, SignupRecord, Standing } from './api/membership';
-import { MAX_NUMBER_DIGITS, digitsOf, formatMoment, typedFacts } from './signup';
+import { MAX_NUMBER_DIGITS, NO_NUMBER, digitsOf, formatMoment, typedFacts } from './signup';
 
 export const RECORDS_PATH = '/officer-area/member-records';
 /** The officer area's link to the page, for the Admin alone. */
@@ -75,6 +75,8 @@ export function recordFacts(record: SignupRecord): Array<[string, string]> {
   const [decided, after] = DECISION_TEXT[record.decision];
   return [
     ...typedFacts(record),
+    // An approved person with none: from before the number was asked of everyone, so nothing holds them to one account.
+    ...(record.decision === 'approved' && record.membershipNumber === undefined && STANDS.includes(record.status) ? [['Membership number', NO_NUMBER] as [string, string]] : []),
     ['Decision', `${decided}${record.decidedAt ? ` on ${formatMoment(record.decidedAt)}` : ''}${after}`],
     ['Account', record.status === undefined ? 'None' : ACCOUNT_TEXT[record.status]],
   ];

@@ -2325,6 +2325,12 @@
         "number": 3,
         "type": "string",
         "label": "optional"
+      },
+      {
+        "name": "reject_other_claims",
+        "number": 4,
+        "type": "bool",
+        "label": "optional"
       }
     ]
   },

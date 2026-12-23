@@ -234,6 +234,24 @@ export declare type SignupRequest = Message<"nwfl.mensa.v1.SignupRequest"> & {
    * @generated from field: string seen = 20;
    */
   seen: string;
+
+  /**
+   * Every other person's sign-up on this membership number that waits or is
+   * approved, earlier or later, but for the one in earlier_claim. Only on a
+   * sign-up that waits.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.EarlierClaim other_claims = 21;
+   */
+  otherClaims: EarlierClaim[];
+
+  /**
+   * One of them is approved: at most one approved person holds a number, so
+   * this sign-up is neither approved nor granted until that account is removed
+   * or its number corrected.
+   *
+   * @generated from field: bool number_taken = 22;
+   */
+  numberTaken: boolean;
 };
 
 /**
@@ -408,6 +426,26 @@ export declare type EarlierClaim = Message<"nwfl.mensa.v1.EarlierClaim"> & {
    * @generated from field: string email = 10;
    */
   email: string;
+
+  /**
+   * What the membership check answered on that sign-up, and the day: as
+   * SignupRequest has them. Unspecified when closed.
+   *
+   * @generated from field: nwfl.mensa.v1.Verification verification = 11;
+   */
+  verification: Verification;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.Date verified_on = 12;
+   */
+  verifiedOn?: Date | undefined;
+
+  /**
+   * That sign-up is approved: its person holds the number.
+   *
+   * @generated from field: bool approved = 13;
+   */
+  approved: boolean;
 };
 
 /**
@@ -1007,6 +1045,16 @@ export declare type ApproveSignupRequest = Message<"nwfl.mensa.v1.ApproveSignupR
    * @generated from field: string seen = 3;
    */
   seen: string;
+
+  /**
+   * The number belongs to this person: every other waiting sign-up on it
+   * (other_claims, earlier_claim) is rejected in the same step. Needed when
+   * there is one, with seen; it then stands for confirmed_warning on a
+   * duplicate claim.
+   *
+   * @generated from field: bool reject_other_claims = 4;
+   */
+  rejectOtherClaims: boolean;
 };
 
 /**
@@ -2094,6 +2142,9 @@ export declare const MembershipService: GenService<{
    * set; without it, FAILED_PRECONDITION, and nothing changes. OFFICER_VERIFY
    * on: so is one the check has not answered, and not in its first 24 hours
    * (SignupRequest awaiting_check), and only with seen.
+   * At most one approved person holds a membership number: with number_taken,
+   * FAILED_PRECONDITION whatever is sent, and with other waiting claims on it
+   * only with reject_other_claims. No one decides a claim on their own number.
    * seen (SignupRequest) names the state the approver decided on: when the
    * sign-up has changed since, either call is ABORTED and nothing changes.
    * Without it, as before it was asked for, but for the unanswered one above.
@@ -2175,7 +2226,8 @@ export declare const MembershipService: GenService<{
   /**
    * Not a sign-up the check has not answered in its first 24 hours, nor later
    * without seen (FAILED_PRECONDITION), and not one that has changed since it
-   * was seen (ABORTED), as ApproveSignup.
+   * was seen (ABORTED), as ApproveSignup. Nor one whose number another
+   * sign-up holds or claims (FAILED_PRECONDITION): that is settled first.
    * Admin or Webmaster only. Member-level reading for an invited affiliate,
    * with the verifier's other-group result as its verification when there is
    * one, and the grantor's attestation otherwise. OFFICER-VERIFY (switched

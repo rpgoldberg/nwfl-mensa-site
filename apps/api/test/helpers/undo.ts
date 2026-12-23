@@ -19,6 +19,8 @@ const UNDO: Readonly<Record<number, string>> = {
        DROP INDEX audit_event_signoff_refused`,
   47: `DROP TRIGGER signup_request_names_confirmed ON signup_request; DROP TRIGGER signup_request_name_history ON signup_request; DROP FUNCTION signup_request_names_confirmed(), signup_request_name_history(); ALTER TABLE signup_request DROP COLUMN names_confirmed; DROP TABLE member_name_history`,
   48: `DROP TRIGGER signup_request_late_check_erased ON signup_request; DROP FUNCTION signup_request_late_check_erased(); DROP TABLE signup_late_check`,
+  // The function 0050 replaced in place keeps its body.
+  50: `DROP TRIGGER signup_request_one_number ON signup_request; DROP FUNCTION signup_request_one_number(); DROP INDEX signup_request_one_number`,
 };
 
 /** Drops migration `from` and every later one listed. Refuses to run past one it does not know. */

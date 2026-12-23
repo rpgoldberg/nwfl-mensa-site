@@ -232,6 +232,31 @@ describe('grpcMembership: the approvers\' queue', () => {
   });
 
   // Ruling 3: an approved member's fresh check that found an email mismatch waits in the queue, marked as such.
+  it('reads the other claims on a number, with what the check said, and whether a member has it; says that the others are rejected', async () => {
+    const sent: boolean[] = [];
+    const claim = { displayName: 'Ann First', email: 'first@example.org', membershipNumber: '7', verification: Verification.NOT_FOUND, verifiedOn: { year: 2026, month: 12, day: 22 } };
+    const request = { requestId: ID, verification: Verification.DUPLICATE_CLAIM, route: AccountRoute.SIGNUP };
+    const server = await grpcServer((router) =>
+      router.service(MembershipService, {
+        listSignupRequests: () => ({ requests: [{ ...request, numberTaken: true, earlierClaim: { ...claim, approved: true }, otherClaims: [claim] }, { ...request, earlierClaim: { displayName: 'Old Api' } }] }),
+        approveSignup: (req) => {
+          sent.push(req.rejectOtherClaims);
+          return {};
+        },
+      }),
+    );
+    const api = grpcMembership(config(server.url), () => {});
+    const read = { displayName: 'Ann First', email: 'first@example.org', membershipNumber: '7', verification: 'not_found', verifiedOn: '2026-12-22' };
+    const [first, second] = await api.listSignupRequests(PERSON);
+    expect(first).toMatchObject({ numberTaken: true, earlierClaim: { ...read, approved: true }, otherClaims: [read] });
+    // An API from before it says none of this.
+    expect(second?.earlierClaim).toEqual({ displayName: 'Old Api' });
+    expect([second?.numberTaken, second?.otherClaims]).toEqual([undefined, undefined]);
+    await api.approveSignup(PERSON, ID);
+    await api.approveSignup(PERSON, ID, { rejectOthers: true });
+    expect(sent).toEqual([false, true]);
+  });
+
   it('reads what a card showed, sends it back with a decision, and reads a changed sign-up as changed', async () => {
     const seen = 'c'.repeat(64);
     const got: string[] = [];

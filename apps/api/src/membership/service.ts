@@ -227,14 +227,14 @@ import {
   SignupDecision,
   SignupRecordSchema,
   SignupRequestSchema,
-  Verification,
 } from '../gen/nwfl/mensa/v1/membership_pb.js';
 import { approveAccount } from './approve.js';
-import { type EarlierRow, earlierClaimOf, earlierColumns, earlierJoin } from './earlier-claim.js';
+import { type EarlierRow, OTHER_CLAIMS, VERIFICATIONS, claimOf, earlierClaimOf, earlierColumns, earlierJoin } from './earlier-claim.js';
 import { ASKED_ABOUT, AWAITING_CHECK, NAME_CHANGED, openQuestion } from './late-check.js';
 import { handApproval, localStanding } from './local-group.js';
 import { earlierNamesOf, requireChangeLeft } from './name-history.js';
 import { cleanName, nameProblem } from './names.js';
+import { NUMBER_HELD, type OtherClaim, isNumberHeld, isSameNumber, lockClaims, numberError, requireNotOwnNumber, requireNumberFree } from './one-number.js';
 import { type Card, requireAsSeen, withSeen } from './seen-card.js';
 import { MAX_TRIES, REPLACED, TRY_NUMBER, closeTry, openSignup, replaceable, signupTryOf } from './signup-try.js';
 
@@ -253,16 +253,6 @@ const STATUSES: Record<string, MemberStatus> = {
   removed: MemberStatus.REMOVED,
 };
 const ROUTES: Record<string, AccountRoute> = { invite: AccountRoute.INVITE, signup: AccountRoute.SIGNUP, admin_grant: AccountRoute.ADMIN_GRANT };
-const VERIFICATIONS: Record<string, Verification> = {
-  unchecked: Verification.UNCHECKED,
-  verified_local: Verification.VERIFIED_LOCAL,
-  verified_other_group: Verification.VERIFIED_OTHER_GROUP,
-  not_found: Verification.NOT_FOUND,
-  error: Verification.ERROR,
-  email_mismatch: Verification.EMAIL_MISMATCH,
-  duplicate_claim: Verification.DUPLICATE_CLAIM,
-};
-
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const NUMBER = /^[0-9]{1,12}$/;
 /**
@@ -530,7 +520,7 @@ function reasonOf(value: CorrectionReason): string {
 function recordError(error: unknown): unknown {
   const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
   if (code === NO_DATA_FOUND) return new ConnectError('sign-up not found', Code.NotFound);
-  if (code === NUMBER_TAKEN) return new ConnectError('that number is already on another sign-up', Code.AlreadyExists);
+  if (code === NUMBER_TAKEN || isNumberHeld(error)) return new ConnectError('that number is already on another sign-up', Code.AlreadyExists);
   return dbError(error);
 }
 
@@ -624,7 +614,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
     try {
       return await inTransaction(db, fn);
     } catch (error) {
-      throw dbError(error);
+      throw dbError(numberError(error));
     }
   };
 
@@ -650,9 +640,10 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         local_group: string | null;
         try_number: number;
         earlier_decision: string | null;
+        number_taken: boolean;
       } & RestsOnRow
     >(
-      `SELECT ${RESTS_ON_COLUMNS}, c.decision AS earlier_decision, s.id, s.display_name, s.email, s.verification, s.verified_on::text AS verified_on, s.created_at, coalesce(a.route, 'signup') AS route,
+      `SELECT ${RESTS_ON_COLUMNS}, c.decision AS earlier_decision, ${NUMBER_HELD} AS number_taken, s.id, s.display_name, s.email, s.verification, s.verified_on::text AS verified_on, s.created_at, coalesce(a.route, 'signup') AS route,
          s.first_name, s.last_name, s.membership_number, s.first_name_matched, s.local_group, ${TRY_NUMBER} AS try_number, ${AWAITING_CHECK} AS awaiting,
          ${earlierColumns('$1')}
        FROM signup_request s LEFT JOIN member_account a ON a.sub = s.sub
@@ -683,6 +674,12 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         : { verification: 'email_mismatch', first: row.recheck_first_name_matched, group: row.recheck_local_group };
       return [{ ...row, ...said, usedUp }];
     });
+    // The other claims on the same number, which the approver settles with this one (one-number.ts).
+    const { rows: others } = await q.query<EarlierRow & { of: string; earlier_at: Date }>(
+      `SELECT s.id AS of, ${earlierColumns('$1')} FROM signup_request s ${OTHER_CLAIMS}
+       WHERE s.decision = 'pending' AND ($2::uuid IS NULL OR s.id = $2) ORDER BY c.created_at, c.id`,
+      [historyReader, only],
+    );
     const waiting = rows.map((row) => {
       const card = create(SignupRequestSchema, {
         requestId: row.id,
@@ -707,6 +704,8 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             }
           : {}),
         ...earlierClaimOf(row),
+        otherClaims: others.filter((other) => other.of === row.id).map((other) => claimOf(other, other.earlier_at)),
+        numberTaken: row.number_taken,
       });
       return withSeen(card, restsOn(row, row.earlier_decision));
     });
@@ -818,6 +817,17 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
   const decide = (client: TxClient, id: string, decision: 'approved' | 'rejected', by: string): Promise<unknown> =>
     client.query(`UPDATE signup_request SET decision = $2, decided_at = now(), decided_by_sub = $3 WHERE id = $1`, [id, decision, by]);
 
+  /** Rejects a waiting sign-up; `sameNumber`: because another on its number is approved in this step. */
+  const rejectWaiting = async (client: TxClient, caller: Caller, row: Pick<OtherClaim, 'id' | 'sub'>, sameNumber = false): Promise<void> => {
+    await decide(client, row.id, 'rejected', caller.subject as string);
+    await recordAudit(client, caller, { action: 'reject', subjectKind: 'signup_request', subjectId: row.id, fromState: 'pending', toState: 'rejected' });
+    if (sameNumber) await recordAudit(client, caller, { action: 'reject_same_number', subjectKind: 'signup_request', subjectId: row.id });
+    // W-SIGNUP fix 1: the account waiting on it is removed with it, so GetMyAccount tells the person; an
+    // account no longer waiting (approved or granted meanwhile) is left as it is.
+    const { rowCount } = await client.query(`UPDATE member_account SET status = 'removed', removed_at = now(), updated_at = now() WHERE sub = $1 AND status = 'pending'`, [row.sub]);
+    if (rowCount === 1) await recordAudit(client, caller, { action: 'reject', subjectKind: 'member_account', subjectId: row.sub, fromState: 'pending', toState: 'removed' });
+  };
+
   return (router) => {
     router.service(MembershipService, {
       submitSignup: async (request, ctx) => {
@@ -842,7 +852,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             if (check !== OfficerCheck.CONFIRM_DETAILS && check !== OfficerCheck.NOT_CONFIRMED) return undefined;
             // The number is not theirs to change here: left out, or the one on file as they would type it.
             const number = request.membershipNumber.trim().replace(NUMBER_NOISE, '');
-            if (number !== '' && number !== row.membership_number) throw invalid(NUMBER_KEPT);
+            if (number !== '' && (row.membership_number === null || !isSameNumber(number, row.membership_number))) throw invalid(NUMBER_KEPT);
             const lastName = nameOf(request.lastName, 'last name');
             const firstName = nameOf(request.firstName, 'first name');
             // The answer to the first question may still come, and would be taken for this one's: the names it is about only.
@@ -1023,7 +1033,9 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         requireMembershipApprover(caller);
         const id = requestId(request.requestId);
         return tx(async (client) => {
+          const others = await lockClaims(client, { id });
           const row = await decidable(client, caller, id);
+          requireNotOwnNumber(others, caller.subject);
           await requireSeen(client, caller, id, request.seen);
           if (row.usedUp) throw precondition(CHECKS_USED);
           if (row.held) {
@@ -1042,7 +1054,11 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
           if (row.awaiting) throw precondition(NOT_ANSWERED_YET);
           if (officerVerify !== null && row.verification === 'unchecked' && request.seen === '') throw precondition(UNANSWERED_UNSEEN);
           const confirmFirst = confirmFirstOf(row.verification);
-          if (confirmFirst !== undefined && !request.confirmedWarning) throw precondition(confirmFirst);
+          // Rejecting the others settles a duplicate claim; only on a card that showed them.
+          const rejectOthers = request.rejectOtherClaims && request.seen !== '' && others.length > 0;
+          requireNumberFree(others, rejectOthers);
+          if (confirmFirst !== undefined && !request.confirmedWarning && !(rejectOthers && row.verification === 'duplicate_claim')) throw precondition(confirmFirst);
+          for (const other of others) await rejectWaiting(client, caller, other, true);
           await decide(client, id, 'approved', caller.subject as string);
           // A local match (OFFICER-VERIFY: or an other-group one, approved as a guest) is dated by the check;
           // anything else from today, on the approver's word.
@@ -1082,21 +1098,15 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         requireMembershipApprover(caller);
         const id = requestId(request.requestId);
         return tx(async (client) => {
+          const others = await lockClaims(client, { id });
           const row = await decidable(client, caller, id);
+          requireNotOwnNumber(others, caller.subject);
           await requireSeen(client, caller, id, request.seen);
           if (row.held || row.usedUp) {
             await settleHeld(client, caller, row, false);
             return {};
           }
-          await decide(client, id, 'rejected', caller.subject as string);
-          await recordAudit(client, caller, { action: 'reject', subjectKind: 'signup_request', subjectId: id, fromState: 'pending', toState: 'rejected' });
-          // W-SIGNUP fix 1: the account waiting on it is removed with it, so GetMyAccount tells the person; an
-          // account no longer waiting (approved or granted meanwhile) is left as it is.
-          const { rowCount } = await client.query(
-            `UPDATE member_account SET status = 'removed', removed_at = now(), updated_at = now() WHERE sub = $1 AND status = 'pending'`,
-            [row.sub],
-          );
-          if (rowCount === 1) await recordAudit(client, caller, { action: 'reject', subjectKind: 'member_account', subjectId: row.sub, fromState: 'pending', toState: 'removed' });
+          await rejectWaiting(client, caller, row);
           return {};
         });
       },
@@ -1164,6 +1174,8 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         // MEMBERS-PAGE: as no one confirms or grants themselves.
         if (sub === caller.subject) throw new ConnectError('no one removes their own account', Code.PermissionDenied);
         return tx(async (client) => {
+          // Sign-ups before accounts, as an approval takes them.
+          await client.query(`SELECT 1 FROM signup_request WHERE sub = $1 ORDER BY id FOR UPDATE`, [sub]);
           const row = (await client.query<{ status: string }>(`SELECT status FROM member_account WHERE sub = $1 FOR UPDATE`, [sub])).rows[0];
           if (row === undefined) throw new ConnectError('account not found', Code.NotFound);
           if (row.status === 'removed') throw precondition('this account is already removed');
@@ -1219,6 +1231,8 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         const sub = accountIdOf(request.subject);
         if (sub === caller.subject) throw new ConnectError('no one grants themselves', Code.PermissionDenied);
         return tx(async (client) => {
+          // Sign-ups before accounts, as an approval takes them.
+          const others = await lockClaims(client, { sub });
           const current = (await client.query<{ status: string }>(`SELECT status FROM member_account WHERE sub = $1 FOR UPDATE`, [sub])).rows[0];
           const signup = (
             await client.query<SignupRow & { local_group: string | null; awaiting: boolean }>(
@@ -1254,6 +1268,8 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
           if (current !== undefined && !['pending', 'lapsed'].includes(current.status) && !guest) throw precondition('this account cannot be granted affiliate standing');
           const verified = signup?.verification === 'verified_other_group' && signup.verified_on !== null;
           if (signup !== undefined && signup.decision === 'pending') {
+            requireNotOwnNumber(others, caller.subject);
+            requireNumberFree(others, false);
             // The request for access is answered by this grant.
             await decide(client, signup.id, 'approved', caller.subject as string);
             await recordAudit(client, caller, { action: 'approve', subjectKind: 'signup_request', subjectId: signup.id, fromState: 'pending', toState: 'affiliate' });

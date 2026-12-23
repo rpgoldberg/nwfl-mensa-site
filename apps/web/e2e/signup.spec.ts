@@ -10,7 +10,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { SITE_URL } from './servers';
 import { openAccount, signIn, signOutButton } from './signin';
 import { ALL_PAGES } from './pages';
-import { ALL_NUMBERS, CHECK_FACTS, EARLIER_CLAIM, MEMBER_CHECKED_ON, MEMBER_PROFILE, QUEUE_IDS, SIGNUP_QUEUE, VET_CONFIRMS, VET_WARNINGS } from './stand-in';
+import { ALL_NUMBERS, CHECK_FACTS, EARLIER_CLAIM, MEMBER_CHECKED_ON, MEMBER_PROFILE, OTHER_NOTES, QUEUE_IDS, SIGNUP_QUEUE, VET_CONFIRMS, VET_WARNINGS } from './stand-in';
 
 const ACCOUNT = '/account';
 const QUEUE = '/officer-area/sign-ups';
@@ -269,7 +269,7 @@ test.describe('the approvers\' queue (D4)', () => {
       await expect(box).toHaveAccessibleDescription(`Before approving: ${warning}`);
     }
     // No warning and no box on the others: a local match, another group, not checked.
-    for (const s of SIGNUP_QUEUE.filter((q) => !(q.name in VET_WARNINGS) && q.name !== 'Indy Unconfirmed')) {
+    for (const s of SIGNUP_QUEUE.filter((q) => !(q.name in VET_WARNINGS) && !OTHER_NOTES.includes(q.name))) {
       await expect(cardOf(s.name).getByRole('note')).toHaveCount(0);
       await expect(cardOf(s.name).getByRole('checkbox')).toHaveCount(0);
     }
@@ -295,17 +295,17 @@ test.describe('the approvers\' queue (D4)', () => {
     await expect(page).toHaveURL(`${SITE_URL}${QUEUE}?done=approved&request=${QUEUE_IDS['Dana Mismatch']}`);
     await expect(cardOf('Dana Mismatch')).toHaveCount(0);
     // A post without the box (no browser check at all) is refused by the API, and the page says why.
-    const drew = 'b1000000-0000-4000-8000-000000000006';
-    const refused = await post(page, QUEUE, { decision: 'approve', request: drew });
+    const eli = QUEUE_IDS['Eli Thirdclaim'];
+    const refused = await post(page, QUEUE, { decision: 'approve', request: eli });
     expect(refused.status()).toBe(409);
     expect(await refused.text()).toContain('Nothing was changed: tick the box by the warning to say you confirmed it, then approve.');
     await page.goto(QUEUE);
-    await expect(cardOf('Drew Secondclaim')).toHaveCount(1);
-    const done = await post(page, QUEUE, { decision: 'approve', request: drew, confirmed: 'yes' });
+    await expect(cardOf('Eli Thirdclaim')).toHaveCount(1);
+    const done = await post(page, QUEUE, { decision: 'approve', request: eli, confirmed: 'yes' });
     expect(done.status()).toBe(303);
-    expect(done.headers()['location']).toBe(`${QUEUE}?done=approved&request=${drew}`);
+    expect(done.headers()['location']).toBe(`${QUEUE}?done=approved&request=${eli}`);
     await page.goto(QUEUE);
-    await expect(cardOf('Drew Secondclaim')).toHaveCount(0);
+    await expect(cardOf('Eli Thirdclaim')).toHaveCount(0);
     // SITE-ERROR-CONFIRM: the same for a check that could not be completed or did not confirm the person, in the browser and posted without it.
     for (const name of ['Remy Incomplete', 'Kendall Sample'] as const) {
       const card = cardOf(name);
@@ -346,7 +346,7 @@ test.describe('the approvers\' queue (D4)', () => {
     await expect(card('Kendall Sample')).toHaveCount(0);
 
     await card('Blair Example').getByRole('button', { name: 'Approve' }).click();
-    await expect(page.getByRole('alert')).toHaveText('Nothing was changed: no one approves or rejects their own sign-up.');
+    await expect(page.getByRole('alert')).toHaveText('Nothing was changed: no one decides on their own sign-up, or on another with their own membership number.');
     await expect(card('Blair Example')).toHaveCount(1);
   });
 

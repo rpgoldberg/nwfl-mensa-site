@@ -158,7 +158,7 @@ describe.skipIf(!live)('MembershipService: reopening a rejected sign-up (REOPEN)
   });
 
   it('refuses a sign-up that is not rejected, a second reopening, one whose account is no longer closed, and one\'s own', async () => {
-    const pending = (await membership.submitSignup({ lastName: LAST, membershipNumber: NUMBER }, tok('redo4-token'))).requestId;
+    const pending = (await membership.submitSignup({ lastName: LAST, membershipNumber: `4${NUMBER}` }, tok('redo4-token'))).requestId;
     // In the handler's own words: not the closed-account check, which a pending or approved account also fails.
     await expect(membership.reopenSignup({ requestId: pending }, APPROVER)).rejects.toMatchObject({ code: Code.FailedPrecondition, rawMessage: 'only a rejected sign-up is reopened, and only once' });
     await membership.approveSignup({ requestId: pending }, ADMIN);
@@ -266,7 +266,7 @@ describe.skipIf(!live)('MembershipService: reopening a rejected sign-up (REOPEN)
     });
 
     it('grants affiliate standing on the open sign-up, never the reopened one', async () => {
-      const again = await membership.submitSignup({ lastName: LAST, membershipNumber: NUMBER }, tok('redo5-token'));
+      const again = await membership.submitSignup({ lastName: LAST, membershipNumber: `5${NUMBER}` }, tok('redo5-token'));
       await api.pool.query(`UPDATE signup_request SET verification = 'verified_other_group', verified_on = '2026-10-21' WHERE id = $1`, [again.requestId]);
       const { account } = await membership.grantAffiliate({ subject: accountId('sub-redo5') }, ADMIN);
       expect(account).toMatchObject({ status: MemberStatus.AFFILIATE, verifiedOn: { year: 2026, month: 10, day: 21 } });
