@@ -8,12 +8,12 @@
 //
 // A refused upload is read away and kept nowhere, so that the browser gets to the words. An answer that is lost is looked
 // for here: a picture that was not in the set before is the one.
-import type { IncomingMessage } from 'node:http';
+import type { ServerResponse } from 'node:http';
 import { ApiNotFound, type Reader } from '../api/client';
 import { EditorRefused, NotAllowed, SignInAgain } from '../api/editor';
 import { AlreadyInSet, type OfficerPicturesApi, type PictureSet, PicturesBusy } from '../api/officer-pictures';
 import { NotConfirmed } from '../api/saving';
-import { UPLOAD_TIMES, type UploadPlace, type UploadRefusal, discard, isHeic, pictureIn, receive, statedLength } from './picture-upload';
+import { type Incoming, UPLOAD_TIMES, type UploadPlace, type UploadRefusal, discard, isHeic, pictureIn, receive, requestOf, statedLength, uploadPlace } from './picture-upload';
 
 /** The API's limit and its words for it (apps/api/src/pictures/officers.ts). */
 export const SET_MAX = 20;
@@ -50,7 +50,7 @@ function refusalOf(error: unknown): AddOutcome | undefined {
 const idsOf = (set: PictureSet): Set<string> => new Set((set.working ?? set.live)?.pictures.map((p) => p.pictureId));
 
 export interface AddDeps {
-  req: IncomingMessage;
+  req: Incoming;
   api: Pick<OfficerPicturesApi, 'set' | 'add'>;
   reader: Reader | undefined;
   setId: string;
@@ -90,4 +90,10 @@ export async function addPicture({ req, api, reader, setId, place, times = UPLOA
   } finally {
     giveBack();
   }
+}
+
+/** The upload of the request being served (server/answer.mjs has Node's own answer to it, and that its request). */
+export function addTo(answer: ServerResponse | undefined, given: Pick<AddDeps, 'api' | 'reader' | 'setId'>): Promise<AddOutcome> {
+  if (answer === undefined) return Promise.resolve(problem(503, 'It was not added: the site could not read the picture just now. Try again in a few minutes.'));
+  return addPicture({ ...given, req: requestOf(answer), place: uploadPlace });
 }

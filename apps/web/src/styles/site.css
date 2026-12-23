@@ -2030,3 +2030,10 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
 .passages { margin: 0; padding-left: 1.2em; }
 .passages li + li { margin-top: var(--space-1); }
 .passages mark { white-space: nowrap; }
+
+/* M5: the pictures on their way, a line for each. The words say it all; the edge's color only repeats them. */
+.sending { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.sending li { display: grid; gap: var(--space-1); padding: var(--space-3); overflow-wrap: anywhere; border: var(--border) solid var(--line); border-left-width: 0.375rem; border-radius: var(--radius); }
+.sending li[data-state="added"], .sending li[data-state="already"] { border-left-color: var(--accent); }
+.sending li[data-state="problem"], .sending li[data-state="unknown"], .sending li[data-state="sign_in"], .sending li[data-state="busy"] { border-left-color: var(--warn); }
+.sending .button { justify-self: start; }

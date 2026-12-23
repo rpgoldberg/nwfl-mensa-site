@@ -201,7 +201,7 @@ export class EditorRefused extends Error {
   }
 }
 
-export type KindName = 'article' | 'president_report' | 'announcement' | 'minutes' | 'treasurer_summary' | 'document' | 'page';
+export type KindName = 'article' | 'president_report' | 'announcement' | 'minutes' | 'treasurer_summary' | 'document' | 'page' | 'picture_set';
 export type StateName = 'draft' | 'ready' | 'published' | 'withdrawn';
 /** cleared (EDITOR A1): approved by a reviewer, waiting to be published; approved: published (live). */
 export type VersionStatusName = 'draft' | 'ready' | 'cleared' | 'approved' | 'superseded' | 'discarded';
@@ -811,6 +811,7 @@ const KINDS: Record<KindName, ContentKind> = {
   treasurer_summary: ContentKind.TREASURER_SUMMARY,
   document: ContentKind.DOCUMENT,
   page: ContentKind.PAGE,
+  picture_set: ContentKind.PICTURE_SET,
 };
 const STATES: Record<StateName, ItemState> = { draft: ItemState.DRAFT, ready: ItemState.READY, published: ItemState.PUBLISHED, withdrawn: ItemState.WITHDRAWN };
 const STATUSES: Record<VersionStatusName, VersionStatus> = {

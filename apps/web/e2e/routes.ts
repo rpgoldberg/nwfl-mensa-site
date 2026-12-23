@@ -68,6 +68,8 @@ export const OFFICER: Readonly<Record<string, readonly string[]>> = {
   // PROFILE-ERASE: the Admin's member records, read with their own token (src/lib/api/membership.ts).
   '/officer-area/member-records': ['/officer-area/member-records'],
   // EDITOR E3: the writer screens, read with the officer's own token (src/lib/api/editor.ts), at a seeded item's id.
+  // M5: the officers' picture sets.
+  '/officer-area/pictures/[id]/add': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003/add'],
   '/officer-area/news': ['/officer-area/news'],
   '/officer-area/news/new': ['/officer-area/news/new'],
   '/officer-area/news/[id]': ['/officer-area/news/c0e20000-0000-4000-8000-000000000003'],

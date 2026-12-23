@@ -1,6 +1,6 @@
 // The officers' picture calls, over the gRPC wire against an API on loopback: as the officer, in the API's words, and a
 // lost answer to a saving call is "may have been made". Every id and word is made up.
-import { Code, ConnectError, type ConnectRouter } from '@connectrpc/connect';
+import { Code, ConnectError, type ServiceImpl } from '@connectrpc/connect';
 import { connectNodeAdapter } from '@connectrpc/connect-node';
 import { createHash } from 'node:crypto';
 import http2 from 'node:http2';
@@ -16,10 +16,10 @@ const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of closers.splice(0)) await close();
 });
-async function pictures(service: Parameters<ConnectRouter['service']>[1], timeoutMs = 2000, addMs = 2000) {
+async function pictures(service: Partial<ServiceImpl<typeof PictureService>>, timeoutMs = 2000, addMs = 2000) {
   const headers: http2.IncomingHttpHeaders[] = [];
   const log: string[] = [];
-  const adapter = connectNodeAdapter({ routes: (router) => void router.service(PictureService, service as never), grpc: true, grpcWeb: false, connect: false });
+  const adapter = connectNodeAdapter({ routes: (router) => void router.service(PictureService, service), grpc: true, grpcWeb: false, connect: false });
   const sessions = new Set<http2.ServerHttp2Session>();
   const server = http2.createServer((req, res) => (headers.push({ ...req.headers }), void adapter(req, res)));
   server.on('session', (s) => sessions.add(s));
@@ -73,7 +73,7 @@ describe('a picture sent to the API', () => {
   });
 
   it('may have been added when the answer takes too long, and has a longer time than other calls', async () => {
-    const slow = (ms: number) => ({ addPicture: () => new Promise((resolve) => setTimeout(() => resolve({ pictureId: PICTURE, working: {} }), ms)) });
+    const slow = (ms: number) => ({ addPicture: () => new Promise<{ pictureId: string }>((resolve) => setTimeout(() => resolve({ pictureId: PICTURE }), ms)) });
     expect((await (await pictures(slow(300), 100, 2000)).api.add(OFFICER, SET, FILE)).pictureId).toBe(PICTURE);
     await expect((await pictures(slow(1000), 2000, 100)).api.add(OFFICER, SET, FILE)).rejects.toBeInstanceOf(NotConfirmed);
   });
@@ -105,7 +105,7 @@ describe('the other calls', () => {
   });
 
   it('tell a set changed meanwhile, a lost save, and a read that failed apart', async () => {
-    const at = async (service: object) => (await pictures(service as never)).api;
+    const at = async (service: Partial<ServiceImpl<typeof PictureService>>) => (await pictures(service)).api;
     const stale = await at({ savePictureSet: () => Promise.reject(new ConnectError(STALE_BASE, Code.FailedPrecondition)) });
     await expect(stale.save(OFFICER, SET, '1.000000000', [])).rejects.toBeInstanceOf(DraftChanged);
     const lost = await at({ savePictureSet: () => Promise.reject(new ConnectError('x', Code.Unknown)), setPictureRule: () => Promise.reject(new ConnectError('x', Code.Unknown)), getPictureSet: () => Promise.reject(new ConnectError('x', Code.Unknown)) });

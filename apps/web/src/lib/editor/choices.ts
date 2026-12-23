@@ -109,6 +109,8 @@ const KINDS: Record<KindName, { all: string; the: string }> = {
   document: { all: 'Documents', the: 'the documents' },
   page: { all: 'Pages', the: 'the pages' },
   minutes: { all: 'Minutes', the: 'the minutes' },
+  // Never in an issue: here because every kind has its words.
+  picture_set: { all: 'Event pictures', the: 'the event pictures' },
 };
 
 /** A place in the section as its radio button's value. */

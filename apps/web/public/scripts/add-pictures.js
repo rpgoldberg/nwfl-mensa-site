@@ -1,0 +1,162 @@
+// Progressive enhancement for adding pictures (M5). Without this file the page sends one picture and comes back. With it
+// up to ten may be chosen; they go one after the other, each a request of its own as the page's form is, and each has a line
+// that says where it is, in the page's own words. Same-origin module (CSP script-src 'self'), loaded by that page alone.
+
+export const MOST = 10;
+/** How often a picture waits for another officer's, and how long each time. */
+export const WAITS = 5;
+const WAIT_MS = 20_000;
+const LARGEST = 20 * 1024 * 1024;
+const UNKNOWN = { state: 'unknown', text: 'We could not confirm that this picture was added. Look at the set first. Sending it again never adds it twice.' };
+
+/** @typedef {{ state: string, text: string }} Line */
+
+/**
+ * The site's answer as a line. One that is not the page's own (the connection broke, the edge gave up) says nothing of
+ * the picture, so nothing is claimed.
+ *
+ * @param {number} status @param {string} body
+ * @returns {Line}
+ */
+export function wordsFor(status, body) {
+  try {
+    const said = JSON.parse(body);
+    if (status >= 200 && typeof said?.state === 'string' && typeof said.text === 'string') return { state: said.state, text: said.text };
+  } catch {
+    // Not the page's answer.
+  }
+  return UNKNOWN;
+}
+
+/**
+ * @param {readonly File[]} files
+ * @param {{ send(file: File, progress: (part: number) => void): Promise<Line>, show(n: number, line: Line): void, say(text: string): void, pause(ms: number): Promise<void> }} page
+ * @returns {Promise<string[]>} what became of each
+ */
+export async function sendAll(files, { send, show, say, pause }) {
+  /** @type {string[]} */
+  const states = [];
+  files.forEach((_file, n) => show(n, { state: 'waiting', text: 'Waiting' }));
+  for (const [n, file] of files.entries()) {
+    /** @type {Line} */
+    let line;
+    if (states.includes('sign_in')) line = { state: 'not_sent', text: 'Not sent yet. Sign in again first.' };
+    else if (file.size > LARGEST) line = { state: 'problem', text: 'This file is larger than 20 MB, so it was not sent. Send a smaller copy of the picture.' };
+    else {
+      if (files.length > 1) say(`Sending picture ${n + 1} of ${files.length}.`);
+      for (let tries = 0; ; tries++) {
+        show(n, { state: 'sending', text: 'Sending, 0 %' });
+        line = await send(file, (part) => show(n, { state: 'sending', text: part < 1 ? `Sending, ${Math.floor(part * 100)} %` : 'Being prepared. This can take a minute.' }));
+        if (line.state !== 'busy' || tries >= WAITS) break;
+        show(n, { state: 'waiting', text: 'Another picture is being sent just now. Waiting for our turn.' });
+        await pause(WAIT_MS);
+      }
+    }
+    show(n, line);
+    states.push(line.state);
+  }
+  const there = states.filter((state) => state === 'added' || state === 'already').length;
+  const rest = states.length - there;
+  say(`${there} of ${states.length} added.${rest === 0 ? '' : ` ${rest} ${rest === 1 ? 'needs' : 'need'} another look: see the list below.`}`);
+  return states;
+}
+
+/**
+ * One request, as the form would send it.
+ *
+ * @param {string} action @param {File} file @param {(part: number) => void} progress
+ * @returns {Promise<Line>}
+ */
+function post(action, file, progress) {
+  return new Promise((resolve) => {
+    const request = new XMLHttpRequest();
+    const form = new FormData();
+    form.append('picture', file);
+    request.open('POST', action);
+    request.setRequestHeader('Accept', 'application/json');
+    request.upload.onprogress = (event) => progress(event.lengthComputable ? Math.min(event.loaded / event.total, 0.99) : 0);
+    request.upload.onload = () => progress(1);
+    request.onloadend = () => resolve(wordsFor(request.status, request.responseText));
+    request.send(form);
+  });
+}
+
+/** @param {Document} doc */
+export function wireAddPictures(doc) {
+  const form = /** @type {HTMLFormElement | null} */ (doc.querySelector('[data-add-pictures]'));
+  const input = /** @type {HTMLInputElement | null} */ (form?.querySelector('input[type="file"]') ?? null);
+  const list = /** @type {HTMLElement | null} */ (form?.querySelector('[data-add-list]') ?? null);
+  const status = form?.querySelector('[data-add-status]');
+  const button = /** @type {HTMLButtonElement | null} */ (form?.querySelector('button[type="submit"]') ?? null);
+  if (!form || !input || !list || !status || !button) return;
+  input.multiple = true;
+  const label = form.querySelector('[data-many]');
+  if (label) label.textContent = label.getAttribute('data-many');
+  form.querySelector('[data-one]')?.setAttribute('hidden', '');
+  form.querySelector('[data-more]')?.removeAttribute('hidden');
+
+  let sending = false;
+  doc.defaultView?.addEventListener('beforeunload', (event) => {
+    if (sending) event.preventDefault();
+  });
+
+  /** @param {File[]} files */
+  const start = async (files) => {
+    sending = true;
+    button.disabled = true;
+    input.disabled = true;
+    list.hidden = false;
+    list.replaceChildren();
+    const rows = files.map((file) => {
+      const row = doc.createElement('li');
+      const name = doc.createElement('strong');
+      const text = doc.createElement('span');
+      name.textContent = file.name;
+      row.append(name, text);
+      list.append(row);
+      return { row, text };
+    });
+    const states = await sendAll(files, {
+      send: (file, progress) => post(form.action, file, progress),
+      show: (n, line) => {
+        const at = rows[n];
+        if (!at) return;
+        at.row.dataset['state'] = line.state;
+        at.text.textContent = line.text;
+      },
+      say: (text) => {
+        status.textContent = text;
+      },
+      pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    });
+    sending = false;
+    button.disabled = false;
+    input.disabled = false;
+    input.value = '';
+    states.forEach((state, n) => {
+      const file = files[n];
+      if (!file || ['added', 'already', 'problem'].includes(state)) return;
+      const again = doc.createElement('button');
+      again.type = 'button';
+      again.className = 'button button--secondary';
+      again.textContent = `Send ${file.name} again`;
+      again.addEventListener('click', () => void start([file]));
+      rows[n]?.row.append(again);
+    });
+  };
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const chosen = [...(input.files ?? [])];
+    if (chosen.length === 0) {
+      status.textContent = 'Choose a picture first, then press Send.';
+      return;
+    }
+    const files = chosen.slice(0, MOST);
+    void start(files).then(() => {
+      if (chosen.length > MOST) status.textContent += ` You chose ${chosen.length}. Choose the other ${chosen.length - MOST} now and press Send again.`;
+    });
+  });
+}
+
+if (typeof document !== 'undefined') wireAddPictures(document);
