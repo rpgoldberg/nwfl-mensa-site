@@ -39,6 +39,11 @@
 // (sql.ts), so the check's cost does not say that it matched, while the
 // stamps it reads there rise (an owner can break that; see sql.ts).
 //
+// Each of these questions is asked for many hits at once (ARCH-SCALE), in the
+// statements one hit takes: the last page of a common word stands on some
+// hundred issues. A stored copy's bytes are hashed once and not at each search
+// (copy-shas.ts), with the same answer.
+//
 // Hidden hits are left out BEFORE the page is cut, so neither the number of
 // hits on a page nor has_more can say that something withheld matched. A
 // search reads at most MAX_ROWS rows of the ranking to fill its page.
@@ -59,15 +64,16 @@ import { Code, ConnectError, type ConnectRouter, type HandlerContext } from '@co
 import type { MessageInitShape } from '@bufbuild/protobuf';
 import { callerOf } from '../auth/caller.js';
 import { KINDS } from '../content/enums.js';
-import { servableFile, servedInputs } from '../content/files.js';
+import { servableFiles, servedCopies } from '../content/files.js';
 import { itemHidden, slugFor } from '../content/redact.js';
 import type { Db } from '../db/pool.js';
 import { inTransaction } from '../db/tx.js';
-import { renderVersion } from '../ledger/ledger.js';
+import { renderVersions } from '../ledger/ledger.js';
 import { localDateOf, protoDate } from '../events/zone.js';
 import { type SearchHitSchema, type SearchResponseSchema, SearchService } from '../gen/nwfl/mensa/v1/search_pb.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import { loadLens } from '../redaction/lens.js';
+import { copyShas } from './copy-shas.js';
 import { type SearchLimits, admission, limitsFrom } from './limits.js';
 import { PAGE_SIZE, MAX_PAGE, pageNumber, parseQuery } from './query.js';
 import { type SearchRow, type SnippetRow, searchSql, snippetSql } from './sql.js';
@@ -80,30 +86,36 @@ export interface SearchDeps {
   limits?: Partial<SearchLimits>;
   /** Milliseconds, for the limits and the log line. Tests pin it. */
   clock?: () => number;
-  /** Whether a hit's row is what the audience is served now; the live code's answer (LIVE) when not given. Unit tests stand in for it. */
+  /** Whether a hit's row is what the audience is served now; the live code's answer (liveCurrency) when not given. Unit tests stand in for it. */
   current?: Currency;
 }
 
-/** Read rule b asked again of the live code: whether a hit's row is what the audience is served now. */
+/**
+ * Read rule b asked again of the live code: whether each hit's row is what the audience is served now, in the order asked.
+ * `check` throws once the search's time is up.
+ */
 export interface Currency {
-  /** A page: the copy the audience is served now is made, ready, and the one the row was read from (its sha). */
-  page(db: Query, fileId: string, audience: SearchAudience, sha: Buffer): Promise<boolean>;
-  /** An item: a render of the version now is the sha the row was put with. */
-  item(db: Query, versionId: string, audience: SearchAudience, sha: Buffer): Promise<boolean>;
+  /** Pages: the copy the audience is served now is made, ready, and the one the row was read from (its sha). */
+  pages(db: Query, audience: SearchAudience, rows: ReadonlyArray<{ fileId: string; sha: Buffer }>, check: () => void): Promise<boolean[]>;
+  /** Items: a render of the version now is the sha the row was put with. */
+  items(db: Query, audience: SearchAudience, rows: ReadonlyArray<{ versionId: string; sha: Buffer }>, check: () => void): Promise<boolean[]>;
 }
 
-export const LIVE: Currency = {
-  async page(db, fileId, audience, sha) {
-    const served = await servedInputs(db, fileId, audience);
-    if (served.kind !== 'copy') return false;
-    const { rows } = await db.query(`SELECT 1 FROM pdf_copy WHERE file_id = $1 AND input_hash = $2 AND status = 'ready' AND sha256(bytes) = $3`, [fileId, served.hash, sha]);
-    return rows.length === 1;
-  },
-  async item(db, versionId, audience, sha) {
-    const { output } = await renderVersion(db, versionId, audience);
-    return output !== null && output.equals(sha);
-  },
-};
+/** The live code's answer, with what one process remembers of the copies it has hashed. */
+export function liveCurrency(shas = copyShas()): Currency {
+  return {
+    async pages(db, audience, rows, check) {
+      const served = await servedCopies(db, rows.map((row) => row.fileId), audience);
+      check();
+      const now = await shas.of(db, [...served].map(([fileId, hash]) => ({ fileId, hash })), check);
+      return rows.map((row) => now.get(row.fileId)?.equals(row.sha) === true);
+    },
+    async items(db, audience, rows) {
+      const now = await renderVersions(db, rows.map((row) => row.versionId), audience);
+      return rows.map((row) => now.get(row.versionId)?.output?.equals(row.sha) === true);
+    },
+  };
+}
 
 type Hit = MessageInitShape<typeof SearchHitSchema>;
 type Response = MessageInitShape<typeof SearchResponseSchema>;
@@ -118,38 +130,62 @@ export const MAX_ROWS = 3 * MAX_PAGE * PAGE_SIZE;
 
 interface Shown {
   row: SearchRow;
-  /** An issue's title, or an item's slug, as the lens gives it to this audience. */
-  label: string;
+  /** An issue's title, or an item's slug, as the lens gives it to this audience: read only for a hit that is answered. */
+  label: () => string;
 }
 
-/** The first `need` rows the lens does not hide from this audience, in order. Asks about no further file once `late` says the time is up. */
+/**
+ * The first `need` rows the lens does not hide from this audience and that are current, in order. The rows are asked about
+ * in groups: as many as are still needed, then twice as many each time some were left out. No statement is started once
+ * `late` says the time is up.
+ */
 async function shownTo(db: Query, audience: SearchAudience, rows: readonly SearchRow[], need: number, late: () => boolean, current: Currency): Promise<Shown[]> {
+  const check = (): void => {
+    if (late()) throw overtime();
+  };
   const items = rows.filter((row) => row.kind === 'item');
   const lens = await loadLens(db, audience, { items: items.map((row) => row.id), versions: items.map((row) => row.version_id as string) });
-  const files = new Map<string, { title: string | null } | null>();
+  const files = new Map<string, { title: () => string | null } | null>();
+  const fileKey = (row: SearchRow): string => `${row.id}:${row.sha.toString('hex')}`;
   const shown: Shown[] = [];
-  for (const row of rows) {
-    if (shown.length >= need) break;
-    if (row.kind === 'page') {
-      const key = `${row.id}:${row.sha.toString('hex')}`;
-      if (!files.has(key)) {
-        if (late()) throw overtime();
-        const file = await servableFile(db, row.id, audience);
-        files.set(key, file !== null && (await current.page(db, row.id, audience, row.sha)) ? file : null);
-      }
-      const file = files.get(key) ?? null;
-      if (file !== null) shown.push({ row, label: file.title ?? '' });
-    } else if (!itemHidden({ id: row.id, on_behalf_of: row.on_behalf_of }, row.version_id as string, lens)) {
-      if (late()) throw overtime();
-      if (await current.item(db, row.version_id as string, audience, row.sha)) shown.push({ row, label: slugFor({ id: row.id, slug: row.slug as string }, lens) });
+  let size = need;
+  for (let at = 0; at < rows.length && shown.length < need; at += size, size *= 2) {
+    const group = rows.slice(at, at + size);
+    const asked = [...new Map(group.flatMap((row) => (row.kind === 'page' && !files.has(fileKey(row)) ? [[fileKey(row), row] as const] : [])))];
+    if (asked.length > 0) {
+      check();
+      const servable = await servableFiles(db, asked.map(([, row]) => row.id), audience);
+      const open = asked.filter(([, row]) => servable.has(row.id));
+      if (open.length > 0) check();
+      const now = open.length === 0 ? [] : await current.pages(db, audience, open.map(([, row]) => ({ fileId: row.id, sha: row.sha })), check);
+      for (const [key] of asked) files.set(key, null);
+      open.forEach(([key, row], n) => {
+        if (now[n] === true) files.set(key, servable.get(row.id) as { title: () => string | null });
+      });
+    }
+    const readable = group.filter((row) => row.kind === 'item' && !itemHidden({ id: row.id, on_behalf_of: row.on_behalf_of }, row.version_id as string, lens));
+    const standing = new Set<SearchRow>();
+    if (readable.length > 0) {
+      check();
+      const now = await current.items(db, audience, readable.map((row) => ({ versionId: row.version_id as string, sha: row.sha })), check);
+      readable.forEach((row, n) => {
+        if (now[n] === true) standing.add(row);
+      });
+    }
+    for (const row of group) {
+      if (row.kind === 'page') {
+        const file = files.get(fileKey(row)) ?? null;
+        if (file !== null) shown.push({ row, label: () => file.title() ?? '' });
+      } else if (standing.has(row)) shown.push({ row, label: () => slugFor({ id: row.id, slug: row.slug as string }, lens) });
     }
   }
-  return shown;
+  return shown.slice(0, need);
 }
 
 const keyOf = (row: { kind: string; id: string; page: number }): string => `${row.kind}:${row.id}:${row.page}`;
 
-function hitOf({ row, label }: Shown, snippet: string): Hit {
+function hitOf({ row, label: read }: Shown, snippet: string): Hit {
+  const label = read();
   if (row.kind === 'page') return { hit: { case: 'issuePage', value: { fileId: row.id, issueLabel: label, page: row.page, snippet } } };
   return {
     hit: {
@@ -175,7 +211,7 @@ export function searchHandlers(deps: SearchDeps): { search: (request: { query: s
   const limits = limitsFrom(deps.limits);
   const clock = deps.clock ?? ((): number => performance.now());
   const gate = admission(limits, clock);
-  const current = deps.current ?? LIVE;
+  const current = deps.current ?? liveCurrency();
   return {
     async search(request, ctx) {
       const caller = callerOf(ctx.values).audience;
