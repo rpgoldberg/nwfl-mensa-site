@@ -1,4 +1,4 @@
--- 0049_picture_sets.sql: event pictures, M1 (2026-12-22). Picture sets, their pictures, facts and places, and removal.
+-- 0049_picture_sets.sql: event pictures. Picture sets, their pictures, facts and places, and removal.
 --
 -- A picture set is a content item of the new kind 'picture_set': it takes the same steps as an article (draft, ready,
 -- cleared, approved) with the same guards. The bytes are in the picture store (media.pictures.v1); here are the ids,
@@ -10,7 +10,7 @@
 --   picture_rendition  The five copies as the store described them.
 --   picture_entry      A picture in one version of its set: its order, its texts and the officer's answers about it.
 --   picture_place      Where a version's picture goes on the site.
---   picture_rule       One row: the group's answers to PIC-PEOPLE and PIC-NAMES (below), and whether sets are open.
+--   picture_rule       One row: the group's answers to the two questions below, and whether sets are open.
 --
 -- What the database holds, whatever the api does:
 --   * CLOSED     sets start closed: while they are, no version of one becomes ready, approved or published, and
@@ -23,7 +23,7 @@
 --   * AT ONCE    two sessions at once change none of this. Every step of a set, a removal and a carry run at READ
 --                COMMITTED only (picture_read_committed): at the stricter levels they would decide on the rows as they
 --                were when the transaction began. A step holds the row that says sets are open until it ends.
---   * FREEZE     from ready on, nothing of an entry or a place changes, for the owner too. The approval's hash (M2) can
+--   * FREEZE     from ready on, nothing of an entry or a place changes, for the owner too. The approval's hash can
 --                therefore cover them. The one way past it: the texts of a REMOVED picture can be blanked,
 --                through picture_take_down, which records it.
 --   * HELD OFF   a set's version is never for the newsletter, an edition or email: a new one starts with them off,
@@ -37,7 +37,7 @@
 --   * SERVED     picture_servable says whether an audience may be given a picture now. It fails closed. It is asked for each
 --                read, in a transaction of its own: one that began before a removal does not see it.
 --
--- PIC-PEOPLE and PIC-NAMES are open questions. The facts are recorded the same under every answer (nobody, all agreed,
+-- Two questions are open: may a picture show people who have not said yes, and may a public text name anyone. The facts are recorded the same under every answer (nobody, all agreed,
 -- not all agreed, not sure; no names, first names with a yes, not sure), and picture_rule says what they allow. The
 -- Admin records an answer with picture_rule_set, audited: no second migration. It starts at the stricter answer to
 -- each: only pictures where everyone said yes, no names under a public picture. A stricter answer also stops, at once,
@@ -59,7 +59,8 @@
 --   * No rule and no domain is added. The CHECKs are table CHECKs.
 --   * Defaults: fixed words, false, now() and gen_random_uuid(): each runs in the inserting statement and cannot raise.
 --   * Functions: every one has a fixed search_path and no EXECUTE for PUBLIC. Five are SECURITY DEFINER: take down,
---     clear, carry and set the rule, because the app role may not write those columns itself; each checks its caller;
+--     clear, carry and set the rule, because the app role may not write those columns itself; each checks its caller,
+--     and none reads or writes a PDF;
 --     and picture_sets_hold, because it may not lock the rule's row: it gives only what the role can read anyway.
 --     picture_sets_open is not: only the owner may run it, so it needs no more than the owner's own rights.
 --   Conclusion: nothing here can raise a value-bearing error on a listed table.
@@ -212,9 +213,9 @@ CREATE INDEX picture_place_entry ON picture_place (version_id, picture_id);
 
 CREATE TABLE picture_rule (
   id         smallint    PRIMARY KEY DEFAULT 1 CONSTRAINT picture_rule_one_row CHECK (id = 1),
-  -- PIC-PEOPLE: a) agreed_only  b) not_needed  c) members_until_agreed.
+  -- People who have not said yes: never; no yes is needed; for members until they do.
   people     text        NOT NULL CONSTRAINT picture_rule_people CHECK (people IN ('agreed_only', 'not_needed', 'members_until_agreed')),
-  -- PIC-NAMES, under a public picture: a) none  b) first_names_agreed.
+  -- Names under a public picture: none; first names, with a yes.
   names      text        NOT NULL CONSTRAINT picture_rule_names CHECK (names IN ('none', 'first_names_agreed')),
   -- Not a question of the group's: whether the release that shows sets is live. See picture_sets_open.
   sets_open  boolean     NOT NULL DEFAULT false,
@@ -811,8 +812,10 @@ CREATE FUNCTION picture_servable(p_picture uuid, p_audience text) RETURNS boolea
                            WHERE r.tenant_id = 'nwflorida' AND r.audience = p_audience AND r.category = m.category), 'hide') = 'hide'))
 $fn$;
 
--- 11. Who calls what: the app role the thirteen it needs (some through its own triggers), PUBLIC none, and only the owner
+-- 11. Who calls what: the app role the eleven it needs (some through its own triggers), PUBLIC none, and only the owner
 --     picture_sets_open.
+--     picture_take_down and picture_set_clear are nobody's but the owner's until the api calls them: the migration that
+--     comes with those calls grants them.
 REVOKE EXECUTE ON FUNCTION picture_sets_are_open(), picture_sets_hold(), picture_read_committed(), picture_text_letters(text), picture_set_step(uuid, text, boolean),
   content_item_picture_set_published(), picture_sets_open(boolean, text, text), picture_set_in_no_issue(), picture_rule_refuses(text, text, text), picture_set_problems(uuid, text), content_item_picture_set_kind(),
   content_version_picture_set(), picture_never_emptied(), picture_guard(), picture_rendition_guard(), picture_draft_only(uuid),
@@ -821,5 +824,4 @@ REVOKE EXECUTE ON FUNCTION picture_sets_are_open(), picture_sets_hold(), picture
   picture_set_carry(uuid, uuid, text, text[], text), picture_servable(uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION picture_sets_are_open(), picture_sets_hold(), picture_read_committed(), picture_text_letters(text), picture_set_step(uuid, text, boolean),
   picture_rule_refuses(text, text, text), picture_set_problems(uuid, text), picture_draft_only(uuid),
-  picture_rule_set(text, text, text, text[], text), picture_take_down(uuid, boolean, uuid, text, text[], text),
-  picture_set_clear(uuid, text, text), picture_set_carry(uuid, uuid, text, text[], text), picture_servable(uuid, text) TO nwfl;
+  picture_rule_set(text, text, text, text[], text), picture_set_carry(uuid, uuid, text, text[], text), picture_servable(uuid, text) TO nwfl;

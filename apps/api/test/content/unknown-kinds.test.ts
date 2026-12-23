@@ -1,4 +1,4 @@
-// A kind of piece this api does not know (event pictures, M1): it is on no list, no page, no search, no issue and no
+// A kind of piece this api does not know (event pictures): it is on no list, no page, no search, no issue and no
 // officers' screen, so an api rolled back past the release that brought a kind says nothing of its pieces, not even a
 // title. Two kinds are tried: 'picture_set', which the database already has, and 'poem', which stands for any later
 // one (the database's own list of kinds is lifted here to let it in).
@@ -63,6 +63,7 @@ describe('the kinds this api knows', () => {
       'ledger/ledger.ts', // ids only; what each audience is given comes from service.ts's query
       'load/load.ts', // refuses any item that is not a document it loaded itself
       'newsletter/export.ts', // the pieces of an issue: listed kinds
+      'redaction/marks.ts', // an item's office alone, to see who may mark it; every kind can be marked
       'search/backfill.ts', // ids only, re-recorded through the ledger
       'search/sql.ts', // readable()
     ]);

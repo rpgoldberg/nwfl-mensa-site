@@ -28,6 +28,7 @@
 //
 // Not signed in: sign in first. Not an officer, the Admin or the Webmaster, an id that is not one, or no
 // such item: the plain not-found page. Astro's origin check refuses a cross-site post first.
+import { personTag } from '../../../../server/person.mjs';
 import ItemArticle from '../../../components/ItemArticle.astro';
 import ItemHeader from '../../../components/ItemHeader.astro';
 import PasswordNote from '../../../components/PasswordNote.astro';
@@ -41,7 +42,7 @@ import { documentHtml } from '../../../lib/document';
 import { NOTE_MAX, hashHex } from '../../../lib/editor/form';
 import { pickerOptions } from '../../../lib/editor/issue';
 import { APPROVE_NOTE, type ActingChoice, type Outcome, PARTS_HIDDEN, REVIEW_LINKS, TOO_LARGE, actingChoice, answerLabels, answerWords, doneText, machineWords, enteredForOffice, errorList, isPublisher, linkRows, linksPanel, loadFailure, reviewOffers, runReview } from '../../../lib/editor/review';
-import { type RosterOffice, signInLine } from '../../../lib/editor/writer';
+import { type RosterOffice, reviewKey, signInLine } from '../../../lib/editor/writer';
 import { readForm } from '../../../lib/form';
 
 export const prerender = false;
@@ -237,7 +238,7 @@ const keptRows = kept ? Object.entries(kept.places).sort(([, a], [, b]) => a - b
   )}
 
   {formShown && working && (
-    <form method="post" action={HERE} class="rule-form editor-form review-form" novalidate data-review data-review-key={`nwfl-review:${id}:${hashHex(working.contentHash).slice(0, 16)}`} data-saved={done || outcome?.saved ? 'yes' : undefined} data-relisted={outcome?.relisted ? 'yes' : undefined}>
+    <form method="post" action={HERE} class="rule-form editor-form review-form" novalidate data-review data-review-key={reviewKey(id, hashHex(working.contentHash), personTag(session.sub))} data-saved={done || outcome?.saved ? 'yes' : undefined} data-relisted={outcome?.relisted ? 'yes' : undefined}>
       {/* Round 4: nothing to approve or answer with from a view with part of it hidden. */}
       {!offers.partial && (
         <>

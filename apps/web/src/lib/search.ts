@@ -267,7 +267,7 @@ export interface SearchView {
   /** The state in plain words. */
   message?: string;
   hits: HitView[];
-  /** Set when a sign-in has lapsed and a search was made: only the public copies were searched (LAPSED_NOTE). */
+  /** Set when a sign-in has lapsed and a search was made: only the public copies were searched, and the page says to sign in again. */
   lapsed?: true;
   /** Set when the API refused the reader's token: the public's answer is shown, and the page says so as /news does. */
   tokenRefused?: true;
@@ -286,12 +286,6 @@ const REFUSALS = {
 
 /** How long a visitor is asked to wait when the API is at its limit. */
 const BUSY_RETRY_SECONDS = 10;
-
-/**
- * What a reader whose sign-in has lapsed is told above what a search found: the search went as the
- * public's (src/data/live.ts sends no token that has run out). The page puts "Sign in again" between.
- */
-export const LAPSED_NOTE = Object.freeze({ lead: 'Your sign-in has expired, so only the public copies were searched.', rest: "to search the members' copies too." });
 
 /**
  * The heading and words for a page with no result to show. `found`: the API sent hits, none of which can

@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { DATABASE_TLS_NEEDED } from '../../src/db/pool.js';
 import { LINKS_FORMAT, MAX_LINKS_BUNDLE_BYTES, parseLinksBundle, runAttach } from '../../src/load/attach.js';
 import { canonicalJson } from '../../src/content/hash.js';
 import { LoadError, parseBundle } from '../../src/load/load.js';
@@ -651,5 +652,12 @@ describe('runAttach, before the database', () => {
     const { code, lines } = await run(['-'], { ...NO_DB, PGSSLMODE: 'prefer' }, stdinOf(json));
     expect(code).toBe(1);
     expect(lines).toEqual(['links failed, nothing applied: error']);
+  });
+
+  it('exits 1 in production mode, saying what it needs, when the connection would not be verified', async () => {
+    const json = JSON.stringify(linksBundleJson({ publicSha256: 'b'.repeat(64), membersSha256: 'c'.repeat(64), publicInputHash: 'd'.repeat(64) }));
+    const { code, lines } = await run(['-'], { ...PRODUCTION, PGSSLMODE: 'require' }, stdinOf(json));
+    expect(code).toBe(1);
+    expect(lines).toEqual([`links failed, nothing applied: ${DATABASE_TLS_NEEDED}`]);
   });
 });

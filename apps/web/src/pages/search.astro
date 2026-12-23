@@ -17,18 +17,17 @@
 // opened from it is told where the reader came from (Referrer-Policy: no-referrer), so the words never
 // ride on to the next page in a Referer header, on this site or any other.
 //
-// A reader whose sign-in has lapsed is searched for as the public, and told so, with a way to sign in
-// again back to /search alone: the way back never holds the words. The header's Sign in and Aa controls
-// also return to /search alone (Base's back). A reader whose token the API refuses is given the public's
-// answer and told, in /news's words, that members-only reading is not available for this sign-in.
+// A reader whose sign-in has lapsed, or whose token the API refuses, is given the public's answer, and told
+// so in /news's words, with a way to sign in again back to /search alone: the way back never holds the
+// words. The header's Sign in and Aa controls also return to /search alone (Base's back).
 import { PUBLIC_ONLY } from 'astro:env/server';
 import PasswordNote from '../components/PasswordNote.astro';
-import TokenRefusedNote from '../components/TokenRefusedNote.astro';
+import SignInRunOut from '../components/SignInRunOut.astro';
 import Base from '../layouts/Base.astro';
 import { liveData } from '../data';
 import { readerFor, signInLink } from '../lib/auth/bearer';
 import { runtimeDeps } from '../lib/auth/flow';
-import { LAPSED_NOTE, searchView, siteVisitorLimit, visitorKey } from '../lib/search';
+import { searchView, siteVisitorLimit, visitorKey } from '../lib/search';
 import { page } from '../lib/site';
 
 export const prerender = false;
@@ -45,7 +44,8 @@ Astro.response.headers.set('Cache-Control', 'private');
 Astro.response.headers.set('X-Robots-Tag', 'noindex');
 Astro.response.headers.set('Referrer-Policy', 'no-referrer');
 // Back to /search alone: never the words, which would then ride in the sign-in's return path.
-const signIn = view.lapsed ? signInLink(auth, PUBLIC_ONLY, '/search') : undefined;
+const runOut = view.lapsed || view.tokenRefused;
+const signIn = runOut ? signInLink(auth, PUBLIC_ONLY, '/search') : undefined;
 const listed = view.state === 'results' || view.state === 'none';
 const note = !listed && view.message !== undefined;
 ---
@@ -58,9 +58,8 @@ const note = !listed && view.message !== undefined;
     <button type="submit">Search</button>
   </form>
   {note && <p class="notice" id="search-note">{view.message}</p>}
-  {view.lapsed && <p class="notice" role="note">{LAPSED_NOTE.lead} {signIn ? <a href={signIn}>Sign in again</a> : 'Sign in again'} {LAPSED_NOTE.rest}</p>}
+  {runOut && <SignInRunOut signIn={signIn} />}
   {signIn && <PasswordNote />}
-  {view.tokenRefused && <TokenRefusedNote />}
   {listed && (
     <section class="search-results" aria-labelledby="results-title">
       <h2 id="results-title">{view.heading}</h2>

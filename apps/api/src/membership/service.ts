@@ -287,6 +287,9 @@ const INVITE_UNCONFIRMED =
 const NUMBER_KEPT = 'the membership number on your account cannot be changed here';
 /** NAME-LOCK: why a name is not changed. INVALID_ARGUMENT: a site from before the lock says "not saved" to it, and nothing untrue. */
 const NAMES_BEING_CHECKED = 'a membership check of your names is not finished: they cannot be changed until it is';
+/** Each change of a name is an audit row, and the audit log only grows. */
+export const MAX_NAME_CHANGES_PER_HOUR = 20;
+export const NAMES_CHANGED_OFTEN = 'Your names were changed many times in the last hour. Please try again later.';
 const DECISIONS: Record<string, SignupDecision> = { pending: SignupDecision.PENDING, approved: SignupDecision.APPROVED, rejected: SignupDecision.REJECTED };
 /**
  * PROFILE-ERASE: the most decided sign-ups listed for the Admin, newest first, with no paging. Plenty for
@@ -756,8 +759,8 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         const lastName = nameOf(request.lastName, 'last name');
         return tx(async (client) => {
           // Locked, so a check's answer that lands first is the one read here.
-          const { rows } = await client.query<CheckedRow & { id: string }>(
-            `SELECT s.id, s.verification, s.first_name_matched, s.recheck_requested_at IS NOT NULL AS rechecking, s.recheck_outcome
+          const { rows } = await client.query<CheckedRow & { id: string; first_name: string | null; last_name: string | null }>(
+            `SELECT s.id, s.first_name, s.last_name, s.verification, s.first_name_matched, s.recheck_requested_at IS NOT NULL AS rechecking, s.recheck_outcome
              FROM signup_request s JOIN member_account a ON a.sub = s.sub
              WHERE s.sub = $1 AND s.reopened_at IS NULL AND s.decision = 'approved' AND a.status IN ('member', 'affiliate', 'lapsed') FOR UPDATE OF s`,
             [caller.subject],
@@ -767,6 +770,13 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
           const { id } = row;
           const lock = nameLockOf(row, officerVerify !== null);
           if (lock !== NameLock.UNSPECIFIED) throw invalid(NAMES_BEING_CHECKED);
+          // The names on file, sent again, change nothing: no write and no audit row.
+          if (firstName === row.first_name && lastName === row.last_name) return {};
+          const changes = await client.query<{ n: number }>(
+            `SELECT count(*)::int AS n FROM audit_event WHERE subject_kind = 'signup_request' AND subject_id = $1 AND action = 'profile_update' AND at > now() - interval '1 hour'`,
+            [id],
+          );
+          if ((changes.rows[0]?.n ?? 0) >= MAX_NAME_CHANGES_PER_HOUR) throw new ConnectError(NAMES_CHANGED_OFTEN, Code.ResourceExhausted);
           await client.query(`UPDATE signup_request SET first_name = $2, last_name = $3 WHERE id = $1`, [id, firstName, lastName]);
           await recordAudit(client, caller, { action: 'profile_update', subjectKind: 'signup_request', subjectId: id });
           return {};

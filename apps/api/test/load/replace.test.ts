@@ -4,7 +4,7 @@
 // failure part way leaves the old issue live, untouched and served. Every person here is made up.
 import { Code, ConnectError } from '@connectrpc/connect';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { REPLACED } from '../../src/content/replaced.js';
 import type { Db } from '../../src/db/pool.js';
 import { ContentService, ItemVisibility } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
@@ -18,6 +18,7 @@ import { drain } from '../../src/pdf/regenerate.js';
 import { indexFile } from '../../src/search/pages.js';
 import { type Api, MEMBER, OFFICER, as, insertId, startApi } from '../helpers/api.js';
 import { APP, APP_PW, live, url, urlFor } from '../helpers/pg.js';
+import { tlsPg } from '../helpers/tls-pg.js';
 import { extractAll } from '../pdf/extract.js';
 import { linesPdf } from '../pdf/fixtures.js';
 import { ADDRESS, EMAIL, KEPT, MARKS, MEMBERS_ONLY, NAME, PHONE, bundleJson, mailLink, publicInputHash, sha256, stdinOf, webLink } from './bundle.js';
@@ -586,7 +587,10 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
 
   it('prints ids and counts only: the new item, the old one, and the marks gone by category', async () => {
     const at = await issue();
-    const env = { NODE_ENV: 'production', DATABASE_URL: urlFor(APP, APP_PW, database) };
+    // The database behind TLS, as a production program needs it (db/pool.ts).
+    const server = await tlsPg(url as string);
+    onTestFinished(() => server.close());
+    const env = server.production(urlFor(APP, APP_PW, database));
     const lines: string[] = [];
     const json = JSON.stringify(await bundleJson(at.after));
     expect(await runLoad(['-'], env, stdinOf(json), (line) => lines.push(line))).toBe(0);

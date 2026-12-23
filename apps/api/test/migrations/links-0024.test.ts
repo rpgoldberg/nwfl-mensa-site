@@ -57,7 +57,7 @@ describe.skipIf(!live)('0024: the approved links of a stored PDF', () => {
         [version, `k-${serial}`, bytes.length, sha(bytes)],
       )
     ).rows[0]!.id;
-    if (stored) await app.query(`SELECT pdf_original_put($1, $2, $3, '{}', NULL)`, [fileId, bytes, writer]);
+    if (stored) await app.query(`SELECT pdf_original_put($1, $2, $3, $4, NULL)`, [fileId, bytes, writer, writer === LOADER ? [] : ['nwfl-officers']]);
     return fileId;
   }
 

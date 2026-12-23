@@ -6,12 +6,14 @@
 // it and count down (public/scripts/out.js), or answer 303 to the URL. On request, never stored, no
 // referrer (server/policy.mjs), not for search engines (noindex, robots.txt). Every id the API has
 // no link for, for this reader, is the same 404.
+import { PUBLIC_ONLY } from 'astro:env/server';
 import Base from '../../layouts/Base.astro';
 import Icon from '../../components/Icon.astro';
+import SignInRunOut from '../../components/SignInRunOut.astro';
 import Unavailable from '../../components/Unavailable.astro';
 import { liveData } from '../../data';
 import { attempt, markUnavailable } from '../../lib/api/page';
-import { readerFor } from '../../lib/auth/bearer';
+import { readerFor, signInLink } from '../../lib/auth/bearer';
 import { runtimeDeps } from '../../lib/auth/flow';
 import { LINK_ID, outView } from '../../lib/out';
 import { readPrefs } from '../../../server/prefs.mjs';
@@ -22,7 +24,13 @@ const id = Astro.params['id'] ?? '';
 const live = liveData();
 const mode = readPrefs(Astro.request.headers.get('cookie')).links ?? 'guard';
 const saved = Astro.url.searchParams.get('saved') === '1';
-const loaded = live === undefined || !LINK_ID.test(id) ? { ok: true as const, value: { kind: 'not_found' as const } } : await attempt(() => live.link(id, readerFor(Astro.locals.session, runtimeDeps()).reader));
+const auth = runtimeDeps();
+const { reader, lapsed } = readerFor(Astro.locals.session, auth);
+let refused = false;
+const onTokenRefused = () => {
+  refused = true;
+};
+const loaded = live === undefined || !LINK_ID.test(id) ? { ok: true as const, value: { kind: 'not_found' as const } } : await attempt(() => live.link(id, reader, { onTokenRefused }));
 const view = loaded.ok ? outView(loaded.value, mode, { saved }) : undefined;
 if (view?.kind === 'redirect') return new Response(null, { status: 303, headers: { Location: view.location, 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' } });
 if (!loaded.ok) markUnavailable(Astro.response);
@@ -36,10 +44,13 @@ const CHOICES = [
   { value: 'direct', label: 'Go straight to the other site' },
 ] as const;
 const SAVED_TEXT = { guard: 'we will show you this page and wait', countdown: 'we will show you this page, then continue after 5 seconds', direct: 'we will take you straight there' } as const;
+// Only where a member may have a link that the public has not: any other answer is the same for everybody.
+const runOut = (lapsed || refused) && view?.kind === 'not_found';
 const title = view?.kind === 'not_found' ? 'This link is not available' : view?.kind === 'disabled' ? 'This link was turned off' : 'You are leaving the Northwest Florida Mensa site';
 ---
 <Base path={Astro.url.pathname} title={title} description="Before you go to another site from our newsletter." noindex>
   <h1>{title}</h1>
+  {runOut && <SignInRunOut signIn={signInLink(auth, PUBLIC_ONLY, Astro.url.pathname)} />}
   {!view && <Unavailable what="This link" />}
   {view?.kind === 'not_found' && (
     <>
