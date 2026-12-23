@@ -260,8 +260,8 @@ grant. `CHAPTER_GROUP_NAME` (e.g. `Northwest Florida Mensa`, one of
 when off) tells a chapter member from a guest by the local group the
 membership check reported, compared each time a standing is read
 (`src/auth/standing.ts`): only the reported group is stored. Guests follow one
-policy (`guestPolicy`): the public's pages, events as members see them, no
-officer power but by that grant. Every rule of the unit (the invite route for officers, the first
+policy (`guestPolicy`): they read what members read, and hold no officer
+power but by that grant. Every rule of the unit (the invite route for officers, the first
 name, the hand-approval rule, guest approval, approval by the report) applies
 only with the switch on; off, the API behaves as before. One startup line
 names the mode.
