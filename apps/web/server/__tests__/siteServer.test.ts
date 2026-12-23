@@ -2,13 +2,13 @@ import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SECURITY_HEADERS, SESSION_COOKIE } from '../policy.mjs';
-import { SIZES, SIZE_COOKIE, THEME_COOKIE, sizeSlider } from '../prefs.mjs';
+import { SIZE_COOKIE, THEME_COOKIE, sizeSlider } from '../prefs.mjs';
 import { compileRedirects } from '../redirects.mjs';
 import { accountHtml } from '../account.mjs';
 import { newSession, sessionSetCookie } from '../session.mjs';
 import { sharedTokenStore } from '../token-store.mjs';
 import { randomBytes } from 'node:crypto';
-import { createSiteServer, normalisePath, originFormUrl, withSitePolicy } from '../siteServer.mjs';
+import { createSiteServer, originFormUrl, withSitePolicy } from '../siteServer.mjs';
 import { currentTrace } from '../trace.mjs';
 import { writeResponse } from 'astro/app/node';
 
@@ -281,7 +281,7 @@ describe('withSitePolicy', () => {
       res.writeHead(301, { Location: '/out/abcdefghijklmnopqrstuvwxyz' });
       res.end();
     });
-    for (const path of ['/out/abcdefghijklmnopqrstuvwxyz/', '//out/abcdefghijklmnopqrstuvwxyz/', '/%6Fut/abcdefghijklmnopqrstuvwxyz/']) {
+    for (const path of ['/out/abcdefghijklmnopqrstuvwxyz/', '/%6Fut/abcdefghijklmnopqrstuvwxyz/', '/out/abcdefghijklmnopqrstuvwxyz.html']) {
       const res = await fetch(`${base}${path}`, { redirect: 'manual' });
       expect(res.status, path).toBe(301);
       expect(res.headers.get('cache-control'), path).toBe('private, no-store');
@@ -466,7 +466,7 @@ describe('withSitePolicy', () => {
   });
 
   it('answers the error page\'s own address with 500, never 200, and never asks the handler', async () => {
-    const base = await serve(() => { throw new Error('the handler must not see the error page'); }, new Map([['/500', ERROR_PAGE], ['/500.html', ERROR_PAGE]]));
+    const base = await serve(() => { throw new Error('the handler must not see the error page'); }, new Map([['/500', ERROR_PAGE]]));
     for (const path of ['/500', '/500.html']) {
       const res = await fetch(`${base}${path}`);
       expect(res.status, path).toBe(500);
@@ -565,46 +565,36 @@ describe('prerendered pages', () => {
   });
 });
 
-describe('normalisePath (the policy decides on the path the handler serves)', () => {
-  it('decodes the path as the static handler does', () => {
-    expect(normalisePath('/about')).toBe('/about');
-    expect(normalisePath('/%61bout')).toBe('/about');
-    expect(normalisePath('/caf%C3%A9')).toBe('/café');
-  });
-
-  it('refuses an encoded separator or NUL, which would decode into another path, and broken encoding', () => {
-    for (const raw of ['/_astro/..%2fabout', '/_astro/..%2Fabout', '/a%5cb', '/a%5Cb', '/a%00b', '/%E0%A4%A']) {
-      expect(normalisePath(raw), raw).toBeUndefined();
-    }
-  });
-});
-
-describe('a path the handler would read differently', () => {
-  it('is a 400 under the site policy, and the handler never sees it', async () => {
-    const base = await serve(() => {
-      throw new Error('the handler must not see an ambiguous path');
+describe('a path with no clean address, or another way to write one (path.mjs)', () => {
+  it('is a 404 under the site policy, and the handler is asked for the 404 page alone', async () => {
+    const seen: string[] = [];
+    const base = await serve((req, res) => {
+      seen.push(String(req.url));
+      res.writeHead(404);
+      res.end();
     });
     for (const path of ['/_astro/..%2fabout', '/x%5c..%5cabout', '/%E0%A4%A']) {
       const res = await fetch(`${base}${path}`);
-      expect(res.status, path).toBe(400);
+      expect(res.status, path).toBe(404);
       expectSecurityHeaders(res);
       expect(res.headers.get('cache-control'), path).toBe('no-store');
     }
+    expect(seen).toEqual(['/404', '/404', '/404']);
   });
 
-  it('caches for a year only on the raw path: an encoded letter in an asset name is not immutable', async () => {
+  it('caches for a year only at the clean address: an encoded letter in an asset name is sent there', async () => {
     const base = await serve((_req, res) => res.end('body{}'));
-    const res = await fetch(`${base}/_astro/%42ase.5t8Gl8HW.css`);
+    const res = await fetch(`${base}/_astro/%42ase.5t8Gl8HW.css`, { redirect: 'manual' });
+    expect([res.status, res.headers.get('location')]).toEqual([301, '/_astro/Base.5t8Gl8HW.css']);
     expect(res.headers.get('cache-control')).toBe('private, max-age=60, stale-while-revalidate=60');
   });
 
-  it('finds a prerendered page by its decoded path', async () => {
-    const html = '<!DOCTYPE html><html lang="en" data-size="100"><body>About</body></html>';
+  it('sends a prerendered page\u2019s other spelling to it', async () => {
     const base = await serve(() => {
       throw new Error('a prerendered page is served from memory');
-    }, new Map([['/about', html]]));
-    const res = await fetch(`${base}/%61bout`, { headers: { cookie: `${SIZE_COOKIE}=${SIZES[5]}` } });
-    expect(await res.text()).toContain(`data-size="${SIZES[5]}"`);
+    }, new Map([['/about', '<!DOCTYPE html><html lang="en" data-size="100"><body>About</body></html>']]));
+    const res = await fetch(`${base}/%61bout`, { redirect: 'manual' });
+    expect([res.status, res.headers.get('location')]).toEqual([301, '/about']);
   });
 });
 
@@ -1067,8 +1057,10 @@ describe('the access line', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      const base = await serve((req) => {
+      const base = await serve((req, res) => {
         if (req.url === '/about') throw new TypeError('x');
+        res.writeHead(404);
+        res.end();
       });
       for (let i = 0; i < 3; i++) await (await fetch(`${base}/healthz`)).text();
       await (await fetch(`${base}/about`)).text();
@@ -1076,7 +1068,7 @@ describe('the access line', () => {
       await settle();
       expect(access(log).map((l) => [l['path'], l['status']])).toEqual([
         ['/about', 500],
-        ['/*', 400],
+        ['/*', 404],
       ]);
     } finally {
       log.mockRestore();
@@ -1159,7 +1151,7 @@ describe('the access line', () => {
         res.statusCode = req.url?.startsWith('/news/') ? 200 : 404;
         res.end('x');
       });
-      for (const target of [`/news/${U}`, '/members/jane.fakename@example.com', '/news/jane.fakename%40example.com?q=1', '/000012345', '/Robin%20Fakename', '/scripts/robin.fakename', '/search/robin.fakename']) {
+      for (const target of [`/news/${U}`, '/members/jane.fakename@example.com', '/news/jane.fakename%20example.com?q=1', '/000012345', '/Robin%20Fakename', '/scripts/robin.fakename', '/search/robin.fakename']) {
         await (await fetch(`${base}${target}`)).text();
       }
       await settle();
@@ -1239,7 +1231,7 @@ describe('the access line, after the request-target hotfix', () => {
     log.mock.calls.map((c) => JSON.parse(String(c[0])) as Record<string, unknown>).filter((l) => l['msg'] === 'request');
   const settle = () => new Promise((r) => setTimeout(r, 30));
 
-  it('logs the path #77 reads, // and all, cut at 512', async () => {
+  it('logs a refused path as it was written, // and all, cut at 512', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
       const base = await serve((_req, res) => res.end('x'));

@@ -30,8 +30,8 @@ export function listenOptions(env) {
 }
 
 /**
- * Every .html file Astro prerendered into `clientDir`, by the paths it answers:
- * `about.html` is /about and /about.html, `index.html` is / and /index.html.
+ * Every .html file Astro prerendered into `clientDir`, by the one address it answers (path.mjs):
+ * `about.html` is /about, `index.html` is /.
  *
  * @param {URL} clientDir
  * @returns {Promise<Map<string, string>>}
@@ -48,10 +48,7 @@ export async function loadPrerendered(clientDir) {
   }
   for (const file of files.filter((f) => f.endsWith('.html'))) {
     const html = await readFile(new URL(file, clientDir), 'utf8');
-    const path = `/${file}`;
-    const clean = path.replace(/(?:\/index)?\.html$/, '') || '/';
-    pages.set(clean, html);
-    pages.set(path, html);
+    pages.set(`/${file}`.replace(/(?:\/index)?\.html$/, '') || '/', html);
   }
   return pages;
 }

@@ -43,10 +43,10 @@ describe('every workflow', () => {
     }
   });
 
-  it('runs on pushes and pull requests to develop and main (api-gate stays unfiltered, web adds release/web-*)', () => {
+  it('runs on pushes and pull requests to develop and main (api-gate stays unfiltered, web adds release/web-*, api release/api-*)', () => {
     for (const f of ['api.yml', 'linkcheck.yml', 'secrets.yml', 'codeql.yml', 'security-scan.yml']) {
       const t = read(f);
-      expect(t, f).toMatch(/^ {2}push:\n {4}branches: \[develop, main\]$/m);
+      expect(t, f).toMatch(f === 'api.yml' ? /^ {2}push:\n {4}branches: \[develop, main, 'release\/api-\*'\]$/m : /^ {2}push:\n {4}branches: \[develop, main\]$/m);
       expect(t, f).toMatch(/^ {2}pull_request:\n(?: {4}types: .*\n)? {4}branches: \[develop, main\]$/m);
     }
     expect(read('api-gate.yml')).toMatch(/^ {2}push:\n {4}branches: \['\*\*'\]\n {2}pull_request:$/m);

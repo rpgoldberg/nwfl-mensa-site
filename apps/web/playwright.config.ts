@@ -21,6 +21,7 @@ import {
   SIGN_IN_OFF_PORT,
   SIGN_IN_OFF_URL,
   SITE_URL,
+  TLS_CERT_FILE,
   TLS_PORT,
 } from './e2e/servers';
 
@@ -98,7 +99,7 @@ export default defineConfig({
       command: 'node e2e/tls-proxy.mjs',
       url: `${SITE_URL}/healthz`,
       ignoreHTTPSErrors: true,
-      env: { TLS_PORT: String(TLS_PORT), UPSTREAM: BACKEND_URL },
+      env: { TLS_PORT: String(TLS_PORT), TLS_CERT_FILE, UPSTREAM: BACKEND_URL },
       reuseExistingServer: false,
     },
     // The same site with an API that has published no issue of the newsletter, behind its own TLS edge.
@@ -118,9 +119,9 @@ export default defineConfig({
   ],
   projects: [
     // Headers and cache rules: plain HTTP, no browser needed.
-    { name: 'http', testMatch: /(headers|redirects|feeds|editor-http)\.spec\.ts/ },
-    { name: 'chromium-desktop', testIgnore: [/(headers|redirects|feeds|editor-http)\.spec\.ts/, /(public-only|redaction|editor-real)\//], use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } } },
-    { name: 'chromium-phone', testIgnore: [/(headers|redirects|feeds|editor-http)\.spec\.ts/, /(public-only|redaction|editor-real)\//], use: { ...devices['Pixel 7'] } },
-    { name: 'webkit-iphone', testIgnore: [/(headers|redirects|feeds|editor-http)\.spec\.ts/, /(public-only|redaction|editor-real)\//], use: { ...devices['iPhone 17'] } },
+    { name: 'http', testMatch: /(headers|redirects|feeds|editor-http|paths)\.spec\.ts/ },
+    { name: 'chromium-desktop', testIgnore: [/(headers|redirects|feeds|editor-http|paths)\.spec\.ts/, /(public-only|redaction|editor-real)\//], use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } } },
+    { name: 'chromium-phone', testIgnore: [/(headers|redirects|feeds|editor-http|paths)\.spec\.ts/, /(public-only|redaction|editor-real)\//], use: { ...devices['Pixel 7'] } },
+    { name: 'webkit-iphone', testIgnore: [/(headers|redirects|feeds|editor-http|paths)\.spec\.ts/, /(public-only|redaction|editor-real)\//], use: { ...devices['iPhone 17'] } },
   ],
 });
