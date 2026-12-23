@@ -246,6 +246,18 @@ describe.skipIf(!live)('NAME-HISTORY: the names a member had before', () => {
     });
   });
 
+  it('AFTER: a removed person has no earlier names; the same sign-in cannot sign up again, and the audit still tells, without a name, that the account existed', async () => {
+    const m = await newMember('Gail', 'Goneafter');
+    await m.rename('Gale', 'Goneafter');
+    await membership.removeMember({ subject: m.sub }, PLAIN_APPROVER);
+    expect(await kept(m.sub)).toEqual([]);
+    expect(await code(membership.submitSignup({ firstName: 'Gale', lastName: 'Goneafter', membershipNumber: m.number }, m.me))).toBe(Code.AlreadyExists);
+    expect(await kept(m.sub)).toEqual([]);
+    const { rows } = await api.pool.query<{ action: string }>(`SELECT action, to_jsonb(a)::text AS whole FROM audit_event a WHERE subject_id IN ($1, $2) ORDER BY id`, [m.sub, m.requestId]);
+    expect(rows.map((r) => r.action)).toEqual(expect.arrayContaining(['signup', 'profile_update', 'remove']));
+    expect(JSON.stringify(rows)).not.toMatch(/Gail|Gale|Goneafter/);
+  });
+
   it('the privacy page says so', () => {
     const page = readFileSync(new URL('../../../web/src/pages/privacy.astro', import.meta.url), 'utf8');
     expect(page.replace(/\s+/g, ' ')).toContain(PRIVACY_SENTENCE);
