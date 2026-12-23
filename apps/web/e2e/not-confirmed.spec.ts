@@ -13,6 +13,9 @@ const day = (project: string) => addDays(centralToday(), 84 + Object.keys(EVENT_
 
 async function fill(page: Page, title: string, date: string) {
   await page.goto('/officer-area/events/new');
+  await enter(page, title, date);
+}
+async function enter(page: Page, title: string, date: string) {
   await page.getByLabel('Title').fill(title);
   await page.getByLabel('Date', { exact: true }).fill(date);
   await page.getByLabel('Start time, in Central time').fill('17:45');
@@ -75,6 +78,57 @@ test('changed before it is sent again: names the first, keeps what was typed, an
   await expect(page.getByLabel('Title')).toHaveValue(`Second walk ${info.project.name}`);
   await page.getByRole('button', { name: 'Add the event' }).click();
   await expect(page).toHaveURL(/\/officer-area\/events\/[0-9a-f-]{36}\?saved=1$/);
+});
+
+test('an old address used for another event, and used so again: the other is there once', async ({ page }, info) => {
+  const [first, second] = [`Marsh walk ${info.project.name}`, `Pier walk ${info.project.name}`];
+  await page.goto('/');
+  await signIn(page, 'officer');
+  await page.goto('/officer-area/events/new');
+  const old = page.url();
+  const add = async (title: string) => {
+    await page.goto(old);
+    await enter(page, title, day(info.project.name));
+  };
+  await add(first);
+  await expect(page).toHaveURL(/\?saved=1$/);
+  for (const said of ['saved=1', 'saved=already']) {
+    await add(second);
+    await expect(page.getByRole('alert')).toContainText(`You already used this form to add “${first}”. What you typed is still here.`);
+    await page.getByRole('button', { name: 'Add the event' }).click();
+    await expect(page).toHaveURL(new RegExp(`\\?${said}$`));
+  }
+  await page.goto('/officer-area/events');
+  for (const title of [first, second]) await expect(page.getByRole('link', { name: `Change ${title}` })).toHaveCount(1);
+});
+
+test('a column with the same title every month: an old address never opens last month as if new', async ({ page }, info) => {
+  const title = `From the officer ${info.project.name}`;
+  await page.goto('/');
+  await signIn(page, 'officer');
+  await page.goto('/officer-area/news/new');
+  const old = page.url();
+  const make = async () => {
+    await page.getByRole('radio', { name: 'Announcement', exact: true }).check();
+    await page.getByRole('textbox', { name: 'Title', exact: true }).fill(title);
+    await page.getByRole('button', { name: 'Create draft' }).click();
+  };
+  await make();
+  await expect(page).toHaveURL(/\/officer-area\/news\/[0-9a-f-]{36}$/);
+  const january = page.url();
+  await page.getByRole('textbox', { name: 'The text', exact: true }).fill('January words');
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page).toHaveURL(/\?saved=1$/);
+
+  await page.goto(old);
+  await make();
+  await expect(page.getByRole('alert')).toContainText(`You already used this form to add “${title}”. What you typed is still here.`);
+  await page.getByRole('button', { name: 'Create draft' }).click();
+  await expect(page).toHaveURL(/\/officer-area\/news\/[0-9a-f-]{36}$/);
+  expect(page.url()).not.toBe(january);
+  await expect(page.getByRole('textbox', { name: 'The text', exact: true })).toHaveValue('');
+  await page.goto(january);
+  await expect(page.getByRole('textbox', { name: 'The text', exact: true })).toHaveValue('January words');
 });
 
 test.describe('on a phone at 200 % text', () => {

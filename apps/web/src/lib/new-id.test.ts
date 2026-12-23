@@ -6,7 +6,7 @@ import { Area, EventCategory, EventOccurrenceSchema, EventSeriesSchema, EventVis
 import { ID_IN_USE } from './api/editor';
 import { sameOneOff } from './editor/events';
 import { sameSeries } from './editor/series';
-import { formAt, idIn, openForm, sameTexts } from './new-id';
+import { formAt, idIn, nextId, openForm, sameTexts } from './new-id';
 
 const ID = '6a1f0c8e-1b2c-4d3e-8f40-5a6b7c8d9e0f';
 
@@ -21,6 +21,12 @@ describe("a new thing's id", () => {
     expect(one.headers.get('cache-control')).toBe('private, no-store');
     expect(idIn(new URL(one.headers.get('location')!, 'https://club.example'))).toBeDefined();
     expect(one.headers.get('location')).not.toBe(two.headers.get('location'));
+  });
+  it('the one after a used one is always the same, and is nobody else\'s', () => {
+    const next = nextId(ID, 'sunny');
+    expect(idIn(new URL(formAt('https://club.example/new', next)))).toBe(next);
+    expect(nextId(ID, 'sunny')).toBe(next);
+    expect(new Set([ID, next, nextId(next, 'sunny'), nextId(ID, 'wren')]).size).toBe(4);
   });
   it("a refused id is told by the API's own words", () => {
     expect(readFileSync(new URL('../../../api/src/db/new-id.ts', import.meta.url), 'utf8')).toContain(`'${ID_IN_USE}'`);

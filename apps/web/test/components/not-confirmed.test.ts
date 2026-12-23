@@ -28,6 +28,7 @@ import { Area, EventCategory, EventOccurrenceSchema, EventSeriesSchema, EventVis
 import { ApiUnavailable } from '../../src/lib/api/client';
 import { AlreadyMade, FormUsed } from '../../src/lib/api/editor';
 import { NotConfirmed } from '../../src/lib/api/saving';
+import { nextId } from '../../src/lib/new-id';
 
 const ID = '6a1f0c8e-1b2c-4d3e-8f40-5a6b7c8d9e0f';
 const OFFICE = { id: '11111111-1111-4111-8111-111111111111', slug: 'president', title: 'President' };
@@ -91,7 +92,7 @@ const SAVES: Save[] = [
 ];
 
 const PAGES = import.meta.glob('../../src/pages/**/*.astro');
-const session = { sid: 's', name: 'Sunny Madeup', groups: ['nwfl-users', 'nwfl-admin', 'nwfl-officers', 'nwfl-webmaster', 'nwfl-office-president', 'nwfl-office-editor', 'nwfl-office-member-at-large'], enrolee: true, officer: true, exp: 4102444800 };
+const session = { sid: 's', sub: 'sunny', name: 'Sunny Madeup', groups: ['nwfl-users', 'nwfl-admin', 'nwfl-officers', 'nwfl-webmaster', 'nwfl-office-president', 'nwfl-office-editor', 'nwfl-office-member-at-large'], enrolee: true, officer: true, exp: 4102444800 };
 let container: AstroContainer;
 beforeAll(async () => {
   container = await AstroContainer.create();
@@ -217,6 +218,16 @@ describe('a form for something new', () => {
     });
   });
 
+  it.each([['an event', EVENT.page, ID, EVENT.form], ['a recurring event', 'officer-area/events/series/[id]', 'new', SERIES_FORM], ['a piece', PIECE.page, ID, PIECE.form]] as const)('%s: the choice shown again, as Back shows it, holds the same next id, so a press on each adds one', async (_n, page, id, form) => {
+    const made = page === EVENT.page ? create(EventOccurrenceSchema, { ...event, title: 'Autumn' }) : page === PIECE.page ? item({ title: 'Autumn' }) : create(EventSeriesSchema, { ...series, title: 'Autumn' });
+    for (const used of [new AlreadyMade('x', made as never), new FormUsed('x')]) {
+      fake.fail = used;
+      const next = [await post(page, form, READS, id), await post(page, form, READS, id)].map((p) => idOf(p.main));
+      expect(next[0]).toBe(nextId(ID, session.sub));
+      expect(next[1]).toBe(next[0]);
+    }
+  });
+
   it('an old address opened again weeks later, and used for another event: names the first, then adds the new one under an id of its own', async () => {
     const opened = await open(EVENT.page, READS, ID, `?form=${ID}`);
     expect([opened.status, idOf(opened.main)]).toEqual([200, ID]);
@@ -233,8 +244,28 @@ describe('a form for something new', () => {
     expect(fresh).not.toBe(ID);
   });
 
+  it.each([
+    ['has text by now', item({ markup: 'Last month.' })],
+    ['has a summary by now', item({ summary: 'Last month.' })],
+    ['waits for approval', item({ status: 'ready' }, 'ready')],
+    ['is published', { ...item({}, 'published'), working: undefined, live: version({ status: 'published' }) }],
+    ['is published and worked on again', { ...item({ number: 2 }, 'published'), live: version() }],
+    ['was a second version', item({ number: 2 })],
+  ])('a piece with the title of one that %s: the choice, never that one opened as if new', async (_what, stored) => {
+    fake.fail = new AlreadyMade('CreateItem', stored as never);
+    const page = await post(PIECE.page, PIECE.form, PIECE.reads);
+    expect([page.status, page.location]).toEqual([409, null]);
+    expect(page.alerts[0]).toContain('You already used this form to add “Lunch moves”. What you typed is still here.');
+    expect(page.alertHtml).toContain(`href="${AT}/news/${ID}"`);
+    expect(page.main).toContain('value="Lunch moves"');
+    const fresh = idOf(page.main)!;
+    expect(fresh).not.toBe(ID);
+    await post(PIECE.page, PIECE.form, PIECE.reads, ID, `?form=${fresh}`);
+    expect(fake.sent.at(-1)?.args.some((a) => (a as { newId?: string }).newId === fresh)).toBe(true);
+  });
+
   it('a piece sent again: on to its draft, or, changed, the first one named', async () => {
-    fake.fail = new AlreadyMade('CreateItem', item() as never);
+    fake.fail = new AlreadyMade('CreateItem', item({ markup: '' }) as never);
     expect(await post(PIECE.page, PIECE.form, PIECE.reads)).toMatchObject({ status: 303, location: `${AT}/news/${ID}?made=already` });
     const page = await post(PIECE.page, { ...PIECE.form, title: 'Dinner moves' }, PIECE.reads);
     expect(page.status).toBe(409);

@@ -1,11 +1,21 @@
 // The id a form for something new carries (the API's new_id), and the new thing's own id once saved: the same form sent
 // twice makes one thing. It is in the form's address (?form=<id>), so a reload and the browser's Back hold the same one,
 // with no script; a page opened without one goes on to an address with a fresh one.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export const freshId = (): string => randomUUID();
+/**
+ * The id a used form goes on with, made of the used one and the person: a browser's Back may ask for that page again, and
+ * it then holds the same next id, so a press on each adds one.
+ */
+export function nextId(used: string, person: string): string {
+  const bytes = createHash('sha256').update(`${used} ${person}`).digest().subarray(0, 16);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  return bytes.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+}
 /** The id in a form's address, if it holds one. */
 export function idIn(url: URL): string | undefined {
   const id = url.searchParams.get('form') ?? '';

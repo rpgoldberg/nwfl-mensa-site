@@ -19,7 +19,7 @@ import { createWithSlug } from '../../../lib/editor/slug';
 import { KIND_WORDS } from '../../../lib/editor/status';
 import { EDIT_LINKS, type PostingOffice, officeName, postingOffices } from '../../../lib/editor/writer';
 import { readForm } from '../../../lib/form';
-import { USED_BEFORE, formAt, freshId, idIn, madeBefore, openForm, sameTexts } from '../../../lib/new-id';
+import { USED_BEFORE, formAt, freshId, idIn, madeBefore, nextId, openForm, sameTexts } from '../../../lib/new-id';
 import { type Look, unconfirmed } from '../../../lib/not-confirmed';
 import { page } from '../../../lib/site';
 
@@ -81,13 +81,16 @@ if (Astro.request.method === 'POST' && problem === undefined && offices.length >
       else if (error instanceof AlreadyMade) {
         const made = error.made as EditorItem;
         const madeTitle = (made.working ?? made.live)?.title ?? '';
-        if (made.kind === kind && made.officeId === officeId && sameTexts([[title, madeTitle]])) return Astro.redirect(`${EDIT_LINKS.edit(made.id)}?made=already`, 303);
+        // The form holds only these three: a draft anyone has worked on since, or one sent on, is not this one sent twice.
+        const { state, working } = made;
+        const untouched = state === 'draft' && working?.status === 'draft' && working.number === 1 && working.markup === '' && !working.markupWithheld && working.summary === '';
+        if (untouched && made.kind === kind && made.officeId === officeId && sameTexts([[title, madeTitle]])) return Astro.redirect(`${EDIT_LINKS.edit(made.id)}?made=already`, 303);
         notice = madeBefore(madeTitle, 'item');
         look = { href: EDIT_LINKS.edit(made.id), label: 'Open that item' };
-        newId = freshId();
+        newId = nextId(newId, session.sub);
       } else if (error instanceof FormUsed) {
         notice = USED_BEFORE;
-        newId = freshId();
+        newId = nextId(newId, session.sub);
       } else if (unsure !== undefined) ({ notice, look } = unsure);
       else if (error instanceof NotAllowed) problem = 'not-allowed';
       else if (error instanceof EditorRefused) refused = error.reason;
