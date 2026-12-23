@@ -17,7 +17,7 @@ export function isSignInPath(path: string): boolean {
  * Astro renders /sign-in for /sign-in.html and /%73ign-in.html; /sign-in/index
  * is under /sign-in already.
  */
-function asRoute(pathname: string): string {
+export function asRoute(pathname: string): string {
   let path = pathname;
   try {
     path = decodeURIComponent(pathname);

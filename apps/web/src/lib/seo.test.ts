@@ -11,7 +11,7 @@ describe('robots.txt', () => {
 
   it('keeps every other host, the canary included, out of search engines, but lets Google Calendar fetch the feed', () => {
     for (const host of ['canary.nwflmensa.us', 'www.nwflmensa.us', 'nwflorida.us', 'www.nwflorida.us', 'canary.nwflorida.us', 'localhost']) {
-      expect(robotsTxt(host), host).toBe('User-agent: *\nAllow: /calendar.ics\nDisallow: /\n');
+      expect(robotsTxt(host), host).toBe('User-agent: *\nAllow: /calendar.ics\nDisallow: /\nDisallow: /prefs\nDisallow: /sign-in\nDisallow: /sign-out\nDisallow: /signed-out\nDisallow: /auth/\nDisallow: /officer-area\nDisallow: /account\nDisallow: /out/\n');
     }
   });
 
@@ -40,5 +40,29 @@ describe('sitemap.xml', () => {
 
   it('never lists the error page (LAUNCH-FIX-1)', () => {
     expect(urls).not.toContain('https://nwflmensa.us/500');
+  });
+});
+
+// ROBOTS-SIGNIN: the edge puts "Allow: /" above our lines, and a crawler takes the longest rule that matches, Allow on a tie:
+// "Disallow: /" alone then keeps nobody out, and crawlers followed Sign in. Each such path is named, on every host.
+describe('robots.txt under a line that allows everything', () => {
+  /** Whether a crawler may fetch the path: the longest matching rule, Allow on a tie (RFC 9309 2.2.2). */
+  const mayFetch = (robots: string, path: string): boolean => {
+    let best = { length: -1, allow: true };
+    for (const [, verb, rule] of robots.matchAll(/^(Allow|Disallow): (\S+)$/gm)) {
+      if (!path.startsWith(rule!)) continue;
+      const allow = verb === 'Allow';
+      if (rule!.length > best.length || (rule!.length === best.length && allow)) best = { length: rule!.length, allow };
+    }
+    return best.allow;
+  };
+  it.each([CANONICAL_HOST, 'canary.nwflmensa.us', 'www.nwflmensa.us', 'localhost'])('keeps crawlers from signing in on %s', (host) => {
+    const robots = `User-agent: *\nAllow: /\n\n${robotsTxt(host)}`;
+    for (const path of ['/sign-in', '/sign-in?return=%2F', '/sign-out', '/signed-out', '/auth/callback', '/account', '/officer-area/news', '/prefs', '/out/abc']) expect(mayFetch(robots, path), path).toBe(false);
+    expect(mayFetch(robots, '/calendar.ics')).toBe(true);
+  });
+  it('still asks for the whole site to be left alone on any other host', () => {
+    expect(mayFetch(robotsTxt('canary.nwflmensa.us'), '/news')).toBe(false);
+    expect(mayFetch(robotsTxt(CANONICAL_HOST), '/news')).toBe(true);
   });
 });
