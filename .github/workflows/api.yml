@@ -74,14 +74,14 @@ jobs:
   shard:
     name: Test shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 12
     strategy:
       # One shard's failure must not hide another's.
       fail-fast: false
       matrix:
         # vitest splits the test files, not the tests, evenly by count. To change the number of
         # shards, change this list only: 1 to n, no gap.
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
