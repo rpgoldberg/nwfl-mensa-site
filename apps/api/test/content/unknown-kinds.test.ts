@@ -16,9 +16,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EDITION_SELECT, type EditionRow } from '../../src/content/editions.js';
+import { EDITION_SELECT, type EditionRow, PENDING, UNPLACED } from '../../src/content/editions.js';
 import { KINDS } from '../../src/content/enums.js';
 import { servableFile } from '../../src/content/files.js';
+import { openPlaces } from '../../src/content/layout.js';
 import { awaitingVerdicts } from '../../src/content/link-check.js';
 import { LISTED_KINDS } from '../../src/content/readable.js';
 import { inTransaction } from '../../src/db/tx.js';
@@ -223,6 +224,24 @@ describe.skipIf(!live).each(['picture_set', 'poem'])('a published %s, which this
       expect(issue).not.toContain(WORD);
     } finally {
       await past(`UPDATE content_version SET edition_id = $2 WHERE item_id = $1`, [item, openEdition]);
+    }
+  });
+
+  it("NEWSLETTER: is not among the pieces the Editor's screens offer, by the lists themselves: waiting for the issue, picked for it, or in none", async () => {
+    // Asked directly: officerItem leaves the piece out as well, but only until a release teaches it the kind.
+    const ids = async (sql: string, values: unknown[]): Promise<string[]> => (await api.pool.query<{ id: string }>(sql, values)).rows.map((row) => row.id);
+    const picked = async (): Promise<string[]> => (await inTransaction(api.pool, (client) => openPlaces(client, openEdition))).picked.map((row) => row.item_id);
+    for (const [what, list] of Object.entries({ waiting: await ids(PENDING, [openEdition]), picked: await picked() })) {
+      expect(list, what).toHaveLength(1);
+      expect(list, what).not.toContain(item);
+    }
+    await past(`UPDATE content_version SET edition_id = NULL`);
+    try {
+      const unplaced = await ids(UNPLACED, []);
+      expect(unplaced).toHaveLength(1);
+      expect(unplaced).not.toContain(item);
+    } finally {
+      await past(`UPDATE content_version SET edition_id = $1`, [openEdition]);
     }
   });
 
