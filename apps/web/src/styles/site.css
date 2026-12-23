@@ -2037,6 +2037,7 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
 .set-pictures__shot, .ask__shot { display: block; width: auto; max-width: 100%; height: auto; max-height: 36rem; border: var(--border) solid var(--line-soft); border-radius: var(--radius); }
 .set-pictures__done { font-weight: 700; }
 .set-pictures__out { padding-top: var(--space-3); border-top: var(--border) solid var(--line-soft); }
+.set-pictures__down { margin-top: var(--space-4); padding: var(--space-3); border: var(--border) solid var(--line); border-radius: var(--radius); }
 .ask { display: grid; gap: var(--space-4); }
 .ask__form textarea, .ask__form select { width: 100%; }
 .ask__form fieldset, .ask__form .field { scroll-margin-top: var(--space-4); }

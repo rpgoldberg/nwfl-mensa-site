@@ -12,6 +12,8 @@ export const PICTURE_LINKS = {
   preview: (id: string) => `${HOME}/${id}/preview`,
   /** The questions about one picture. */
   picture: (id: string, picture: string) => `${HOME}/${id}/${picture}`,
+  /** Taking one down for good; `set`: the set the officer came from. */
+  takeDown: (picture: string, set?: string) => `${HOME}/take-down/${picture}${set === undefined ? '' : `?set=${set}`}`,
   /** Its bytes, for officers. */
   copy: (id: string, picture: string, size: '512' | '1024') => `${HOME}/${id}/${picture}/${size}`,
   /** Where the copies of one are, for the pages' own component (EventPicture). */

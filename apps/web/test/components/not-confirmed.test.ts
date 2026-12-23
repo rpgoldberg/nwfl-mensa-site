@@ -19,12 +19,14 @@ const reader = { reader: { bearer: 'x' }, lapsed: false };
 vi.mock('../../src/lib/auth/flow', async (actual) => ({ ...(await actual<object>()), runtimeDeps: () => ({ tokens: { get: () => undefined }, now: () => 1_798_000_000 }) }));
 vi.mock('../../src/lib/api/editor', async (actual) => ({ ...(await actual<object>()), editorApi: api, editorReader: () => reader }));
 vi.mock('../../src/lib/api/officer-events', async (actual) => ({ ...(await actual<object>()), officerEventsApi: api }));
+vi.mock('../../src/lib/api/officer-pictures', async (actual) => ({ ...(await actual<object>()), officerPicturesApi: () => new Proxy(api(), { get: (calls, name) => (name === 'takesDown' ? true : Reflect.get(calls, name)) }) }));
 vi.mock('../../src/lib/api/membership', async (actual) => ({ ...(await actual<object>()), membershipApi: api, sessionReader: () => reader }));
 vi.mock('../../src/lib/api/officer', async (actual) => ({ ...(await actual<object>()), officerApi: api, officerReader: () => reader }));
 
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { Area, EventCategory, EventOccurrenceSchema, EventSeriesSchema, EventVisibility, OccurrenceStatus } from '../../src/gen/nwfl/mensa/v1/event_pb.js';
+import { PictureSetVersionSchema } from '../../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { ApiUnavailable } from '../../src/lib/api/client';
 import { AlreadyMade, FormUsed } from '../../src/lib/api/editor';
 import { NotConfirmed } from '../../src/lib/api/saving';
@@ -46,6 +48,11 @@ const queue = { signupQueue: { requests: [signup], lateChecks: [] }, listRejecte
 const EVENT_FORM = { title: 'Picnic', date: '2027-01-09', time: '12:00', status: 'scheduled', statusNote: '', venue: '', detail: 'Bring a chair.', url: '', visibility: 'public', office: OFFICE.id };
 
 const SERIES_FORM = { step: 'save', title: 'Lunch', kind: 'lunch', repeat: 'weekly', 'day-WE': 'on', ends: 'never', startsOn: '2027-02-03', time: '11:30', length: '60', venue: '', area: 'okaloosa', description: '', visibility: 'public', office: OFFICE.id };
+
+const OTHER = '7b1f0c8e-1b2c-4d3e-8f40-5a6b7c8d9e0f';
+const setOf = { working: create(PictureSetVersionSchema, { versionId: 'v', stamp: { updatedAt: { seconds: 5n } }, pictures: [{ pictureId: ID }, { pictureId: OTHER }] }) };
+const PICTURES = { offices, getWorkingItem: { ...item({ title: 'Lunch, October' }), kind: 'picture_set' }, set: setOf, rule: { setsOpen: true }, series: [] };
+const BASE = '5.000000000';
 
 interface Save {
   page: string;
@@ -86,6 +93,12 @@ const SAVES: Save[] = [
   { page: 'officer-area/member-records', what: 'the officer tools', form: { action: 'tools', request: ID, confirmed: 'yes' }, reads: { listSignupRecords: [] }, call: 'giveOfficerToolsBack', done: 'given back', href: `${AT}/member-records` },
   { page: 'officer-area/member-records', what: 'a number', form: { action: 'correct', step: 'apply', request: ID, membershipNumber: '000033009', reason: 'typed_wrong' }, reads: { listSignupRecords: [] }, call: 'correctMembershipNumber', done: 'corrected', href: `${AT}/member-records` },
   { page: 'officer-area/approval-rules', form: { step: 'apply', scope: 'content', rule: 'one_approver', reason: 'Vacation', revision: '' }, reads: { getApprovalRules: [] }, call: 'setApprovalRule', href: `${AT}/approval-rules` },
+  { page: 'officer-area/pictures/new', form: { title: 'Lunch in October' }, reads: { offices }, call: 'createItem', href: `${AT}/pictures`, kept: 'Lunch in October' },
+  { page: 'officer-area/pictures/[id]', form: { do: 'later', picture: ID, base: BASE }, reads: PICTURES, call: 'save', href: `${AT}/pictures/${ID}` },
+  { page: 'officer-area/pictures/[id]/[picture]', form: { base: BASE, caption: 'Typed just now' }, reads: PICTURES, call: 'save', href: `${AT}/pictures/${ID}`, kept: 'Typed just now' },
+  { page: 'officer-area/pictures/[id]/preview', form: { base: BASE }, reads: PICTURES, call: 'markReady', done: 'sent', href: `${AT}/pictures/${ID}` },
+  { page: 'officer-area/pictures/rule', form: { people: 'agreed_only', names: 'none' }, reads: { rule: { setsOpen: true } }, call: 'setRule', href: `${AT}/pictures/rule` },
+  { page: 'officer-area/pictures/take-down/[picture]', form: { reason: 'asked' }, call: 'takeDown', done: 'taken down', href: '/' },
   { page: 'account', what: 'the names', form: { form: 'profile', firstName: 'Wren', lastName: 'Newname' }, reads: { getMyStanding: { officerTools: 'none' } }, call: 'updateMyProfile', href: '/account' },
   { page: 'account', what: 'a sign-up', form: { firstName: 'Wren', lastName: 'Waiting', membershipNumber: '000033001' }, reads: { getMyStanding: { officerTools: 'none' } }, call: 'submitSignup', href: '/account' },
 ];
@@ -110,8 +123,8 @@ async function post(page: string, form: Record<string, string>, reads: Record<st
 async function open(page: string, reads: Record<string, unknown>, id: string, query: string, init: RequestInit = {}) {
   fake.reads = reads;
   const { default: component } = (await PAGES[`../../src/pages/${page}.astro`]!()) as { default: Parameters<AstroContainer['renderToResponse']>[0] };
-  const request = new Request(`https://example.org/${page.replace('[id]', id)}${query}`, init);
-  const res = await container.renderToResponse(component, { request, params: { id: page.includes('[id]') ? id : undefined }, locals: { session } as never });
+  const request = new Request(`https://example.org/${page.replace('[id]', id).replace('[picture]', id)}${query}`, init);
+  const res = await container.renderToResponse(component, { request, params: { id: page.includes('[id]') ? id : undefined, picture: page.includes('[picture]') ? id : undefined }, locals: { session } as never });
   const html = await res.text();
   const main = /<main[^>]*>([\s\S]*)<\/main>/.exec(html)?.[1] ?? html;
   const words = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();

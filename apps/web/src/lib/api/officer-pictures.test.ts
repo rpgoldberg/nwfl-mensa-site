@@ -154,6 +154,15 @@ describe('a picture for an officer\'s page', () => {
   });
 });
 
+describe('taking a picture down', () => {
+  it('is said to be missing while the API has no such call, and then sends nothing', async () => {
+    const { api } = await pictures({});
+    // Until the call is in the generated client this is the stand-in; with it, the next two tests are to be real calls.
+    expect(api.takesDown).toBe('takeDownPicture' in PictureService.method);
+    if (!api.takesDown) await expect(api.takeDown(OFFICER, PICTURE, 'asked')).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+});
+
 describe('the client of this environment', () => {
   it('is none without an API or in a public-only build, and fails every call when set up wrongly', async () => {
     const log: string[] = [];
@@ -162,7 +171,9 @@ describe('the client of this environment', () => {
     expect(from({ API_URL: 'http://api' }, true)).toBeUndefined();
     expect(from({ API_URL: 'http://api' })).toBeDefined();
     const broken = from({ API_URL: 'nonsense' })!;
-    for (const call of Object.values(broken) as ((...args: never[]) => Promise<unknown>)[]) await expect(call()).rejects.toBeInstanceOf(ApiUnavailable);
+    const { takesDown, ...calls } = broken;
+    expect(takesDown, 'offered by no page then').toBe(false);
+    for (const call of Object.values(calls) as ((...args: never[]) => Promise<unknown>)[]) await expect(call()).rejects.toBeInstanceOf(ApiUnavailable);
     expect(log).toHaveLength(1);
     expect(officerPicturesApi()).toBe(officerPicturesApi());
   });

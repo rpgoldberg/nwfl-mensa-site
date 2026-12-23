@@ -125,6 +125,7 @@ const leaving = all.findIndex((p) => p.pictureId === asked);
                   </form>
                 )}
                 <p class="set-pictures__out"><a href={`${HERE}?out=${p.pictureId}#out-title`}>Take {name.toLowerCase()} out of this set</a> <span class="hint">Only from this draft.</span></p>
+                {!p.removed && pictures?.takesDown && <p class="set-pictures__down"><a href={PICTURE_LINKS.takeDown(p.pictureId, id)}>Take {name.toLowerCase()} down</a> <span class="hint">From the site, for good.</span></p>}
               </li>
             );
           })}

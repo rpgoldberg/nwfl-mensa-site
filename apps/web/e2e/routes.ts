@@ -71,6 +71,8 @@ export const OFFICER: Readonly<Record<string, readonly string[]>> = {
   // M5: the officers' picture sets.
   '/officer-area/pictures': ['/officer-area/pictures'],
   '/officer-area/pictures/new': ['/officer-area/pictures/new'],
+  '/officer-area/pictures/rule': ['/officer-area/pictures/rule'],
+  '/officer-area/pictures/take-down/[picture]': ['/officer-area/pictures/take-down/c0e20000-0000-4000-8000-000000000004'],
   '/officer-area/pictures/[id]': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003'],
   '/officer-area/pictures/[id]/[picture]': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003/c0e20000-0000-4000-8000-000000000004'],
   '/officer-area/pictures/[id]/[picture]/[size]': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003/c0e20000-0000-4000-8000-000000000004/512'],
