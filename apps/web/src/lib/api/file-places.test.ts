@@ -44,6 +44,26 @@ describe('FilePlaces', () => {
     expect(await now(places.take(true))).toBe('waiting');
   });
 
+  it('keeps one more place with no token for the public copy a signed-in reader\'s page looks at, ahead of signed-out readers', async () => {
+    const places = new FilePlaces({ ...LIMITS, all: 5 });
+    const first = (await places.take(false)) as Leave;
+    await places.take(false);
+    const signedOut = places.take(false);
+    const beside = (await places.take('beside')) as Leave;
+    const next = places.take('beside');
+    expect(await now(signedOut)).toBe('waiting');
+    expect(await now(next)).toBe('waiting');
+    beside();
+    expect(await now(signedOut)).toBe('waiting');
+    expect(await now(next)).toBe('in');
+    first();
+    expect(await now(signedOut)).toBe('waiting');
+    ((await next) as Leave)();
+    expect(await now(signedOut)).toBe('in');
+    // With that one, still no more than the API takes with no reader.
+    expect(FILE_PLACES.signedOut + 1).toBeLessThanOrEqual(5);
+  });
+
   it('gives a freed place to the first in line who may have it, and once only', async () => {
     const places = new FilePlaces(LIMITS);
     const first = (await places.take(false)) as Leave;
