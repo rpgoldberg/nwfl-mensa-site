@@ -141,6 +141,9 @@ describe.skipIf(!live)('pictures taken down and cleared', () => {
       expect(await outcome(api.pool, `SELECT picture_set_clear($1, 'system:x', '{}', NULL)`, [item])).toBe(DENIED);
       expect(await outcome(api.pool, `UPDATE picture SET removed_at = now(), removed_by_sub = 'x', removal = 'taken_down' WHERE id = $1`, [pictures[0]])).toBe(DENIED);
       expect(await outcome(worker, DOWN, [pictures[0], 'asked', 'sub-x', ['nwfl-admin']])).toBe(DENIED);
+      // When a delete last failed is the api's to write, and nobody else's.
+      const failed = `UPDATE picture SET erase_failed_at = now() WHERE id = $1`;
+      expect([await outcome(api.pool, failed, [pictures[0]]), await outcome(worker, failed, [pictures[0]])]).toEqual(['ok', DENIED]);
     });
   });
 

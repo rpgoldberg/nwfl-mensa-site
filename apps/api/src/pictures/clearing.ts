@@ -9,7 +9,8 @@
 //               (picture_clear_unused). What a restore needs is kept.
 //   2 erase     every removed picture's file, MAX_DELETES a night in all. The mark is
 //               the database's own, so this asks nothing of the store's list and
-//               never waits for it.
+//               never waits for it. Those a person took down come first; one the
+//               store failed to delete goes behind all others.
 //   3 compare   the store's list with the database. The list comes first: an
 //               upload reserves its id before the store hears of it, so it is
 //               known by the time the database is asked. A removed picture that is
@@ -36,6 +37,8 @@ import { eraseInStore } from './erase.js';
 import { NO_STORE, type PictureStore, StoreError } from './store.js';
 
 const FROM_HOUR = 3;
+/** One file may be stuck in the store. So many deletes in a row without an answer mean that the store is away. */
+const MAX_SILENT = 3;
 export const MAX_DELETES = 200;
 export const MAX_STRANGERS = 10;
 /** A stranger is deleted on this night of being seen, and no sooner than two days after the first. */
@@ -105,7 +108,7 @@ export async function clearNight({ db, logger, store, signal }: ClearingDeps, ni
   };
   const away = (error: unknown): Promise<Night> => {
     done.stopped = 'store';
-    logger.warn({ night, reason: StoreError.from(error).reason, marked: done.marked, erased: done.erased }, 'the picture store could not be cleared');
+    logger.warn({ night, reason: StoreError.from(error).reason, marked: done.marked, erased: done.erased, failed: done.failed }, 'the picture store could not be cleared');
     return finish();
   };
   const brake = (why: NonNullable<Night['stopped']>, since?: string): Promise<Night> => {
@@ -120,7 +123,8 @@ export async function clearNight({ db, logger, store, signal }: ClearingDeps, ni
     return finish();
   };
   let spent = 0;
-  /** `run` for each, while the night has deletes left; its end, when the store is away or the process stops. One the store refuses is counted, and passed. */
+  let silent = 0;
+  /** `run` for each, while the night has deletes left; its end, when the store is away or the process stops. One that fails is counted, and passed. */
   const each = async (ids: readonly string[], run: (id: string) => Promise<void>): Promise<Night | undefined> => {
     for (const id of ids) {
       if (spent === MAX_DELETES) return undefined;
@@ -131,10 +135,12 @@ export async function clearNight({ db, logger, store, signal }: ClearingDeps, ni
       spent += 1;
       try {
         await run(id);
+        silent = 0;
       } catch (error) {
         if (!(error instanceof StoreError)) throw error;
-        if (error.reason === 'UNAVAILABLE' || error.reason === 'TIMED_OUT') return away(error);
         done.failed += 1;
+        silent = error.reason === 'UNAVAILABLE' || error.reason === 'TIMED_OUT' ? silent + 1 : 0;
+        if (silent === MAX_SILENT) return away(error);
       }
     }
     return undefined;
@@ -150,11 +156,20 @@ export async function clearNight({ db, logger, store, signal }: ClearingDeps, ni
     done.marked += rows[0]!.n;
   }
 
-  const { rows: marked } = await db.query<{ id: string }>(`SELECT id FROM picture WHERE removed_at IS NOT NULL AND store_erased_at IS NULL ORDER BY removed_at, id LIMIT $1`, [MAX_DELETES]);
+  const { rows: marked } = await db.query<{ id: string }>(
+    `SELECT id FROM picture WHERE removed_at IS NOT NULL AND store_erased_at IS NULL
+      ORDER BY erase_failed_at NULLS FIRST, removal <> 'taken_down', removed_at, id LIMIT $1`,
+    [MAX_DELETES],
+  );
   const ended = await each(
     marked.map(({ id }) => id),
     async (id) => {
-      await eraseInStore({ db, store }, id);
+      try {
+        await eraseInStore({ db, store }, id);
+      } catch (error) {
+        if (error instanceof StoreError) await inTransaction(db, (client) => client.query(`UPDATE picture SET erase_failed_at = now() WHERE id = $1`, [id]));
+        throw error;
+      }
       done.erased += 1;
     },
   );
@@ -170,9 +185,10 @@ export async function clearNight({ db, logger, store, signal }: ClearingDeps, ni
   if (there === undefined) return brake('list');
   done.listed = there.size;
   const { rows: known } = await db.query<{ id: string; removed: boolean; erased: boolean }>(
-    `SELECT id, removed_at IS NOT NULL AS removed, store_erased_at IS NOT NULL AS erased FROM picture WHERE id = ANY ($1::uuid[])`,
+    `SELECT id, removed_at IS NOT NULL AS removed, store_erased_at IS NOT NULL AS erased FROM picture WHERE id = ANY ($1::uuid[]) ORDER BY random()`,
     [[...there, ...used.map(({ id }) => id)]],
   );
+  // In no order, here and for the strangers: files that are stuck do not stand in front of the others every night.
   const facts = new Map(known.map((row) => [row.id, row]));
   const strangers = [...there].filter((id) => !facts.has(id));
   done.strangers = strangers.length;
@@ -187,7 +203,7 @@ export async function clearNight({ db, logger, store, signal }: ClearingDeps, ni
            ON CONFLICT (id) DO UPDATE SET last_night = greatest(s.last_night, EXCLUDED.last_night), nights = s.nights + ($3 AND EXCLUDED.last_night > s.last_night)::int`,
         [strangers, night, looked],
       );
-      const { rows } = await client.query<{ id: string; due: boolean; since: string }>(`SELECT id, nights >= $1 AND first_night <= $2::date AS due, min(first_night) OVER ()::text AS since FROM picture_stray`, [NIGHTS, addDays(night, -2)]);
+      const { rows } = await client.query<{ id: string; due: boolean; since: string }>(`SELECT id, nights >= $1 AND first_night <= $2::date AS due, min(first_night) OVER ()::text AS since FROM picture_stray ORDER BY random()`, [NIGHTS, addDays(night, -2)]);
       return { due: rows.filter((row) => row.due).map(({ id }) => id), since: rows[0]?.since ?? night };
     });
   if (strangers.length > MAX_STRANGERS) return brake('strangers', (await note(false)).since);

@@ -39,7 +39,7 @@ const UNDO: Readonly<Record<number, string>> = {
   51: `DROP TRIGGER member_account_hold_officer_tools ON member_account; DROP FUNCTION member_account_hold_officer_tools(); DROP TABLE officer_tools_hold; DROP FUNCTION officer_tools_hold_guard()`,
   // The two functions 0053 replaced in place keep its bodies, and work again once 0053 is back. 0049's take-down is made
   // again as a name alone, for 0049's own removal to drop.
-  53: `DROP TABLE picture_clearing, picture_stray; DROP FUNCTION picture_clear_unused(uuid, text), picture_take_down(uuid, text, text, text[], text);
+  53: `ALTER TABLE picture DROP COLUMN erase_failed_at; DROP TABLE picture_clearing, picture_stray; DROP FUNCTION picture_clear_unused(uuid, text), picture_take_down(uuid, text, text, text[], text);
        CREATE FUNCTION picture_take_down(uuid, boolean, uuid, text, text[], text) RETURNS boolean LANGUAGE sql AS 'SELECT false'`,
 };
 

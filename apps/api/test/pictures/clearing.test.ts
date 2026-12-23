@@ -172,6 +172,83 @@ describe.skipIf(!live)('the nightly clearing', () => {
       expect(has(ids[0]!)).toBe(false);
     });
 
+    describe('whose turn it is', () => {
+      /** `count` removed pictures, older than any other, which the store never had. */
+      const older = async (item: string, count: number, removal: string): Promise<string[]> => {
+        const ids = Array.from({ length: count }, () => randomUUID());
+        await past(`INSERT INTO picture (id, item_id, upload_sha256, upload_bytes, created_by_sub, removed_at, removed_by_sub, removal) SELECT id, $2, sha256('x'), 5, 'sub-x', now() - interval '9 days', 'sub-x', $3 FROM unnest($1::uuid[]) AS id`, [ids, item, removal]);
+        return ids;
+      };
+      /** The store refuses these, or never answers for them. */
+      const stuck = (ids: string[], reason: 'WRONG_ANSWER' | 'TIMED_OUT') => {
+        instead = { delete: (id, signal) => (ids.includes(id) ? Promise.reject(new StoreError(reason, true)) : real.delete(id, signal)) };
+      };
+
+      it('is first that of one a person took down, though 200 others have waited longer', async () => {
+        const { item, ids } = await published(12);
+        for (const removal of ['unused', 'replaced']) await older(item, 100, removal);
+        await removed([ids[0]!]);
+        expect(await clear()).toMatchObject({ erased: 200 });
+        expect(deleted[0]).toBe(ids[0]);
+      });
+
+      it('comes for the others before those the store refused the night before', async () => {
+        const { item, ids } = await published(12);
+        const refused = await older(item, 200, 'taken_down');
+        await removed([ids[0]!]);
+        stuck(refused, 'WRONG_ANSWER');
+        expect(await clear()).toMatchObject({ erased: 0, failed: 200, stopped: undefined });
+        deleted = [];
+        expect(await clear()).toMatchObject({ erased: 1, failed: 199 });
+        expect([deleted[0], has(ids[0]!)]).toEqual([ids[0], false]);
+        // The one that had no second try comes before those that had.
+        const rested = refused.find((id) => !deleted.includes(id));
+        deleted = [];
+        await clear();
+        expect(deleted[0]).toBe(rested);
+      });
+
+      it('goes past two the store never answers for; after three in a row it is away, and the next night starts with the others', async () => {
+        const { item, ids } = await published(12);
+        const silent = await older(item, 2, 'taken_down');
+        await removed(ids.slice(0, 1));
+        stuck(silent, 'TIMED_OUT');
+        expect(await clear()).toMatchObject({ erased: 1, failed: 2, stopped: undefined });
+        silent.push(...(await older(item, 3, 'taken_down')));
+        await removed(ids.slice(1, 3));
+        expect(await clear()).toMatchObject({ erased: 0, failed: 3, stopped: 'store' });
+        expect(lines().at(-1)).toMatchObject({ msg: 'the picture store could not be cleared', reason: 'TIMED_OUT', failed: 3 });
+        expect(await clear()).toMatchObject({ erased: 2, failed: 3, stopped: 'store' });
+        expect(ids.slice(0, 3).some(has)).toBe(false);
+      });
+
+      it('counts only silence in a row: an answer between, or a refusal, starts it over', async () => {
+        const { item } = await published(12);
+        const all = (await older(item, 8, 'taken_down')).sort();
+        const answers = ['TIMED_OUT', 'UNAVAILABLE', undefined, 'TIMED_OUT', 'UNAVAILABLE', 'WRONG_ANSWER', 'TIMED_OUT', 'UNAVAILABLE'] as const;
+        instead = { delete: (id) => { const reason = answers[all.indexOf(id)]; return reason === undefined ? Promise.resolve(0) : Promise.reject(new StoreError(reason, true)); } };
+        expect(await clear()).toMatchObject({ erased: 1, failed: 7, stopped: undefined });
+        expect(deleted).toEqual(all);
+      });
+
+      it('comes for every picture nobody knows, and every one that is back, whichever three the store never answers for', async () => {
+        const { item, ids } = await published(12);
+        const strangers = Array.from({ length: 5 }, () => randomUUID()).sort();
+        for (const id of strangers) await inStore(id);
+        for (let at = 0; at < 2; at += 1) await clear();
+        stuck(strangers.slice(0, 3), 'TIMED_OUT');
+        for (let at = 0; at < 14; at += 1) await clear();
+        expect(strangers.map(has)).toEqual([true, true, true, false, false]);
+        const back = (await older(item, 5, 'taken_down')).sort();
+        await past(`UPDATE picture SET store_erased_at = now() WHERE id = ANY ($1)`, [back]);
+        for (const id of back) await inStore(id);
+        stuck(back.slice(0, 3), 'TIMED_OUT');
+        for (let at = 0; at < 14; at += 1) await clear();
+        expect(back.map(has)).toEqual([true, true, true, false, false]);
+        expect(ids.every(has)).toBe(true);
+      });
+    });
+
     it('deletes at most 200 a night', async () => {
       const { item } = await published(1);
       await past(`INSERT INTO picture (id, item_id, upload_sha256, upload_bytes, created_by_sub, removed_at, removed_by_sub, removal) SELECT gen_random_uuid(), $1, sha256('x'), 5, 'sub-x', now(), 'sub-x', 'unused' FROM generate_series(1, 230)`, [item]);

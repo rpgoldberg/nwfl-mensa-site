@@ -11,6 +11,7 @@
 --    picture_set_clear, which takes its caller's word for who asks, stays the owner's.
 -- 5. picture_clearing: one row a night, so that one process does each night's work, once.
 --    picture_stray: ids the store has and this database does not know, with the nights they were seen.
+--    picture.erase_failed_at: when the store last failed to delete a removed picture, so that it goes behind the others.
 --
 -- F3 (row security): the two new tables are LISTED: row security on and forced, with the policy that leaves the grants
 -- to decide, as 0037 does. picture_stray holds ids without a picture; picture_clearing dates and counts. No foreign key,
@@ -153,6 +154,9 @@ CREATE TABLE picture_stray (
 );
 COMMENT ON TABLE picture_stray IS 'Ids the picture store lists and this database does not know, until they are deleted there or gone.';
 
+-- It only says whose turn it is, and proves nothing: the guard of a picture leaves it alone.
+ALTER TABLE picture ADD COLUMN erase_failed_at timestamptz;
+
 ALTER TABLE picture_clearing ENABLE ROW LEVEL SECURITY;
 ALTER TABLE picture_clearing FORCE ROW LEVEL SECURITY;
 CREATE POLICY lgn4_grants_only ON picture_clearing AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true);
@@ -161,6 +165,7 @@ ALTER TABLE picture_stray FORCE ROW LEVEL SECURITY;
 CREATE POLICY lgn4_grants_only ON picture_stray AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true);
 
 REVOKE ALL ON picture_clearing, picture_stray FROM nwfl;
+GRANT UPDATE (erase_failed_at) ON picture TO nwfl;
 GRANT SELECT, INSERT (night), UPDATE (finished_at, listed) ON picture_clearing TO nwfl;
 GRANT SELECT, INSERT (id, first_night, last_night), UPDATE (last_night, nights), DELETE ON picture_stray TO nwfl;
 
