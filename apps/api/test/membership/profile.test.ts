@@ -12,6 +12,7 @@ import { BinaryWriter, WireType } from '@bufbuild/protobuf/wire';
 import { Code, type Client } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MembershipService, UpdateMyProfileRequestSchema } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
+import { MAX_NAME_CHANGES_PER_HOUR, NAMES_CHANGED_OFTEN } from '../../src/membership/service.js';
 import { MembershipVerifierService, VerificationOutcome } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { type Api, MEMBER, as, dump, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
@@ -156,6 +157,25 @@ describe.skipIf(!live)('PROFILE-ID: what a person typed, kept, and shown to its 
       expect((await membership.getMyAccount({}, as('joiner-token'))).profile).toMatchObject({ firstName: 'Jamie-Lee', lastName: 'Example Two', membershipNumber: joiner.number });
       const { rows } = await api.pool.query(`SELECT actor_sub, subject_kind, subject_id, payload FROM audit_event WHERE action = 'profile_update'`);
       expect(rows).toEqual([{ actor_sub: 'sub-joiner', subject_kind: 'signup_request', subject_id: joiner.id, payload: {} }]);
+    });
+
+    it('writes nothing when the names are the ones on file, and stops at a set number of changes an hour', async () => {
+      const count = async () => (await api.pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM audit_event WHERE action = 'profile_update' AND actor_sub = 'sub-joiner'`)).rows[0]?.n;
+      for (let n = 0; n < 5; n += 1) await membership.updateMyProfile({ firstName: 'Jamie-Lee ', lastName: ' Example Two' }, as('joiner-token'));
+      expect(await count()).toBe(1);
+      // Five at a time: together, but under the server's own limit on calls at once.
+      const results: PromiseSettledResult<unknown>[] = [];
+      for (let n = 0; n < MAX_NAME_CHANGES_PER_HOUR + 5; n += 5) {
+        results.push(...(await Promise.allSettled([0, 1, 2, 3, 4].map((m) => membership.updateMyProfile({ firstName: `Jamie ${'ab'.repeat(n + m + 1)}`, lastName: 'Example' }, as('joiner-token'))))));
+      }
+      expect(await count()).toBe(MAX_NAME_CHANGES_PER_HOUR);
+      const refused = results.filter((r) => r.status === 'rejected').map((r) => r.reason as { code: Code; rawMessage: string });
+      expect(refused).toHaveLength(6);
+      for (const error of refused) expect(error).toMatchObject({ code: Code.ResourceExhausted, rawMessage: NAMES_CHANGED_OFTEN });
+      // The names on file, sent again, are still no change and no refusal.
+      const { firstName, lastName } = (await membership.getMyAccount({}, as('joiner-token'))).profile as { firstName: string; lastName: string };
+      await membership.updateMyProfile({ firstName, lastName }, as('joiner-token'));
+      await api.pool.query(`UPDATE signup_request SET first_name = 'Jamie-Lee', last_name = 'Example Two' WHERE id = $1`, [joiner.id]);
     });
 
     it('refuses a number sent along under any field, changing nothing', async () => {

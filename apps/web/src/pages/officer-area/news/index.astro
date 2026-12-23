@@ -1,7 +1,9 @@
 ---
 // EDITOR E3, S2: "Our news". Every item of the person's offices (every office's, for the Admin): those
 // being written, and the published and taken-down ones (fix 1), so a published piece can be found and
-// corrected; newest change first. Each shows its title, the office, its status in words beside the chip
+// corrected; newest change first. ARCH-SCALE: the newsletter's loaded issues, some two hundred, are a list of
+// their own (?list=issues), newest issue first, and each list comes a page at a time (?page=2;
+// src/lib/editor/lists.ts). An issue a newer copy replaced is in neither (the API's answer). Each shows its title, the office, its status in words beside the chip
 // (never colour alone), when it last changed ("Thu 12 Nov, 2:05 pm", Central) and Open: a table with a
 // caption and column headers where the list is wide enough, a card each where it is not (a container
 // query on the list's own width, in rem, so large text gets the cards). A big "Write something new" at
@@ -16,8 +18,9 @@ import Base from '../../../layouts/Base.astro';
 import { type EditorItem, SignInAgain, editorAdmits, editorApi, editorReader } from '../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
+import { askedList, listHref } from '../../../lib/editor/lists';
 import { KIND_WORDS, statusOf } from '../../../lib/editor/status';
-import { EDIT_LINKS, type PostingOffice, type RosterOffice, lastChangeText, mayWriteFor, ourNews, postingOffices } from '../../../lib/editor/writer';
+import { EDIT_LINKS, type PostingOffice, type RosterOffice, lastChangeText, mayWriteFor, postingOffices } from '../../../lib/editor/writer';
 import { page } from '../../../lib/site';
 
 export const prerender = false;
@@ -36,18 +39,23 @@ const { reader } = editorReader(session, runtimeDeps());
 let problem: 'sign-in' | 'unavailable' | undefined;
 let roster: RosterOffice[] = [];
 let items: EditorItem[] = [];
+const { list, page: pageNumber } = askedList(Astro.url.searchParams);
+const issues = list === 'issues';
+let pages = 1;
 if (api === undefined) problem = 'unavailable';
 else if (reader === undefined) problem = 'sign-in';
 else {
   try {
-    const [offices, writing, published] = await Promise.all([api.offices(), api.listWorkingItems(reader), api.listWorkingItems(reader, { states: ['published', 'withdrawn'] })]);
+    const [offices, asked] = await Promise.all([api.offices(), api.officerList(reader, list, pageNumber)]);
     roster = offices;
-    items = ourNews(writing, published);
+    ({ items, pages } = asked);
   } catch (error) {
     problem = error instanceof SignInAgain ? 'sign-in' : 'unavailable';
   }
 }
 if (problem === 'unavailable') markUnavailable(Astro.response);
+// A page past the last (items have gone since, or the address was typed): the last one.
+if (problem === undefined && pageNumber > pages) return Astro.redirect(listHref(list, pages));
 
 const offices: PostingOffice[] = postingOffices(session.groups, roster);
 const officeTitle = new Map(roster.map((o) => [o.id, o.title]));
@@ -57,6 +65,9 @@ const ours = items
     const title = (item.working ?? item.live)?.title ?? '';
     return { item, title, status: statusOf(item), office: officeTitle.get(item.officeId) ?? 'Another office', changed: lastChangeText(item.lastChangedAt) };
   });
+const lists = [{ name: 'news', label: 'News and reports' }, { name: 'issues', label: 'Newsletter issues' }] as const;
+const order = issues ? 'Newest issue first.' : 'Newest change first.';
+const caption = issues ? 'Newsletter issues, newest issue first' : 'Our news, newest change first';
 const sent = Astro.url.searchParams.get('sent') === '1';
 ---
 <Base {...p}>
@@ -70,13 +81,19 @@ const sent = Astro.url.searchParams.get('sent') === '1';
       {offices.length > 0
         ? <p class="writer-start"><a class="button button--wide" href={EDIT_LINKS.create}>Write something new</a></p>
         : <p class="lead">You hold no office that writes news, so there is nothing here for you to write. If you think you should, ask the Webmaster.</p>}
+      {offices.length > 0 && (
+        <nav class="writer-lists" aria-label="Lists">
+          {lists.map(({ name, label }) => <a class="button button--secondary" href={listHref(name, 1)} aria-current={name === list ? 'page' : undefined}>{label}</a>)}
+        </nav>
+      )}
       {ours.length === 0
-        ? <p>Your office has no news here yet.</p>
+        ? <p>{issues ? 'Your office has no newsletter issues here.' : 'Your office has no news here yet.'}</p>
         : (
           <div class="writer-items">
-            <p class="hint writer-order">Newest change first.</p>
+            {pages > 1 && <p>Page {pageNumber} of {pages}.</p>}
+            <p class="hint writer-order">{order}</p>
             <table class="writer-table">
-              <caption>Our news, newest change first</caption>
+              <caption>{caption}</caption>
               <thead>
                 <tr><th scope="col">Title</th><th scope="col">Office</th><th scope="col">Status</th><th scope="col">Last change</th><th scope="col"><span class="visually-hidden">Open it</span></th></tr>
               </thead>
@@ -106,6 +123,12 @@ const sent = Astro.url.searchParams.get('sent') === '1';
                 </li>
               ))}
             </ul>
+            {pages > 1 && (
+              <nav class="pager" aria-label="More pages">
+                {pageNumber > 1 && <a class="button button--secondary" href={listHref(list, pageNumber - 1)} rel="prev">{issues ? 'Newer issues' : 'Newer changes'}</a>}
+                {pageNumber < pages && <a class="button button--secondary" href={listHref(list, pageNumber + 1)} rel="next">{issues ? 'Older issues' : 'Older changes'}</a>}
+              </nav>
+            )}
           </div>
         )}
     </>

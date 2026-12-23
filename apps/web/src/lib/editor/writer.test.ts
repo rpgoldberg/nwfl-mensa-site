@@ -161,7 +161,7 @@ describe('the fixed words', () => {
   });
 
   it("keys the tab's unsent copy by item", () => {
-    expect(draftKey('c0000000-0000-4000-8000-000000000001')).toBe('nwfl-draft:c0000000-0000-4000-8000-000000000001');
+    expect(draftKey('c0000000-0000-4000-8000-000000000001', '0123456789abcdef')).toBe('nwfl-draft:0123456789abcdef:c0000000-0000-4000-8000-000000000001');
   });
 
   it('links each item to its edit and preview pages', () => {

@@ -1,4 +1,4 @@
-// LOAD-OLD: an nwfl-issue/3 bundle that names what it replaces (approval.replaces): the full issue in place
+// An nwfl-issue/3 bundle that names what it replaces (approval.replaces): the full issue in place
 // of one for members only, the correction of an issue an officer took down, and another members PDF. The same address holds the new item, the old one is set aside for good, and a
 // refused run writes nothing. On a migrated database with the real API, PDF engine and index; every person
 // here is made up.

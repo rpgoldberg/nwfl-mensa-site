@@ -33,6 +33,20 @@ Postgres hangs during the drain, closing the pool can hang too; a backstop
 then exits with code 1, 5 s after the drain deadline and before the kubelet's
 SIGKILL. That exit code is accepted: the pod is going away either way.
 
+## The database connection
+
+`DATABASE_URL`, or `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and
+`PGPASSWORD`; `PGSSLMODE` and `PGSSLROOTCERT` say how it is encrypted
+(`src/db/pool.ts`).
+
+With `NODE_ENV=production`, which the image sets, the connection is verified:
+`PGSSLMODE` must be `verify-full` and `PGSSLROOTCERT` a file that holds the
+CA's certificate, and `DATABASE_URL` carries no `ssl` setting of its own. The
+server, the PDF worker, the issue loader, the links command and the seed each
+refuse to start otherwise and say so. Outside production `disable` and
+`require` work too, for tests and local runs: to run the image against a plain
+local database, pass `-e NODE_ENV=test`.
+
 ## Trace export
 
 Off by default. The API always makes a span per call, so that log lines carry
@@ -1243,6 +1257,18 @@ answers a query with ten hits a page: pages of issues and published items.
   item only while a render of its version now is the row's own sha. This
   check reads no re-record stamp, so a reset `rerecord_seq` makes no row a
   hit.
+- **Two hundred issues** (`sql.ts`, `copy-shas.ts`). What makes a page a hit
+  is asked once a file, not once a page, and the live checks are asked for
+  all the files of a page of hits together. A stored copy's bytes are hashed
+  once: the hash is kept in the process under the row's id, its `xmin` and
+  the time the database server started. Any write to the row changes the
+  `xmin`, and a restore or a failover changes the start, so
+  a copy that changed is hashed again.
+  `startCopyWarmer` hashes the copies served now after a start, and new ones
+  each minute, ahead of the first search.
+- **Order.** Best match first; equal matches newest first, a loaded
+  newsletter issue by the month in its slug (`content/issue-order.ts`), as an
+  older issue is loaded long after it was printed.
 - **Stale rows cost nothing to refuse** (`sql.ts`). A row is no row of the
   statement while its item has an active mark, in a category the audience is
   not shown, written after the row (after the version's last re-record for
@@ -1408,6 +1434,32 @@ Ops notes:
 - Not covered: an input-syntax or range error (22P02, 22007, 22003) puts the
   value in the MESSAGE, and a statement with literals instead of `$n` logs
   them in STATEMENT.
+
+### A change of the redaction policy by decision
+
+On the site, only an officer changes what an audience is shown, and the
+database holds that too: `redaction_propose` and `redaction_approve` refuse
+any caller without the officers group, and any caller named `system:`.
+
+A change the group has decided and an operator carries out has a function of
+its own, which only `nwfl_migrator` may run:
+
+    SELECT id, status FROM redaction_system_change(
+      'nwflorida', 'members', 'member_address', 'show',
+      'name-of-the-decision', 'Who decided it, when and why, in words.')
+
+- Run it as `nwfl_migrator`, never as `postgres` (see above) and never by
+  giving the function to `nwfl`.
+- In the same transaction call `recordAll` (`src/ledger/ledger.ts`), as
+  ProposeRedactionChange does, so that the ledger says what each audience is
+  given. A script does both: it takes `createPool` with `nwfl_migrator`'s
+  login in its environment, then `inTransaction`
+  (test/redaction/system-change.test.ts runs exactly that).
+- It records the change as proposed by `system:<decision>` and adds an audit
+  row of its own, `redaction_system_change`, with the reason. The caller adds
+  none.
+- A change that shows the public more still waits for an officer's approval
+  while the rule is two people.
 
 ## Versions
 

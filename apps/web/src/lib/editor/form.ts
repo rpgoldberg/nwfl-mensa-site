@@ -29,8 +29,11 @@ const VISIBILITIES: readonly VisibilityName[] = ['public', 'members', 'officers'
 type Field = (name: string) => string | undefined;
 export type Parsed<T, V> = { ok: true; value: T } | { ok: false; errors: Partial<Record<string, string>>; values: V };
 
-/** Members-only markup, which the API refuses in a title or summary (both are always public). */
-const MARKER = /:members\[|^\s*:::/m;
+/**
+ * Members-only markup, which the API refuses in a title or summary (both are always public): ":members[" anywhere,
+ * or ":::" at the start of a line, after any white space on that line.
+ */
+export const MEMBERS_MARKER = /:members\[|^[^\S\n\r\u2028\u2029]*:::/m;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const letters = (text: string) => [...text].length;
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
@@ -40,7 +43,7 @@ const result = <T, V>(errors: Partial<Record<string, string>>, value: T, values:
 function titleError(title: string): string | undefined {
   if (title === '') return 'Give it a title.';
   if (letters(title) > TITLE_MAX) return `The title is too long: at most ${TITLE_MAX} letters.`;
-  if (MARKER.test(title)) return 'A title is always public: put members-only words in the text.';
+  if (MEMBERS_MARKER.test(title)) return 'A title is always public: put members-only words in the text.';
   return undefined;
 }
 
@@ -82,7 +85,7 @@ export function parseDraft(field: Field): Parsed<Draft, { title: string; summary
   if (titleProblem) errors['title'] = titleProblem;
   const summary = oneLine(values.summary);
   if (letters(summary) > SUMMARY_MAX) errors['summary'] = `The summary is too long: at most ${SUMMARY_MAX} letters.`;
-  else if (MARKER.test(summary)) errors['summary'] = 'A summary is always public: put members-only words in the text.';
+  else if (MEMBERS_MARKER.test(summary)) errors['summary'] = 'A summary is always public: put members-only words in the text.';
   const visibility = VISIBILITIES.find((v) => v === values.visibility);
   if (visibility === undefined) errors['visibility'] = 'Choose who can read it.';
   const markup = values.markup.replace(/\r\n?/g, '\n');

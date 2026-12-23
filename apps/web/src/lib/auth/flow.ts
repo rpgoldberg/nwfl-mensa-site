@@ -6,6 +6,7 @@
 // round may mend (used, or a slow or broken path to the provider), with a current transaction, starts one fresh sign-in first,
 // marked in its own transaction so it is never taken twice running.
 import { timingSafeEqual } from 'node:crypto';
+import { readPath } from '../../../server/path.mjs';
 import { safeBack } from '../../../server/prefs.mjs';
 import {
   AUTH_COOKIE,
@@ -25,7 +26,6 @@ import { authConfig, type AuthConfig, type AuthSetup } from '../../../server/aut
 import { logEntry } from '../../../server/log.mjs';
 import { PUBLIC_HOSTS } from '../../../server/public-hosts.mjs';
 import { TokenStore, sharedTokenStore } from '../../../server/token-store.mjs';
-import { asRoute } from '../access';
 import { redactText } from '../redact';
 import * as realOidc from './oidc';
 import type { Tokens } from './oidc';
@@ -162,6 +162,12 @@ function signInElsewhere(config: AuthConfig, host: string | null | undefined, to
   return `${home.origin}/sign-in${query ? `?${query}` : ''}`;
 }
 
+/** The most characters a return address may take in the transaction cookie. */
+const RETURN_MAX = 1024;
+
+/** A return address by its length as the cookie holds it (JSON), not as it was asked for: Home for one too long. */
+const thatFits = (to: string): string => (JSON.stringify(to).length - 2 > RETURN_MAX ? '/' : to);
+
 /** The pages of signing in and out: nothing to come back to once signed in. */
 const SIGN_PAGES = ['/sign-in', '/sign-out', '/signed-out', '/auth'];
 
@@ -171,7 +177,7 @@ const SIGN_PAGES = ['/sign-in', '/sign-out', '/signed-out', '/auth'];
  */
 function signInBack(back: string | null | undefined): string {
   const to = safeBack(back);
-  const route = asRoute(new URL(to, 'http://local').pathname.replace(/\/+$/, ''));
+  const route = (readPath(to.replace(/\?.*$/, ''))?.address ?? '/').toLowerCase();
   return SIGN_PAGES.some((page) => route === page || route.startsWith(`${page}/`)) ? '/' : to;
 }
 
@@ -196,7 +202,7 @@ export async function beginSignIn(
     log(d, 'error', 'sign-in is not set up', { reason: d.setup.enabled ? 'SESSION_KEY is not set' : d.setup.reason });
     return { kind: 'unavailable' };
   }
-  const to = signInBack(back);
+  const to = thatFits(signInBack(back));
   const elsewhere = signInElsewhere(d.setup.config, host, to, again, fresh);
   if (elsewhere) return { kind: 'redirect', location: elsewhere, cookies: [], cache: 'private, no-store' };
   if (!again && readSession(cookieHeader, d.key, now, d.tokens)) return { kind: 'redirect', location: to, cookies: [] };
@@ -357,8 +363,9 @@ export interface SignedOut {
  * the profile's issuer origin, server/auth-config.mjs) and the reader's text
  * size and theme; "cache" held the installed app's navigation while the browser
  * cleared, and there is nothing members-only to clear, as every such answer is
- * private, no-store (server/policy.mjs); "storage" has nothing to clear, as the
- * site keeps nothing in the browser's storage. e2e/signout.spec.ts pins both.
+ * private, no-store (server/policy.mjs); "storage" is not needed: all the site keeps there is
+ * an officer's unsent text and answers, which the page's own script drops as Sign out is pressed
+ * (public/scripts/tab-copies.js). e2e/signout.spec.ts pins both.
  */
 export async function signOut(d: Deps, { cookieHeader }: { cookieHeader: string | null | undefined }): Promise<SignedOut> {
   const now = d.now();

@@ -3,9 +3,10 @@
 // server's, and Save draft posts the form (post/redirect/get). With it:
 //   - the toolbar shows, and each button (with its word on it) wraps the selected text in its mark;
 //   - the length line follows the typing (src/lib/editor/writer.ts counts the same way);
-//   - the unsent text is kept in this tab's sessionStorage, keyed by item (never localStorage, so a shared
-//     computer keeps nothing once the tab is closed); when the page opens with other text, it is offered
-//     back; once a save has gone through (the page says so with data-saved) the copy is dropped;
+//   - the unsent text is kept in this tab's sessionStorage, keyed by person and item (never localStorage, so
+//     nothing is kept once the tab is closed; tab-copies.js drops anybody else's, and all of it at Sign out);
+//     when the page opens with other text, it is offered back; once a save has gone through (the page says
+//     so with data-saved) the copy is dropped;
 //   - leaving with unsaved changes asks first;
 //   - the sign-in line turns to "Save now" for its last five minutes;
 //   - a markup problem's link puts the cursor at the start of its line;
@@ -16,6 +17,7 @@
 //     someone else's change, the end of the sign-in, or an item no longer a draft it stops for good, the
 //     text kept. Save draft pressed while one is out waits for it, then sends the form with the new base.
 // Loaded as a same-origin module (CSP script-src 'self'), only by the edit page; no inline script.
+import { keptKey } from './tab-copies.js';
 
 const SOON_MS = 5 * 60 * 1000;
 /** Auto-save: a minute after the last change. */
@@ -214,7 +216,7 @@ const AUTOSAVE_WORDS = {
 
 /**
  * @param {Pick<Document, 'querySelector' | 'querySelectorAll'> & Partial<Pick<Document, 'addEventListener' | 'visibilityState'>>} doc
- * @param {{ storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>, win: Pick<Window, 'addEventListener' | 'setInterval'> & Partial<Pick<Window, 'setTimeout' | 'clearTimeout'>>, now: () => number,
+ * @param {{ storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'length' | 'key'>, win: Pick<Window, 'addEventListener' | 'setInterval'> & Partial<Pick<Window, 'setTimeout' | 'clearTimeout'>>, now: () => number,
  *   autosave?: { send: (keepalive: boolean) => Promise<Answer>, later: (fn: () => void, ms: number) => any, cancel: (id: any) => void } }} env
  */
 export function wireEditor(doc, { storage, win, now, autosave }) {
@@ -224,7 +226,8 @@ export function wireEditor(doc, { storage, win, now, autosave }) {
   const summary = /** @type {Part} */ (form.querySelector('input[name="summary"]'));
   const markup = /** @type {Part} */ (form.querySelector('textarea[name="markup"]'));
   const length = /** @type {Part | null} */ (doc.querySelector('[data-length]'));
-  const key = form.dataset['draftKey'] ?? '';
+  // A text given back after a sign-in that ran out: the page does not know whose, the tab may (data-draft-item).
+  const key = form.dataset['draftKey'] ?? keptKey(() => storage, 'nwfl-draft:', form.dataset['draftItem'] ?? '');
   let dirty = false;
 
   /** The tab's storage, or nothing when the browser refuses it (a private window, a full quota). @param {() => unknown} use */
@@ -272,7 +275,7 @@ export function wireEditor(doc, { storage, win, now, autosave }) {
   const changed = () => {
     dirty = true;
     showLength();
-    safely(() => storage.setItem(key, JSON.stringify(copy())));
+    if (key !== '') safely(() => storage.setItem(key, JSON.stringify(copy())));
     saver?.changed();
   };
 
@@ -379,7 +382,7 @@ function tabStorage() {
   try {
     return window.sessionStorage;
   } catch {
-    return { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    return { getItem: () => null, setItem: () => {}, removeItem: () => {}, length: 0, key: () => null };
   }
 }
 

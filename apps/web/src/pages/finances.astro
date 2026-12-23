@@ -16,7 +16,7 @@ import { attempt, markUnavailable } from '../lib/api/page';
 import { readerFor, signInLink } from '../lib/auth/bearer';
 import { runtimeDeps } from '../lib/auth/flow';
 import { MEMBERS_RULE } from '../lib/document';
-import TokenRefusedNote from '../components/TokenRefusedNote.astro';
+import SignInRunOut from '../components/SignInRunOut.astro';
 import { visibleContent } from '../lib/content';
 import { page } from '../lib/site';
 
@@ -30,6 +30,7 @@ const { reader, lapsed } = readerFor(Astro.locals.session, auth);
 const signIn = signInLink(auth, PUBLIC_ONLY, '/finances');
 const summaries = live ? await attempt(() => live.treasurerSummaries(reader, { signIn })) : undefined;
 if (summaries && !summaries.ok) markUnavailable(Astro.response);
+const runOut = lapsed || (summaries?.ok && summaries.value.tokenRefused);
 const periods = live ? [] : visibleContent(await siteData.finances(), { publicOnly: PUBLIC_ONLY });
 ---
 <Base {...p}>
@@ -37,8 +38,7 @@ const periods = live ? [] : visibleContent(await siteData.finances(), { publicOn
   <AboutNav path={p.path} />
   <p class="lead">{p.description} The same figures appear in the newsletter and in the Executive Committee's minutes.</p>
   {!live && siteData.isSample && <SampleNotice />}
-  {lapsed && <p class="notice" role="note">Your sign-in has expired for members-only reading. {signIn ? <a href={signIn}>Sign in again</a> : 'Sign in again'}.</p>}
-  {summaries?.ok && summaries.value.tokenRefused && <TokenRefusedNote />}
+  {runOut && <SignInRunOut signIn={signIn} />}
   {PUBLIC_ONLY ? <PublicOnlyNote what="The treasurer's summary" /> : summaries ? (
     !summaries.ok ? <Unavailable what="The treasurer's summary" />
       : summaries.value.items.length === 0 ? <p>No summary has been published yet.</p>

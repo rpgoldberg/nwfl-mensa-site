@@ -11,11 +11,12 @@
 import { PUBLIC_ONLY } from 'astro:env/server';
 import CopyTag from '../../components/CopyTag.astro';
 import PdfReader from '../../components/PdfReader.astro';
+import SignInRunOut from '../../components/SignInRunOut.astro';
 import Unavailable from '../../components/Unavailable.astro';
 import { liveData } from '../../data';
 import Base from '../../layouts/Base.astro';
 import { attempt, markUnavailable } from '../../lib/api/page';
-import { membersSignInLink, readerFor } from '../../lib/auth/bearer';
+import { membersSignInLink, readerFor, signInLink } from '../../lib/auth/bearer';
 import { runtimeDeps } from '../../lib/auth/flow';
 import { NOT_READY_TEXT } from '../../lib/files';
 import { readView } from '../../lib/reader';
@@ -23,8 +24,12 @@ import { readView } from '../../lib/reader';
 export const prerender = false;
 
 const auth = runtimeDeps();
-const { reader } = readerFor(Astro.locals.session, auth);
-const loaded = await attempt(() => readView(liveData(), Astro.params['id'], reader));
+const { reader, lapsed } = readerFor(Astro.locals.session, auth);
+let refused = false;
+const onTokenRefused = () => {
+  refused = true;
+};
+const loaded = await attempt(() => readView(liveData(), Astro.params['id'], reader, { onTokenRefused }));
 const view = loaded.ok ? loaded.value : undefined;
 if (!loaded.ok) markUnavailable(Astro.response);
 else if (view?.kind === 'not_found') Astro.response.status = 404;
@@ -36,10 +41,13 @@ else if (view?.kind === 'not_ready') {
 if (reader !== undefined) Astro.response.headers.set('Cache-Control', 'private, no-store');
 const ok = view?.kind === 'ok' ? view : undefined;
 const signIn = ok ? membersSignInLink(Astro.locals.session, auth, PUBLIC_ONLY, ok.read) : undefined;
+// The public's copy, or no issue at all where a member would have one.
+const runOut = (lapsed || refused) && (ok !== undefined || view?.kind === 'not_found');
 const title = view?.kind === 'not_found' ? 'No such issue' : view?.kind === 'not_ready' ? 'Issue not ready yet' : 'Read the newsletter';
 ---
 <Base path={Astro.url.pathname} title={title} description="An issue of Pensa Mensa, the newsletter of Northwest Florida Mensa, read on this site.">
   <h1>{title}</h1>
+  {runOut && <SignInRunOut signIn={signInLink(auth, PUBLIC_ONLY, Astro.url.pathname)} />}
   {!loaded.ok && <Unavailable what="This issue" />}
   {view?.kind === 'not_found' && (
     <>

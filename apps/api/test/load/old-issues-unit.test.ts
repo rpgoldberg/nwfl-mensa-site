@@ -1,4 +1,4 @@
-// LOAD-OLD: the nwfl-issue/3 bundle, for the older issues, and what it says that /1 and /2 do not.
+// The nwfl-issue/3 bundle, for the older issues, and what it says that /1 and /2 do not.
 // Every rule here needs no database. Every person here is made up.
 import { describe, expect, it } from 'vitest';
 import { EXTRAS, issueContract } from '../../src/load/issue.js';
