@@ -24,8 +24,8 @@ export const sameTexts = (pairs: readonly (readonly [string | undefined, string 
 export const MADE_ONCE = 'This was already saved the first time you sent it. It is there once.';
 /** For a form sent again with something else in it; the form then stands ready to add another. */
 export const madeBefore = (title: string, noun: 'event' | 'item'): string =>
-  `Nothing new was saved. You already used this form to add “${title}”. To change that one, open it. To add another ${noun}, use the button at the end of this form.`;
+  `Nothing new was saved. You already used this form to add “${title}”. What you typed is still here. To change that one, open it. To add this as a new ${noun}, press the button at the end of the form.`;
 /** For a form whose id something else has (the API's one refusal, FormUsed); it then stands ready with a fresh one. */
-export const USED_BEFORE = 'Nothing is saved yet: this form was used before. What you typed is still here. Press the button at the end of the form again to save it.';
+export const USED_BEFORE = 'Nothing is saved yet: this form was used before. What you typed is still here. To add it as a new entry, press the button at the end of the form.';
 /** Where to look for something new whose save was not confirmed: the save may still be under way, so what to do if it is not there. */
 export const NOT_THERE = 'If that page is not found, press the button again: it will not be added twice.';

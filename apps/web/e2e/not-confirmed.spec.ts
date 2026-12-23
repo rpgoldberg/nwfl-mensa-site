@@ -41,22 +41,26 @@ test('an event whose answer was lost: looked for, sent again, and there once', a
   await expect(page.getByRole('link', { name: `Change ${title}` })).toHaveCount(1);
 });
 
-for (const lost of [true, false]) {
-  test(`the browser's Back after ${lost ? 'a lost answer' : 'a save'}, and the button again: there once`, async ({ page }, info) => {
-    const title = `${lost ? 'Reef talk' : 'Dune talk'} ${info.project.name}${lost ? ' (answer lost)' : ''}`;
-    await page.goto('/');
-    await signIn(page, 'officer');
-    await fill(page, title, day(info.project.name));
-    await (lost ? expect(page.getByRole('alert')).toContainText(SAYS) : expect(page).toHaveURL(/\?saved=1$/));
-    await page.goBack();
-    await expect(page).toHaveURL(/\/events\/new\?form=[0-9a-f-]{36}$/);
-    // The browser gives the typed text back; where one does not, there is no second event to make.
-    if ((await page.getByLabel('Title').inputValue()) === title) {
-      await page.getByRole('button', { name: 'Add the event' }).click();
-      await expect(page).toHaveURL(/\?saved=already$/);
+for (const js of [true, false]) {
+  test.describe(js ? 'with scripts' : 'with no scripts', () => {
+    test.use({ javaScriptEnabled: js });
+    for (const lost of [true, false]) {
+      test(`the browser's Back after ${lost ? 'a lost answer' : 'a save'}, and the button again: there once`, async ({ page }, info) => {
+        const title = `${lost ? 'Reef talk' : 'Dune talk'} ${js ? 'scripts' : 'plain'} ${info.project.name}${lost ? ' (answer lost)' : ''}`;
+        await page.goto('/');
+        await signIn(page, 'officer');
+        await fill(page, title, day(info.project.name));
+        await (lost ? expect(page.getByRole('alert')).toContainText(SAYS) : expect(page).toHaveURL(/\?saved=1$/));
+        await page.goBack();
+        await expect(page).toHaveURL(/\/events\/new\?form=[0-9a-f-]{36}$/);
+        // The browser gives the typed text back: that is what made a second event easy.
+        await expect(page.getByLabel('Title')).toHaveValue(title);
+        await page.getByRole('button', { name: 'Add the event' }).click();
+        await expect(page).toHaveURL(/\?saved=already$/);
+        await page.goto('/officer-area/events');
+        await expect(page.getByRole('link', { name: `Change ${title}` })).toHaveCount(1);
+      });
     }
-    await page.goto('/officer-area/events');
-    await expect(page.getByRole('link', { name: `Change ${title}` })).toHaveCount(1);
   });
 }
 

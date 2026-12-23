@@ -173,7 +173,7 @@ describe('a form for something new', () => {
     fake.fail = (rpc: string) => new FormUsed(rpc);
     const again = await post(page, form, READS, id);
     expect(again.status).toBe(409);
-    expect(again.alerts).toEqual(['Nothing is saved yet: this form was used before. What you typed is still here. Press the button at the end of the form again to save it.']);
+    expect(again.alerts).toEqual(['Nothing is saved yet: this form was used before. What you typed is still here. To add it as a new entry, press the button at the end of the form.']);
     expect(again.main).toContain(form.title);
     expect(idOf(again.main)).toBeDefined();
     expect(idOf(again.main)).not.toBe(ID);
@@ -188,7 +188,7 @@ describe('a form for something new', () => {
     fake.fail = new AlreadyMade('SaveOccurrence', create(EventOccurrenceSchema, { ...event, title: 'Picnic', detail: 'Other words' }));
     const page = await post(EVENT.page, EVENT.form, EVENT.reads);
     expect(page.status).toBe(409);
-    expect(page.alerts).toEqual([`Nothing new was saved. You already used this form to add “Picnic”. To change that one, open it. To add another event, use the button at the end of this form. Open that event (opens a new tab)`]);
+    expect(page.alerts).toEqual([`Nothing new was saved. You already used this form to add “Picnic”. What you typed is still here. To change that one, open it. To add this as a new event, press the button at the end of the form. Open that event (opens a new tab)`]);
     expect(page.main).toContain('Bring a chair.');
     expect(idOf(page.main)).not.toBe(ID);
     expect(idOf(page.main)).toBeDefined();
@@ -213,6 +213,22 @@ describe('a form for something new', () => {
       expect(other.alerts[0]).toContain('You already used this form to add “Lunch”.');
       expect(idOf(other.main)).not.toBe(ID);
     });
+  });
+
+  it('an old address opened again weeks later, and used for another event: names the first, then adds the new one under an id of its own', async () => {
+    const opened = await open(EVENT.page, READS, ID, `?form=${ID}`);
+    expect([opened.status, idOf(opened.main)]).toEqual([200, ID]);
+    expect(opened.main).not.toContain('Picnic');
+    fake.fail = new AlreadyMade('SaveOccurrence', create(EventOccurrenceSchema, { ...event, title: 'Autumn picnic' }));
+    const named = await post(EVENT.page, EVENT.form, EVENT.reads);
+    expect(named.alerts[0]).toContain('You already used this form to add “Autumn picnic”.');
+    expect(named.main).toContain('Bring a chair.');
+    expect(fake.sent).toHaveLength(1);
+    const fresh = idOf(named.main)!;
+    fake.fail = (rpc: string) => new NotConfirmed(rpc);
+    await post(EVENT.page, EVENT.form, EVENT.reads, ID, `?form=${fresh}`);
+    expect(fake.sent.at(-1)?.args.some((a) => (a as { newId?: string }).newId === fresh)).toBe(true);
+    expect(fresh).not.toBe(ID);
   });
 
   it('a piece sent again: on to its draft, or, changed, the first one named', async () => {
