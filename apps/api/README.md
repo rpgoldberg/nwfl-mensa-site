@@ -170,6 +170,11 @@ This repository's whole history is meant to be publishable.
 
 ## Contract
 
+`proto/media/pictures/v1/picture_store.proto` is the picture store's contract,
+vendored as agreed with its service: never edited here, and pinned by its hash
+in `test/pictures/store-contract.test.ts`. The tests use a store in memory in
+its place (`test/helpers/picture-store.ts`).
+
 `proto/nwfl/mensa/v1` holds the API: `EventService`, `ContentService`,
 `MembershipService`, `NewsletterService`, `MembershipVerifierService` and
 `SearchService`. The
