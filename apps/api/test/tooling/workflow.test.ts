@@ -23,6 +23,9 @@ function job(name: string): string {
 }
 
 interface Step {
+  id?: string;
+  uses?: string;
+  with?: Record<string, unknown>;
   if?: unknown;
   run?: string;
   env?: Record<string, string>;
@@ -119,6 +122,14 @@ describe('api workflow', () => {
     expect(shards).toEqual(shards.map((_, i) => i + 1));
     expect(strategy!['fail-fast']).toBe(false);
     expect(steps.find((step) => step.env?.['SHARD'] !== undefined)?.env).toEqual({ SHARD: '${{ matrix.shard }}', SHARDS: '${{ strategy.job-total }}' });
+  });
+
+  it('tries the hand-over of a shard\u2019s report twice, and only the second failure fails the shard', () => {
+    const [first, again, ...rest] = parsed('shard').steps.filter((step) => step.uses?.startsWith('actions/upload-artifact@'));
+    expect(rest).toEqual([]);
+    expect([first!.id, first!['continue-on-error'], first!.if]).toEqual(['report', true, undefined]);
+    expect([again!['continue-on-error'], again!.if]).toEqual([undefined, "steps.report.outcome == 'failure'"]);
+    expect(again!.with).toEqual(first!.with);
   });
 
   it('holds the merged coverage to vitest.config.ts, relaxed only inside a shard, and checks that no test file was lost', () => {

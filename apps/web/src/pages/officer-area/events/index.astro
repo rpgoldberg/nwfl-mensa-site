@@ -19,6 +19,7 @@ import { addDays, todayCentral } from '../../../lib/calendar';
 import { EVENTS_PATH, EVENT_DAYS, NEW_EVENT_PATH, type OurDay, eventOffices, mayUseEvents, ourEvents } from '../../../lib/editor/events';
 import { SignInAgain } from '../../../lib/api/editor';
 import { NEW_SERIES_PATH, type OurSeries, ourSeries } from '../../../lib/editor/series';
+import { MADE_ONCE } from '../../../lib/new-id';
 import { page } from '../../../lib/site';
 
 export const prerender = false;
@@ -57,6 +58,7 @@ else {
 if (problem === 'unavailable') markUnavailable(Astro.response);
 const added = Astro.url.searchParams.get('saved') === '1';
 const seriesSaved = Astro.url.searchParams.get('series') === 'saved';
+const seriesAlready = Astro.url.searchParams.get('series') === 'already';
 const seriesStopped = Astro.url.searchParams.get('series') === 'stopped';
 ---
 <Base {...p}>
@@ -67,6 +69,7 @@ const seriesStopped = Astro.url.searchParams.get('series') === 'stopped';
   </p>
   {added && <p class="notice" role="status">Saved. The public calendar shows it now.</p>}
   {seriesSaved && <p class="notice" role="status">Saved. The public calendar shows its dates now.</p>}
+  {seriesAlready && <p class="notice" role="status">{MADE_ONCE}</p>}
   {seriesStopped && <p class="notice" role="status">Stopped. Its dates are off the calendar now.</p>}
   {problem === 'sign-in' && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a> to see your events.</p>}
   {problem === 'sign-in' && <PasswordNote />}

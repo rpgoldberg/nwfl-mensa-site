@@ -202,10 +202,10 @@ export function createAutosaver({ send, later, cancel, now, expiresMs, report })
 
 /** What the status line says for each outcome but a save. */
 const AUTOSAVE_WORDS = {
-  conflict: 'Not saved: someone else changed this draft. Your text is kept here.',
+  conflict: 'Not saved: this draft changed since you opened it, by someone else or by a save of yours that we could not confirm. Your text is kept here.',
   'signed-out': 'Not saved automatically: your sign-in has ended. Your text is kept here: press Save draft.',
   'not-draft': 'Not saved automatically: it is no longer a draft. Your text is kept here: press Save draft.',
-  retry: 'Not saved yet: will try again.',
+  retry: 'Not confirmed yet: will try again.',
 };
 
 /**

@@ -26,7 +26,7 @@ interface Job {
   needs?: unknown;
   'timeout-minutes'?: number;
   strategy?: { 'fail-fast'?: unknown; matrix: { browser: string[]; shard: number[]; include: { browser: string; projects: string }[] } };
-  steps: { if?: unknown; 'timeout-minutes'?: number; run?: string; uses?: string; env?: Record<string, unknown>; with?: Record<string, unknown>; 'continue-on-error'?: unknown }[];
+  steps: { id?: string; if?: unknown; 'timeout-minutes'?: number; run?: string; uses?: string; env?: Record<string, unknown>; with?: Record<string, unknown>; 'continue-on-error'?: unknown }[];
 }
 
 /** One job as GitHub reads it. */
@@ -163,9 +163,13 @@ describe('web workflow', () => {
   it('keeps the report and traces of a failed part under a name of its own, and hands every part\u2019s list to the last job', () => {
     for (const [name, own] of [['e2e-part', '-${{ matrix.browser }}-${{ matrix.shard }}'], ['e2e-real', '-real']] as const) {
       const uploads = parsed(name).steps.filter((step) => step.uses?.startsWith('actions/upload-artifact@'));
-      expect(uploads).toHaveLength(2);
+      expect(uploads).toHaveLength(3);
       expect(uploads.find((step) => step.if === 'failure()')?.with, name).toMatchObject({ name: `web-playwright-report${own}`, path: 'apps/web/playwright-report/\napps/web/test-results/\n' });
-      expect(uploads.find((step) => step.if === undefined)?.with, name).toEqual({ name: `web-e2e-part${own}`, path: '${{ runner.temp }}/e2e/', 'if-no-files-found': 'error', overwrite: true, 'retention-days': 7 });
+      // GitHub's storage fails now and then after a whole part has passed: one more try, and that one may fail the part.
+      const [first, again] = uploads.filter((step) => step.if !== 'failure()');
+      expect([first!.id, first!['continue-on-error'], first!.if]).toEqual(['list', true, undefined]);
+      expect([again!['continue-on-error'], again!.if]).toEqual([undefined, "steps.list.outcome == 'failure'"]);
+      for (const step of [first!, again!]) expect(step.with, name).toEqual({ name: `web-e2e-part${own}`, path: '${{ runner.temp }}/e2e/', 'if-no-files-found': 'error', overwrite: true, 'retention-days': 7 });
     }
   });
 
