@@ -1,5 +1,6 @@
 // Every picture stored in a bundle's two PDFs, wherever it hides (src/load/pictures.ts): the public PDF stores
 // none that the members PDF has not, and none that was taken out or painted, nor its masks. No database; all made up.
+import { deflateSync } from 'node:zlib';
 import { PDFDocument, PDFName, type PDFPage, type PDFRef, StandardFonts } from '@cantoo/pdf-lib';
 import jpeg from 'jpeg-js';
 import { describe, expect, it } from 'vitest';
@@ -277,6 +278,21 @@ describe('a picture written anew with the same pixels', () => {
     expect(await check(members, await masked((doc) => plainBits(doc, bits(), stencil)), [])).toBe('loaded');
     expect(await check(members, await masked((doc) => plainBits(doc, bits([0b11001111, 0b11000000]), stencil)), [])).toBe(NEW);
     expect(await check(members, await page(() => undefined, (doc) => plainBits(doc, bits(), stencil)))).toBe(STILL);
+  });
+
+  it('is the same as an inline picture in short words, packed twice', async () => {
+    const data = Uint8Array.from({ length: 64 }, (_v, i) => (i * 7) % 256);
+    const inline = `q 100 0 0 100 60 300 cm BI /W 8 /H 8 /CS /G /BPC 8 /F [/AHx /Fl] ID ${deflateSync(data).toString('hex')}> EI Q`;
+    const members = await pdf((doc, one) => draw(doc, one, inline));
+    expect(await check(members, await pdf((doc) => void image(doc, data, { Width: 8, Height: 8 })))).toBe(STILL);
+    expect(await check(members, await pdf())).toBe('loaded');
+  });
+
+  it('is compared as stored when its data cannot be unpacked, and a file that cannot be read is refused', async () => {
+    const broken = (last: number) => page(() => undefined, (doc) => doc.context.register(doc.context.stream(Uint8Array.from([1, 2, last]), { ...IMAGE, Filter: ['FlateDecode'] })));
+    expect(await check(await broken(3), await pdf((doc) => void doc.context.register(doc.context.stream(Uint8Array.from([1, 2, 3]), { ...IMAGE, Filter: 'FlateDecode' }))), [])).toBe('loaded');
+    expect(await check(await broken(3), await broken(4), [])).toBe(NEW);
+    await expect(StoredPictures.read(Buffer.from('no PDF'), 'public')).rejects.toThrow('the public PDF cannot be read for its stored pictures');
   });
 
   it('is compared as stored when a fax cannot be read', async () => {
