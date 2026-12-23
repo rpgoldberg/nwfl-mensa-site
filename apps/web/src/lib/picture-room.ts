@@ -1,9 +1,9 @@
 // Who may read a picture from the API now, and how much memory picture copies may take.
 //
-//   Places  the API runs 12 picture reads at once, 9 of them for visitors with no token, 4 for one person, and
-//           refuses the rest. The site asks for one fewer of each total, and lets the others wait here, in turn.
-//           Somebody who has their share is passed over, so nobody waits behind them, and a signed-in reader
-//           never waits behind visitors. A place is held only while the copy crosses from the API.
+//   Places  each reader has a number of places, as the API has it, and some places are kept for signed-in
+//           members. The site asks for one fewer of each total than the API gives, and further readers wait here,
+//           in turn. Somebody who has their share is passed over, so nobody waits behind them. A place is held
+//           only while the copy crosses from the API.
 //   Memory  a copy is taken whole before it goes on, and counts from before its first byte until its reader has
 //           it. Its size is known only once the API has said it: when there is no room then, the reader waits for
 //           a place and that much memory together, and the API is asked again. While somebody waits for memory,
@@ -92,7 +92,7 @@ export class PictureRoom {
     const { limits } = this;
     if (signal?.aborted === true || bytes > (who === undefined ? limits.visitorBytes : limits.personBytes)) return Promise.resolve(undefined);
     if (this.#hasPlace(who) && (bytes === 0 || this.#hasRoom(who, bytes))) return Promise.resolve(this.#take(who, bytes));
-    // Places in the line are kept for members: a crowd of visitors never fills it.
+    // Some places in the line are kept for signed-in members.
     const alike = this.#line.filter((w) => w.who === who).length;
     if (this.#line.length >= limits.waiting || alike >= (who === undefined ? limits.visitorWaiting : limits.personWaiting)) return Promise.resolve(undefined);
     return new Promise((resolve) => {
@@ -123,7 +123,7 @@ export class PictureRoom {
   #hasRoom(who: Who, bytes: number, before: readonly Waiter[] = this.#line): boolean {
     const { limits } = this;
     const theirs = who === undefined ? this.#visitorBytes + bytes <= limits.visitorBytes : this.#personBytes.of(who) + bytes <= limits.personBytes;
-    // Of those before, only one whom the total holds up: one past their own share would keep everybody waiting.
+    // Of those before, only one whom the total holds up: one who has their share is passed over.
     const kept = before.find((w) => w.bytes > 0 && this.#withinShare(w))?.bytes ?? 0;
     return theirs && this.#bytes + kept + bytes <= limits.bytes;
   }

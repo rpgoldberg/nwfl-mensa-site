@@ -10,7 +10,7 @@
 //   Waiting   for a place and for memory (picture-room.ts), and a moment when the API has no place: a wait is no
 //             error, up to WAIT_MS. After each wait the API is asked anew.
 //   Memory    the copy counts until the answer has closed, as Astro's adapter writes it without waiting for its
-//             reader. A reader slower than SLOWEST is let go.
+//             reader. Each reader has a set time for it (PATIENCE_MS, SLOWEST).
 //   Names     the address has no file ending, on purpose: a cache at the edge keeps files by their ending.
 import type { ServerResponse } from 'node:http';
 import { setTimeout as pause } from 'node:timers/promises';

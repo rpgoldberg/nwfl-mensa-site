@@ -1050,7 +1050,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
     },
   });
   // Event pictures: none at any place, so that every page is as it is without them (e2e/event-pictures.spec.ts has an API
-  // of its own for the pages). For a member 24 drawings can be read, four at a time for each person, as from the real one.
+  // of its own for the pages). For a member 24 drawings can be read; each reader has a number of places, as from the real one.
   router.service(PictureService, {
     getPlacedPicture: () => ({}),
     readPicture: async function* (req, ctx) {
