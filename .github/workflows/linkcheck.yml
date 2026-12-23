@@ -57,7 +57,7 @@ jobs:
         run: npm run build
 
   image:
-    name: Build and run the image
+    name: Build and run the link checker image
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: test
