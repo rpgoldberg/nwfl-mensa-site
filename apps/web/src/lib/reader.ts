@@ -11,7 +11,8 @@
 import type { LiveData, Refusable } from '../data/live';
 import type { FileRead, Reader } from './api/client';
 
-export const PUBLIC_COPY = 'Public copy: some personal details are hidden for privacy. Members can sign in for the full issue.';
+/** Above a list with public copies in it, for a reader without the members copies. True whatever else the site holds, so it tells nothing of an issue for members only. */
+export const PUBLIC_COPY = 'Public copies: some personal details are hidden for privacy. Members who sign in see the full issues, and may find more here.';
 /** A member's view, on an issue the API gave this reader as a public copy alone: its own short line, in its card or row. */
 export const PUBLIC_COPY_ONLY = 'Public copy only';
 export const MEMBERS_COPY = 'Members copy';

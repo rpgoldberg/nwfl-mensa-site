@@ -56,6 +56,8 @@ const SHAPED = /** @type {const} */ ([
   [/^\/documents\/[^/]+\.pdf$/, 'document'],
   [/^\/read\/[^/]+$/, 'read'],
   [/^\/out\/[^/]+$/, 'out'],
+  // The newsletter's issues of one year.
+  [/^\/news\/[0-9]{4}$/, 'news'],
   [/^\/(?:_astro|fonts|icons|licences|scripts)\//, 'asset'],
 ]);
 

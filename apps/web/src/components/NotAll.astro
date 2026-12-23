@@ -1,0 +1,7 @@
+---
+// What the public is told of issues that are not in the list, on every page of it alike (src/data/issues.ts).
+import { NOT_ALL } from '../data/issues';
+
+const [before, after] = NOT_ALL.split('the Editor') as [string, string];
+---
+<p class="not-all">{before}<a href="/officers">the Editor</a>{after}</p>
