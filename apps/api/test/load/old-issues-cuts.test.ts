@@ -240,11 +240,11 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
 
   describe('a picture painted over, looked at again', () => {
     const AREA = [4, 8, 60, 20];
-    type Drawing = { stencil?: boolean; mask?: boolean; twice?: 'here' | 'on page 1'; turned?: boolean; over?: string };
+    type Drawing = { stencil?: boolean; mask?: boolean; inForm?: boolean; twice?: 'here' | 'on page 1'; turned?: boolean; over?: string };
     /** Both files with the picture of page 3 drawn so; the public one is painted over in AREA. */
     const both = async (members: Drawing, shown: Drawing = members, claimed = AREA, done = [AREA]) => {
       const good = await issue();
-      const draw = async (pdf: Uint8Array, { stencil = false, mask = false, twice, turned = false, over = '' }: Drawing, paint: number[][]) => {
+      const draw = async (pdf: Uint8Array, { stencil = false, mask = false, inForm = false, twice, turned = false, over = '' }: Drawing, paint: number[][]) => {
         const doc = await PDFDocument.load(pdf);
         const { context } = doc;
         const gray = (seed: number, areas: number[][]) => {
@@ -262,7 +262,10 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
         for (const index of twice === 'on page 1' ? [2, 0] : [2]) {
           const page = doc.getPage(index);
           // On page 1 it stays as it was: the place that was forgotten.
-          page.node.setXObject(PDFName.of('Pic'), picture(index === 0 ? [] : paint));
+          const drawn = picture(index === 0 ? [] : paint);
+          // In a form of its own, as some programs put every picture.
+          const form = () => context.register(context.stream('/In Do', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 1, 1], Resources: { XObject: { In: drawn } } }));
+          page.node.setXObject(PDFName.of('Pic'), inForm ? form() : drawn);
           // Turned a quarter: up the page instead of along it.
           const place = turned ? '0 200 -40 0 200 200 cm' : '200 0 0 40 60 300 cm';
           page.node.addContentStream(context.register(context.stream(`q ${place} /Pic Do Q${twice === 'here' ? ' q 200 0 0 40 60 200 cm /Pic Do Q' : ''} ${over}`)));
@@ -275,7 +278,7 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
     const LINES = 'q 2 w 80 329 m 90 333 l 100 329 l 110 333 l S Q';
 
     it('is loaded as it lies on the page, or turned, and with words over the paint', async () => {
-      for (const drawing of [{}, { turned: true }]) expect((await db.apply(await both(drawing))).status).toBe('loaded');
+      for (const drawing of [{}, { turned: true }, { inForm: true }]) expect((await db.apply(await both(drawing))).status).toBe('loaded');
       const good = await both({});
       const doc = await PDFDocument.load(good.publicPdf);
       doc.getPage(2).drawText('For members only.', { x: 90, y: 328, size: 6 });
@@ -290,7 +293,7 @@ describe.skipIf(!live)('what the loader looks for in both PDFs', () => {
       await db.refused({ ...good, membersPdf, publicPdf, cuts: [...good.cuts, { page: 3, picture: 0, painted: [AREA] }] }, /^cuts\[1\]: page 3 of the public PDF has no picture painted so: area 0 is as it was before$/);
     });
     it('is refused with a mask of any kind, in either file: what was there could still show', async () => {
-      for (const drawing of [{ mask: true }, { stencil: true }]) await db.refused(await both(drawing), /^cuts\[1\]: picture 0 of page 3 has a mask, or its size is that of one that has: take it out whole$/);
+      for (const drawing of [{ mask: true }, { mask: true, inForm: true }, { stencil: true }]) await db.refused(await both(drawing), /^cuts\[1\]: picture 0 of page 3 has a mask, or its size is that of one that has: take it out whole$/);
       await db.refused(await both({}, { mask: true }), /^cuts\[1\]: page 3 of the public PDF has no picture painted so: the new picture has a mask, or its size is that of one that has$/);
     });
     it('is refused while the picture as it was stands on any public page, and loaded once every place of it is painted', async () => {

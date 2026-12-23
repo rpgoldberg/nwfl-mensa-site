@@ -40,7 +40,7 @@
 // being looked at before the bundle is made.
 // ============================================================================
 import { createHash } from 'node:crypto';
-import { PDFBool, PDFDict, PDFDocument, PDFName, type PDFObject, PDFStream } from '@cantoo/pdf-lib';
+import { PDFDict, PDFDocument, PDFName, type PDFObject, PDFStream } from '@cantoo/pdf-lib';
 import { canonicalJson } from '../content/hash.js';
 import { type Box, type PageChar, hull, matchedChars } from '../pdf/match.js';
 import { Document, type Page, pdfium } from '../pdf/pdfium.js';
@@ -159,7 +159,7 @@ const textOf = ({ chars }: PageWords, word: readonly number[]): string => word.m
 /** A character's box and a point around it, for what of its ink reaches over. */
 const grown = ({ left, right, bottom, top }: Box): Box => ({ left: left - 1, right: right + 1, bottom: bottom - 1, top: top + 1 });
 
-/** For each page, the sizes of its pictures, in its forms at any depth too, that have a mask of any kind or are a stencil. */
+/** For each page, the sizes of its pictures, in its forms at any depth too, that have a soft mask, a mask or a colour key. A stencil is known by Page.isStencil. */
 async function maskedSizes(bytes: Uint8Array): Promise<Array<Set<string>>> {
   const doc = await PDFDocument.load(bytes, { updateMetadata: false });
   return doc.getPages().map((page) => {
@@ -174,7 +174,7 @@ async function maskedSizes(bytes: Uint8Array): Promise<Array<Set<string>>> {
         seen.add(drawn);
         const { dict } = drawn;
         if (dict.lookup(PDFName.of('Subtype')) === PDFName.of('Form')) look(dict.lookup(PDFName.of('Resources')));
-        else if (['SMask', 'Mask'].some((key) => dict.has(PDFName.of(key))) || dict.lookup(PDFName.of('ImageMask')) === PDFBool.True) sizes.add(`${String(dict.lookup(PDFName.of('Width')))}x${String(dict.lookup(PDFName.of('Height')))}`);
+        else if (['SMask', 'Mask'].some((key) => dict.has(PDFName.of(key)))) sizes.add(`${String(dict.lookup(PDFName.of('Width')))}x${String(dict.lookup(PDFName.of('Height')))}`);
       }
     };
     look(page.node.Resources());
@@ -189,7 +189,7 @@ class Pages {
     readonly audience: string,
   ) {}
 
-  /** For each page, the sizes ("96x48") of its pictures that have a soft mask, a mask or a colour key, or are one; see findMasks. */
+  /** For each page, the sizes ("96x48") of its pictures that have a soft mask, a mask or a colour key; see findMasks. */
   private masks: Array<Set<string>> | undefined;
 
   static async open(bytes: Uint8Array, audience: string): Promise<Pages> {
