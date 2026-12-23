@@ -1,4 +1,5 @@
 // REDACT R3c: the file read's name and cap, without a database.
+import { createHash } from 'node:crypto';
 import { Code, createClient, createRouterTransport } from '@connectrpc/connect';
 import { describe, expect, it } from 'vitest';
 import { ContentService, FileAudience } from '../gen/nwfl/mensa/v1/content_pb.js';
@@ -6,6 +7,7 @@ import { rejectAllTokens } from '../auth/caller.js';
 import { apiInterceptors } from '../grpc/interceptors.js';
 import { createStructuredLogger } from '../platform/logger.js';
 import type { HeadResult, ReadResult } from '../pdf/store.js';
+import { forget } from '../pdf/copy-hash.js';
 import { CHUNK_BYTES, type Hosted, type HostedHead, MAX_SERVED_BYTES, fileHandlers, fileName } from './files.js';
 
 /** R5b-2: the store stand-in holds no final. */
@@ -151,5 +153,54 @@ describe('fileHandlers when the call is cancelled', () => {
       })(),
     ).rejects.toThrow();
     expect(seen).toEqual(['head', 'chunk']);
+  });
+});
+
+describe('a recorded hash that is not that of the bytes', () => {
+  const pdf = Buffer.from('%PDF-1.7 sample');
+  const right = createHash('sha256').update(pdf).digest();
+  const wrong = Buffer.alloc(32, 7);
+  const setUp = (kind: 'original' | 'final', recorded: Buffer) => {
+    forget();
+    const lines: Record<string, unknown>[] = [];
+    const logger = createStructuredLogger({ sink: (line) => lines.push(JSON.parse(line) as Record<string, unknown>) });
+    const none = () => Promise.resolve({ kind: 'none' as const });
+    const handlers = fileHandlers({
+      db: {} as never,
+      logger,
+      find: () => Promise.resolve({ title: 'T' }),
+      hosted: kind === 'final' ? () => Promise.resolve({ kind: 'pdf', pdf, title: 'T', recorded }) : none,
+      hostedHead: kind === 'final' ? () => Promise.resolve({ kind: 'pdf', jobId: 'j', size: pdf.length, sha256: recorded, title: 'T' }) : none,
+      read: () => Promise.resolve({ kind: 'pdf', pdf, original: true, recorded }),
+      headOf: () => Promise.resolve({ kind: 'pdf', size: pdf.length, sha256: recorded }),
+    });
+    const files = createClient(ContentService, createRouterTransport((router) => router.service(ContentService, handlers), { router: { interceptors: apiInterceptors({ logger: createStructuredLogger({ level: 'silent' }), verifier: rejectAllTokens }) } }));
+    const head = async (fileId = ID) => {
+      const { answer } = await files.getFileHead({ fileId });
+      return answer.case === 'head' ? Buffer.from(answer.value.sha256) : undefined;
+    };
+    const read = async () => {
+      for await (const { part } of files.readFile({ fileId: ID })) if (part.case === 'head') return Buffer.from(part.value.sha256);
+      return undefined;
+    };
+    return { lines, head, read };
+  };
+
+  it.each(['original', 'final'] as const)('is put right by the first reading of an %s, and said once', async (kind) => {
+    const { lines, head, read } = setUp(kind, wrong);
+    expect(await head()).toEqual(wrong);
+    expect(await read()).toEqual(right);
+    expect(await head()).toEqual(right);
+    await read();
+    expect(lines).toEqual([expect.objectContaining({ level: 'warn', msg: 'the hash recorded for a file is not that of its bytes', fileId: ID })]);
+    // Another file with the same record keeps its own.
+    expect(await head('3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b8')).toEqual(wrong);
+  });
+
+  it.each(['original', 'final'] as const)('is not looked for in an %s whose record is right', async (kind) => {
+    const { lines, head, read } = setUp(kind, right);
+    await read();
+    expect(await head()).toEqual(right);
+    expect(lines).toEqual([]);
   });
 });

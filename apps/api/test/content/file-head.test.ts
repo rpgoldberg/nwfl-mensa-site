@@ -4,16 +4,17 @@
 // Every name is made up.
 import { createHash } from 'node:crypto';
 import { Code, ConnectError } from '@connectrpc/connect';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ContentService, FileAudience, type FileHead } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { MembershipService } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MarkField, MarkSubjectKind, RedactionCategory, RedactionPolicyService } from '../../src/gen/nwfl/mensa/v1/redaction_pb.js';
-import { keep } from '../../src/pdf/copy-hash.js';
+import { forget, keep } from '../../src/pdf/copy-hash.js';
 import { drain } from '../../src/pdf/regenerate.js';
 import { storeOriginal } from '../../src/pdf/store.js';
 import { type Api, MEMBER, OFFICER, insertId, startApi } from '../helpers/api.js';
 import { paragraph, publishItem, text } from '../helpers/content.js';
-import { live } from '../helpers/pg.js';
+import { live, url, urlFor } from '../helpers/pg.js';
 import { linesPdf } from '../pdf/fixtures.js';
 
 const PHONE = '850-555-0147';
@@ -137,6 +138,49 @@ describe.skipIf(!live)('ContentService.GetFileHead', () => {
     expect(await hashOf(file)).toBe('07'.repeat(32));
     await read(file);
     expect(await hashOf(file)).toBe(rows[0]?.sha);
+  }, 60_000);
+
+  it.each([
+    ['another hash for the copy', `output_sha256 = sha256('another copy')`, 'the hash recorded for a file is not that of its bytes', 1],
+    ['nothing of the copy', `inputs = jsonb_set(inputs, '{input_hash}', '"none"')`, 'a copy the ledger does not name was hashed', 0],
+  ])('serves the file when the ledger has %s, and says so in one line', async (_what, change, msg, wrongAtFirst) => {
+    const { file } = await publish(`ledger-${wrongAtFirst}`, [`See you there, number ${wrongAtFirst}.`]);
+    await drain(api.worker);
+    // Nobody but the database's owner can: the ledger refuses a change.
+    const owner = new pg.Client({ connectionString: urlFor('postgres', new URL(url as string).password, api.db) });
+    await owner.connect();
+    await owner.query('ALTER TABLE publication_ledger DISABLE TRIGGER USER');
+    const { rowCount } = await owner.query(`UPDATE publication_ledger SET ${change} WHERE subject_id = $1`, [file]);
+    await owner.query('ALTER TABLE publication_ledger ENABLE TRIGGER USER');
+    await owner.end();
+    expect(rowCount).toBeGreaterThan(0);
+    // As after a start: nothing known but what the database says.
+    forget();
+    const from = api.logs.length;
+    const first = await hashOf(file);
+    const served = await read(file);
+    const real = createHash('sha256').update(served.bytes).digest('hex');
+    expect(first === real).toBe(wrongAtFirst === 0);
+    expect(await hashOf(file)).toBe(real);
+    await read(file);
+    expect(api.logs.slice(from).filter((line) => line['msg'] === msg)).toEqual([expect.objectContaining({ fileId: file })]);
+  }, 60_000);
+
+  it("serves an officer the original when its row has another hash, and says so in one line", async () => {
+    const { file } = await publish('original-row', ['See you there, as printed.']);
+    const owner = new pg.Client({ connectionString: urlFor('postgres', new URL(url as string).password, api.db) });
+    await owner.connect();
+    await owner.query('ALTER TABLE stored_file DISABLE TRIGGER USER');
+    await owner.query(`UPDATE stored_file SET sha256 = sha256('another file') WHERE id = $1`, [file]);
+    await owner.query('ALTER TABLE stored_file ENABLE TRIGGER USER');
+    await owner.end();
+    const from = api.logs.length;
+    const wrong = await hashOf(file, OFFICER);
+    const served = await read(file, OFFICER);
+    const real = createHash('sha256').update(served.bytes).digest('hex');
+    expect(wrong).not.toBe(real);
+    expect(await hashOf(file, OFFICER)).toBe(real);
+    expect(api.logs.slice(from).filter((line) => line['msg'] === 'the hash recorded for a file is not that of its bytes')).toEqual([expect.objectContaining({ fileId: file })]);
   }, 60_000);
 
   it('follows a correction at once: not ready, then the new copy, never the old one again', async () => {

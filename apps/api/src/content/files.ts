@@ -27,7 +27,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf';
 import { FileAudience, type GetFileHeadResponseSchema, type ReadFileResponseSchema } from '../gen/nwfl/mensa/v1/content_pb.js';
 import { loadLens } from '../redaction/lens.js';
 import { subjectKey } from '../redaction/render.js';
-import { keep } from '../pdf/copy-hash.js';
+import { readHash, rightHash } from '../pdf/copy-hash.js';
 import { type HeadResult, type ReadResult, headPdf, inputsFor, readPdf } from '../pdf/store.js';
 import { calendarSource } from '../events/service.js';
 import { type StructuredLogger, createStructuredLogger } from '../platform/logger.js';
@@ -111,7 +111,8 @@ type Part = MessageInitShape<typeof ReadFileResponseSchema>;
 const notFound = (): ConnectError => new ConnectError('file not found', Code.NotFound);
 
 type HostedNone = { kind: 'none' } | { kind: 'withheld' } | { kind: 'not_ready' };
-export type Hosted = HostedNone | { kind: 'pdf'; pdf: Uint8Array; title: string };
+/** recorded: the final's hash as its row has it. */
+export type Hosted = HostedNone | { kind: 'pdf'; pdf: Uint8Array; title: string; recorded?: Buffer };
 export type HostedHead = HostedNone | { kind: 'pdf'; jobId: string; size: number; sha256: Buffer; title: string };
 
 /**
@@ -145,7 +146,7 @@ export async function hostedFinal(db: Db, fileId: string, audience: Audience, lo
   const head = await hostedFinalHead(db, fileId, audience, logger);
   if (head.kind !== 'pdf') return head;
   const pdf = await proofPdf(db, head.jobId, MAX_SERVED_BYTES);
-  return pdf === undefined ? { kind: 'withheld' } : { kind: 'pdf', pdf, title: head.title };
+  return pdf === undefined ? { kind: 'withheld' } : { kind: 'pdf', pdf, title: head.title, recorded: head.sha256 };
 }
 
 const AUDIENCE: Record<Audience, FileAudience> = { public: FileAudience.PUBLIC, members: FileAudience.MEMBERS, officers: FileAudience.OFFICERS };
@@ -163,7 +164,7 @@ export function fileHandlers(deps: FileDeps): {
   getFileHead: (request: { fileId: string }, ctx: HandlerContext) => Promise<MessageInitShape<typeof GetFileHeadResponseSchema>>;
 } {
   const find = deps.find ?? servableFile;
-  const headOf = deps.headOf ?? ((db: Db, fileId: string, audience: string) => headPdf(db, fileId, audience, MAX_SERVED_BYTES));
+  const headOf = deps.headOf ?? ((db: Db, fileId: string, audience: string) => headPdf(db, fileId, audience, MAX_SERVED_BYTES, deps.logger));
   const read = deps.read ?? ((db: Db, fileId: string, audience: string) => readPdf(db, fileId, audience, MAX_SERVED_BYTES));
   return {
     async *readFile(request, ctx): AsyncGenerator<Part> {
@@ -176,7 +177,9 @@ export function fileHandlers(deps: FileDeps): {
         return;
       }
       if (hosted.kind === 'pdf') {
-        yield* stream(hosted.pdf, sha256Of(hosted.pdf), fileName(hosted.title, request.fileId), audience, ctx);
+        const sha256 = sha256Of(hosted.pdf);
+        if (hosted.recorded !== undefined) readHash(request.fileId, hosted.recorded, sha256, deps.logger);
+        yield* stream(hosted.pdf, sha256, fileName(hosted.title, request.fileId), audience, ctx);
         return;
       }
       const file = await find(deps.db, request.fileId, audience);
@@ -188,7 +191,8 @@ export function fileHandlers(deps: FileDeps): {
       }
       if (result.kind !== 'pdf') throw notFound();
       const sha256 = sha256Of(result.pdf);
-      if (result.copy !== undefined) keep(result.copy, sha256);
+      const of = result.copy ?? result.recorded;
+      if (of !== undefined) readHash(request.fileId, of, sha256, deps.logger);
       yield* stream(result.pdf, sha256, fileName(file.title, request.fileId), audience, ctx);
     },
     // Step for step as readFile, with the heads of what it reads.
@@ -198,13 +202,13 @@ export function fileHandlers(deps: FileDeps): {
       const hosted = await (deps.hostedHead ?? hostedFinalHead)(deps.db, request.fileId, audience, deps.logger);
       if (hosted.kind === 'withheld') throw notFound();
       if (hosted.kind === 'not_ready') return { answer: { case: 'notReady', value: {} } };
-      if (hosted.kind === 'pdf') return { answer: { case: 'head', value: headPart(hosted, fileName(hosted.title, request.fileId), audience) } };
+      if (hosted.kind === 'pdf') return { answer: { case: 'head', value: headPart({ size: hosted.size, sha256: rightHash(request.fileId, hosted.sha256) }, fileName(hosted.title, request.fileId), audience) } };
       const file = await find(deps.db, request.fileId, audience);
       if (file === null) throw notFound();
       const result = await headOf(deps.db, request.fileId, audience);
       if (result.kind === 'not_ready') return { answer: { case: 'notReady', value: {} } };
       if (result.kind !== 'pdf') throw notFound();
-      return { answer: { case: 'head', value: headPart(result, fileName(file.title, request.fileId), audience) } };
+      return { answer: { case: 'head', value: headPart({ size: result.size, sha256: rightHash(request.fileId, result.sha256) }, fileName(file.title, request.fileId), audience) } };
     },
   };
 }

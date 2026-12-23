@@ -40,6 +40,7 @@
 import { type CopyRow, copyHash } from './copy-hash.js';
 import { createHash } from 'node:crypto';
 import type { Db } from '../db/pool.js';
+import type { StructuredLogger } from '../platform/logger.js';
 import { inTurn, readBytes } from '../db/bytes.js';
 import { type TxClient, inSnapshot } from '../db/tx.js';
 import { markActive, policyCells } from '../redaction/lens.js';
@@ -75,8 +76,8 @@ export type CopyRequest = RedactRequest & { links: readonly EngineLink[] };
 export type Inputs = { kind: 'hidden' } | { kind: 'original' } | { kind: 'copy'; hash: Buffer; request: CopyRequest };
 
 export type ReadResult =
-  /** copy: the prepared copy's id, when the bytes are one's. */
-  | { kind: 'pdf'; pdf: Uint8Array; original: boolean; copy?: string }
+  /** copy: the prepared copy's id, when the bytes are one's; recorded: an original's hash as its row has it. */
+  | { kind: 'pdf'; pdf: Uint8Array; original: boolean; copy?: string; recorded?: Buffer }
   | { kind: 'not_ready' }
   /** The engine or the gate refused this audience's copy; the reason is for officers. */
   | { kind: 'refused'; reason: string }
@@ -238,7 +239,7 @@ export function readPdf(db: Db, fileId: string, audience: string, maxBytes = Inf
   const read = async (tx: TxClient): Promise<ReadResult> => {
     const which = await served(tx, fileId, audience, maxBytes);
     if (which.kind === 'original') {
-      return { kind: 'pdf', pdf: await readBytes(tx, which.size, `SELECT substring(pdf_original_read($3, $4) FROM $1 FOR $2) AS piece`, [fileId, audience]), original: true };
+      return { kind: 'pdf', pdf: await readBytes(tx, which.size, `SELECT substring(pdf_original_read($3, $4) FROM $1 FOR $2) AS piece`, [fileId, audience]), original: true, recorded: which.sha256 };
     }
     if (which.kind !== 'copy') return which;
     return { kind: 'pdf', pdf: await readBytes(tx, which.size, `SELECT substring(bytes FROM $1 FOR $2) AS piece FROM pdf_copy WHERE id = $3`, [which.copy.id]), original: false, copy: which.copy.id };
@@ -249,12 +250,12 @@ export function readPdf(db: Db, fileId: string, audience: string, maxBytes = Inf
 /** What readPdf would answer now, by size and sha256, with none of the file read. */
 export type HeadResult = { kind: 'pdf'; size: number; sha256: Buffer } | Exclude<ReadResult, { kind: 'pdf' }>;
 
-export async function headPdf(db: Db, fileId: string, audience: string, maxBytes = Infinity): Promise<HeadResult> {
+export async function headPdf(db: Db, fileId: string, audience: string, maxBytes = Infinity, logger?: StructuredLogger): Promise<HeadResult> {
   const which = await inSnapshot(db, (tx) => served(tx, fileId, audience, maxBytes));
   if (which.kind === 'original') return { kind: 'pdf', size: which.size, sha256: which.sha256 };
   if (which.kind !== 'copy') return which;
   // Outside the snapshot: a copy's bytes never change, and one that has to wait for its hash holds no connection.
-  const sha256 = await copyHash(db, which.copy);
+  const sha256 = await copyHash(db, which.copy, logger);
   // The copy went while its hash was looked for: the file changed, and the next ask says what it is now.
   return sha256 === undefined ? { kind: 'not_ready' } : { kind: 'pdf', size: which.size, sha256 };
 }
