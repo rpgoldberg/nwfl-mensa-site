@@ -77,6 +77,8 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
     const { requestId } = await m().submitSignup({ membershipNumber: numberOf(i), lastName: 'Madeup', firstName }, as(`${kind}.${i}`));
     return { i, id: requestId, sub: `sub-ovr-${kind === 'officer' ? 'officer' : 'person'}-${i}` };
   };
+  /** A sign-up the check has not answered is decided by hand only after its first day. */
+  const unansweredForADay = (id: string) => on.pool.query(`UPDATE signup_request SET created_at = created_at - interval '25 hours' WHERE id = $1`, [id]);
   const report = (id: string, outcome: O, extra: Extra = {}) => v().reportVerification({ requestId: id, outcome, ...extra }, as('verifier'));
   const approve = (id: string) => code(m().approveSignup({ requestId: id, confirmedWarning: true }, as('approver')));
   const kindOf = (sub: string) => dbStanding(on.pool, () => NOW, CHAPTER).standingOf(sub);
@@ -378,6 +380,7 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
       for (const outcome of [O.NOT_FOUND, O.ERROR, null]) {
         const person = await signUp('officer');
         if (outcome !== null) await report(person.id, outcome, { localGroup: CHAPTER, firstNameMatched: true });
+        else await unansweredForADay(person.id);
         expect(await grant(person.sub)).toBe('ok');
         expect(await kindOf(person.sub)).toBe('affiliate_partial');
         const account = await mine(`officer.${person.i}`);
@@ -567,6 +570,7 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
     ])('makes no chapter-group affiliate: a person granted unchecked whose fresh check is %s in the chapter\'s group stands as the chapter\'s own', async (_what, outcome, first, kind) => {
       const person = await signUp('officer');
       const token = `officer.${person.i}`;
+      await unansweredForADay(person.id);
       expect(await grantBy(person.sub)).toBe('ok');
       expect(await kindOf(person.sub)).toBe('affiliate_partial');
       expect(await code(m().submitSignup({ membershipNumber: numberOf(person.i), lastName: 'Madeup', firstName: 'Sam' }, as(token)))).toBe('ok');
@@ -579,6 +583,7 @@ describe.skipIf(!live)('OFFICER-VERIFY fix round 3: a confirmed check for every 
     it('makes no chapter-group affiliate of a granted person whose fresh check\'s email mismatch in the chapter\'s group an approver confirms', async () => {
       const person = await signUp('officer');
       const token = `officer.${person.i}`;
+      await unansweredForADay(person.id);
       expect(await grantBy(person.sub)).toBe('ok');
       await m().submitSignup({ membershipNumber: numberOf(person.i), lastName: 'Madeup', firstName: 'Sam' }, as(token));
       await report(person.id, O.EMAIL_MISMATCH, { localGroup: CHAPTER, firstNameMatched: true });

@@ -378,6 +378,11 @@ export const MembershipVerifierService: GenService<{
    * other outcome the earlier answers stand and only the outcome is noted.
    * It never changes the decision.
    *
+   * A report for a sign-up an approver approved while its check had not
+   * answered (OFFICER_VERIFY on) lands too: it is kept beside the sign-up and
+   * shown to the approvers, and changes neither the sign-up nor the account.
+   * Its claim is kept, and released with the account.
+   *
    * VET fix 1: a report refused with FAILED_PRECONDITION or NOT_FOUND records
    * nothing here. The verifier must then not keep a claim for it: a sign-up
    * rejected before its report is released before the verifier could see that
@@ -392,7 +397,8 @@ export const MembershipVerifierService: GenService<{
    *                        already: apply every release after the cursor held
    *                        when the report was first sent.
    *   FAILED_PRECONDITION  No earlier report landed and the sign-up is
-   *                        decided, or a different outcome (or
+   *                        decided (rejected, or its account removed; with
+   *                        OFFICER_VERIFY off, approved too), or a different outcome (or
    *                        conflicting_request_id) was recorded. Drop the
    *                        claim.
    *   NOT_FOUND            No earlier report landed and the sign-up is

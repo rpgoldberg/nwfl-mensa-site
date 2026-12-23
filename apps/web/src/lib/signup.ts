@@ -21,7 +21,7 @@
 // form again (the API removes the account the rejection closed).
 import type { Session } from '../../server/session.mjs';
 import { isAdmin } from './approval-rules';
-import type { EarlierClaim, ProfileRefused, Check, Decision, HandApprovalState, MembershipApi, MyAccount, OfficerCheckState, NameLockState, OfficerToolsState, PendingSignup, RejectedSignup, Route, SignupTryInfo, Typed } from './api/membership';
+import type { EarlierClaim, ProfileRefused, Check, Decision, HandApprovalState, MembershipApi, MyAccount, OfficerCheckState, LateCheck, NameLockState, OfficerToolsState, PendingSignup, RejectedSignup, Route, SignupTryInfo, Typed } from './api/membership';
 import { type SessionReaderDeps, sessionReader } from './api/membership';
 import { ZONE } from './calendar';
 
@@ -354,6 +354,9 @@ export const ROUTE_TEXT: Record<Route, string> = {
   admin_grant: 'Granted by the Admin or the Webmaster',
 };
 
+/** A sign-up the check has not answered, in its first day: no approving it yet. */
+export const CHECK_AWAITED = 'The membership check has not answered yet. It usually takes a few minutes.';
+
 export const CHECK_TEXT: Record<Check, string> = {
   unchecked: 'Not checked yet',
   verified_local: 'Confirmed by the membership verification service',
@@ -391,7 +394,11 @@ export function checkText(verification: Check, verifiedOn: string | undefined): 
  * confirm the person, the membership is confirmed another way, unless the sign-up cannot be approved by
  * hand at all (an invited one, INVITE_UNCONFIRMED).
  */
-export function checkWarning(signup: Pick<PendingSignup, 'verification' | 'earlierClaim' | 'handApproval'>): string | undefined {
+export function checkWarning(signup: Pick<PendingSignup, 'verification' | 'earlierClaim' | 'handApproval' | 'awaitingCheck'>): string | undefined {
+  // Still unanswered after its first day. The API says "by hand" only while the officer check is on.
+  if (signup.verification === 'unchecked' && signup.handApproval !== undefined && approvableByHand(signup)) {
+    return 'The membership check has still not answered. Approve this sign-up only if you know this person is a member.';
+  }
   if (signup.verification === 'email_mismatch') {
     return 'The membership verification service did not confirm this email. Confirm with the member that this sign-up is theirs, from your own mailbox, before approving.';
   }
@@ -419,7 +426,8 @@ export function nameChangedText(claim: Pick<EarlierClaim, 'nameChanged'>): strin
  * VET fix 1: the label of the box an approver ticks to approve a warning outcome, in words for
  * each; none for the others. The API refuses the approval without it (confirmed_warning).
  */
-export function confirmText(verification: Check): string | undefined {
+export function confirmText(verification: Check, handApproval?: HandApprovalState): string | undefined {
+  if (verification === 'unchecked' && handApproval !== undefined) return 'I know this person is a member.';
   if (verification === 'email_mismatch') return 'I confirmed with the member that this sign-up is theirs.';
   if (verification === 'duplicate_claim') return 'I resolved the earlier claim on this number.';
   if (verification === 'error') return 'The check could not be completed, so I confirmed the membership another way.';
@@ -436,11 +444,13 @@ export function confirmText(verification: Check): string | undefined {
 export function decisionRefusal(
   reason: 'own' | 'closed',
   form: DecisionForm,
-  queue: ReadonlyArray<Pick<PendingSignup, 'requestId' | 'verification' | 'handApproval'>> | undefined,
-): 'own' | 'closed' | 'unconfirmed' {
-  if (reason !== 'closed' || form.decision !== 'approve' || form.confirmed) return reason;
+  queue: ReadonlyArray<Pick<PendingSignup, 'requestId' | 'verification' | 'handApproval' | 'awaitingCheck'>> | undefined,
+): 'own' | 'closed' | 'unconfirmed' | 'awaiting' {
+  if (reason !== 'closed' || form.decision !== 'approve') return reason;
   const waiting = queue?.find((r) => r.requestId === form.requestId);
-  return waiting !== undefined && approvableByHand(waiting) && confirmText(waiting.verification) !== undefined ? 'unconfirmed' : reason;
+  if (waiting?.awaitingCheck) return 'awaiting';
+  if (form.confirmed) return reason;
+  return waiting !== undefined && approvableByHand(waiting) && confirmText(waiting.verification, waiting.handApproval) !== undefined ? 'unconfirmed' : reason;
 }
 
 /** D4: the membership approvers and the Admin, by the internal groups the session carries (server/groups.mjs). */
@@ -476,7 +486,7 @@ export function signUpsTitle(session: { groups: readonly string[] } | undefined)
 }
 
 export interface DecisionForm {
-  decision: 'approve' | 'reject' | 'reopen';
+  decision: 'approve' | 'reject' | 'reopen' | 'seen';
   requestId: string;
   /**
    * A rejection or a reopening is applied only once confirmed; an approval at once. VET fix 1: an
@@ -491,7 +501,7 @@ const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 export function parseDecisionForm(field: (name: string) => string | undefined): { ok: true; value: DecisionForm } | { ok: false } {
   const decision = field('decision');
   const requestId = field('request') ?? '';
-  if ((decision !== 'approve' && decision !== 'reject' && decision !== 'reopen') || !REQUEST_ID.test(requestId)) return { ok: false };
+  if ((decision !== 'approve' && decision !== 'reject' && decision !== 'reopen' && decision !== 'seen') || !REQUEST_ID.test(requestId)) return { ok: false };
   return { ok: true, value: { decision, requestId, confirmed: field('confirmed') === 'yes' } };
 }
 
@@ -527,7 +537,8 @@ export function bannerShown(done: Done, decision: Decision | undefined): boolean
 }
 
 /** What an approver may do by hand: the API's answer (switched on); with none, the rule as before (R33). */
-function handApprovalOf(signup: Pick<PendingSignup, 'handApproval' | 'verification'>): HandApprovalState | 'not_as_member' {
+function handApprovalOf(signup: Pick<PendingSignup, 'handApproval' | 'verification' | 'awaitingCheck'>): HandApprovalState | 'not_as_member' | 'awaiting' {
+  if (signup.awaitingCheck) return 'awaiting';
   return signup.handApproval ?? (signup.verification === 'verified_other_group' ? 'not_as_member' : 'open');
 }
 
@@ -537,14 +548,14 @@ function handApprovalOf(signup: Pick<PendingSignup, 'handApproval' | 'verificati
  * needs to also pass the verifier"), another group's member as a guest. Switched off, as before: everyone
  * but an other-group match.
  */
-export function approvableByHand(signup: Pick<PendingSignup, 'handApproval' | 'verification'>): boolean {
+export function approvableByHand(signup: Pick<PendingSignup, 'handApproval' | 'verification' | 'awaitingCheck'>): boolean {
   const state = handApprovalOf(signup);
   return state === 'open' || state === 'as_guest';
 }
 
 /** The note a card carries about approving it by hand, if any. */
-export function approvalNote(signup: Pick<PendingSignup, 'handApproval' | 'verification'>): string | undefined {
-  return { open: undefined, as_guest: GUEST_APPROVAL, needs_check: INVITE_UNCONFIRMED, not_as_member: OTHER_GROUP_TEXT }[handApprovalOf(signup)];
+export function approvalNote(signup: Pick<PendingSignup, 'handApproval' | 'verification' | 'awaitingCheck'>): string | undefined {
+  return { awaiting: CHECK_AWAITED, open: undefined, as_guest: GUEST_APPROVAL, needs_check: INVITE_UNCONFIRMED, not_as_member: OTHER_GROUP_TEXT }[handApprovalOf(signup)];
 }
 
 /** As before (R33): an other-group match is not approved as a member. */
@@ -560,7 +571,7 @@ export const GUEST_APPROVAL = 'This person is a member of another local group, o
 const LOCAL_GROUP_TEXT = { chapter: 'this chapter', guest: 'guest member', guest_unlisted: 'guest member; not a known local group name: check it' } as const;
 
 /** OFFICER-VERIFY: what the check said of the first name and the local group, as label and value pairs. */
-export function checkFacts(signup: Pick<PendingSignup, 'firstNameMatched' | 'localGroup' | 'localGroupStanding'>): Array<[string, string]> {
+export function checkFacts(signup: Pick<LateCheck, 'firstNameMatched' | 'localGroup' | 'localGroupStanding'>): Array<[string, string]> {
   const facts: Array<[string, string]> = [];
   if (signup.firstNameMatched !== undefined) facts.push(['First name check', signup.firstNameMatched ? 'Confirmed' : 'Did not match']);
   if (signup.localGroup !== undefined) facts.push(['Local group', signup.localGroupStanding ? `${signup.localGroup} (${LOCAL_GROUP_TEXT[signup.localGroupStanding]})` : signup.localGroup]);
@@ -571,10 +582,26 @@ export function doneText(done: Done): string {
   return DONE_TEXT[done];
 }
 
-export const DECISION_REFUSED: Record<'own' | 'closed' | 'unconfirmed', string> = {
+export const DECISION_REFUSED: Record<'own' | 'closed' | 'unconfirmed' | 'awaiting', string> = {
   own: 'Nothing was changed: no one approves or rejects their own sign-up.',
   closed: 'Nothing was changed: this sign-up was already decided, or it cannot be approved as a member. The list below is as it is now.',
   unconfirmed: 'Nothing was changed: tick the box by the warning to say you confirmed it, then approve. The list below is as it is now.',
+  awaiting: 'Nothing was changed: the membership check has not answered yet, so this sign-up cannot be approved now. The list below is as it is now.',
+};
+
+/** An answer that came after an approval by hand. */
+export const LATE_CHECK_NOTE = 'An approver approved this sign-up before the membership check answered. This is what it has answered since. Their account has not changed.';
+/** With an answer that did not confirm the person: what is left to do. */
+export const LATE_CHECK_ASK = 'Ask this person about their membership. If they are not a member, tell the Admin, who can end their access.';
+const CONFIRMING: readonly Check[] = ['verified_local', 'verified_other_group'];
+export const lateCheckAsk = (late: Pick<LateCheck, 'verification'>): string | undefined => (CONFIRMING.includes(late.verification) ? undefined : LATE_CHECK_ASK);
+export function lateCheckFacts(late: LateCheck): Array<[string, string]> {
+  return [...typedFacts(late), ...(late.approvedAt ? [['Approved on', formatMoment(late.approvedAt)] as [string, string]] : []), ...checkFacts(late)];
+}
+/** Clearing it that the API refused. */
+export const SEEN_REFUSED: Record<'own' | 'closed', string> = {
+  own: 'Nothing was changed: no one clears the answer about themselves.',
+  closed: 'Nothing was changed: another approver has already cleared this answer.',
 };
 
 /** REOPEN: a reopening the API refused. */
@@ -591,7 +618,8 @@ export const NOT_AN_APPROVER = 'Nothing was changed: only the sign-up approvers 
  * sign-up and for someone who may not approve at all (the Membership Officer's seat without the
  * approvers group); the page knows which, so it says the one that fits.
  */
-export function refusedText(refused: { reason: 'own' | 'closed' | 'unconfirmed'; reopen: boolean }, approver: boolean): string {
+export function refusedText(refused: { reason: 'own' | 'closed' | 'unconfirmed' | 'awaiting'; reopen: boolean; seen?: boolean }, approver: boolean): string {
+  if (refused.seen && approver) return SEEN_REFUSED[refused.reason === 'own' ? 'own' : 'closed'];
   if (refused.reopen) return REOPEN_REFUSED[refused.reason === 'own' ? 'own' : 'closed'];
   return refused.reason === 'own' && !approver ? NOT_AN_APPROVER : DECISION_REFUSED[refused.reason];
 }

@@ -51,6 +51,7 @@ import {
   CorrectionReason,
   type EarlierClaim as EarlierClaimMessage,
   type EarlierName as EarlierNameMessage,
+  type LateCheck as LateCheckMessage,
   type Member as MemberMessage,
   type MemberAccount as MemberAccountMessage,
   MemberFilter,
@@ -175,6 +176,29 @@ export interface PendingSignup extends Typed {
   triesAllowed?: number;
   /** Ruling 3: not a first sign-up but an approved member's fresh check, held for an approver (an email mismatch). */
   freshCheck?: true;
+  /** The check has not answered and the sign-up's first day is not over: it cannot be approved yet. */
+  awaitingCheck?: true;
+}
+
+/** An answer of the membership check that came after an approver approved the sign-up without it. It changed nothing. */
+export interface LateCheck extends Typed {
+  requestId: string;
+  displayName: string;
+  email: string;
+  approvedAt?: Date;
+  verification: Check;
+  /** YYYY-MM-DD. */
+  reportedOn?: string;
+  firstNameMatched?: boolean;
+  localGroup?: string;
+  localGroupStanding?: LocalGroup;
+  earlierClaim?: EarlierClaim;
+}
+
+/** What an approver has to look at: the sign-ups that wait, and the answers that came too late. */
+export interface SignupQueue {
+  requests: PendingSignup[];
+  lateChecks: LateCheck[];
 }
 
 /** REOPEN: a rejected sign-up that can be reopened, as the Admin or the Membership Officer sees it. */
@@ -295,6 +319,10 @@ export interface MembershipApi {
   /** PROFILE-ID: an approved member's two names; never the number. */
   updateMyProfile(as: Reader, names: { firstName: string; lastName: string }): Promise<void>;
   listSignupRequests(as: Reader): Promise<PendingSignup[]>;
+  /** The same call, with the answers that came after an approval. */
+  signupQueue(as: Reader): Promise<SignupQueue>;
+  /** Takes one of those off the approvers' list; it changes nothing else. */
+  markLateCheckSeen(as: Reader, requestId: string): Promise<void>;
   /** VET fix 1: confirmedWarning, the approver confirmed an email mismatch, an error or a person not found, or resolved a duplicate claim. */
   approveSignup(as: Reader, requestId: string, options?: { confirmedWarning?: boolean }): Promise<void>;
   rejectSignup(as: Reader, requestId: string): Promise<void>;
@@ -384,7 +412,7 @@ function nameOf<K extends string, V>(table: Record<K, V>, value: V): K {
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
-const day = (date: ProtoDate | undefined) => (date === undefined ? {} : { verifiedOn: `${date.year}-${pad(date.month)}-${pad(date.day)}` });
+const day = (date: ProtoDate | undefined): { verifiedOn?: string } => (date === undefined ? {} : { verifiedOn: `${date.year}-${pad(date.month)}-${pad(date.day)}` });
 
 const codeName = (code: Code) => Code[code].replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
 
@@ -454,8 +482,46 @@ function nameChangedOf(claim: EarlierClaimMessage): Pick<EarlierClaim, 'nameChan
   return { nameChanged: confirmedName === '' ? {} : { confirmedName } };
 }
 
+/** The check's first-name answer and local group, each left out when it did not say. */
+function answersOf(message: Pick<SignupRequest, 'firstNameMatched' | 'localGroup' | 'localGroupStanding'>) {
+  const standing = localGroupOf(message.localGroupStanding);
+  return {
+    ...(message.firstNameMatched !== undefined ? { firstNameMatched: message.firstNameMatched } : {}),
+    ...(message.localGroup !== '' ? { localGroup: message.localGroup } : {}),
+    ...(standing !== undefined ? { localGroupStanding: standing } : {}),
+  };
+}
+
+function earlierClaimOf(claim: EarlierClaimMessage | undefined): { earlierClaim?: EarlierClaim } {
+  if (claim === undefined) return {};
+  return {
+    earlierClaim: {
+      displayName: claim.displayName,
+      ...(claim.email !== '' ? { email: claim.email } : {}),
+      ...(claim.signedUpAt ? { signedUpAt: timestampDate(claim.signedUpAt) } : {}),
+      ...(claim.closed ? { closed: true as const } : {}),
+      ...typedOf(claim),
+      ...nameChangedOf(claim),
+    },
+  };
+}
+
+function lateOf(late: LateCheckMessage): LateCheck {
+  const { verifiedOn: reportedOn } = day(late.reportedOn);
+  return {
+    requestId: late.requestId,
+    displayName: late.displayName,
+    email: late.email,
+    ...typedOf(late),
+    ...(late.approvedAt ? { approvedAt: timestampDate(late.approvedAt) } : {}),
+    verification: nameOf(CHECK, late.verification),
+    ...(reportedOn !== undefined ? { reportedOn } : {}),
+    ...answersOf(late),
+    ...earlierClaimOf(late.earlierClaim),
+  };
+}
+
 function pendingOf(request: SignupRequest): PendingSignup {
-  const standing = localGroupOf(request.localGroupStanding);
   return {
     requestId: request.requestId,
     displayName: request.displayName,
@@ -465,24 +531,12 @@ function pendingOf(request: SignupRequest): PendingSignup {
     ...typedOf(request),
     ...day(request.verifiedOn),
     ...(request.createdAt ? { createdAt: timestampDate(request.createdAt) } : {}),
-    ...(request.firstNameMatched !== undefined ? { firstNameMatched: request.firstNameMatched } : {}),
-    ...(request.localGroup !== '' ? { localGroup: request.localGroup } : {}),
-    ...(standing !== undefined ? { localGroupStanding: standing } : {}),
+    ...answersOf(request),
     ...(request.handApproval !== HandApproval.UNSPECIFIED ? { handApproval: nameOf(HAND_APPROVAL, request.handApproval) } : {}),
     ...(request.tryNumber > 0 ? { tryNumber: request.tryNumber, triesAllowed: request.triesAllowed } : {}),
     ...(request.freshCheck ? { freshCheck: true as const } : {}),
-    ...(request.earlierClaim
-      ? {
-          earlierClaim: {
-            displayName: request.earlierClaim.displayName,
-            ...(request.earlierClaim.email !== '' ? { email: request.earlierClaim.email } : {}),
-            ...(request.earlierClaim.signedUpAt ? { signedUpAt: timestampDate(request.earlierClaim.signedUpAt) } : {}),
-            ...(request.earlierClaim.closed ? { closed: true as const } : {}),
-            ...typedOf(request.earlierClaim),
-            ...nameChangedOf(request.earlierClaim),
-          },
-        }
-      : {}),
+    ...(request.awaitingCheck ? { awaitingCheck: true as const } : {}),
+    ...earlierClaimOf(request.earlierClaim),
   };
 }
 
@@ -628,6 +682,12 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
       };
     });
 
+  const signupQueue = (as: Reader): Promise<SignupQueue> =>
+    call('ListSignupRequests', as, async (headers) => {
+      const { requests, lateChecks } = await membership.listSignupRequests({}, { headers });
+      return { requests: requests.map(pendingOf), lateChecks: lateChecks.map(lateOf) };
+    });
+
   return {
     getMyAccount: async (as) => (await getMyStanding(as)).account,
     getMyStanding,
@@ -660,7 +720,17 @@ export function grpcMembership(config: ApiConfig, log: (line: string) => void): 
         },
         signupRefused,
       ),
-    listSignupRequests: (as) => call('ListSignupRequests', as, async (headers) => (await membership.listSignupRequests({}, { headers })).requests.map(pendingOf)),
+    signupQueue,
+    markLateCheckSeen: (as, requestId) =>
+      call(
+        'MarkLateCheckSeen',
+        as,
+        async (headers) => {
+          await membership.markLateCheckSeen({ requestId }, { headers });
+        },
+        decisionRefused,
+      ),
+    listSignupRequests: async (as) => (await signupQueue(as)).requests,
     approveSignup: (as, requestId, options) =>
       call(
         'ApproveSignup',
@@ -781,6 +851,8 @@ export function unavailableMembership(): MembershipApi {
     submitSignup: fail('SubmitSignup'),
     updateMyProfile: fail('UpdateMyProfile'),
     listSignupRequests: fail('ListSignupRequests'),
+    signupQueue: fail('ListSignupRequests'),
+    markLateCheckSeen: fail('MarkLateCheckSeen'),
     approveSignup: fail('ApproveSignup'),
     rejectSignup: fail('RejectSignup'),
     listRejectedSignups: fail('ListRejectedSignups'),

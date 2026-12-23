@@ -99,8 +99,14 @@
 //                       and reported no first-name mismatch; anything else is
 //                       rejected or reopened for a new check. An other-group
 //                       match is approved as a guest member (Ross 11-23,
-//                       superseding R33's never). Nothing about the group is
+//                       superseding R33's never). A sign-up the check
+//                       has not answered waits for its first day, then needs
+//                       confirmed_warning (late-check.ts). Nothing about the group is
 //                       written: chapter or guest is decided when read.
+//   MarkLateCheckSeen   approvers and the Admin, never about
+//                       themselves: takes an answer that came after an
+//                       approval by hand off the list ListSignupRequests
+//                       gives. It changes nothing else.
 //   ListMembers         approvers and the Admin: accounts with member-level
 //                       standing or past it, flagged for the yearly re-check
 //                       once verified more than 12 months ago (the 13th month
@@ -195,9 +201,9 @@ import { type TxClient, inTransaction } from '../db/tx.js';
 import { protoDate, todayIn } from '../events/zone.js';
 import {
   AccountRoute,
-  EarlierClaimSchema,
   type MemberAccount,
   HandApproval,
+  LateCheckSchema,
   MemberAccountSchema,
   MemberFilter,
   MemberProfileSchema,
@@ -216,6 +222,8 @@ import {
   Verification,
 } from '../gen/nwfl/mensa/v1/membership_pb.js';
 import { approveAccount } from './approve.js';
+import { type EarlierRow, earlierClaimOf, earlierColumns, earlierJoin } from './earlier-claim.js';
+import { AWAITING_CHECK } from './late-check.js';
 import { handApproval, localStanding } from './local-group.js';
 import { earlierNamesOf, requireChangeLeft } from './name-history.js';
 import { MAX_TRIES, REPLACED, TRY_NUMBER, closeTry, openSignup, replaceable, signupTryOf } from './signup-try.js';
@@ -256,11 +264,15 @@ const NUMBER_NOISE = /[\p{Zs}\p{Pd}\u2212]/gu;
 const CONFIRM_FIRST: Partial<Record<string, string>> = {
   email_mismatch: 'the membership verification service did not confirm the email: confirm with the member, then approve with confirmed_warning',
   duplicate_claim: 'another sign-up already claimed this number: resolve the earlier claim, then approve with confirmed_warning',
-  // SITE-ERROR-CONFIRM: a check that could not be completed, or that did not confirm the person. Never
-  // `unchecked`: with the officer check off that is every new sign-up, and a box always there goes unread.
+  // SITE-ERROR-CONFIRM: a check that could not be completed, or that did not confirm the person. `unchecked`
+  // only while the officer check is on (confirmFirstOf): off, that is every new sign-up, and a box always there goes unread.
   error: 'the membership check could not be completed: confirm the membership another way, then approve with confirmed_warning',
   not_found: 'the membership verification service did not confirm this person: confirm the membership another way, then approve with confirmed_warning',
 };
+/** A sign-up the check has not answered, once its first day is over. */
+const CONFIRM_UNANSWERED = 'the membership check has not answered: approve only someone you know is a member, with confirmed_warning';
+/** And in its first day. */
+const NOT_ANSWERED_YET = 'the membership check has not answered yet: wait for it';
 const EMAIL = /^[^@\s]+@[^@\s]+$/;
 /** The most characters in a first or a last name (0005, 0028). */
 const MAX_NAME = 80;
@@ -363,6 +375,8 @@ interface SignupRow {
 /** OFFICER-VERIFY: what an approver needs to decide a sign-up, beyond SignupRow. */
 interface DecidableRow extends SignupRow {
   route: string | null;
+  /** The check has not answered, and the sign-up's first day is not over. */
+  awaiting: boolean;
   first_name_matched: boolean | null;
   local_group: string | null;
   /** Ruling 3: an approved sign-up whose fresh check found an email mismatch, held for an approver. */
@@ -565,7 +579,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
     const row = (
       await client.query<DecidableRow>(
         `SELECT s.id, s.sub, s.decision, s.verification, s.verified_on::text AS verified_on, a.route, s.first_name_matched, s.local_group,
-           $2::boolean AND coalesce(${HELD_FOR_APPROVER}, false) AS held, s.recheck_first_name_matched, s.recheck_local_group
+           $2::boolean AND ${AWAITING_CHECK} AS awaiting, $2::boolean AND coalesce(${HELD_FOR_APPROVER}, false) AS held, s.recheck_first_name_matched, s.recheck_local_group
          FROM signup_request s LEFT JOIN member_account a ON a.sub = s.sub WHERE s.id = $1 FOR UPDATE OF s`,
         [id, officerVerify !== null],
       )
@@ -629,6 +643,10 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
       localGroupStanding: row.approved ? localStanding(row.local_group, row.verification ?? '', chapterGroup) : LocalGroupStanding.UNSPECIFIED,
       granted: revocable(row),
     });
+
+  /** What an approver confirms before approving a sign-up with this outcome, if anything. */
+  const confirmFirstOf = (verification: string): string | undefined =>
+    verification === 'unchecked' ? (officerVerify === null ? undefined : CONFIRM_UNANSWERED) : CONFIRM_FIRST[verification];
 
   /** Decides a sign-up. What it typed is kept (0028). */
   const decide = (client: TxClient, id: string, decision: 'approved' | 'rejected', by: string): Promise<unknown> =>
@@ -792,7 +810,7 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         // NAME-HISTORY: an earlier name is for the Admin and the Membership Officer alone; another approver is told only that there is one.
         const historyReader = isSignupReopener(caller);
         const { rows } = await db.query<
-          TypedRow & {
+          TypedRow & EarlierRow & {
             id: string;
             display_name: string;
             email: string;
@@ -800,36 +818,17 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             verified_on: string | null;
             created_at: Date;
             route: string;
-            earlier_name: string | null;
-            earlier_email: string | null;
-            earlier_at: Date | null;
-            earlier_closed: boolean | null;
-            earlier_first: string | null;
-            earlier_last: string | null;
-            earlier_number: string | null;
-            earlier_renamed: boolean;
-            confirmed_first: string | null;
-            confirmed_last: string | null;
+            awaiting: boolean;
             first_name_matched: boolean | null;
             local_group: string | null;
             try_number: number;
           }
         >(
-          // Fix 1 (N2): a rejected (or reopened) earlier sign-up's name stays with the Admin and the
-          // Membership Officer (ListRejectedSignups): it is never read here, nor (PROFILE-ID) what it typed.
-          // PROFILE-ERASE: an erased earlier sign-up holds no name: it reads as closed too.
           `SELECT s.id, s.display_name, s.email, s.verification, s.verified_on::text AS verified_on, s.created_at, coalesce(a.route, 'signup') AS route,
-             s.first_name, s.last_name, s.membership_number, s.first_name_matched, s.local_group, ${TRY_NUMBER} AS try_number,
-             CASE WHEN c.closed THEN '' ELSE c.display_name END AS earlier_name, CASE WHEN c.closed THEN '' ELSE c.email END AS earlier_email, c.created_at AS earlier_at, c.closed AS earlier_closed,
-             CASE WHEN c.closed THEN NULL ELSE c.first_name END AS earlier_first,
-             CASE WHEN c.closed THEN NULL ELSE c.last_name END AS earlier_last,
-             CASE WHEN c.closed THEN NULL ELSE c.membership_number END AS earlier_number,
-             k.id IS NOT NULL AS earlier_renamed, CASE WHEN $1::boolean THEN k.first_name END AS confirmed_first, CASE WHEN $1::boolean THEN k.last_name END AS confirmed_last
+             s.first_name, s.last_name, s.membership_number, s.first_name_matched, s.local_group, ${TRY_NUMBER} AS try_number, ${AWAITING_CHECK} AS awaiting,
+             ${earlierColumns('$1')}
            FROM signup_request s LEFT JOIN member_account a ON a.sub = s.sub
-             LEFT JOIN (SELECT *, decision = 'rejected' OR erased_at IS NOT NULL AS closed FROM signup_request) c ON c.id = s.conflicting_request_id
-             -- NAME-HISTORY: the name the check confirmed last, when the claim now holds another.
-             LEFT JOIN LATERAL (SELECT h.id, h.first_name, h.last_name FROM member_name_history h WHERE h.sub = c.sub AND h.confirmed ORDER BY h.id DESC LIMIT 1) k
-               ON NOT c.closed AND NOT c.names_confirmed
+             ${earlierJoin('s.conflicting_request_id')}
            WHERE s.decision = 'pending' ORDER BY s.created_at, s.id`,
           [historyReader],
         );
@@ -843,7 +842,34 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
                  FROM signup_request s JOIN member_account a ON a.sub = s.sub AND a.status IN ('member', 'affiliate')
                  WHERE ${HELD_FOR_APPROVER} ORDER BY s.created_at, s.id`,
               );
+        // Switched on only: the check's answers that came after an approval by hand, until an approver has seen them.
+        const { rows: late } =
+          officerVerify === null
+            ? { rows: [] }
+            : await db.query<TypedRow & EarlierRow & { id: string; display_name: string; email: string; approved_at: Date; outcome: string; reported_on: string; first_name_matched: boolean | null; local_group: string | null }>(
+                `SELECT s.id, s.display_name, s.email, s.first_name, s.last_name, s.membership_number, s.decided_at AS approved_at,
+                   l.outcome, l.reported_on::text AS reported_on, l.first_name_matched, l.local_group, ${earlierColumns('$1')}
+                 FROM signup_late_check l JOIN signup_request s ON s.id = l.request_id
+                   ${earlierJoin('l.conflicting_request_id')}
+                 WHERE l.seen_at IS NULL ORDER BY l.reported_at, s.id`,
+                [historyReader],
+              );
         return {
+          lateChecks: late.map((row) =>
+            create(LateCheckSchema, {
+              requestId: row.id,
+              displayName: row.display_name,
+              email: row.email,
+              ...typedFields(row),
+              approvedAt: timestampFromDate(row.approved_at),
+              verification: VERIFICATIONS[row.outcome],
+              reportedOn: protoDate(row.reported_on),
+              ...(row.first_name_matched !== null ? { firstNameMatched: row.first_name_matched } : {}),
+              localGroup: row.local_group ?? '',
+              localGroupStanding: localStanding(row.local_group, row.outcome, chapterGroup),
+              ...earlierClaimOf(row),
+            }),
+          ),
           requests: rows.map((row) =>
             create(SignupRequestSchema, {
               requestId: row.id,
@@ -864,22 +890,10 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
                     localGroup: row.local_group ?? '',
                     localGroupStanding: localStanding(row.local_group, row.verification, chapterGroup),
                     handApproval: handApproval(decidedBy(row), officerVerify),
+                    awaitingCheck: row.awaiting,
                   }
                 : {}),
-              ...(row.earlier_name !== null
-                ? {
-                    earlierClaim: create(EarlierClaimSchema, {
-                      displayName: row.earlier_name,
-                      email: row.earlier_email ?? '',
-                      signedUpAt: timestampFromDate(row.earlier_at as Date),
-                      closed: row.earlier_closed === true,
-                      ...typedFields({ first_name: row.earlier_first, last_name: row.earlier_last, membership_number: row.earlier_number }),
-                      nameChangedAfterCheck: row.earlier_renamed,
-                      confirmedFirstName: row.confirmed_first ?? '',
-                      confirmedLastName: row.confirmed_last ?? '',
-                    }),
-                  }
-                : {}),
+              ...earlierClaimOf(row),
             }),
           ).concat(
             held.map((row) =>
@@ -921,7 +935,8 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             // OFFICER-VERIFY, switched on: an invited sign-up (an officer's among them) must have passed the check.
             throw precondition(INVITE_UNCONFIRMED);
           }
-          const confirmFirst = CONFIRM_FIRST[row.verification];
+          if (row.awaiting) throw precondition(NOT_ANSWERED_YET);
+          const confirmFirst = confirmFirstOf(row.verification);
           if (confirmFirst !== undefined && !request.confirmedWarning) throw precondition(confirmFirst);
           await decide(client, id, 'approved', caller.subject as string);
           // A local match (OFFICER-VERIFY: or an other-group one, approved as a guest) is dated by the check;
@@ -976,6 +991,20 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
             [row.sub],
           );
           if (rowCount === 1) await recordAudit(client, caller, { action: 'reject', subjectKind: 'member_account', subjectId: row.sub, fromState: 'pending', toState: 'removed' });
+          return {};
+        });
+      },
+
+      markLateCheckSeen: async (request, ctx) => {
+        const caller = callerIn(ctx);
+        requireMembershipApprover(caller);
+        const id = requestId(request.requestId);
+        return tx(async (client) => {
+          const row = (await client.query<{ sub: string }>(`SELECT s.sub FROM signup_late_check l JOIN signup_request s ON s.id = l.request_id WHERE l.request_id = $1 AND l.seen_at IS NULL FOR UPDATE OF l`, [id])).rows[0];
+          if (row === undefined) throw new ConnectError('no answer waiting to be seen', Code.NotFound);
+          if (row.sub === caller.subject) throw new ConnectError('no one clears the answer about themselves', Code.PermissionDenied);
+          await client.query(`UPDATE signup_late_check SET seen_at = now(), seen_by_sub = $2 WHERE request_id = $1`, [id, caller.subject]);
+          await recordAudit(client, caller, { action: 'late_check_seen', subjectKind: 'signup_request', subjectId: id });
           return {};
         });
       },
@@ -1086,8 +1115,9 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
         return tx(async (client) => {
           const current = (await client.query<{ status: string }>(`SELECT status FROM member_account WHERE sub = $1 FOR UPDATE`, [sub])).rows[0];
           const signup = (
-            await client.query<SignupRow & { local_group: string | null }>(
-              `SELECT id, sub, decision, verification, verified_on::text AS verified_on, local_group FROM signup_request WHERE sub = $1 AND reopened_at IS NULL FOR UPDATE`,
+            await client.query<SignupRow & { local_group: string | null; awaiting: boolean }>(
+              `SELECT s.id, s.sub, s.decision, s.verification, s.verified_on::text AS verified_on, s.local_group, ${AWAITING_CHECK} AS awaiting
+               FROM signup_request s WHERE s.sub = $1 AND s.reopened_at IS NULL FOR UPDATE`,
               [sub],
             )
           ).rows[0];
@@ -1101,6 +1131,8 @@ export function membershipRoutes(deps: MembershipDeps): (router: ConnectRouter) 
           if (officerVerify !== null && signup !== undefined) {
             // Fix round 4 (B2), switched on: a grant never settles what the approvers' queue must (rulings B and 3).
             if (signup.decision === 'pending' && signup.verification === 'email_mismatch') throw precondition(GRANT_AFTER_APPROVER);
+            // A grant approves the sign-up, so it waits for the check as an approval does.
+            if (signup.awaiting) throw precondition(NOT_ANSWERED_YET);
             // The chapter's own are approved or confirmed, never granted (DESIGN J S2b).
             const group = groupStanding({ verification: signup.verification, localGroup: signup.local_group }, officerVerify.chapterGroup);
             if (group === 'chapter') throw precondition(GRANT_NOT_CHAPTER);

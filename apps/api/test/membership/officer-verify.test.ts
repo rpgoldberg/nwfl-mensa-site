@@ -254,9 +254,14 @@ describe.skipIf(!live)('OFFICER-VERIFY: membership', () => {
         expect(await signupRow(api(), id)).toMatchObject({ decision: 'approved', status: 'member' });
       });
 
-      it('is not needed for one not checked yet', async () => {
+      // Switched on, one the check has not answered waits a day and then needs the box (late-check.test.ts).
+      it(_which === 'on' ? 'is needed for one not checked yet, after its first day' : 'is not needed for one not checked yet', async () => {
         const id = await signUp(api(), `${kind}.${next()}`);
-        expect(await approve(api(), id)).toBe('ok');
+        if (_which === 'on') {
+          await api().pool.query(`UPDATE signup_request SET created_at = created_at - interval '25 hours' WHERE id = $1`, [id]);
+          expect(await approve(api(), id)).toBe('FailedPrecondition');
+        }
+        expect(await approve(api(), id, _which === 'on')).toBe('ok');
         expect(await signupRow(api(), id)).toMatchObject({ decision: 'approved', status: 'member' });
       });
     });
@@ -310,6 +315,7 @@ describe.skipIf(!live)('OFFICER-VERIFY: membership', () => {
       const pending = await signUp(on, `joiner.${next()}`);
       expect(await decision(pending)).toBe(SignupDecision.PENDING);
       const approved = await signUp(on, `joiner.${next()}`);
+      await report(on, approved, VerificationOutcome.VERIFIED_LOCAL);
       await on.client(MembershipService).approveSignup({ requestId: approved }, as('approver'));
       expect(await decision(approved)).toBe(SignupDecision.APPROVED);
       const rejected = await signUp(on, `joiner.${next()}`);

@@ -212,6 +212,16 @@ export declare type SignupRequest = Message<"nwfl.mensa.v1.SignupRequest"> & {
    * @generated from field: int32 tries_allowed = 18;
    */
   triesAllowed: number;
+
+  /**
+   * The membership check has not answered and the sign-up is less than 24
+   * hours old: ApproveSignup refuses it, whatever is sent. Later, still
+   * unanswered (verification UNCHECKED, OFFICER_VERIFY on), it is approved only
+   * with confirmed_warning. False while OFFICER_VERIFY is off.
+   *
+   * @generated from field: bool awaiting_check = 19;
+   */
+  awaitingCheck: boolean;
 };
 
 /**
@@ -219,6 +229,90 @@ export declare type SignupRequest = Message<"nwfl.mensa.v1.SignupRequest"> & {
  * Use `create(SignupRequestSchema)` to create a new message.
  */
 export declare const SignupRequestSchema: GenMessage<SignupRequest>;
+
+/**
+ * An answer of the membership check that came after an approver had approved
+ * the sign-up without it. It changed nothing: not the sign-up's check, not the
+ * account. Shown to the approvers until one of them has seen it.
+ *
+ * @generated from message nwfl.mensa.v1.LateCheck
+ */
+export declare type LateCheck = Message<"nwfl.mensa.v1.LateCheck"> & {
+  /**
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+
+  /**
+   * @generated from field: string display_name = 2;
+   */
+  displayName: string;
+
+  /**
+   * @generated from field: string email = 3;
+   */
+  email: string;
+
+  /**
+   * The names and the number as the member's profile holds them now.
+   *
+   * @generated from field: string first_name = 4;
+   */
+  firstName: string;
+
+  /**
+   * @generated from field: string last_name = 5;
+   */
+  lastName: string;
+
+  /**
+   * @generated from field: string membership_number = 6;
+   */
+  membershipNumber: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp approved_at = 7;
+   */
+  approvedAt?: Timestamp | undefined;
+
+  /**
+   * What the check answered, and the day: as SignupRequest has them.
+   *
+   * @generated from field: nwfl.mensa.v1.Verification verification = 8;
+   */
+  verification: Verification;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.Date reported_on = 9;
+   */
+  reportedOn?: Date | undefined;
+
+  /**
+   * @generated from field: optional bool first_name_matched = 10;
+   */
+  firstNameMatched?: boolean | undefined;
+
+  /**
+   * @generated from field: string local_group = 11;
+   */
+  localGroup: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.LocalGroupStanding local_group_standing = 12;
+   */
+  localGroupStanding: LocalGroupStanding;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.EarlierClaim earlier_claim = 13;
+   */
+  earlierClaim?: EarlierClaim | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.LateCheck.
+ * Use `create(LateCheckSchema)` to create a new message.
+ */
+export declare const LateCheckSchema: GenMessage<LateCheck>;
 
 /**
  * VET: the earlier sign-up that claimed the same number, as the site already
@@ -812,6 +906,14 @@ export declare type ListSignupRequestsResponse = Message<"nwfl.mensa.v1.ListSign
    * @generated from field: repeated nwfl.mensa.v1.SignupRequest requests = 1;
    */
   requests: SignupRequest[];
+
+  /**
+   * The check's answers that came after an approval by hand, not yet seen by
+   * an approver, oldest first. OFFICER_VERIFY on only.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.LateCheck late_checks = 2;
+   */
+  lateChecks: LateCheck[];
 };
 
 /**
@@ -819,6 +921,36 @@ export declare type ListSignupRequestsResponse = Message<"nwfl.mensa.v1.ListSign
  * Use `create(ListSignupRequestsResponseSchema)` to create a new message.
  */
 export declare const ListSignupRequestsResponseSchema: GenMessage<ListSignupRequestsResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.MarkLateCheckSeenRequest
+ */
+export declare type MarkLateCheckSeenRequest = Message<"nwfl.mensa.v1.MarkLateCheckSeenRequest"> & {
+  /**
+   * LateCheck request_id.
+   *
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.MarkLateCheckSeenRequest.
+ * Use `create(MarkLateCheckSeenRequestSchema)` to create a new message.
+ */
+export declare const MarkLateCheckSeenRequestSchema: GenMessage<MarkLateCheckSeenRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.MarkLateCheckSeenResponse
+ */
+export declare type MarkLateCheckSeenResponse = Message<"nwfl.mensa.v1.MarkLateCheckSeenResponse"> & {
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.MarkLateCheckSeenResponse.
+ * Use `create(MarkLateCheckSeenResponseSchema)` to create a new message.
+ */
+export declare const MarkLateCheckSeenResponseSchema: GenMessage<MarkLateCheckSeenResponse>;
 
 /**
  * @generated from message nwfl.mensa.v1.ApproveSignupRequest
@@ -832,7 +964,8 @@ export declare type ApproveSignupRequest = Message<"nwfl.mensa.v1.ApproveSignupR
   /**
    * VET fix 1: the approver confirmed with the member (an email mismatch),
    * resolved the earlier claim (a duplicate claim) or confirmed the membership
-   * another way (a check that ended in an error or did not find the person).
+   * another way (a check that ended in an error, did not find the person or,
+   * OFFICER_VERIFY on, has not answered in 24 hours).
    * Needed to approve any of them; the audit records it. Ignored for every
    * other outcome.
    *
@@ -1895,7 +2028,9 @@ export declare const MembershipService: GenService<{
    * mismatch; anything else is FAILED_PRECONDITION: reject or reopen it. VET
    * fix 1: an email mismatch, a duplicate claim, or a check that ended in an
    * error or did not find the person, is approved only with confirmed_warning
-   * set; without it, FAILED_PRECONDITION, and nothing changes.
+   * set; without it, FAILED_PRECONDITION, and nothing changes. OFFICER_VERIFY
+   * on: so is one the check has not answered, and not in its first 24 hours
+   * (SignupRequest awaiting_check).
    *
    * @generated from rpc nwfl.mensa.v1.MembershipService.ApproveSignup
    */
@@ -1911,6 +2046,18 @@ export declare const MembershipService: GenService<{
     methodKind: "unary";
     input: typeof RejectSignupRequestSchema;
     output: typeof RejectSignupResponseSchema;
+  },
+  /**
+   * Approvers only (and the Admin), never about themselves: takes a LateCheck
+   * off the approvers' list. It changes nothing else, and the answer stays on
+   * file with who saw it. None waiting to be seen: NOT_FOUND.
+   *
+   * @generated from rpc nwfl.mensa.v1.MembershipService.MarkLateCheckSeen
+   */
+  markLateCheckSeen: {
+    methodKind: "unary";
+    input: typeof MarkLateCheckSeenRequestSchema;
+    output: typeof MarkLateCheckSeenResponseSchema;
   },
   /**
    * Accounts with member-level standing or past it: for removal and the yearly re-check.
@@ -1960,6 +2107,8 @@ export declare const MembershipService: GenService<{
     output: typeof ConfirmMemberResponseSchema;
   },
   /**
+   * Not a sign-up the check has not answered in its first 24 hours
+   * (FAILED_PRECONDITION), as ApproveSignup.
    * Admin or Webmaster only. Member-level reading for an invited affiliate,
    * with the verifier's other-group result as its verification when there is
    * one, and the grantor's attestation otherwise. OFFICER-VERIFY (switched

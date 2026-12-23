@@ -270,7 +270,8 @@ describe(`${PKG}: the membership verifier`, () => {
     const message = (name: string) => allMessages().find((m) => m.typeName === `${PKG}.${name}`);
     // OFFICER-VERIFY: then the check's first-name answer and local group, what an approver may do by hand, and
     // (ruling 3) whether it is an approved member's fresh check held for an approver. SIGNUP-RETRY: which try it is.
-    expect(fieldNames(message('SignupRequest')).slice(-10)).toEqual(['first_name', 'last_name', 'membership_number', 'first_name_matched', 'local_group', 'local_group_standing', 'hand_approval', 'fresh_check', 'try_number', 'tries_allowed']);
+    // Whether the check may still answer.
+    expect(fieldNames(message('SignupRequest')).slice(-11)).toEqual(['first_name', 'last_name', 'membership_number', 'first_name_matched', 'local_group', 'local_group_standing', 'hand_approval', 'fresh_check', 'try_number', 'tries_allowed', 'awaiting_check']);
     expect(fieldNames(message('RejectedSignup')).slice(-3)).toEqual(['first_name', 'last_name', 'membership_number']);
     expect(fieldNames(message('SubmitSignupRequest'))).toEqual(['last_name', 'membership_number', 'first_name', 'retry_of']);
     // SIGNUP-RETRY: the owner learns that a try was not confirmed and how many are left, never which detail or why.

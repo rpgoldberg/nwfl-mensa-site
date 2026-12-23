@@ -1,0 +1,110 @@
+// The approvers' queue as the page says it, the API scripted: a sign-up the membership check has not answered
+// has no Approve button in its first day; after that Approve needs the box; an answer that came after an approval by
+// hand is shown with what it said, and a button that takes it off the list. Every person is made up.
+import { experimental_AstroContainer as AstroContainer } from 'astro/container';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+
+const fake = vi.hoisted(() => ({ queue: {} as object, approve: (): Promise<void> => Promise.resolve(), seen: vi.fn<(as: unknown, id: string) => Promise<void>>(() => Promise.resolve()) }));
+vi.mock('../../src/lib/auth/flow', async (actual) => ({ ...(await actual<object>()), runtimeDeps: () => ({}) }));
+vi.mock('../../src/lib/api/membership', async (actual) => ({
+  ...(await actual<object>()),
+  sessionReader: () => ({ reader: { bearer: 'x' }, lapsed: false }),
+  membershipApi: () => ({ signupQueue: () => Promise.resolve(fake.queue), listRejectedSignups: () => Promise.resolve([]), approveSignup: () => fake.approve(), markLateCheckSeen: fake.seen }),
+}));
+import { DecisionRefused, type LateCheck, type PendingSignup } from '../../src/lib/api/membership';
+import SignUps from '../../src/pages/officer-area/sign-ups.astro';
+
+const ID = '6a1f0c8e-1b2c-4d3e-8f40-5a6b7c8d9e0f';
+const session = { sid: 's', name: 'Sunny Madeup', groups: ['nwfl-admin'], enrolee: true, officer: true, exp: 4102444800 };
+const SIGNUP: PendingSignup = { requestId: ID, displayName: 'Wren Waiting', email: 'wren@example.org', firstName: 'Wren', lastName: 'Waiting', membershipNumber: '000033001', route: 'signup', verification: 'unchecked', handApproval: 'open' };
+const LATE: LateCheck = { requestId: ID, displayName: 'Toni Latecheck', email: 'toni@example.org', firstName: 'Toni', lastName: 'Latecheck', membershipNumber: '000033002', approvedAt: new Date('2026-12-20T18:00:00Z'), verification: 'not_found', reportedOn: '2026-12-21' };
+
+let container: AstroContainer;
+beforeAll(async () => {
+  container = await AstroContainer.create();
+});
+async function open(queue: { requests?: PendingSignup[]; lateChecks?: LateCheck[] }, form?: Record<string, string>) {
+  fake.queue = { requests: [], lateChecks: [], ...queue };
+  const url = 'https://example.org/officer-area/sign-ups';
+  const request = form === undefined ? new Request(url) : new Request(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form) });
+  const res = await container.renderToResponse(SignUps, { request, locals: { session } as never });
+  const html = await res.text();
+  const main = /<main[^>]*>([\s\S]*)<\/main>/.exec(html)?.[1] ?? html;
+  return { status: res.status, location: res.headers.get('location'), main, text: main.replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim() };
+}
+const buttons = (main: string) => [...main.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
+
+describe('a sign-up the check has not answered', () => {
+  it.each(['open', 'needs_check'] as const)('in its first day: says so, with no Approve button and no box (%s)', async (handApproval) => {
+    const { text, main } = await open({ requests: [{ ...SIGNUP, handApproval, awaitingCheck: true }] });
+    expect(text).toContain('The membership check has not answered yet. It usually takes a few minutes.');
+    expect(buttons(main)).toEqual(['Reject']);
+    expect(main).not.toContain('type="checkbox"');
+    expect(text).not.toMatch(/Cannot be approved yet|reject it, and/);
+  });
+
+  it('after its first day: Approve, with a box that must be ticked and a warning', async () => {
+    const { text, main } = await open({ requests: [SIGNUP] });
+    expect(text).toContain('Before approving: The membership check has still not answered. Approve this sign-up only if you know this person is a member.');
+    expect(main).toMatch(/<input type="checkbox"[^>]*name="confirmed"[^>]*required/);
+    expect(text).toContain('I know this person is a member.');
+    expect(buttons(main)).toEqual(['Approve', 'Reject']);
+  });
+
+  it('with the officer check off (the API says nothing by hand): as before, no warning and no box', async () => {
+    const plain = { ...SIGNUP };
+    delete plain.handApproval;
+    const { text, main } = await open({ requests: [plain] });
+    expect(text).not.toContain('Before approving');
+    expect(main).not.toContain('type="checkbox"');
+    expect(buttons(main)).toEqual(['Approve', 'Reject']);
+  });
+
+  it('says why an approval was refused: the check has not answered, or the box was not ticked', async () => {
+    fake.approve = () => Promise.reject(new DecisionRefused('closed'));
+    const form = { decision: 'approve', request: ID };
+    const early = await open({ requests: [{ ...SIGNUP, awaitingCheck: true }] }, form);
+    expect(early.status).toBe(409);
+    expect(early.text).toContain('Nothing was changed: the membership check has not answered yet, so this sign-up cannot be approved now.');
+    expect((await open({ requests: [{ ...SIGNUP, awaitingCheck: true }] }, { ...form, confirmed: 'yes' })).text).toContain('the membership check has not answered yet, so');
+    expect((await open({ requests: [SIGNUP] }, form)).text).toContain('Nothing was changed: tick the box by the warning');
+  });
+});
+
+describe('an answer that came after an approval by hand', () => {
+  it('is shown with who, when it was approved and what the check said, and that nothing changed', async () => {
+    const { text, main } = await open({ lateChecks: [LATE] });
+    expect(text).toContain('Answers that came after an approval');
+    expect(text).toContain('Toni Latecheck toni@example.org');
+    expect(text).toContain('Approved on December 20, 2026');
+    expect(text).toContain('Not confirmed by the membership verification service, on December 21, 2026');
+    expect(text).toContain('Their account has not changed.');
+    expect(text).toContain('Ask this person about their membership. If they are not a member, tell the Admin, who can end their access.');
+    expect(buttons(main)).toEqual(['I have seen this']);
+  });
+
+  it('that confirms the person asks for nothing more', async () => {
+    const { text } = await open({ lateChecks: [{ ...LATE, verification: 'verified_local', firstNameMatched: true, localGroup: 'Northwest Florida Mensa', localGroupStanding: 'chapter' }] });
+    expect(text).toContain('Local group Northwest Florida Mensa (this chapter)');
+    expect(text).not.toContain('Ask this person');
+  });
+
+  it('for a duplicate claim names the earlier one with its email', async () => {
+    const { text } = await open({ lateChecks: [{ ...LATE, verification: 'duplicate_claim', earlierClaim: { displayName: 'Ann First', email: 'first@example.org', firstName: 'Ann' } }] });
+    expect(text).toContain('The earlier claim Ann First first@example.org');
+  });
+
+  it('shows no such section when there is none', async () => {
+    expect((await open({})).text).not.toContain('Answers that came after');
+  });
+
+  it('is taken off the list by its button, which goes back to the list', async () => {
+    const done = await open({ lateChecks: [LATE] }, { decision: 'seen', request: ID });
+    expect([done.status, done.location]).toEqual([303, '/officer-area/sign-ups']);
+    expect(fake.seen).toHaveBeenCalledWith({ bearer: 'x' }, ID);
+    fake.seen.mockRejectedValueOnce(new DecisionRefused('own'));
+    expect((await open({ lateChecks: [LATE] }, { decision: 'seen', request: ID })).text).toContain('Nothing was changed: no one clears the answer about themselves.');
+    fake.seen.mockRejectedValueOnce(new DecisionRefused('closed'));
+    expect((await open({}, { decision: 'seen', request: ID })).text).toContain('Nothing was changed: another approver has already cleared this answer.');
+  });
+});

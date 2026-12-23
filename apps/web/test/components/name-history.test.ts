@@ -65,7 +65,7 @@ describe("the Admin's member records", () => {
 describe("the approvers' queue, two claims on one number", () => {
   const claim = (earlierClaim: EarlierClaim) => {
     const signup: PendingSignup = { requestId: ID, displayName: 'Ann Secondclaim', email: 'second@example.org', route: 'signup', verification: 'duplicate_claim', verifiedOn: '2026-12-21', earlierClaim };
-    api.current = { listSignupRequests: () => Promise.resolve([signup]), listRejectedSignups: () => Promise.resolve([]) };
+    api.current = { signupQueue: () => Promise.resolve({ requests: [signup], lateChecks: [] }), listRejectedSignups: () => Promise.resolve([]) };
     return open(SignUps, '/officer-area/sign-ups', ADMIN);
   };
   const FIRST = { displayName: 'Ann Signin', email: 'first@example.org', firstName: 'Zed', lastName: 'Zero', membershipNumber: '000033001' };

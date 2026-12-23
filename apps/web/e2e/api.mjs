@@ -736,7 +736,14 @@ const SIGNUP_QUEUE = [
   { requestId: 'b1000000-0000-4000-8000-000000000009', firstName: 'Lou', lastName: 'Unlisted', membershipNumber: '000011009', sub: '00000000-0000-4000-8000-0000000001e9', displayName: 'Lou Unlisted', email: 'lou@example.org', route: AccountRoute.SIGNUP, verification: Verification.VERIFIED_LOCAL, verifiedOn: { year: 2026, month: 11, day: 6 }, createdAt: new Date('2026-11-06T16:00:00Z'), firstNameMatched: false, localGroup: 'Atlantis Mensa', localGroupStanding: LocalGroupStanding.GUEST_UNLISTED, handApproval: HandApproval.AS_GUEST },
   // SITE-ERROR-CONFIRM: a plain sign-up whose check could not be completed (approved only with the box ticked).
   { requestId: 'b1000000-0000-4000-8000-00000000000a', firstName: 'Remy', lastName: 'Incomplete', membershipNumber: '000011010', sub: '00000000-0000-4000-8000-0000000001ea', displayName: 'Remy Incomplete', email: 'remy@example.org', route: AccountRoute.SIGNUP, verification: Verification.ERROR, verifiedOn: { year: 2026, month: 11, day: 7 }, createdAt: new Date('2026-11-07T15:00:00Z') },
+  // Two the check has not answered: one in its first day, and one past it (approved only with the box ticked).
+  { requestId: 'b1000000-0000-4000-8000-00000000000b', firstName: 'Wren', lastName: 'Waiting', membershipNumber: '000011011', sub: '00000000-0000-4000-8000-0000000001eb', displayName: 'Wren Waiting', email: 'wren@example.org', route: AccountRoute.SIGNUP, verification: Verification.UNCHECKED, createdAt: new Date('2026-11-08T15:00:00Z'), handApproval: HandApproval.OPEN, awaitingCheck: true },
+  { requestId: 'b1000000-0000-4000-8000-00000000000c', firstName: 'Zuri', lastName: 'Unanswered', membershipNumber: '000011012', sub: '00000000-0000-4000-8000-0000000001ec', displayName: 'Zuri Unanswered', email: 'zuri@example.org', route: AccountRoute.SIGNUP, verification: Verification.UNCHECKED, createdAt: new Date('2026-11-08T16:00:00Z'), handApproval: HandApproval.OPEN },
 ];
+/** An answer that came after an approval by hand (e2e/stand-in.ts LATE_CHECK); a sign-in's own clearing, by the token's jti. */
+const LATE_CHECK = { requestId: 'b2000000-0000-4000-8000-000000000001', displayName: 'Toni Latecheck', email: 'toni@example.org', firstName: 'Toni', lastName: 'Latecheck', membershipNumber: '000055001', approvedAt: timestampFromDate(new Date('2026-11-09T15:00:00Z')), verification: Verification.NOT_FOUND, reportedOn: { year: 2026, month: 11, day: 10 } };
+/** @type {Set<string>} */
+const LATE_SEEN = new Set();
 /** REOPEN: rejected sign-ups, newest first; the first three are reopened by one browser project each (e2e/stand-in.ts REJECTED). */
 const REJECTED = [
   { requestId: 'c1000000-0000-4000-8000-000000000001', firstName: 'Ari', lastName: 'Example', membershipNumber: '000022001', sub: '00000000-0000-4000-8000-0000000000e1', displayName: 'Ari Example', email: 'ari@example.org', verification: Verification.NOT_FOUND, verifiedOn: { year: 2026, month: 11, day: 3 }, rejectedAt: new Date('2026-11-04T18:00:00Z') },
@@ -876,6 +883,9 @@ function decide(person, id, approve, confirmedWarning = false) {
     throw new ConnectError('an invited sign-up is approved only once the membership check confirmed it', Code.FailedPrecondition);
   }
   if (approve && request.handApproval === undefined && request.verification === Verification.VERIFIED_OTHER_GROUP) throw new ConnectError('an other-group member is not approved', Code.FailedPrecondition);
+  // As the API: not in its first day, and after that only confirmed.
+  if (approve && request.awaitingCheck) throw new ConnectError('the membership check has not answered yet: wait for it', Code.FailedPrecondition);
+  if (approve && !confirmedWarning && request.verification === Verification.UNCHECKED && request.handApproval !== undefined) throw new ConnectError('approve with confirmed_warning', Code.FailedPrecondition);
   // VET fix 1: as the API, an email mismatch, a duplicate claim or (SITE-ERROR-CONFIRM) a check
   // that ended in an error or did not confirm the person, only with the approver's confirmation.
   if (approve && !confirmedWarning && [Verification.EMAIL_MISMATCH, Verification.DUPLICATE_CLAIM, Verification.ERROR, Verification.NOT_FOUND].includes(request.verification)) {
@@ -1076,6 +1086,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       // NAME-HISTORY: which name the check confirmed is for these two alone, as in the API.
       const historyReader = groups.includes('nwfl-admin') || groups.includes('nwfl-office-membership');
       return {
+        lateChecks: LATE_SEEN.has(session) ? [] : [LATE_CHECK],
         // The subject stays here: the API never sends it.
         requests: SIGNUP_QUEUE.filter((r) => !decided.has(r.requestId)).map((r) => ({
           requestId: r.requestId,
@@ -1092,6 +1103,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
           ...(r.firstNameMatched !== undefined ? { firstNameMatched: r.firstNameMatched } : {}),
           ...(r.localGroup !== undefined ? { localGroup: r.localGroup, localGroupStanding: r.localGroupStanding } : {}),
           ...(r.handApproval !== undefined ? { handApproval: r.handApproval } : {}),
+          awaitingCheck: r.awaitingCheck === true,
           ...(r.earlierClaim
             ? {
                 earlierClaim: {
@@ -1123,6 +1135,12 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
     approveSignup: async (req, ctx) => {
       decide(await approverOf(ctx), req.requestId, true, req.confirmedWarning);
       return { account: { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP } };
+    },
+    markLateCheckSeen: async (req, ctx) => {
+      const { session } = await approverOf(ctx);
+      if (req.requestId !== LATE_CHECK.requestId || LATE_SEEN.has(session)) throw new ConnectError('no answer waiting to be seen', Code.NotFound);
+      LATE_SEEN.add(session);
+      return {};
     },
     rejectSignup: async (req, ctx) => {
       decide(await approverOf(ctx), req.requestId, false);

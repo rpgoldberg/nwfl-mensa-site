@@ -196,6 +196,32 @@ message SignupRequest {
   // they have. Both 0 for a fresh check.
   int32 try_number = 17;
   int32 tries_allowed = 18;
+  // The membership check has not answered and the sign-up is less than 24
+  // hours old: ApproveSignup refuses it, whatever is sent. Later, still
+  // unanswered (verification UNCHECKED, OFFICER_VERIFY on), it is approved only
+  // with confirmed_warning. False while OFFICER_VERIFY is off.
+  bool awaiting_check = 19;
+}
+
+// An answer of the membership check that came after an approver had approved
+// the sign-up without it. It changed nothing: not the sign-up's check, not the
+// account. Shown to the approvers until one of them has seen it.
+message LateCheck {
+  string request_id = 1;
+  string display_name = 2;
+  string email = 3;
+  // The names and the number as the member's profile holds them now.
+  string first_name = 4;
+  string last_name = 5;
+  string membership_number = 6;
+  google.protobuf.Timestamp approved_at = 7;
+  // What the check answered, and the day: as SignupRequest has them.
+  Verification verification = 8;
+  Date reported_on = 9;
+  optional bool first_name_matched = 10;
+  string local_group = 11;
+  LocalGroupStanding local_group_standing = 12;
+  EarlierClaim earlier_claim = 13;
 }
 
 // OFFICER-VERIFY (switched on): what an approver may do with a sign-up by hand.
@@ -412,9 +438,15 @@ service MembershipService {
   // mismatch; anything else is FAILED_PRECONDITION: reject or reopen it. VET
   // fix 1: an email mismatch, a duplicate claim, or a check that ended in an
   // error or did not find the person, is approved only with confirmed_warning
-  // set; without it, FAILED_PRECONDITION, and nothing changes.
+  // set; without it, FAILED_PRECONDITION, and nothing changes. OFFICER_VERIFY
+  // on: so is one the check has not answered, and not in its first 24 hours
+  // (SignupRequest awaiting_check).
   rpc ApproveSignup(ApproveSignupRequest) returns (ApproveSignupResponse);
   rpc RejectSignup(RejectSignupRequest) returns (RejectSignupResponse);
+  // Approvers only (and the Admin), never about themselves: takes a LateCheck
+  // off the approvers' list. It changes nothing else, and the answer stays on
+  // file with who saw it. None waiting to be seen: NOT_FOUND.
+  rpc MarkLateCheckSeen(MarkLateCheckSeenRequest) returns (MarkLateCheckSeenResponse);
   // Accounts with member-level standing or past it: for removal and the yearly re-check.
   rpc ListMembers(ListMembersRequest) returns (ListMembersResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -434,6 +466,8 @@ service MembershipService {
   // member, which dates its verification today (a lapsed account becomes a
   // member again). No one confirms themselves.
   rpc ConfirmMember(ConfirmMemberRequest) returns (ConfirmMemberResponse);
+  // Not a sign-up the check has not answered in its first 24 hours
+  // (FAILED_PRECONDITION), as ApproveSignup.
   // Admin or Webmaster only. Member-level reading for an invited affiliate,
   // with the verifier's other-group result as its verification when there is
   // one, and the grantor's attestation otherwise. OFFICER-VERIFY (switched
@@ -535,13 +569,24 @@ message ListSignupRequestsRequest {}
 
 message ListSignupRequestsResponse {
   repeated SignupRequest requests = 1;
+  // The check's answers that came after an approval by hand, not yet seen by
+  // an approver, oldest first. OFFICER_VERIFY on only.
+  repeated LateCheck late_checks = 2;
 }
+
+message MarkLateCheckSeenRequest {
+  // LateCheck request_id.
+  string request_id = 1;
+}
+
+message MarkLateCheckSeenResponse {}
 
 message ApproveSignupRequest {
   string request_id = 1;
   // VET fix 1: the approver confirmed with the member (an email mismatch),
   // resolved the earlier claim (a duplicate claim) or confirmed the membership
-  // another way (a check that ended in an error or did not find the person).
+  // another way (a check that ended in an error, did not find the person or,
+  // OFFICER_VERIFY on, has not answered in 24 hours).
   // Needed to approve any of them; the audit records it. Ignored for every
   // other outcome.
   bool confirmed_warning = 2;

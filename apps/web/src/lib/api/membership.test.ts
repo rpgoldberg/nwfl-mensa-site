@@ -1028,6 +1028,39 @@ describe('grpcMembership: MEMBERS-PAGE', () => {
     expect((await api.listSignupRequests(PERSON)).map((r) => r.earlierClaim)).toEqual([{ ...read, nameChanged: { confirmedName: 'Kai Before' } }, { ...read, nameChanged: {} }]);
   });
 
+  it('Reads that a sign-up still waits for its check, and the answers that came after an approval; marks one seen', async () => {
+    const approvedAt = new Date('2026-12-20T18:00:00Z');
+    const seen: string[] = [];
+    const pending = { requestId: ID, displayName: 'Lee Example', email: 'lee@example.org', route: AccountRoute.SIGNUP, verification: Verification.UNCHECKED };
+    const who = { requestId: ID, displayName: 'Kai Example', email: 'kai@example.org' };
+    const server = await grpcServer((router) =>
+      router.service(MembershipService, {
+        listSignupRequests: () => ({
+          requests: [{ ...pending, awaitingCheck: true }, pending],
+          lateChecks: [
+            { ...who, lastName: 'Example', approvedAt: timestampFromDate(approvedAt), verification: Verification.VERIFIED_LOCAL, reportedOn: { year: 2026, month: 12, day: 21 }, firstNameMatched: false, localGroup: 'Madeup Mensa', localGroupStanding: LocalGroupStanding.GUEST },
+            { ...who, verification: Verification.DUPLICATE_CLAIM, earlierClaim: { displayName: 'Ann First', email: 'first@example.org' } },
+          ],
+        }),
+        markLateCheckSeen: (req) => {
+          seen.push(req.requestId);
+          if (seen.length > 1) throw new ConnectError('none waiting', Code.NotFound);
+          return {};
+        },
+      }),
+    );
+    const api = grpcMembership(config(server.url), () => {});
+    const { requests, lateChecks } = await api.signupQueue(PERSON);
+    expect(requests.map((r) => r.awaitingCheck)).toEqual([true, undefined]);
+    expect(lateChecks).toEqual([
+      { ...who, lastName: 'Example', approvedAt, verification: 'verified_local', reportedOn: '2026-12-21', firstNameMatched: false, localGroup: 'Madeup Mensa', localGroupStanding: 'guest' },
+      { ...who, verification: 'duplicate_claim', earlierClaim: { displayName: 'Ann First', email: 'first@example.org' } },
+    ]);
+    await api.markLateCheckSeen(PERSON, ID);
+    await expect(api.markLateCheckSeen(PERSON, ID)).rejects.toBeInstanceOf(DecisionRefused);
+    expect(seen).toEqual([ID, ID]);
+  });
+
   it("NAME-HISTORY: reads the day's limit on a change, and on a fresh check with another name, as too many", async () => {
     const limit = () => {
       throw new ConnectError('a name is changed at most 5 times a day', Code.ResourceExhausted);

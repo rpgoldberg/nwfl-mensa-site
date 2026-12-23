@@ -1,0 +1,207 @@
+// Through the API, with the officer check on. A sign-up the membership check has not answered:
+//   WAIT    is not approved for its first 24 hours, whatever is sent, nor granted; after that only with the confirmation.
+//   LATE    a report that arrives after such an approval is kept and shown to the approvers with its answer, and
+//           changes nothing by itself: not the sign-up, not the account, not the person's reading or officer tools.
+//   SEEN    an approver takes it off their list; never the person's own; no one but an approver reads or clears one.
+//   ERASED  with the person's record, and with the removal of the account.
+// Switched off, all is as before. Every person is made up.
+import { type Client, Code, ConnectError } from '@connectrpc/connect';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { VerifiedToken } from '../../src/auth/caller.js';
+import { LocalGroupStanding, MemberStatus, MembershipService, OfficerTools, Verification } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
+import { ClaimReleaseKind, MembershipVerifierService, VerificationOutcome } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
+import { type Api, PEOPLE, as, dump, startApi } from '../helpers/api.js';
+import { live } from '../helpers/pg.js';
+import { seedAccount } from '../helpers/standing.js';
+
+const CHAPTER = 'Northwest Florida Mensa';
+const ADMIN = as('admin-token');
+const APPROVER = as('approver-token');
+const VERIFIER = as('verifier-token');
+
+describe.skipIf(!live)('A sign-up the membership check has not answered', () => {
+  let on: Api;
+  let off: Api;
+  let n = 0;
+
+  const m = (api: Api): Client<typeof MembershipService> => api.client(MembershipService);
+  const v = (api: Api): Client<typeof MembershipVerifierService> => api.client(MembershipVerifierService);
+  const code = async (call: Promise<unknown>): Promise<Code | 'ok'> => call.then(() => 'ok' as const, (error: unknown) => ConnectError.from(error).code);
+
+  const signUp = async (api: Api, groups: string[] = ['nwfl-users']) => {
+    n += 1;
+    const token = `lc-${n}-token`;
+    const who: VerifiedToken = { client: 'site', subject: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, groups, scopes: [], name: `Late Sample ${n}`, email: `late${n}@example.org` };
+    PEOPLE[token] = who;
+    const { requestId: id } = await m(api).submitSignup({ firstName: 'Ann', lastName: `Late${n}`, membershipNumber: String(660_000_000 + n) }, as(token));
+    return { id, sub: who.subject, me: as(token), last: `Late${n}` };
+  };
+  /** The sign-up as it stands a day and a minute later. */
+  const aDayLater = (api: Api, id: string) => api.pool.query(`UPDATE signup_request SET created_at = created_at - interval '24 hours 1 minute' WHERE id = $1`, [id]);
+  const approvedUnanswered = async (api: Api, groups?: string[]) => {
+    const p = await signUp(api, groups);
+    await aDayLater(api, p.id);
+    await m(api).approveSignup({ requestId: p.id, confirmedWarning: true }, APPROVER);
+    return p;
+  };
+  const queued = async (api: Api, id: string) => (await m(api).listSignupRequests({}, APPROVER)).requests.find((r) => r.requestId === id);
+  const late = async (api: Api, id: string, who = APPROVER) => (await m(api).listSignupRequests({}, who)).lateChecks.find((r) => r.requestId === id);
+  const stored = async (api: Api, p: { id: string; sub: string }) => ({
+    signup: (await api.pool.query<{ row: unknown }>(`SELECT to_jsonb(s) AS row FROM signup_request s WHERE id = $1`, [p.id])).rows[0]?.row,
+    account: (await api.pool.query<{ row: unknown }>(`SELECT to_jsonb(a) AS row FROM member_account a WHERE sub = $1`, [p.sub])).rows[0]?.row,
+  });
+  const audited = async (api: Api, id: string) => (await api.pool.query<{ action: string; to_state: string | null }>(`SELECT action, to_state FROM audit_event WHERE subject_id = $1 ORDER BY id`, [id])).rows.map((r) => [r.action, r.to_state]);
+
+  beforeAll(async () => {
+    on = await startApi('nwfl_late_on', { officerVerify: true });
+    off = await startApi('nwfl_late_off');
+    for (const sub of ['sub-admin', 'sub-approver']) await seedAccount(on.pool, { sub, check: { localGroup: CHAPTER } });
+  });
+  afterAll(async () => {
+    for (const token of Object.keys(PEOPLE).filter((t) => t.startsWith('lc-'))) delete PEOPLE[token];
+    await on?.close();
+    await off?.close();
+  });
+
+  describe('WAIT', () => {
+    it('for its first 24 hours it is not approved, confirmed or not, nor granted, by an approver or the Admin; the queue says why', async () => {
+      const p = await signUp(on);
+      const before = await stored(on, p);
+      expect(await queued(on, p.id)).toMatchObject({ verification: Verification.UNCHECKED, awaitingCheck: true });
+      for (const who of [APPROVER, ADMIN]) for (const confirmedWarning of [false, true]) expect(await code(m(on).approveSignup({ requestId: p.id, confirmedWarning }, who))).toBe(Code.FailedPrecondition);
+      expect(await code(m(on).grantAffiliate({ subject: p.sub }, ADMIN))).toBe(Code.FailedPrecondition);
+      expect(await stored(on, p)).toEqual(before);
+      // The check answers within the day: then as before, on one click.
+      await v(on).reportVerification({ requestId: p.id, outcome: VerificationOutcome.VERIFIED_LOCAL, localGroup: CHAPTER, firstNameMatched: true }, VERIFIER);
+      expect((await queued(on, p.id))?.awaitingCheck).toBe(false);
+      expect(await code(m(on).approveSignup({ requestId: p.id }, APPROVER))).toBe('ok');
+    });
+
+    it('after that it is approved only with the confirmation, which the record keeps', async () => {
+      const p = await signUp(on);
+      await aDayLater(on, p.id);
+      expect(await queued(on, p.id)).toMatchObject({ verification: Verification.UNCHECKED, awaitingCheck: false });
+      expect(await code(m(on).approveSignup({ requestId: p.id }, APPROVER))).toBe(Code.FailedPrecondition);
+      expect((await m(on).approveSignup({ requestId: p.id, confirmedWarning: true }, APPROVER)).account?.status).toBe(MemberStatus.MEMBER);
+      expect(await audited(on, p.id)).toEqual([['signup', null], ['approve', 'approved'], ['approve_confirmed_unchecked', null]]);
+    });
+
+    it('it may be rejected at any time', async () => {
+      const p = await signUp(on);
+      expect(await code(m(on).rejectSignup({ requestId: p.id }, APPROVER))).toBe('ok');
+    });
+
+    it('an invited one is said to wait too, and is never approved unanswered', async () => {
+      const p = await signUp(on, ['nwfl-users', 'nwfl-invited']);
+      expect((await queued(on, p.id))?.awaitingCheck).toBe(true);
+      await aDayLater(on, p.id);
+      expect((await queued(on, p.id))?.awaitingCheck).toBe(false);
+      expect(await code(m(on).approveSignup({ requestId: p.id, confirmedWarning: true }, APPROVER))).toBe(Code.FailedPrecondition);
+    });
+
+    it('switched off, nothing waits: approved at once, with no confirmation, as before', async () => {
+      const p = await signUp(off);
+      expect((await queued(off, p.id))?.awaitingCheck).toBe(false);
+      expect(await code(m(off).approveSignup({ requestId: p.id }, APPROVER))).toBe('ok');
+      expect(await code(v(off).reportVerification({ requestId: p.id, outcome: VerificationOutcome.NOT_FOUND }, VERIFIER))).toBe(Code.FailedPrecondition);
+    });
+  });
+
+  describe('LATE', () => {
+    it.each([
+      ['not found', { outcome: VerificationOutcome.NOT_FOUND }, Verification.NOT_FOUND, { localGroupStanding: LocalGroupStanding.UNSPECIFIED, localGroup: '' }],
+      ['this chapter', { outcome: VerificationOutcome.VERIFIED_LOCAL, localGroup: CHAPTER, firstNameMatched: true }, Verification.VERIFIED_LOCAL, { localGroupStanding: LocalGroupStanding.CHAPTER, localGroup: CHAPTER, firstNameMatched: true }],
+      ['another group', { outcome: VerificationOutcome.VERIFIED_OTHER_GROUP, localGroup: 'Synthetic Coast Mensa', firstNameMatched: false }, Verification.VERIFIED_OTHER_GROUP, { localGroupStanding: LocalGroupStanding.GUEST_UNLISTED, firstNameMatched: false }],
+      ['another email', { outcome: VerificationOutcome.EMAIL_MISMATCH }, Verification.EMAIL_MISMATCH, {}],
+    ])('an answer after the approval (%s) is kept and shown, and changes nothing by itself', async (_what, report, verification, more) => {
+      const p = await approvedUnanswered(on, ['nwfl-users']);
+      const before = await stored(on, p);
+      const mine = await m(on).getMyAccount({}, p.me);
+      await v(on).reportVerification({ requestId: p.id, ...report }, VERIFIER);
+      expect(await stored(on, p)).toEqual(before);
+      expect(await m(on).getMyAccount({}, p.me)).toEqual(mine);
+      expect(await late(on, p.id)).toMatchObject({
+        displayName: `Late Sample ${n}`, email: `late${n}@example.org`,
+        firstName: 'Ann', lastName: p.last, verification, reportedOn: { year: 2026, month: 10, day: 22 }, ...more,
+      });
+      expect((await audited(on, p.id)).at(-1)).toEqual(['verification_report_late', Verification[verification].toLowerCase()]);
+    });
+
+    it('opens no officer tools, even when it confirms everything', async () => {
+      const p = await signUp(on, ['nwfl-users']);
+      await aDayLater(on, p.id);
+      await m(on).approveSignup({ requestId: p.id, confirmedWarning: true }, APPROVER);
+      const token = Object.keys(PEOPLE).find((t) => PEOPLE[t]?.subject === p.sub) as string;
+      PEOPLE[token] = { ...(PEOPLE[token] as VerifiedToken), groups: ['nwfl-users', 'nwfl-officers'] };
+      expect((await m(on).getMyAccount({}, p.me)).officerTools).toBe(OfficerTools.AWAITING_CHECK);
+      await v(on).reportVerification({ requestId: p.id, outcome: VerificationOutcome.VERIFIED_LOCAL, localGroup: CHAPTER, firstNameMatched: true }, VERIFIER);
+      expect((await m(on).getMyAccount({}, p.me)).officerTools).toBe(OfficerTools.AWAITING_CHECK);
+    });
+
+    it('a duplicate claim shows the earlier claim beside it, with its email', async () => {
+      const first = await signUp(on);
+      const p = await approvedUnanswered(on);
+      await v(on).reportVerification({ requestId: p.id, outcome: VerificationOutcome.DUPLICATE_CLAIM, conflictingRequestId: first.id }, VERIFIER);
+      expect((await late(on, p.id))?.earlierClaim).toMatchObject({ lastName: first.last, email: `late${n - 1}@example.org`, closed: false });
+      // It is on no other list.
+      expect(await queued(on, p.id)).toBeUndefined();
+    });
+
+    it('the same report again is answered OK and kept once; another answer is refused; the claim is released with the account', async () => {
+      const p = await approvedUnanswered(on);
+      const report = { requestId: p.id, outcome: VerificationOutcome.VERIFIED_LOCAL, localGroup: CHAPTER, firstNameMatched: true };
+      for (let i = 0; i < 2; i += 1) expect(await code(v(on).reportVerification(report, VERIFIER))).toBe('ok');
+      expect((await audited(on, p.id)).filter(([a]) => a === 'verification_report_late')).toHaveLength(1);
+      expect(await code(v(on).reportVerification({ ...report, outcome: VerificationOutcome.NOT_FOUND }, VERIFIER))).toBe(Code.FailedPrecondition);
+      await m(on).removeMember({ subject: p.sub }, APPROVER);
+      const { released } = await v(on).listReleasedClaims({}, VERIFIER);
+      expect(released.find((r) => r.requestId === p.id)?.kind).toBe(ClaimReleaseKind.ACCOUNT_DELETED);
+    });
+
+    it('is refused, as before, for a sign-up rejected, or whose account was removed or erased since', async () => {
+      const rejected = await signUp(on);
+      await m(on).rejectSignup({ requestId: rejected.id }, APPROVER);
+      const removed = await approvedUnanswered(on);
+      await m(on).removeMember({ subject: removed.sub }, APPROVER);
+      const erased = await approvedUnanswered(on);
+      await m(on).eraseSignup({ requestId: erased.id }, ADMIN);
+      for (const p of [rejected, removed, erased]) expect(await code(v(on).reportVerification({ requestId: p.id, outcome: VerificationOutcome.NOT_FOUND }, VERIFIER))).toBe(Code.FailedPrecondition);
+      expect((await on.pool.query(`SELECT 1 FROM signup_late_check WHERE request_id = ANY($1::uuid[])`, [[rejected.id, removed.id, erased.id]])).rowCount).toBe(0);
+    });
+  });
+
+  describe('SEEN', () => {
+    it('an approver takes it off the list, once; the answer stays on file with who saw it', async () => {
+      const p = await approvedUnanswered(on);
+      await v(on).reportVerification({ requestId: p.id, outcome: VerificationOutcome.NOT_FOUND }, VERIFIER);
+      const before = await stored(on, p);
+      expect(await code(m(on).markLateCheckSeen({ requestId: p.id }, p.me))).toBe(Code.PermissionDenied);
+      await m(on).markLateCheckSeen({ requestId: p.id }, APPROVER);
+      expect(await late(on, p.id)).toBeUndefined();
+      expect(await stored(on, p)).toEqual(before);
+      expect((await on.pool.query(`SELECT outcome, seen_by_sub FROM signup_late_check WHERE request_id = $1`, [p.id])).rows).toEqual([{ outcome: 'not_found', seen_by_sub: 'sub-approver' }]);
+      expect((await audited(on, p.id)).at(-1)).toEqual(['late_check_seen', null]);
+      expect(await code(m(on).markLateCheckSeen({ requestId: p.id }, ADMIN))).toBe(Code.NotFound);
+      expect(await code(m(on).markLateCheckSeen({ requestId: 'x' }, ADMIN))).toBe(Code.InvalidArgument);
+    });
+
+    it('no one clears the answer about themselves', async () => {
+      const p = await approvedUnanswered(on);
+      await v(on).reportVerification({ requestId: p.id, outcome: VerificationOutcome.NOT_FOUND }, VERIFIER);
+      PEOPLE['lc-self-token'] = { client: 'site', subject: p.sub, groups: ['nwfl-admin'], scopes: [] };
+      // The Admin's power needs a full check; given one here by hand, to reach the rule itself.
+      await on.pool.query(`UPDATE signup_request SET verification = 'verified_local', verified_on = '2026-10-01', first_name_matched = true, local_group = $2 WHERE id = $1`, [p.id, CHAPTER]);
+      expect(await code(m(on).markLateCheckSeen({ requestId: p.id }, as('lc-self-token')))).toBe(Code.PermissionDenied);
+      expect(await code(m(on).markLateCheckSeen({ requestId: p.id }, ADMIN))).toBe('ok');
+    });
+  });
+
+  it.each(['erase', 'remove'] as const)('ERASED: %s takes the late answer with the rest', async (how) => {
+    const p = await approvedUnanswered(on);
+    await v(on).reportVerification({ requestId: p.id, outcome: VerificationOutcome.VERIFIED_OTHER_GROUP, localGroup: 'Synthetic Coast Mensa' }, VERIFIER);
+    if (how === 'erase') await m(on).eraseSignup({ requestId: p.id }, ADMIN);
+    else await m(on).removeMember({ subject: p.sub }, APPROVER);
+    expect((await on.pool.query(`SELECT 1 FROM signup_late_check WHERE request_id = $1`, [p.id])).rowCount).toBe(0);
+    expect(dump(await m(on).listSignupRequests({}, APPROVER))).not.toContain(p.id);
+  });
+});

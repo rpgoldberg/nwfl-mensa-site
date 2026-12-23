@@ -54,6 +54,10 @@
 //                             answered OK, decided since or not; another
 //                             outcome stays FAILED_PRECONDITION, and a sign-up
 //                             that is gone NOT_FOUND (the table on the RPC).
+//                             switched on: the report of a sign-up
+//                             approved by hand before its check answered is
+//                             kept apart for the approvers (late-check.ts) and
+//                             changes neither the sign-up nor the account.
 //   ListReleasedClaims        VET: the released claims after a cursor, oldest
 //                             first, a hundred at most: sign-up ids, kinds and
 //                             times only (0027 records them append-only, in
@@ -72,6 +76,7 @@ import type { OfficerVerify } from '../auth/config.js';
 import { confirmsMember } from '../auth/standing-policy.js';
 import { LocalGroupStanding } from '../gen/nwfl/mensa/v1/membership_pb.js';
 import { approveAccount } from './approve.js';
+import { keepLateAnswer } from './late-check.js';
 import { localStanding } from './local-group.js';
 
 export interface VerifierDeps {
@@ -219,6 +224,14 @@ export function verifierRoutes(deps: VerifierDeps): (router: ConnectRouter) => v
               await recordAudit(client, caller, { action: 'recheck_report', subjectKind: 'signup_request', subjectId: request.requestId, fromState: 'asked', toState: outcome });
               return {};
             }
+          }
+          if (reported === undefined && officerVerify !== null) {
+            // Approved by hand while its check had not answered. Kept for the approvers; nothing else changes.
+            const late = await keepLateAnswer(client, request.requestId, { outcome, on: todayIn(deps.now()), conflicting, firstNameMatched, localGroup });
+            if (late === 'kept') {
+              await recordAudit(client, caller, { action: 'verification_report_late', subjectKind: 'signup_request', subjectId: request.requestId, fromState: 'unchecked', toState: outcome });
+            }
+            if (late !== undefined) return {};
           }
           if (reported === undefined) {
             // SIGNOUT (C): a retry of the report that landed (the same outcome, earlier sign-up and, OFFICER-VERIFY,
