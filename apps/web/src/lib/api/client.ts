@@ -35,6 +35,7 @@ import { type ContentItem, ContentKind, ContentService, LinkTargetKind, LinkTarg
 import { type EventOccurrence, type EventSeries, EventService } from '../../gen/nwfl/mensa/v1/event_pb.js';
 import type { Office } from '../../gen/nwfl/mensa/v1/roster_pb.js';
 import { type SearchHit, SearchService } from '../../gen/nwfl/mensa/v1/search_pb.js';
+import { filePlaces, type Leave, leaveSoon } from './file-places';
 
 export interface ApiConfig {
   baseUrl: string;
@@ -52,6 +53,14 @@ export class ApiUnavailable extends Error {
   constructor(readonly rpc: string) {
     super(`the API did not answer ${rpc}`);
     this.name = 'ApiUnavailable';
+  }
+}
+
+/** No room for another file just now, here (file-places.ts) or at the API: the reader may try again in a minute. */
+export class ApiBusy extends ApiUnavailable {
+  constructor(rpc: string) {
+    super(rpc);
+    this.name = 'ApiBusy';
   }
 }
 
@@ -166,6 +175,7 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
         throw new ApiTokenRefused(rpc);
       }
       log(JSON.stringify({ level: 'error', msg: 'api call failed', rpc, code: codeName(code) }));
+      if (rpc === 'ReadFile' && code === Code.ResourceExhausted) throw new ApiBusy(rpc);
       throw new ApiUnavailable(rpc);
     }
   };
@@ -173,14 +183,16 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
   /**
    * The bytes after the head, as a stream that fails on a break, or on more or fewer bytes than the head said.
    * A reader that lets it go (PDFVIEW: /read wants the head only) ends it quietly: that is no failure.
+   * However it ends, its place is given back (file-places.ts).
    */
-  const fileBody = (messages: AsyncIterator<ReadFileResponse>, size: number, abort: AbortController): ReadableStream<Uint8Array> => {
+  const fileBody = (messages: AsyncIterator<ReadFileResponse>, size: number, abort: AbortController, leave: Leave): ReadableStream<Uint8Array> => {
     let seen = 0;
     let letGo = false;
     const fail = (controller: ReadableStreamDefaultController<Uint8Array>, code: string) => {
       if (letGo) return;
       log(JSON.stringify({ level: 'error', msg: 'api stream failed', rpc: 'ReadFile', code }));
       abort.abort();
+      leave();
       controller.error(new ApiUnavailable('ReadFile'));
     };
     return new ReadableStream<Uint8Array>({
@@ -193,8 +205,9 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
           return;
         }
         if (next.done) {
-          if (seen === size) controller.close();
-          else fail(controller, 'short');
+          if (seen !== size) return fail(controller, 'short');
+          leave();
+          controller.close();
           return;
         }
         const { part } = next.value;
@@ -206,6 +219,7 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
       cancel() {
         letGo = true;
         abort.abort();
+        leaveSoon(leave);
       },
     });
   };
@@ -213,8 +227,13 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
   const readFile = async (id: string, as?: Reader): Promise<FileRead> => {
     const abort = new AbortController();
     const headers = authorization(as);
+    const leave = await filePlaces.take(headers !== undefined);
+    if (leave === undefined) {
+      log(JSON.stringify({ level: 'warn', msg: 'no place for the file', rpc: 'ReadFile' }));
+      throw new ApiBusy('ReadFile');
+    }
     try {
-      return await call(
+      const read = await call(
         'ReadFile',
         async (): Promise<FileRead> => {
           const messages = content.readFile({ fileId: id }, { signal: abort.signal, timeoutMs: FILE_TIMEOUT_MS, ...(headers ? { headers } : {}) })[Symbol.asyncIterator]();
@@ -223,14 +242,17 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
           if (part?.case === 'notReady') return { kind: 'not_ready' };
           if (part?.case !== 'head') throw new ConnectError('the answer did not start with its head', Code.DataLoss);
           // Over the cap: refused before a byte is handed on (the body checks it keeps to the head's size).
-          if (part.value.sizeBytes > BigInt(FILE_MAX_BYTES)) throw new ConnectError('the file is over 10 MiB', Code.ResourceExhausted);
-          return { kind: 'pdf', filename: part.value.filename, size: Number(part.value.sizeBytes), body: fileBody(messages, Number(part.value.sizeBytes), abort) };
+          if (part.value.sizeBytes > BigInt(FILE_MAX_BYTES)) throw new ConnectError('the file is over 10 MiB', Code.OutOfRange);
+          return { kind: 'pdf', filename: part.value.filename, size: Number(part.value.sizeBytes), body: fileBody(messages, Number(part.value.sizeBytes), abort, leave) };
         },
         true,
         headers !== undefined,
       );
+      if (read.kind !== 'pdf') leave();
+      return read;
     } catch (error) {
       abort.abort();
+      leave();
       if (error instanceof ApiNotFound) return { kind: 'not_found' };
       throw error;
     }

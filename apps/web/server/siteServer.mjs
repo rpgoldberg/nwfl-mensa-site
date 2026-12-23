@@ -8,6 +8,7 @@ import { AsyncResource } from 'node:async_hooks';
 import http from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { stampAccount } from './account.mjs';
+import { runWithAnswer } from './answer.mjs';
 import { logEntry } from './log.mjs';
 import { accessPath } from './log-path.mjs';
 import { cacheControl, cdnCacheControl, isHostOnlyCookie, isLeavingPage, isMachinePath, referrerPolicy, securityHeaders } from './policy.mjs';
@@ -374,9 +375,10 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
   const headers = securityHeaders({ formAction });
   // LG-N3: each request is served inside a trace minted here (trace.mjs: never a browser's).
   // LOGVIEWS-M3: and recorded as one span with that trace's own ids.
+  // The answer goes along (answer.mjs), for the one page that writes at its reader's pace (a PDF).
   return (req, res) => {
     const trace = newTrace();
-    runWithTrace(trace, () => serve(req, res, trace));
+    runWithTrace(trace, () => runWithAnswer(res, () => serve(req, res, trace)));
   };
   /**
    * @param {http.IncomingMessage} req

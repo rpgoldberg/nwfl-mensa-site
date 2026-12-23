@@ -85,7 +85,8 @@ import {
 } from '../../gen/nwfl/mensa/v1/event_pb.js';
 import { type EventStatus, centralParts } from '../calendar';
 import type { RosterOffice } from '../editor/writer';
-import { type ApiConfig, ApiNotFound, ApiUnavailable, READ_MAX_BYTES, type Reader, apiSetup, sendable } from './client';
+import { ApiBusy, type ApiConfig, ApiNotFound, ApiUnavailable, READ_MAX_BYTES, type Reader, apiSetup, sendable } from './client';
+import { filePlaces, type Leave, leaveSoon } from './file-places';
 import { sessionReader } from './membership';
 import { OfficerSignInAgain, type OfficerReaderDeps } from './officer';
 
@@ -1095,6 +1096,7 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
         case Code.NotFound:
           throw new ApiNotFound(rpc);
         default:
+          if (rpc === 'ReadProof' && code === Code.ResourceExhausted) throw new ApiBusy(rpc);
           throw new ApiUnavailable(rpc);
       }
     }
@@ -1343,17 +1345,23 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
       // An id that is not one is no proof: never sent.
       if (!UUID.test(editionId) || !UUID.test(jobId)) return { kind: 'not_found' };
       const abort = new AbortController();
+      const leave = await filePlaces.take(true);
+      if (leave === undefined) {
+        log(JSON.stringify({ level: 'warn', msg: 'no place for the file', rpc: 'ReadProof' }));
+        throw new ApiBusy('ReadProof');
+      }
       try {
         return await call('ReadProof', as, async (o) => {
           const messages = content.readProof({ editionId, jobId }, { ...o, signal: abort.signal, timeoutMs: PROOF_TIMEOUT_MS })[Symbol.asyncIterator]();
           const first = await messages.next();
           const part = first.done ? undefined : first.value.part;
           if (part?.case !== 'head') throw new ConnectError('the answer did not start with its head', Code.DataLoss);
-          if (part.value.sizeBytes > BigInt(PROOF_MAX_BYTES)) throw new ConnectError('the proof is over 20 MiB', Code.ResourceExhausted);
-          return { kind: 'pdf' as const, filename: part.value.filename, size: Number(part.value.sizeBytes), body: proofBody(messages, Number(part.value.sizeBytes), abort, log) };
+          if (part.value.sizeBytes > BigInt(PROOF_MAX_BYTES)) throw new ConnectError('the proof is over 20 MiB', Code.OutOfRange);
+          return { kind: 'pdf' as const, filename: part.value.filename, size: Number(part.value.sizeBytes), body: proofBody(messages, Number(part.value.sizeBytes), abort, log, leave) };
         });
       } catch (error) {
         abort.abort();
+        leave();
         if (error instanceof ApiNotFound) return { kind: 'not_found' };
         throw error;
       }
@@ -1490,14 +1498,15 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
   };
 }
 
-/** R5a: a proof's bytes after the head, as a stream that fails on a break, or on more or fewer bytes than the head said. */
-function proofBody(messages: AsyncIterator<ReadProofResponse>, size: number, abort: AbortController, log: (line: string) => void): ReadableStream<Uint8Array> {
+/** R5a: a proof's bytes after the head, as a stream that fails on a break, or on more or fewer bytes than the head said. However it ends, its place is given back. */
+function proofBody(messages: AsyncIterator<ReadProofResponse>, size: number, abort: AbortController, log: (line: string) => void, leave: Leave): ReadableStream<Uint8Array> {
   let seen = 0;
   let letGo = false;
   const fail = (controller: ReadableStreamDefaultController<Uint8Array>, code: string) => {
     if (letGo) return;
     log(JSON.stringify({ level: 'error', msg: 'api stream failed', rpc: 'ReadProof', code }));
     abort.abort();
+    leave();
     controller.error(new ApiUnavailable('ReadProof'));
   };
   return new ReadableStream<Uint8Array>({
@@ -1510,8 +1519,9 @@ function proofBody(messages: AsyncIterator<ReadProofResponse>, size: number, abo
         return;
       }
       if (next.done) {
-        if (seen === size) controller.close();
-        else fail(controller, 'short');
+        if (seen !== size) return fail(controller, 'short');
+        leave();
+        controller.close();
         return;
       }
       const { part } = next.value;
@@ -1523,6 +1533,7 @@ function proofBody(messages: AsyncIterator<ReadProofResponse>, size: number, abo
     cancel() {
       letGo = true;
       abort.abort();
+      leaveSoon(leave);
     },
   });
 }

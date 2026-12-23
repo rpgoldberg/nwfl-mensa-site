@@ -1,7 +1,7 @@
 // NEWS-RENDER R5a: the Editor's proof on the site: its addresses, its warnings and refusals in plain words, the
 // Build proof post, and the PDF answered never stored.
 import { describe, expect, it } from 'vitest';
-import { ApiNotFound, ApiUnavailable } from '../api/client';
+import { ApiBusy, ApiNotFound, ApiUnavailable } from '../api/client';
 import { type EditorApi, EditorRefused, NotAllowed, type ProofView, SignInAgain } from '../api/editor';
 import { FINALS_LINKS, PROOF_LINKS, proofStatusLine, refusalWords, runBuildProof, runRemakeFinals, serveProof, warningWords } from './proof';
 
@@ -200,6 +200,23 @@ describe('serveProof', () => {
     });
     expect(new Uint8Array(await inline.arrayBuffer())).toEqual(pdf);
     expect((await serveProof(read, READER, EDITION, JOB, true)).headers.get('content-disposition')).toBe('attachment; filename="proof-2027-02-members.pdf"');
+  });
+
+  it('says to try again in a minute when there is no room for another file, at the API or here', async () => {
+    const big = () => new ReadableStream<Uint8Array>({ start: (c) => (c.enqueue(new Uint8Array(20_000_000)), c.close()) });
+    const held: Response[] = [];
+    let full: Response | undefined;
+    for (let n = 0; n < 10 && !full; n++) {
+      const got = await serveProof(api({ readProof: async () => ({ kind: 'pdf', filename: 'x.pdf', size: 20_000_000, body: big() }) }), READER, EDITION, JOB, false);
+      if (got.status === 200) held.push(got);
+      else full = got;
+    }
+    for (const res of [full, await serveProof(api({ readProof: () => Promise.reject(new ApiBusy('ReadProof')) }), READER, EDITION, JOB, false)]) {
+      expect(res?.status).toBe(503);
+      expect(Object.fromEntries(res!.headers)).toMatchObject({ 'retry-after': '30', 'cache-control': 'private, no-store', 'content-type': 'text/plain; charset=utf-8' });
+      expect(await res!.text()).toBe('Many people are reading right now. Please try again in a minute.');
+    }
+    for (const res of held) await res.body!.cancel();
   });
 
   it('names an odd file by its job', async () => {
