@@ -138,6 +138,13 @@ export interface Mark {
   category: MarkCategory;
 }
 
+/** The issue an nwfl-issue/3 bundle replaces (approval.replaces): its state, and its files by sha256; no `public` when it is for members only. */
+export interface Replaced {
+  state: 'live';
+  public?: string;
+  members: string;
+}
+
 export interface Bundle {
   format: typeof FORMAT | typeof FORMAT_V2 | typeof FORMAT_V3;
   issue: Issue;
@@ -146,10 +153,10 @@ export interface Bundle {
   /** The slug of the office the issue is posted as. */
   office: string;
   /**
-   * publicInputHash: with a public PDF. linksSha256: only with links. revises: the sha256 of the live public original this bundle replaces; with it,
-   * and only then, how many live marks are gone from the public file and how many added ones are not in it, by category.
+   * publicInputHash: with a public PDF. linksSha256: only with links. revises: the sha256 of the live public original this bundle replaces
+   * (nwfl-issue/1 and /2); replaces: the issue this bundle replaces (nwfl-issue/3). With either, and only then, how many live marks are gone from the public file and how many added ones are not in it, by category.
    */
-  approval: { reference: string; marksSha256: string; publicInputHash?: string; membersSha256: string; linksSha256?: string; revises?: string; goneMarks?: MarkCounts; notInPublic?: MarkCounts };
+  approval: { reference: string; marksSha256: string; publicInputHash?: string; membersSha256: string; linksSha256?: string; revises?: string; replaces?: Replaced; goneMarks?: MarkCounts; notInPublic?: MarkCounts };
   pdfs: { public?: Uint8Array; members: Uint8Array };
   marks: Mark[];
   /** Always in nwfl-issue/2, never in /1. */
@@ -227,6 +234,20 @@ function countsOf(value: unknown, where: string): MarkCounts {
   return counts;
 }
 
+/** approval.replaces: the state and both files' sha256, so a bundle made for one issue never replaces it as it became since. */
+function replacedOf(value: unknown): Replaced {
+  const where = 'approval.replaces';
+  const json = object(value, where);
+  known(json, where, ['state', 'public', 'members']);
+  const state = own(json, 'state');
+  if (state !== 'live') throw new LoadError(`${where}.state must be live`);
+  return {
+    state,
+    ...(Object.hasOwn(json, 'public') ? { public: matching(json['public'], HEX64, `${where}.public`, '64 lower-case hex digits') } : {}),
+    members: matching(own(json, 'members'), HEX64, `${where}.members`, '64 lower-case hex digits'),
+  };
+}
+
 /** Counts in words: "member_email 1, member_name 4", or "none". */
 const inWords = (counts: MarkCounts = {}): string =>
   Object.entries(counts)
@@ -254,8 +275,9 @@ export function parseBundle(input: unknown): Bundle {
   const office = matching(own(json, 'office'), /^[a-z0-9][a-z0-9-]{0,62}$/, 'office', "an office's slug");
 
   const approvalJson = object(own(json, 'approval'), 'approval');
-  const replaces = !v3 && Object.hasOwn(approvalJson, 'revises');
-  known(approvalJson, 'approval', ['reference', 'marksSha256', ...(forMembers ? [] : ['publicInputHash']), 'membersSha256', ...(v3 ? ['nothingToMark', ...(forMembers ? [] : ['nothingCut'])] : ['revises']), ...(replaces ? ['goneMarks', 'notInPublic'] : []), ...(linked ? ['linksSha256'] : [])]);
+  const revises = !v3 && Object.hasOwn(approvalJson, 'revises');
+  const replaces = revises || (v3 && Object.hasOwn(approvalJson, 'replaces'));
+  known(approvalJson, 'approval', ['reference', 'marksSha256', ...(forMembers ? [] : ['publicInputHash']), 'membersSha256', ...(v3 ? ['replaces', 'nothingToMark', ...(forMembers ? [] : ['nothingCut'])] : ['revises']), ...(replaces ? ['goneMarks', 'notInPublic'] : []), ...(linked ? ['linksSha256'] : [])]);
   const approval: Bundle['approval'] = {
     // A reply tag (PUBCOPY, ML-H7): no free text, so no name.
     reference: matching(own(approvalJson, 'reference'), REFERENCE, 'approval.reference', 'a reply tag: capital letters, digits and hyphens'),
@@ -266,7 +288,9 @@ export function parseBundle(input: unknown): Bundle {
     ...(linked ? { linksSha256: matching(own(approvalJson, 'linksSha256'), HEX64, 'approval.linksSha256', '64 lower-case hex digits') } : {}),
     ...(replaces
       ? {
-          revises: matching(own(approvalJson, 'revises'), HEX64, 'approval.revises', '64 lower-case hex digits'),
+          ...(revises
+            ? { revises: matching(own(approvalJson, 'revises'), HEX64, 'approval.revises', '64 lower-case hex digits') }
+            : { replaces: replacedOf(own(approvalJson, 'replaces')) }),
           goneMarks: countsOf(own(approvalJson, 'goneMarks'), 'approval.goneMarks'),
           notInPublic: Object.hasOwn(approvalJson, 'notInPublic') ? countsOf(own(approvalJson, 'notInPublic'), 'approval.notInPublic') : {},
         }
@@ -279,10 +303,10 @@ export function parseBundle(input: unknown): Bundle {
   const members = hexSha256(pdfs.members);
   if (members !== approval.membersSha256) throw new LoadError(`the members PDF is not the approved one: its sha256 is ${members}`);
   const publicSha256 = pdfs.public === undefined ? undefined : hexSha256(pdfs.public);
-  if (replaces && members === publicSha256) throw new LoadError("the bundle's public PDF is the members PDF: the public is never given the members file");
+  if (revises && members === publicSha256) throw new LoadError("the bundle's public PDF is the members PDF: the public is never given the members file");
   if (v3 && members === publicSha256 && approvalJson['nothingCut'] !== NOTHING_CUT) throw new LoadError(`the bundle's public PDF is the members PDF: approval.nothingCut must say "${NOTHING_CUT}"`);
   if (Object.hasOwn(approvalJson, 'nothingCut') && members !== publicSha256) throw new LoadError('approval.nothingCut says nothing was cut from the public PDF, and it is not the members PDF');
-  if (replaces && approval.revises === publicSha256) throw new LoadError('approval.revises names the bundle\'s own public PDF: it names the live one it replaces');
+  if (revises && approval.revises === publicSha256) throw new LoadError('approval.revises names the bundle\'s own public PDF: it names the live one it replaces');
 
   const marks = marksOf(own(json, 'marks'));
   if (v3) {
@@ -323,6 +347,10 @@ const approvalReason = ({ format, issue, audience, office, approval, pdfs, marks
   `, members sha256 ${approval.membersSha256}` +
   (format === FORMAT_V3 && pdfs.public !== undefined && hexSha256(pdfs.public) === approval.membersSha256 ? `, ${NOTHING_CUT}` : '') +
   (approval.linksSha256 === undefined ? '' : `, links sha256 ${approval.linksSha256}`) +
+  (approval.replaces === undefined
+    ? ''
+    : `, replaces the ${approval.replaces.state} issue: ${approval.replaces.public === undefined ? 'no public file' : `public sha256 ${approval.replaces.public}`}, members sha256 ${approval.replaces.members}` +
+      `, marks gone from public: ${inWords(approval.goneMarks)}, marks not in public: ${inWords(approval.notInPublic)}`) +
   (approval.revises === undefined ? '' : `, revises public sha256 ${approval.revises}, marks gone from public: ${inWords(approval.goneMarks)}, added marks not in public: ${inWords(approval.notInPublic)}`);
 
 export interface Existing {
@@ -474,56 +502,82 @@ async function refuseLostLinks(client: TxClient, slug: string, files: { public: 
   }
 }
 
-/** A bundle that names what it replaces: the live issue is checked whole, set aside, and the issue loaded as a new item (see the header). */
-async function replaceIssue(client: TxClient, bundle: Bundle, contract: Contract, existing: Existing): Promise<LoadResult> {
-  const { slug } = contract;
-  if (existing.kind !== 'document' || !existing.loaded) throw new LoadError(`${slug} already exists and was not written by the loader: it is never touched`);
-  if (existing.state !== 'published') throw new LoadError(`${slug} is not published: only a live issue's files are replaced`);
-  if (existing.created_by_sub !== LOADER || existing.working_version_id !== null) throw new LoadError(`${slug} was edited after loading: its files are not replaced`);
-  const files = await loadedFiles(client, existing.live_version_id as string);
-  // This very bundle, already applied (or refused as any repeat that differs in its marks, links or approval is).
-  if (fileOf(files, 'public', sha256(bundle.pdfs.public as Uint8Array)) !== undefined) return unchanged(client, bundle, slug, existing);
+/** The live files an nwfl-issue/1 or /2 bundle replaces: the public original it names, and the members one, which stays. */
+function revisedFiles(files: readonly LoadedFile[], bundle: Bundle, slug: string): { public: LoadedFile; members: LoadedFile } {
   const publicFile = fileOf(files, 'public', Buffer.from(bundle.approval.revises as string, 'hex'));
   if (publicFile === undefined) throw new LoadError(`approval.revises is not the sha256 of ${slug}'s live public original: nothing is replaced`);
   const membersFile = fileOf(files, 'members', sha256(bundle.pdfs.members));
   if (membersFile === undefined) throw new LoadError(`the members PDF is not ${slug}'s live members original: only the public file is replaced`);
+  return { public: publicFile, members: membersFile };
+}
+
+/** The files an nwfl-issue/3 bundle replaces: exactly those approval.replaces names. */
+function namedFiles(files: readonly LoadedFile[], named: Replaced, slug: string): { public?: LoadedFile; members: LoadedFile } {
+  const membersFile = fileOf(files, 'members', Buffer.from(named.members, 'hex'));
+  if (membersFile === undefined) throw new LoadError(`approval.replaces.members is not the sha256 of ${slug}'s members original: nothing is replaced`);
+  if (named.public === undefined) {
+    if (files.some((file) => file.audience === 'public')) throw new LoadError(`${slug} has a public original, and approval.replaces.public does not name it: nothing is replaced`);
+    return { members: membersFile };
+  }
+  const publicFile = fileOf(files, 'public', Buffer.from(named.public, 'hex'));
+  if (publicFile === undefined) throw new LoadError(`approval.replaces.public is not the sha256 of ${slug}'s public original: nothing is replaced`);
+  return { public: publicFile, members: membersFile };
+}
+
+/** A bundle that names what it replaces: the issue there is checked whole, set aside, and the issue loaded as a new item (see the header). */
+async function replaceIssue(client: TxClient, bundle: Bundle, contract: Contract, existing: Existing): Promise<LoadResult> {
+  const { slug } = contract;
+  const named = bundle.approval.replaces;
+  if (existing.kind !== 'document' || !existing.loaded) throw new LoadError(`${slug} already exists and was not written by the loader: it is never touched`);
+  if (named !== undefined && existing.state === 'published' && existing.approval_reason === approvalReason(bundle)) return unchanged(client, bundle, slug, existing);
+  if (existing.state !== 'published') throw new LoadError(`${slug} is not published: only a live issue's files are replaced`);
+  if (existing.created_by_sub !== LOADER || existing.working_version_id !== null) throw new LoadError(`${slug} was edited after loading: its files are not replaced`);
+  const files = await loadedFiles(client, existing.live_version_id as string);
+  // This very bundle, already applied (or refused as any repeat that differs in its marks, links or approval is).
+  if (named === undefined && fileOf(files, 'public', sha256(bundle.pdfs.public as Uint8Array)) !== undefined) return unchanged(client, bundle, slug, existing);
+  const old = named === undefined ? revisedFiles(files, bundle, slug) : namedFiles(files, named, slug);
+  if (old.public !== undefined && bundle.audience === 'members') throw new LoadError(`${slug} is open to the public: only an officer takes it down`);
 
   const item = await loadItem(client, existing.id);
   const live = await loadVersion(client, existing.live_version_id as string);
   if (item.office_slug !== bundle.office || live.title !== contract.title || live.summary !== contract.summary) {
-    throw new LoadError(`the bundle's office, volume or number is not ${slug}'s: only its files are replaced`);
+    throw new LoadError(`the bundle's office, ${named === undefined ? '' : 'months, '}volume or number is not ${slug}'s: only its files are replaced`);
   }
   // The item is locked, so no mark is added to it while this runs (a mark's reference to its item waits).
   const marks = (await client.query<{ field: string | null; quote: string; category: string }>(`SELECT field, quote, category FROM redaction_mark WHERE content_item_id = $1 AND status = 'active'`, [item.id])).rows;
   const kept = new Map<string, string>(bundle.marks.map((mark) => [mark.quote, mark.category]));
   const lost = marks.filter((mark) => mark.field !== 'file' || kept.get(mark.quote) !== mark.category).length;
   if (lost > 0) throw new LoadError(`${lost} of ${slug}'s active marks are not in the bundle: a mark is taken off by two officers, never by the loader`);
-  await refuseLostLinks(client, slug, { public: publicFile.id, members: membersFile.id }, bundle.links);
-  const before = await anchoredIn(client, item.id, publicFile.id);
+  // An issue for members only has no links: they are approved for two files (links.ts).
+  if (old.public !== undefined) await refuseLostLinks(client, slug, { public: old.public.id, members: old.members.id }, bundle.links);
+  // What the replaced public file held; with none, nothing about a public file was ever approved, so every mark is new to it.
+  const before = old.public === undefined ? new Set<string>() : await anchoredIn(client, item.id, old.public.id);
+  const approved = old.public === undefined ? new Set<string>() : new Set(marks.map((mark) => mark.quote));
 
-  const wasLive = new Set(marks.map((mark) => mark.quote));
   const found: { gone: MarkCounts; notInPublic: MarkCounts } = { gone: {}, notInPublic: {} };
   const result = await loadIssue(client, bundle, contract, async (itemId, ids) => {
     const inMembers = await anchoredIn(client, itemId, ids.members);
     const unread = bundle.marks.findIndex((mark) => !inMembers.has(mark.quote));
     if (unread >= 0) throw new LoadError(`marks[${unread}]: the quote is not in the text layer of the members PDF`);
-    const inPublic = await anchoredIn(client, itemId, ids.public);
-    const policy = new Map((await policyCells(client, 'public')).map((cell) => [cellKey('public', cell.category), cell.action]));
-    for (const [n, mark] of bundle.marks.entries()) {
-      if (inPublic.has(mark.quote)) continue;
-      const withheld = resolveAction(policy, 'public', mark.category) !== 'show';
-      if (before.has(mark.quote)) {
-        if (withheld) throw new LoadError(`marks[${n}]: the public policy withholds it and the live public PDF holds it, but the new one's text layer does not`);
-        found.gone[mark.category] = (found.gone[mark.category] ?? 0) + 1;
-      } else if (withheld && !wasLive.has(mark.quote)) {
-        found.notInPublic[mark.category] = (found.notInPublic[mark.category] ?? 0) + 1;
+    if (bundle.pdfs.public !== undefined) {
+      const inPublic = await anchoredIn(client, itemId, ids.public);
+      const policy = new Map((await policyCells(client, 'public')).map((cell) => [cellKey('public', cell.category), cell.action]));
+      for (const [n, mark] of bundle.marks.entries()) {
+        if (inPublic.has(mark.quote)) continue;
+        const withheld = resolveAction(policy, 'public', mark.category) !== 'show';
+        if (before.has(mark.quote)) {
+          if (withheld) throw new LoadError(`marks[${n}]: the public policy withholds it and the live public PDF holds it, but the new one's text layer does not`);
+          found.gone[mark.category] = (found.gone[mark.category] ?? 0) + 1;
+        } else if (withheld && !approved.has(mark.quote)) {
+          found.notInPublic[mark.category] = (found.notInPublic[mark.category] ?? 0) + 1;
+        }
       }
     }
-    for (const [what, approved, counted] of [
+    for (const [what, counts, counted] of [
       ['marks gone from the public file', bundle.approval.goneMarks, found.gone],
-      ['added marks not in the public file', bundle.approval.notInPublic, found.notInPublic],
+      [`${named === undefined ? 'added ' : ''}marks not in the public file`, bundle.approval.notInPublic, found.notInPublic],
     ] as const) {
-      if (inWords(approved) !== inWords(counted)) throw new LoadError(`${what}: approved ${inWords(approved)}, found ${inWords(counted)}`);
+      if (inWords(counts) !== inWords(counted)) throw new LoadError(`${what}: approved ${inWords(counts)}, found ${inWords(counted)}`);
     }
     // The slug first, so the withdrawal's ledger row is of the item as it stays. Its own id: never taken, however often an issue is replaced.
     await client.query(`UPDATE content_item SET slug = $2, updated_at = now() WHERE id = $1`, [item.id, `${slug}-replaced-${item.id}`]);
@@ -591,7 +645,7 @@ export function applyBundle(db: Db, bundle: Bundle): Promise<LoadResult> {
     // Reading both PDFs to anchor the marks keeps this transaction idle for seconds on a large
     // issue; the server's idle-in-transaction timeout (30 s on pg-nwfl) must not end it midway.
     await client.query('SET LOCAL idle_in_transaction_session_timeout = 0');
-    if (bundle.approval.revises !== undefined) {
+    if (bundle.approval.revises !== undefined || bundle.approval.replaces !== undefined) {
       // Waits for any run (or officer) that holds the item, so what is read next is what that one left: another item may hold the slug by then.
       await client.query(`SELECT 1 FROM content_item WHERE slug = $1 FOR UPDATE`, [contract.slug]);
       const live = await findIssue(client, contract.slug);

@@ -187,6 +187,10 @@ export interface V3Options {
   nothingToMark?: unknown;
   /** approval.nothingCut. */
   nothingCut?: unknown;
+  /** approval.replaces: the state and the files, by sha256, of the issue the bundle replaces; goneMarks is {} with it unless given. */
+  replaces?: unknown;
+  goneMarks?: unknown;
+  notInPublic?: unknown;
   publicPdf?: Uint8Array;
   membersPdf?: Uint8Array;
   links?: IssueLinks;
@@ -222,6 +226,8 @@ export async function v3Json(options: V3Options = {}): Promise<Record<string, un
       membersSha256: options.membersSha256 ?? membersSha,
       ...(options.nothingToMark === undefined ? {} : { nothingToMark: options.nothingToMark }),
       ...(options.nothingCut === undefined ? {} : { nothingCut: options.nothingCut }),
+      ...(options.replaces === undefined ? {} : { replaces: options.replaces, goneMarks: options.goneMarks ?? {} }),
+      ...(options.notInPublic === undefined ? {} : { notInPublic: options.notInPublic }),
       ...(links === undefined ? {} : { linksSha256: linksSha256({ public: sha256(pub).toString('hex'), members: membersSha }, links) }),
     },
     pdfs: { ...(forMembers ? {} : { public: Buffer.from(pub).toString('base64') }), members: Buffer.from(members).toString('base64') },

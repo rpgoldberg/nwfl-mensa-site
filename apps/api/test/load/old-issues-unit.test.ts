@@ -166,3 +166,32 @@ describe('an issue for members only', () => {
     expect(refusal(await v3Json({ audience: 'members', nothingCut: NOTHING_CUT }))).toBe('approval: unknown field nothingCut');
   });
 });
+
+describe('a bundle that replaces an issue (approval.replaces)', () => {
+  const NAMED = { state: 'live', public: 'a'.repeat(64), members: 'b'.repeat(64) };
+
+  it('names the state and the files of what it replaces, with the counts of marks', async () => {
+    expect(parseBundle(await v3Json({ replaces: NAMED })).approval).toMatchObject({ replaces: NAMED, goneMarks: {}, notInPublic: {} });
+    const membersOnly = { state: NAMED.state, members: NAMED.members };
+    expect(parseBundle(await v3Json({ replaces: membersOnly, notInPublic: { member_phone: 2 } })).approval).toMatchObject({ replaces: membersOnly, notInPublic: { member_phone: 2 } });
+  });
+
+  it.each([
+    ['a hash alone', 'a'.repeat(64), 'approval.replaces must be a JSON object'],
+    ['no state', { ...NAMED, state: undefined }, /^approval\.replaces\.state must be live/],
+    ['another state', { ...NAMED, state: 'draft' }, /^approval\.replaces\.state must be live/],
+    ['no members file', { ...NAMED, members: undefined }, 'approval.replaces.members must be 64 lower-case hex digits'],
+    ['a public file that is null', { ...NAMED, public: null }, 'approval.replaces.public must be 64 lower-case hex digits'],
+    ['a slug', { ...NAMED, slug: 'x' }, 'approval.replaces: unknown field slug'],
+  ])('refuses %s', async (_label, replaces, message) => {
+    const said = refusal(withIn(await v3Json({ replaces: NAMED }), 'approval', { replaces }));
+    if (typeof message === 'string') expect(said).toBe(message);
+    else expect(said).toMatch(message);
+  });
+
+  it('refuses the counts without it, and it without the count of marks gone', async () => {
+    expect(refusal(withIn(await v3Json({ replaces: NAMED }), 'approval', { replaces: undefined }))).toBe('approval: unknown field goneMarks');
+    expect(refusal(withIn(await v3Json({ replaces: NAMED }), 'approval', { goneMarks: undefined }))).toBe('approval.goneMarks must be a JSON object');
+    expect(refusal(await v3Json({ notInPublic: {} }))).toBe('approval: unknown field notInPublic');
+  });
+});
