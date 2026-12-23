@@ -1384,7 +1384,8 @@ Ops notes:
   same version.
 - yaml 2.9.1, a dev dependency, parses the workflows in the api-gate
   self-check.
-- jose 6.2.13 verifies tokens (RS256 and ES256 only).
+- jose 6.3.1 verifies tokens: RS256 with an RSA key, ES256 with a P-256 key,
+  ES384 with a P-384 key, and nothing else.
 - `@opentelemetry/exporter-trace-otlp-grpc` 0.300.0 is the release built on
   sdk-trace 3.0.0 and core 3.0.0, the versions pinned here; 0.301.x needs
   sdk-trace 3.1.x, so the four move together or not at all.
