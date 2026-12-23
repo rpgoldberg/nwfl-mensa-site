@@ -224,15 +224,15 @@ function mayDraw({ dict }: PDFStream): boolean {
   return !['Length1', 'N', 'FunctionType', 'ShadingType', 'CMapName'].some((key) => dict.has(name(key)));
 }
 
-/** The look of an annotation that a page shows: the normal one, in the state it is in; none for a hidden one or a pop-up. */
+/** The look of an annotation that a page shows, as PDFium takes it: the normal one, in the state it is in (Off when none is set); none for a hidden or invisible one, or a pop-up. */
 function shownLook(note: PDFDict): PDFStream | undefined {
   const flags = note.lookup(name('F'));
-  if (note.lookup(name('Subtype')) === name('Popup') || (flags instanceof PDFNumber && (flags.asNumber() & 2) !== 0)) return undefined;
+  if (note.lookup(name('Subtype')) === name('Popup') || (flags instanceof PDFNumber && (flags.asNumber() & 3) !== 0)) return undefined;
   const looks = note.lookup(name('AP'));
   const normal = looks instanceof PDFDict ? looks.lookup(name('N')) : undefined;
   if (normal instanceof PDFStream) return normal;
-  const state = note.lookup(name('AS'));
-  const one = normal instanceof PDFDict && state instanceof PDFName ? normal.lookup(state) : undefined;
+  const state = note.lookup(name('AS')) ?? note.lookup(name('V'));
+  const one = normal instanceof PDFDict ? normal.lookup(state instanceof PDFName ? state : name('Off')) : undefined;
   return one instanceof PDFStream ? one : undefined;
 }
 

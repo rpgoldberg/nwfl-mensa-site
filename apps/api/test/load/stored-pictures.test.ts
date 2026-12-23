@@ -2,7 +2,7 @@
 // none that the members PDF has not, and none that was taken out or painted, nor its masks. No database; all made up.
 import { PDFDocument, PDFName, type PDFPage, type PDFRef, StandardFonts } from '@cantoo/pdf-lib';
 import { describe, expect, it } from 'vitest';
-import { type Cut, checkFiles } from '../../src/load/files.js';
+import { type Cut, checkFiles, readPages } from '../../src/load/files.js';
 import { StoredPictures } from '../../src/load/pictures.js';
 import { drawingSteps } from '../../src/pdf/content.js';
 
@@ -149,24 +149,22 @@ describe('what a taken-out picture brings along', () => {
     expect(await check(members, await twoMasked(kind, where, 1, [0, 41]))).toBe(STILL);
   });
 
-  it('ends with the state it is drawn in: a soft mask set and put back is no part of what comes after', async () => {
-    const page = (first: boolean) => pdf((doc, one) => {
-      const group = doc.context.register(doc.context.stream('/In Do', { ...FORM, Resources: { XObject: { In: image(doc, pixels(41)) } } }));
+  it.each([
+    ['put back', 'q /G gs Q'],
+    ['set to none', '/G gs /N gs'],
+  ])('ends with the state it is drawn in: a soft mask %s is no part of what comes after', async (_label, before) => {
+    const page = (first: boolean, state = before) => pdf((doc, one) => {
+      // The picture of the group lies in a form of its own there.
+      const inner = doc.context.register(doc.context.stream('/In Do', { ...FORM, Resources: { XObject: { In: image(doc, pixels(41)) } } }));
+      const group = doc.context.register(doc.context.stream('/F Do', { ...FORM, Resources: { XObject: { F: inner } } }));
       one.node.setExtGState(PDFName.of('G'), doc.context.obj({ SMask: { S: 'Luminosity', G: group } }));
       one.node.setExtGState(PDFName.of('N'), doc.context.obj({ SMask: 'None' }));
-      one.node.setXObject(PDFName.of('A'), image(doc, pixels(11)));
-      one.node.setXObject(PDFName.of('B'), image(doc, pixels(13)));
       if (first) one.node.setXObject(PDFName.of('P'), image(doc, pixels(37)));
-      // P after the mask is put back, B after it is set to none; A under it stays.
-      draw(doc, one, `q /G gs ${at(300, 'A')} Q ${first ? at(60, 'P') : ''} /G gs /N gs ${at(180, 'B')}`);
+      if (first) draw(doc, one, `${state} ${at(60, 'P')}`);
     });
-    expect(await check(await page(true), await page(false), [{ page: 1, picture: 1 }])).toBe('loaded');
-    expect(await check(await page(true), await pdf((doc, one) => {
-      one.node.setXObject(PDFName.of('A'), image(doc, pixels(11)));
-      one.node.setXObject(PDFName.of('P'), image(doc, pixels(37)));
-      image(doc, pixels(41));
-      draw(doc, one, `${at(300, 'A')} ${at(60, 'P')}`);
-    }), [{ page: 1, picture: 2 }])).toBe('loaded');
+    expect(await check(await page(true), await page(false))).toBe('loaded');
+    // In force, it is a part.
+    expect(await check(await page(true, '/G gs'), await page(false))).toBe(STILL);
   });
 });
 
@@ -217,22 +215,47 @@ describe('the order a page draws its pictures in', () => {
       const outer = doc.context.register(doc.context.stream(`/F2 Do ${at(0, 'In2')}`, { ...FORM, Resources: { XObject: { F2: inner, In2: image(doc, pixels(5)) } } }));
       one.node.setXObject(PDFName.of('F'), outer);
       one.node.setXObject(PDFName.of('P'), image(doc, pixels(7)));
-      draw(doc, one, `${at(60, 'P')} /F Do`);
+      // A form with no resources of its own takes the page's.
+      one.node.setXObject(PDFName.of('Bare'), doc.context.register(doc.context.stream('/P Do', FORM)));
+      draw(doc, one, `${at(60, 'P')} /F Do /Bare Do`);
       const look = (seed: number) => doc.context.register(doc.context.stream('/In Do', { ...FORM, Resources: { XObject: { In: image(doc, pixels(seed)) } } }));
       const note = (more: object) => one.node.addAnnot(doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Stamp', Rect: [0, 0, 9, 9], ...more })));
       note({ AP: { N: { On: look(11), Off: look(13) } }, AS: 'On' });
       note({ AP: { N: look(17) }, F: 2 });
+      note({ AP: { N: look(17) }, F: 1 });
+      note({ AP: { N: { On: look(11), Off: look(13) } } });
       note({ AP: { N: look(19) }, Subtype: 'Popup' });
       note({ AP: { N: { On: look(23) } } });
     });
     const stored = await StoredPictures.read(bytes, 'members');
     const made = await StoredPictures.read(await pdf((doc, one) => {
-      for (const seed of [7, 3, 5, 11]) one.node.setXObject(PDFName.of(`S${seed}`), image(doc, pixels(seed)));
-      draw(doc, one, [7, 3, 5, 11].map((seed) => `/S${seed} Do`).join(' '));
+      for (const seed of [7, 3, 5, 11, 13]) one.node.setXObject(PDFName.of(`S${seed}`), image(doc, pixels(seed)));
+      draw(doc, one, [7, 3, 5, 7, 11, 13].map((seed) => `/S${seed} Do`).join(' '));
     }), 'members');
     const digests = (of: StoredPictures) => of.drawn(0)?.map(({ picture }) => of.digest(picture));
     expect(digests(stored)).toEqual(digests(made));
     expect(stored.all().size).toBe(8);
+    // The same data in another shape is another picture.
+    const shapes = await StoredPictures.read(await pdf((doc) => [SIDE, SIDE / 2].forEach((width) => image(doc, pixels(3), { Width: width, Height: (SIDE * SIDE) / width }))), 'members');
+    expect(shapes.all().size).toBe(2);
+  });
+
+  it('that is not the order of the engine makes every picture of the claimed size the one meant', async () => {
+    // An annotation whose look has no extent, before the picture's own: the engine draws nothing for it, so its count is one behind.
+    const page = (first: boolean) => pdf((doc, one) => {
+      const own = image(doc, pixels(41));
+      const note = (picture: PDFRef, box: number[]) => {
+        const look = doc.context.register(doc.context.stream('/In Do', { ...FORM, BBox: box, Resources: { XObject: { In: picture } } }));
+        one.node.addAnnot(doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Stamp', Rect: [0, 0, 9, 9], AP: { N: look } })));
+      };
+      if (!first) return;
+      note(image(doc, pixels(3), { Width: SIDE * 2, Height: SIDE / 2 }), [0, 0, 0, 0]);
+      note(image(doc, pixels(37), { SMask: own }), [0, 0, 1, 1]);
+    });
+    const members = await page(true);
+    expect((await StoredPictures.read(members, 'members')).drawn(0)).toHaveLength(2);
+    expect((await readPages(members))[0]?.pictures).toHaveLength(1);
+    expect(await check(members, await page(false))).toBe(STILL);
   });
 
   it('that cannot be read refuses a claim on that page, and nothing else', async () => {
