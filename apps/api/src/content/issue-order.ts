@@ -10,8 +10,10 @@
 //
 // An issue the loader set aside when it loaded a newer copy in its place is
 // withdrawn by the loader itself, which withdraws an item for no other reason;
-// the audit log, which no role can change (0004), says so.
+// the audit log, which no role can change (0004), says so (replaced.ts, whose
+// setAside asks the same of one item).
 // ============================================================================
+import { LOADER } from './replaced.js';
 
 const PERIOD = '^pensa-mensa-([0-9]{4}-(?:0[1-9]|1[0-2]))(?:-|$)';
 
@@ -19,4 +21,4 @@ const PERIOD = '^pensa-mensa-([0-9]{4}-(?:0[1-9]|1[0-2]))(?:-|$)';
 export const ISSUE_DATE = `(CASE WHEN i.kind = 'document' THEN to_date(substring(i.slug FROM '${PERIOD}') || '-01', 'YYYY-MM-DD') END)`;
 
 /** Whether the loader set the item (`i`) aside for a newer copy of the same issue. */
-export const SET_ASIDE = `EXISTS (SELECT 1 FROM audit_event r WHERE r.item_id = i.id AND r.action = 'withdraw' AND r.actor_kind = 'system' AND r.actor_sub = 'system:issue-loader')`;
+export const SET_ASIDE = `EXISTS (SELECT 1 FROM audit_event r WHERE r.subject_kind = 'content_item' AND r.subject_id = i.id::text AND r.action = 'withdraw' AND r.actor_kind = 'system' AND r.actor_sub = '${LOADER}')`;

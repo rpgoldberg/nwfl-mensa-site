@@ -15,6 +15,8 @@ import {
   NO_ISSUES_SITE_URL,
   NO_ISSUES_TLS_PORT,
   PASSWORD_CHANGE_URL,
+  PICTURES_PORT,
+  PICTURES_URL,
   SILENT_API_PORT,
   SIGN_IN_OFF_PORT,
   SIGN_IN_OFF_URL,
@@ -83,6 +85,13 @@ export default defineConfig({
       command: 'node server/serve.mjs',
       url: `${SIGN_IN_OFF_URL}/healthz`,
       env: { PORT: String(SIGN_IN_OFF_PORT), HOST: '127.0.0.1', API_URL },
+      reuseExistingServer: false,
+    },
+    // DARKPDF-IMAGES: the same site and API with the reader's picture sorting on (e2e/picture-looks.spec.ts).
+    {
+      command: 'node server/serve.mjs',
+      url: `${PICTURES_URL}/healthz`,
+      env: { PORT: String(PICTURES_PORT), HOST: '127.0.0.1', API_URL, READER_PICTURES: 'sort' },
       reuseExistingServer: false,
     },
     {

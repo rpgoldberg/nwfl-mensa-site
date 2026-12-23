@@ -8,9 +8,9 @@
 //
 //   hidden     a mark hides the item from this audience (its category is
 //              "hide", or a whole-item mark's is anything but "show");
-//   original   every one of the audience's cells is "show";
-//   copy       otherwise: the engine is given the marked passages this
-//              audience redacts. The copy is keyed by a hash of the
+//   original   officers, while every one of their cells is "show";
+//   copy       otherwise, members always: the engine is given the marked
+//              passages this audience redacts (none, when members show all). The copy is keyed by a hash of the
 //              original's sha256, those passages, the image action and the engine version, so
 //              audiences given the same inputs share one copy.
 //
@@ -195,14 +195,15 @@ export async function inputsForFiles(
   ]);
   const policy = new Map(cells.map((cell) => [cellKey(audience, cell.category), cell.action]));
   const action = (category: string) => resolveAction(policy, audience, category);
-  const showsAll = CATEGORIES.every((category) => action(category) === 'show');
+  // Members are always given a prepared copy (cleaned, with the file's links), even when their policy shows everything; officers alone the original.
+  const originals = audience === 'officers' && CATEGORIES.every((category) => action(category) === 'show');
   const copies: Array<{ id: string; sha256: Buffer; marks: MarkText[]; quotes: string[] }> = [];
   const marksOf = Map.groupBy(marks.rows, (mark) => mark.file_id);
   for (const row of files.rows) {
     if ((RANK[row.audience] as number) > asked) continue;
     const own = marksOf.get(row.id) ?? [];
     if (own.some((mark) => action(mark.category) === 'hide' || (mark.quote === null && action(mark.category) !== 'show'))) out.set(row.id, { kind: 'hidden' });
-    else if (showsAll) out.set(row.id, { kind: 'original' });
+    else if (originals) out.set(row.id, { kind: 'original' });
     else copies.push({ id: row.id, sha256: row.sha256, marks: own, quotes: canonicalQuotes(own.flatMap((mark) => (mark.quote !== null && action(mark.category) === 'redact' ? [mark.quote] : []))) });
   }
   if (copies.length === 0) return out;

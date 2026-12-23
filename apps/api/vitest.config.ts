@@ -1,4 +1,23 @@
+import path from 'node:path';
 import { defineConfig } from 'vitest/config';
+import { BaseSequencer, type TestSpecification } from 'vitest/node';
+
+/**
+ * The test files to start first. With no earlier results, as in CI, vitest starts the largest files first,
+ * and the render corpus is a small file that runs for minutes: started last, it held up its whole shard.
+ */
+export const SLOWEST_FIRST = ['test/render/render-corpus.test.ts'];
+
+/** vitest's own order, with SLOWEST_FIRST ahead of it. */
+export class SlowestFirst extends BaseSequencer {
+  override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
+    const rank = ({ moduleId }: TestSpecification): number => {
+      const at = SLOWEST_FIRST.findIndex((file) => moduleId === path.join(import.meta.dirname, file));
+      return at === -1 ? SLOWEST_FIRST.length : at;
+    };
+    return (await super.sort(files)).sort((a, b) => rank(a) - rank(b));
+  }
+}
 
 // The coverage gate lives here, not only in CI, so `npm run test:coverage`
 // fails locally on the same thresholds: 85 % line AND branch, PER FILE, so an
@@ -10,6 +29,7 @@ export default defineConfig({
     exclude: ['node_modules', 'dist'],
     testTimeout: 30_000,
     hookTimeout: 60_000,
+    sequence: { sequencer: SlowestFirst },
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov'],

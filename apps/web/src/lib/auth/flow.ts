@@ -25,6 +25,7 @@ import { authConfig, type AuthConfig, type AuthSetup } from '../../../server/aut
 import { logEntry } from '../../../server/log.mjs';
 import { PUBLIC_HOSTS } from '../../../server/public-hosts.mjs';
 import { TokenStore, sharedTokenStore } from '../../../server/token-store.mjs';
+import { asRoute } from '../access';
 import { redactText } from '../redact';
 import * as realOidc from './oidc';
 import type { Tokens } from './oidc';
@@ -161,6 +162,19 @@ function signInElsewhere(config: AuthConfig, host: string | null | undefined, to
   return `${home.origin}/sign-in${query ? `?${query}` : ''}`;
 }
 
+/** The pages of signing in and out: nothing to come back to once signed in. */
+const SIGN_PAGES = ['/sign-in', '/sign-out', '/signed-out', '/auth'];
+
+/**
+ * SIGNIN-RETURN: where sign-in returns to. The header's link names the page it is on; from "You're signed out"
+ * (or any page above, however its URL spells it) that is home, or the reader would be back on that page, signed in.
+ */
+function signInBack(back: string | null | undefined): string {
+  const to = safeBack(back);
+  const route = asRoute(new URL(to, 'http://local').pathname.replace(/\/+$/, ''));
+  return SIGN_PAGES.some((page) => route === page || route.startsWith(`${page}/`)) ? '/' : to;
+}
+
 /**
  * `again`: a fresh sign-in even for someone signed in, for a new token ("Sign in again" on /news, A14).
  * `host`: the Host the reader asked for (S2): on another host (signInElsewhere), sign-in starts on the profile's.
@@ -182,7 +196,7 @@ export async function beginSignIn(
     log(d, 'error', 'sign-in is not set up', { reason: d.setup.enabled ? 'SESSION_KEY is not set' : d.setup.reason });
     return { kind: 'unavailable' };
   }
-  const to = safeBack(back);
+  const to = signInBack(back);
   const elsewhere = signInElsewhere(d.setup.config, host, to, again, fresh);
   if (elsewhere) return { kind: 'redirect', location: elsewhere, cookies: [], cache: 'private, no-store' };
   if (!again && readSession(cookieHeader, d.key, now, d.tokens)) return { kind: 'redirect', location: to, cookies: [] };

@@ -1843,6 +1843,13 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
 .viewer-layer canvas.viewer-photo { inset: auto; display: block; }
 .viewer[data-tone="dark"]:not(.viewer--light-pages) .viewer-page { background: #0f0f0f; }
 .viewer[data-tone="dark"]:not(.viewer--light-pages) .viewer-sheet:not(.viewer-sheet--picture) { filter: invert(0.94) hue-rotate(180deg); }
+/* DARKPDF-IMAGES, behind the READER_PICTURES flag (public/scripts/viewer-picture.js): in the dark tone alone, ink on
+   white is recoloured as the page is, and a badge shows as its cut-out copy, the white round it the page's dark.
+   Elsewhere, and with Light pages on, every picture is as printed and the cut-out is never shown. */
+.viewer-layer canvas.viewer-photo--cut { display: none; }
+.viewer[data-tone="dark"]:not(.viewer--light-pages) .viewer-layer canvas.viewer-photo--ink { filter: invert(0.94) hue-rotate(180deg); }
+.viewer[data-tone="dark"]:not(.viewer--light-pages) .viewer-layer canvas.viewer-photo--cut { display: block; }
+.viewer[data-tone="dark"]:not(.viewer--light-pages) .viewer-layer canvas.viewer-photo--has-cut { visibility: hidden; }
 .viewer[data-tone="tint"]:not(.viewer--light-pages) .viewer-page { background: var(--bg); }
 /* The blend kept to the page's own layer, the theme's paper its backdrop: WebKit otherwise blends against
    a buffer of the whole document, and ran out of memory on a large screen. */

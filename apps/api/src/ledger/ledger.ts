@@ -17,7 +17,8 @@
 //
 // ledgerAsOf re-renders a row from the kept history: the immutable version,
 // the marks active then and the policy cells then (lens.ts), with the item's
-// state from the row's manifest (items change state in place). A file row
+// state from the row's manifest (items change state in place), and the slug an
+// issue had until the loader replaced it (content/replaced.ts). A file row
 // made before LINKS L3 has no origin: it is rebuilt as it was made, under the
 // engine it names, with no links and input hash v1; a copy no longer kept is
 // made again with the worker's link fallback, and with no links when the row
@@ -32,6 +33,7 @@ import { toBinary } from '@bufbuild/protobuf';
 import pg from 'pg';
 import type { Audience } from '../auth/caller.js';
 import { onceReadable } from '../content/readable.js';
+import { setAside } from '../content/replaced.js';
 import { type ItemRow, itemQuery, publishedItems } from '../content/service.js';
 import type { Db } from '../db/pool.js';
 import { inTransaction } from '../db/tx.js';
@@ -122,6 +124,9 @@ export interface ItemAsOf {
   withdrawnAt: string | null;
 }
 
+/** The slug the item had in that state: the loader changes it as it withdraws an issue it replaces, in one transaction. A live item's is as it stands. */
+const slugThen = async (db: Query, item: ItemRow, state: string): Promise<string> => (state === 'published' && item.state === 'withdrawn' ? (await setAside(db, item.id))?.slug : undefined) ?? item.slug;
+
 /** The published item this audience is given for the version: now, or as of a row's time. */
 export async function renderVersion(db: Query, versionId: string, audience: Audience, asOf?: ItemAsOf): Promise<Rendering> {
   return (await renderVersions(db, [versionId], audience, asOf)).get(versionId) as Rendering;
@@ -139,7 +144,16 @@ export async function renderVersions(db: Query, versionIds: readonly string[], a
       ? found
       : asOf.itemState === null
         ? []
-        : found.map((row): ItemRow => ({ ...row, state: asOf.itemState as string, withdrawn_at: asOf.withdrawnAt === null ? null : new Date(asOf.withdrawnAt) }));
+        : await Promise.all(
+            found.map(
+              async (row): Promise<ItemRow> => ({
+                ...row,
+                slug: await slugThen(db, row, asOf.itemState as string),
+                state: asOf.itemState as string,
+                withdrawn_at: asOf.withdrawnAt === null ? null : new Date(asOf.withdrawnAt),
+              }),
+            ),
+          );
   const base = (versionId: string) => ({ v: 1, engine: TEXT_ENGINE, version_id: versionId });
   const out = new Map<string, Rendering>(versionIds.map((id) => [id, { output: null, withheld: 0, inputs: { ...base(id), item_state: null } }]));
   if (rows.length === 0) return out;

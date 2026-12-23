@@ -186,6 +186,12 @@ the rules a handler cannot be trusted to keep:
 - no message has a phone, birthday or home-address field, and the membership
   messages have no free-text note.
 
+Roll order (MEMBERS-PAGE): roll the API before a site that uses ListMembers'
+`query` or `filter`, or a members-page call such as GetMember. An older API
+ignores the two new fields, so it lists everyone (or, for RECHECK_DUE with
+`recheck_due_only` sent too, everyone due), and answers a call it does not
+have UNIMPLEMENTED.
+
 ## Callers, tokens and the audience
 
 A bearer token is verified with jose against the JWKS of the client it names
@@ -379,6 +385,24 @@ second run of the same bundle reports `unchanged`. A different bundle, or the
 same one under another approval, is refused for an issue already loaded, and
 so is any run once the issue was edited or withdrawn after loading. The
 command prints ids and counts only.
+
+To replace a loaded issue's files, the bundle names the live public original
+it replaces: `approval.revises`, its sha256. The members PDF stays the live
+one, and every active mark on the live issue must be in the bundle. In one
+transaction the old item is withdrawn, under the slug
+`pensa-mensa-2026-10-replaced-<its id>`, and the issue is loaded as a new
+item at its usual slug. The old item cannot be restored, edited or published
+again. Refused, with the live issue untouched: a `revises` that is not the
+live public original; an issue that was edited or withdrawn; a mark missing
+from the bundle or from the members PDF; a mark the public policy withholds
+that the old public PDF held and the new one's text does not; a bundle with
+no links for a file that has some (fewer links are not refused: count them),
+or with one that was turned off; and a public PDF that is the members PDF. Marks in a category the public is shown may be gone
+from the public PDF, if `approval.goneMarks` gives how many, by category
+(`{"member_name": 4}`, or `{}`). An added mark in a category the policy
+withholds must be in the new public PDF, or be counted the same way in
+`approval.notInPublic`. Other counts are refused, naming both. The new files are "not ready" until the worker has made
+their copies.
 
 The marks are file marks (`0020_file_marks.sql`): each is anchored in the
 PDFs whose text layer holds its quote, so the issue is listed for everyone

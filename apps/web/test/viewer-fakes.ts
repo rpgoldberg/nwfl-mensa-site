@@ -82,6 +82,12 @@ export class FakeEl extends EventTarget {
     this.children = [];
     this.append(...kids);
   }
+  /** Puts `kid` straight after this, under the same parent. */
+  after(kid: FakeEl) {
+    const parent = this.parent!;
+    kid.parent = parent;
+    parent.children.splice(parent.children.indexOf(this) + 1, 0, kid);
+  }
   remove() {
     if (this.parent) this.parent.children = this.parent.children.filter((k) => k !== this);
     this.parent = undefined;
@@ -158,8 +164,31 @@ export class FakeEl extends EventTarget {
   setPointerCapture(id: number) {
     this.captured.push(id);
   }
+  /** DARKPDF-IMAGES: a test's drawn pixels for a canvas (RGBA); a canvas drawing it reads them back. */
+  pixels: { width: number; height: number; data: Uint8ClampedArray } | undefined;
+  /** What putImageData put. */
+  put: Uint8ClampedArray | undefined;
   getContext() {
-    return { canvas: this, drawImage: (...args: unknown[]) => this.drawn.push(args) };
+    return {
+      canvas: this,
+      drawImage: (...args: unknown[]) => this.drawn.push(args),
+      // The pixels of the first canvas drawn into this one, scaled to the size asked by nearest pixel; white if none.
+      getImageData: (_x: number, _y: number, w: number, h: number) => {
+        const src = (this.drawn[0]?.[0] as FakeEl | undefined)?.pixels;
+        const data = new Uint8ClampedArray(w * h * 4).fill(255);
+        if (src)
+          for (let y = 0; y < h; y++)
+            for (let x = 0; x < w; x++) {
+              const s = (Math.floor((y * src.height) / h) * src.width + Math.floor((x * src.width) / w)) * 4;
+              data.set(src.data.subarray(s, s + 4), (y * w + x) * 4);
+            }
+        return { width: w, height: h, data };
+      },
+      createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: (image: { data: Uint8ClampedArray }) => {
+        this.put = image.data;
+      },
+    };
   }
   click() {
     this.dispatchEvent(new Event('click'));

@@ -55,13 +55,16 @@ export const RETRY_REFUSED: Record<'invalid' | 'on_file' | 'profile', string> = 
 /** SIGNUP-RETRY: the API failed while details were sent again. It may have taken them or not, so nothing is said of a try. The page adds what to do. */
 export const RETRY_UNKNOWN = 'Something went wrong, and we cannot tell whether your details were sent.';
 
-/** NAME-LOCK: why a member's names are shown and not asked for, and whom to ask. The page links the officer's title. */
+/**
+ * NAME-LOCK: why a member's names are shown and not asked for, and whom to ask. The page links the officer's title.
+ * NAME-FREE: held is only an API of an earlier release that still keeps confirmed names; it says whom to ask, no more.
+ */
 export const NAME_LOCK_TEXT: Record<NameLockState, string> = {
-  confirmed: "The membership check confirmed your name, so you cannot change it here. If your name has changed, please ask the club's Membership Officer.",
+  held: "If your name is wrong, please ask the club's Membership Officer.",
   being_checked: "Your name is being checked, so you cannot change it just now. If it is wrong, please ask the club's Membership Officer.",
 };
 /** NAME-LOCK: after a change the API refused. */
-export const nameKept = (lock: NameLockState): string => `Your name was not changed. ${lock === 'confirmed' ? 'The membership check has confirmed it.' : 'It is being checked just now.'}`;
+export const nameKept = (lock: NameLockState): string => `Your name was not changed. ${lock === 'held' ? "Please ask the club's Membership Officer." : 'It is being checked just now.'}`;
 
 export interface SignupForm {
   firstName: string;

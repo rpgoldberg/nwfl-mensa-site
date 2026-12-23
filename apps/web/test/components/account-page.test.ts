@@ -116,3 +116,42 @@ describe('an API that fails while details are sent again', () => {
     expect(page.main).not.toMatch(/no try was used|temporarily unavailable/i);
   });
 });
+
+// NAME-FREE: a confirmed name is the member's to change, so the page offers the form; an API of the last release may
+// still send CONFIRMED, and the page then shows the names as text, with whom to ask, and no error.
+describe('the names on an approved member\'s profile', () => {
+  const PROFILE = { firstName: 'Marley', lastName: 'Madeup', membershipNumber: NUMBER };
+  async function view(nameLock?: string) {
+    fake.standing = () => Promise.resolve({ ...MEMBER, account: { ...MEMBER.account, profile: { ...PROFILE, ...(nameLock ? { nameLock } : {}) } } });
+    const res = await container.renderToResponse(Account, { request: new Request('https://example.org/account'), locals: { session } as never });
+    const html = await res.text();
+    return { status: res.status, main: /<main[^>]*>([\s\S]*)<\/main>/.exec(html)?.[1] ?? html };
+  }
+
+  it('with no lock: the form to change them, and nothing about a confirmed name', async () => {
+    const { status, main } = await view();
+    expect(status).toBe(200);
+    expect(main).toContain('id="profile-firstName"');
+    expect(main).toMatch(/<button class="button" type="submit">Save<\/button>/);
+    expect(main).not.toContain('data-name-lock');
+    expect(main).not.toMatch(/confirmed your name/i);
+  });
+
+  it('held, from an API of an earlier release: the names as text, whom to ask, no form and no error', async () => {
+    const { status, main } = await view('held');
+    expect(status).toBe(200);
+    expect(main).toMatch(/<dd data-first-name>Marley<\/dd>/);
+    expect(main).toMatch(/<dd data-last-name>Madeup<\/dd>/);
+    expect(main).not.toContain('id="profile-firstName"');
+    expect(main).toContain('data-name-lock');
+    expect(main.replace(/&#39;/g, "'")).toContain("If your name is wrong, please ask the club's");
+    expect(main).not.toMatch(/role="alert"|data-error-summary/);
+    expect(main).not.toMatch(/confirmed your name/i);
+  });
+
+  it('being checked: as before', async () => {
+    const { main } = await view('being_checked');
+    expect(main).toContain('Your name is being checked, so you cannot change it just now.');
+    expect(main).not.toContain('id="profile-firstName"');
+  });
+});

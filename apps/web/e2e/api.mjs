@@ -63,6 +63,7 @@ import { clone, create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { connectNodeAdapter } from '@connectrpc/connect-node';
+import { LOOKS_ID, LOOKS_PDF } from './picture-pdf.mjs';
 import { LONG_ID, LONG_PAGES, ORIGINAL_ID, ORIGINAL_PDF, PICTURE_ID, PICTURE_PDF, PUBLIC_ISSUE_PDF, REPEAT_ID, REPEAT_PDF, SPREAD_ID, SPREAD_PDF, longPdf, membersIssuePdf } from './synthetic-pdf.mjs';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { randomUUID } from 'node:crypto';
@@ -689,7 +690,9 @@ const CHECK_FAILED_SUBJECT = '00000000-0000-4000-8000-000000000102';
 const NAME_CONFIRMED_SUBJECT = '00000000-0000-4000-8000-000000000103';
 const NAME_CHECKING_SUBJECT = '00000000-0000-4000-8000-000000000104';
 const CONFIRMED_OFFICER_SUBJECT = '00000000-0000-4000-8000-000000000105';
-const LOCKED = new Set([NAME_CONFIRMED_SUBJECT, NAME_CHECKING_SUBJECT, CONFIRMED_OFFICER_SUBJECT]);
+/** Approved members with a profile of their own here. NAME-FREE: of them, only names being checked are kept. */
+const NAMED = new Set([NAME_CONFIRMED_SUBJECT, NAME_CHECKING_SUBJECT, CONFIRMED_OFFICER_SUBJECT]);
+const LOCKED = new Set([NAME_CHECKING_SUBJECT]);
 /** As e2e/stand-in.ts: a number whose check answers at once, not confirmed. */
 const UNCONFIRMED_NUMBER = '000099999';
 const MAX_TRIES = 3;
@@ -714,9 +717,9 @@ const WAITING_OFFICERS = new Set([UNVERIFIED_OFFICER_SUBJECT, RECHECK_OFFICER_SU
 const WAITING_PROFILES = {
   [RECHECK_OFFICER_SUBJECT]: { firstName: 'Robbie', lastName: 'Placeholder', membershipNumber: '000033011', localGroup: CHAPTER },
   [GUEST_OFFICER_SUBJECT]: { firstName: 'Gale', lastName: 'Placeholder', membershipNumber: '000033012', localGroup: 'Boston Mensa' },
-  [NAME_CONFIRMED_SUBJECT]: { firstName: 'Marley', lastName: 'Madeup', membershipNumber: '000033013', localGroup: CHAPTER, nameLock: NameLock.CONFIRMED },
+  [NAME_CONFIRMED_SUBJECT]: { firstName: 'Marley', lastName: 'Madeup', membershipNumber: '000033013', localGroup: CHAPTER },
   [NAME_CHECKING_SUBJECT]: { firstName: 'Remi', lastName: 'Madeup', membershipNumber: '000033014', localGroup: '', nameLock: NameLock.BEING_CHECKED },
-  [CONFIRMED_OFFICER_SUBJECT]: { firstName: 'Toni', lastName: 'Madeup', membershipNumber: '000033015', localGroup: '', nameLock: NameLock.CONFIRMED },
+  [CONFIRMED_OFFICER_SUBJECT]: { firstName: 'Toni', lastName: 'Madeup', membershipNumber: '000033015', localGroup: '' },
 };
 /** @type {Set<string>} the sign-ins that asked for a fresh check, by the token's jti */
 const RECHECKS = new Set();
@@ -819,7 +822,7 @@ function accountOf({ sub, session }) {
   if (sub === RECHECK_OFFICER_SUBJECT) return { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP, verifiedOn: CHECKED, localGroupStanding: LocalGroupStanding.CHAPTER };
   if (sub === GUEST_OFFICER_SUBJECT) return { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP, verifiedOn: CHECKED, localGroupStanding: LocalGroupStanding.GUEST };
   if (sub === UNCONFIRMED_SUBJECT || sub === CHECK_FAILED_SUBJECT) return { status: MemberStatus.PENDING, route: AccountRoute.SIGNUP };
-  if (LOCKED.has(sub)) return { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP, verifiedOn: CHECKED };
+  if (NAMED.has(sub)) return { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP, verifiedOn: CHECKED };
   if (sub === ENROLEE_PENDING_SUBJECT) return { status: MemberStatus.PENDING, route: AccountRoute.SIGNUP };
   if (sub === TURNED_DOWN_SUBJECT) return { status: MemberStatus.REMOVED, route: AccountRoute.SIGNUP };
   // REOPEN: rejected and removed until reopened; then no account, as for one who never signed up.
@@ -920,6 +923,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
         : issues && req.fileId === PICTURE_ID ? PICTURE_PDF
         : issues && req.fileId === REPEAT_ID ? REPEAT_PDF
         : issues && req.fileId === SPREAD_ID ? SPREAD_PDF
+        : issues && req.fileId === LOOKS_ID ? LOOKS_PDF
         : issues && audience === 'officers' && req.fileId === ORIGINAL_ID ? ORIGINAL_PDF
         : undefined;
       if (extra) {
@@ -1033,7 +1037,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       const lastName = req.lastName.trim();
       if (!nameOk(firstName) || !nameOk(lastName)) throw new ConnectError('a name is not allowed', Code.InvalidArgument);
       if (LOCKED.has(person.sub)) throw new ConnectError('the names cannot be changed here', Code.InvalidArgument);
-      if (person.sub !== SUBJECT.member) throw new ConnectError('only an approved member has a profile to change', Code.FailedPrecondition);
+      if (person.sub !== SUBJECT.member && !NAMED.has(person.sub)) throw new ConnectError('only an approved member has a profile to change', Code.FailedPrecondition);
       RENAMED.set(person.session, { firstName, lastName });
       return {};
     },
@@ -1045,9 +1049,6 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
         const firstName = req.firstName.trim();
         const lastName = req.lastName.trim();
         if (!nameOk(firstName) || !nameOk(lastName)) throw new ConnectError('a name is needed', Code.InvalidArgument);
-        // NAME-LOCK: confirmed names are sent as they are, or refused.
-        const kept = WAITING_PROFILES[person.sub];
-        if (LOCKED.has(person.sub) && (firstName !== kept?.firstName || lastName !== kept.lastName)) throw new ConnectError('the names cannot be changed here', Code.InvalidArgument);
         RECHECKS.add(person.session);
         RENAMED.set(person.session, { firstName, lastName });
         return { requestId: randomUUID() };

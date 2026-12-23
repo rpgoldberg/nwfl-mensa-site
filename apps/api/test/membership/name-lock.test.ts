@@ -1,13 +1,14 @@
-// NAME-LOCK (SR-7): once the membership check has confirmed a member's number and both names, the names stay as
-// confirmed, by every route the member has: UpdateMyProfile, and the details sent again for a fresh check. Nor do
-// they change while a check of them is asked for or held, or its answer would vouch for names it never saw.
-// Members the check did not confirm change their names as before. OFFICER_VERIFY off: all as before (SR-8).
+// NAME-LOCK (SR-7), as NAME-FREE leaves it: the names do not change while a check of them is asked for or held,
+// or its answer would vouch for names it never saw. NAME-FREE (the owner, 12-22: "Once confirmed, they can change
+// it since they may go by a different name"): names the check confirmed are the member's to change again, by
+// UpdateMyProfile and in the details sent for a fresh check, and a change touches nothing the check said, nor the
+// account, nor any officer power. OFFICER_VERIFY off: all as before (SR-8).
 // Every name and number here is made up.
 import { Code } from '@connectrpc/connect';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
-import { MembershipService, NameLock, OfficerCheck } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
+import { LocalGroupStanding, MemberStatus, MembershipService, NameLock, OfficerCheck, OfficerTools } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MembershipVerifierService, VerificationOutcome as O } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { type Api, startApi } from '../helpers/api.js';
 import { APP, APP_PW, live, urlFor } from '../helpers/pg.js';
@@ -15,7 +16,6 @@ import { type Seeded, seedAccount } from '../helpers/standing.js';
 
 const CHAPTER = 'Northwest Florida Mensa';
 const NEW = { firstName: 'Other', lastName: 'Person' };
-const CONFIRMED = 'the membership check confirmed your names: they cannot be changed here';
 const BEING_CHECKED = 'a membership check of your names is not finished: they cannot be changed until it is';
 const verifier: TokenVerifier = {
   verify: (token) => {
@@ -57,17 +57,53 @@ describe.skipIf(!live)('NAME-LOCK', () => {
   const report = (requestId: string, outcome: O, extra = {}) => on.client(MembershipVerifierService).reportVerification({ requestId, outcome, ...extra }, as('verifier'));
 
   describe('switched on', () => {
+    /** What a name change must leave as it was: the check's answers, the account and the standing it gives. */
+    const kept = async (id: string) =>
+      (
+        await on.pool.query<Record<string, unknown>>(
+          `SELECT s.verification, s.verified_on::text AS verified_on, s.first_name_matched, s.local_group, s.membership_number, s.decision,
+             a.status, a.route, a.verified_on::text AS account_verified_on, a.approved_by_sub, a.affiliate_granted_by_sub
+           FROM signup_request s JOIN member_account a ON a.sub = s.sub WHERE s.id = $1`,
+          [id],
+        )
+      ).rows[0];
+
     it.each<[string, NonNullable<Seeded['check']>, Seeded['status']]>([
       ['a chapter member', { localGroup: CHAPTER }, 'member'],
       ['a guest', { verification: 'verified_other_group', localGroup: 'Boston Mensa' }, 'member'],
       ['an email mismatch an approver confirmed', { verification: 'email_mismatch', localGroup: CHAPTER }, 'member'],
       ['an affiliate', { verification: 'verified_other_group', localGroup: 'Boston Mensa' }, 'affiliate'],
       ['a lapsed member', { localGroup: CHAPTER }, 'lapsed'],
-    ])('keeps the confirmed names of %s, and says so', async (_who, check, status) => {
+    ])('NAME-FREE: lets %s change the names the check confirmed, touching nothing else', async (_who, check, status) => {
       const p = await seeded(on, check, status);
-      expect(await profile(on, p.member)).toMatchObject({ nameLock: NameLock.CONFIRMED });
-      await expect(m(on).updateMyProfile(NEW, as(p.member))).rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage: CONFIRMED });
-      expect(await profile(on, p.member)).toMatchObject({ firstName: 'Pat', lastName: 'Madeup' });
+      expect(await profile(on, p.member)).toMatchObject({ nameLock: NameLock.UNSPECIFIED });
+      const before = await kept(p.id);
+      const account = (await m(on).getMyAccount({}, as(p.member))).account;
+      await m(on).updateMyProfile(NEW, as(p.member));
+      expect(await profile(on, p.member)).toMatchObject({ ...NEW, membershipNumber: '5550001', nameLock: NameLock.UNSPECIFIED });
+      expect(await kept(p.id)).toEqual(before);
+      expect((await m(on).getMyAccount({}, as(p.member))).account).toEqual(account);
+      expect((await on.pool.query(`SELECT 1 FROM audit_event WHERE subject_id = $1 AND action = 'profile_update'`, [p.id])).rowCount).toBe(1);
+    });
+
+    it('NAME-FREE: an officer the check confirmed in the chapter changes their names and keeps their tools open', async () => {
+      const p = await seeded(on, { localGroup: CHAPTER });
+      const before = await m(on).getMyAccount({}, as(p.officer));
+      expect(before).toMatchObject({ officerTools: OfficerTools.OPEN, account: { status: MemberStatus.MEMBER, localGroupStanding: LocalGroupStanding.CHAPTER } });
+      const row = await kept(p.id);
+      await m(on).updateMyProfile(NEW, as(p.officer));
+      const after = await m(on).getMyAccount({}, as(p.officer));
+      expect(after).toMatchObject({ officerTools: OfficerTools.OPEN, officerCheck: OfficerCheck.UNSPECIFIED, account: before.account, profile: { ...NEW, nameLock: NameLock.UNSPECIFIED } });
+      expect(await kept(p.id)).toEqual(row);
+    });
+
+    it('NAME-FREE: a guest the check confirmed, whose tools wait for a grant, changes their names and still waits for the grant only', async () => {
+      const p = await seeded(on, { verification: 'verified_other_group', localGroup: 'Boston Mensa' });
+      expect((await m(on).getMyAccount({}, as(p.officer))).officerCheck).toBe(OfficerCheck.NEEDS_GRANT);
+      const row = await kept(p.id);
+      await m(on).updateMyProfile(NEW, as(p.officer));
+      expect(await m(on).getMyAccount({}, as(p.officer))).toMatchObject({ officerTools: OfficerTools.AWAITING_CHECK, officerCheck: OfficerCheck.NEEDS_GRANT, profile: NEW });
+      expect(await kept(p.id)).toEqual(row);
     });
 
     it.each<[string, NonNullable<Seeded['check']>]>([
@@ -83,16 +119,14 @@ describe.skipIf(!live)('NAME-LOCK', () => {
       expect(await profile(on, p.member)).toMatchObject(NEW);
     });
 
-    it('keeps confirmed names when the details are sent again for a fresh check, and still takes that check', async () => {
+    it('NAME-FREE: takes changed names, confirmed before, in the details sent again for a fresh check', async () => {
       // Confirmed in full but with no group reported: the tools wait, and a fresh check is theirs to ask for.
       const p = await seeded(on, { localGroup: null });
       expect((await m(on).getMyAccount({}, as(p.officer))).officerCheck).toBe(OfficerCheck.CONFIRM_DETAILS);
-      for (const names of [NEW, { firstName: 'Pat', lastName: 'Person' }, { firstName: 'Other', lastName: 'Madeup' }]) {
-        await expect(m(on).submitSignup(names, as(p.officer))).rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage: CONFIRMED });
-      }
-      expect((await m(on).getMyAccount({}, as(p.officer))).officerCheck).toBe(OfficerCheck.CONFIRM_DETAILS);
-      expect((await m(on).submitSignup({ firstName: ' Pat ', lastName: 'Madeup' }, as(p.officer))).requestId).toBe(p.id);
-      expect((await m(on).getMyAccount({}, as(p.officer))).officerCheck).toBe(OfficerCheck.RUNNING);
+      expect((await m(on).submitSignup(NEW, as(p.officer))).requestId).toBe(p.id);
+      expect(await m(on).getMyAccount({}, as(p.officer))).toMatchObject({ officerCheck: OfficerCheck.RUNNING, profile: { ...NEW, nameLock: NameLock.BEING_CHECKED } });
+      // And while that check runs, the names wait.
+      await expect(m(on).updateMyProfile({ firstName: 'Pat', lastName: 'Madeup' }, as(p.officer))).rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage: BEING_CHECKED });
     });
 
     it('holds the names while a fresh check of them runs, and while an approver has its answer', async () => {
@@ -103,7 +137,8 @@ describe.skipIf(!live)('NAME-LOCK', () => {
       await report(p.id, O.EMAIL_MISMATCH, { firstNameMatched: true, localGroup: CHAPTER });
       await expect(m(on).updateMyProfile(NEW, as(p.officer))).rejects.toMatchObject({ rawMessage: BEING_CHECKED });
       await m(on).approveSignup({ requestId: p.id, confirmedWarning: true }, as('approver'));
-      expect(await profile(on, p.officer)).toMatchObject({ firstName: 'Pat', lastName: 'Right', nameLock: NameLock.CONFIRMED });
+      // NAME-FREE: settled, the confirmed names are the member's again.
+      expect(await profile(on, p.officer)).toMatchObject({ firstName: 'Pat', lastName: 'Right', nameLock: NameLock.UNSPECIFIED });
     });
 
     it('refuses a change that waited behind a request for a fresh check: the names being checked stay', async () => {
@@ -136,12 +171,18 @@ describe.skipIf(!live)('NAME-LOCK', () => {
       expect(await profile(on, p.officer)).toMatchObject({ ...NEW, nameLock: NameLock.UNSPECIFIED });
     });
 
-    it('never ends with other names than the ones confirmed, when a change races the check\'s answer', async () => {
+    it('never vouches for names the check did not see, when a change races the check\'s answer', async () => {
+      // NAME-FREE: a change that lands after the answer is the member's own, made after confirmation; one before it
+      // is refused. Either way the check's answers stand for the names it was sent.
       for (let round = 0; round < 6; round += 1) {
         const p = await seeded(on, { verification: 'not_found' });
         await m(on).submitSignup({ firstName: 'Pat', lastName: 'Right' }, as(p.officer));
-        await Promise.allSettled([report(p.id, O.VERIFIED_LOCAL, { firstNameMatched: true, localGroup: CHAPTER }), m(on).updateMyProfile(NEW, as(p.officer))]);
-        expect(await profile(on, p.officer)).toMatchObject({ firstName: 'Pat', lastName: 'Right', nameLock: NameLock.CONFIRMED });
+        const [, change] = await Promise.allSettled([report(p.id, O.VERIFIED_LOCAL, { firstNameMatched: true, localGroup: CHAPTER }), m(on).updateMyProfile(NEW, as(p.officer))]);
+        const names = await profile(on, p.officer);
+        expect(change.status === 'fulfilled' ? { firstName: names?.firstName, lastName: names?.lastName } : { firstName: 'Pat', lastName: 'Right' }).toEqual(
+          change.status === 'fulfilled' ? NEW : { firstName: names?.firstName, lastName: names?.lastName },
+        );
+        expect(await kept(p.id)).toMatchObject({ verification: 'verified_local', first_name_matched: true, local_group: CHAPTER });
       }
     });
   });

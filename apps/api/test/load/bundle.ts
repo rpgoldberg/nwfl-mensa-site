@@ -96,6 +96,11 @@ export interface BundleOptions {
   marksSha256?: string;
   publicInputHash?: string;
   membersSha256?: string;
+  /** The sha256 of the live public original the bundle replaces. */
+  revises?: string;
+  /** With revises: the marks gone from the public file, and the added ones not in it, by category. */
+  goneMarks?: unknown;
+  notInPublic?: unknown;
 }
 
 /** A bundle as the loader reads it from stdin (JSON, PDFs in base64), approved for its own marks and public copy. */
@@ -116,6 +121,9 @@ export async function bundleJson(options: BundleOptions = {}): Promise<Record<st
       publicInputHash: options.publicInputHash ?? publicInputHash(pub, marks, v2 ? links.public : []),
       membersSha256: options.membersSha256 ?? sha256(members).toString('hex'),
       ...(v2 ? { linksSha256: options.linksSha256 ?? linksSha256({ public: sha256(pub).toString('hex'), members: sha256(members).toString('hex') }, links) } : {}),
+      ...(options.revises === undefined ? {} : { revises: options.revises }),
+      ...(options.goneMarks === undefined ? {} : { goneMarks: options.goneMarks }),
+      ...(options.notInPublic === undefined ? {} : { notInPublic: options.notInPublic }),
     },
     pdfs: { public: Buffer.from(pub).toString('base64'), members: Buffer.from(members).toString('base64') },
     marks: marks.map((mark) => ({ ...mark })),

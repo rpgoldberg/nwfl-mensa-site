@@ -155,8 +155,13 @@ export const MEMBERSHIP_OFFICE = 'membership';
  * which a person can hold without the seat.
  */
 export function requireSignupReopener(caller: Caller): void {
+  if (!isSignupReopener(caller)) throw denied();
+}
+
+/** The same rule as a yes or no (MEMBERS-PAGE: who reads a member's profile, GetMember). */
+export function isSignupReopener(caller: Caller): boolean {
   const roles = requireUser(caller);
-  if (!roles.admin && !roles.offices.includes(MEMBERSHIP_OFFICE)) throw denied();
+  return roles.admin || roles.offices.includes(MEMBERSHIP_OFFICE);
 }
 
 /**
