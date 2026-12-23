@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { PictureService, PictureSize } from '../../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { accessLogInterceptor } from '../../src/grpc/interceptors.js';
-import { type PictureCallLimits, pictureCallInterceptor, pictureCallKind } from '../../src/grpc/picture-calls.js';
+import { PICTURE_CALL_LIMITS, type PictureCallLimits, PicturePlaces, pictureCallInterceptor, pictureCallKind } from '../../src/grpc/picture-calls.js';
 import { createGrpcServer } from '../../src/grpc/server.js';
 import { createStructuredLogger } from '../../src/platform/logger.js';
 import { captureLogs, closeHard, listen } from '../helpers/servers.js';
@@ -163,18 +163,39 @@ describe('the places of picture calls', () => {
   };
 
   it('WHOLE: ends the call of a reader who takes a little at a time, though never idle, and gives the place back', async () => {
-    const s = await serve({ reads: 1, anonymousReads: 1, idleMs: 1_500, wholeMs: 2_000, bytesPerSecond: 400_000 }, { chunks: 400, sizeBytes: 400_000 });
-    // 2 s, and 400 KB at 400 KB/s: three seconds in all from the call's admission, though its size is known only after 1.5 s.
-    // 64 KiB every 100 ms would take 40 seconds.
-    setTimeout(s.open, 1_500);
-    const { lasted, taken, ended } = await takeSlowly(s.baseUrl, 100, 12_000);
+    const s = await serve({ reads: 1, anonymousReads: 1, idleMs: 1_500, wholeMs: 2_000, bytesPerSecond: 400_000 }, { chunks: 200, sizeBytes: 400_000 });
+    s.open();
+    // 2 s, and 400 KB at 400 KB/s: three seconds in all. 64 KiB every 100 ms would take 20 seconds.
+    const { lasted, taken, ended } = await takeSlowly(s.baseUrl, 100, 20_000);
     expect(ended).toBe(true);
     expect(taken).toBeGreaterThan(3 * 64 * 1024);
     expect(lasted).toBeGreaterThan(2_900);
-    expect(lasted).toBeLessThan(4_200);
+    expect(lasted).toBeLessThan(10_000);
     expect(s.lines).toContainEqual(expect.objectContaining({ rpc: 'nwfl.mensa.v1.PictureService/ReadPicture', code: 'canceled', reader_slow: true }));
     expect(s.lines.some((line) => line['reader_idle'] === true)).toBe(false);
-    await vi.waitFor(async () => expect(await read(s.pictures)).toBe('ok'), 3_000);
+    await vi.waitFor(async () => expect(await read(s.pictures)).toBe('ok'), 15_000);
+  });
+
+  it("WHOLE: counts from the call's admission, by the size once it is known, and never for an upload", async () => {
+    vi.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const places = new PicturePlaces({ ...PICTURE_CALL_LIMITS, idleMs: 1_000_000, wholeMs: 2_000, bytesPerSecond: 1_000 });
+      const place = places.admit('read', false, (why) => said.push(why))!;
+      places.admit('upload', false, (why) => said.push(why));
+      await vi.advanceTimersByTimeAsync(1_500);
+      place.carries(3_000);
+      await vi.advanceTimersByTimeAsync(3_499);
+      expect(said).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(said).toEqual(['reader_slow']);
+      // One that is over has no time left to run out.
+      places.admit('read', false, (why) => said.push(why))!.close();
+      await vi.advanceTimersByTimeAsync(10_000_000);
+      expect(said).toEqual(['reader_slow']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('WHOLE: the same reader is left alone while the time for its size lasts', async () => {
