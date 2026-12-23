@@ -104,8 +104,8 @@ const FROZEN: Record<Name, unknown[]> = {
     { function: 'picture_rule_set(text,text,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     // Copies the live version's picture entries and places to the draft made from it; an audit row. The api calls it.
     { function: 'picture_set_carry(uuid,uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
-    // Marks pictures no version in use shows as removed; an audit row each. No api calls it yet, so the owner alone may.
-    { function: 'picture_set_clear(uuid,text,text)', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
+    // Marks as removed the pictures no version under way shows, for the set's office, the Admin or the system; an audit row each. No api calls it yet, so the owner alone may.
+    { function: 'picture_set_clear(uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
     // Reads whether sets are open and holds that row until the transaction ends. The app role's own triggers call it.
     { function: 'picture_sets_hold()', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     // Marks one picture removed and may blank its two texts; an audit row. No api calls it yet, so the owner alone may.

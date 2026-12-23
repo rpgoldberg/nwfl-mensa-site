@@ -1320,7 +1320,8 @@ The rules the database itself enforces:
   anyone) are one row, `picture_rule`, which only the Admin changes
   (`picture_rule_set`, audited); it starts at the stricter answers. Sets start
   CLOSED: none becomes ready, approved or published and no picture is given out
-  until the schema's owner runs `SELECT picture_sets_open(true,
+  until the app role may call `picture_take_down` (a later migration, with the
+  API's own call) and the schema's owner runs `SELECT picture_sets_open(true,
   'system:<the release>', NULL)`, a step taken once the API that shows sets is
   live; the app role cannot run it;
 - a member's home has no street address, city or link; a `.docx` is

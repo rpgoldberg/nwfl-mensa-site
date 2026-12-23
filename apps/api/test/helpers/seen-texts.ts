@@ -27,6 +27,7 @@ export const BLANK: [string, string][] = [
   ['a noncharacter', '\ufdd0'],
   ['interlinear annotation marks', '\ufff9\ufffa\ufffb'],
   // Fix round 2: two symbols that draw nothing.
+  ['an Egyptian full blank and half blank', '\u{13441}\u{13442}'],
   ['an object replacement character', '\ufffc'],
   ['a musical null notehead', '\u{1d159}'],
   ['both, among spaces and hidden characters', ' \u200b\ufffc\u00a0\u{1d159}\ufeff\t'],

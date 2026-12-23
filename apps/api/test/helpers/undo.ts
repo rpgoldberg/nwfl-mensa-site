@@ -24,7 +24,7 @@ const UNDO: Readonly<Record<number, string>> = {
        DROP TABLE picture_place, picture_entry, picture_rendition, picture, picture_rule;
        DROP FUNCTION picture_sets_are_open(), picture_sets_hold(), picture_read_committed(), picture_text_letters(text), picture_set_step(uuid, text, boolean), picture_sets_open(boolean, text, text), picture_rule_refuses(text, text, text), picture_set_problems(uuid, text), picture_never_emptied(), picture_guard(), picture_rendition_guard(),
          picture_draft_only(uuid), picture_entry_guard(), picture_place_guard(), picture_rule_set(text, text, text, text[], text),
-         picture_take_down(uuid, boolean, uuid, text, text[], text), picture_set_clear(uuid, text, text), picture_set_carry(uuid, uuid, text, text[], text), picture_servable(uuid, text);
+         picture_take_down(uuid, boolean, uuid, text, text[], text), picture_set_clear(uuid, text, text[], text), picture_set_carry(uuid, uuid, text, text[], text), picture_servable(uuid, text);
        ALTER TABLE content_item DROP CONSTRAINT content_item_kind_check,
          ADD CONSTRAINT content_item_kind_check CHECK (kind IN ('article', 'president_report', 'announcement', 'minutes', 'treasurer_summary', 'document', 'page')) NOT VALID;
        ALTER TABLE audit_event DROP CONSTRAINT audit_event_subject_kind_check,
