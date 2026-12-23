@@ -97,15 +97,19 @@ enum OfficerCheck {
   // The fresh check matched the number and the names but not the email: an
   // approver confirms it with the member, as for a first sign-up.
   OFFICER_CHECK_AWAITING_APPROVER = 5;
+  // Three fresh checks were asked for and none opened the tools: an approver
+  // has it now (ListSignupRequests fresh_check), and may give three more.
+  OFFICER_CHECK_NO_CHECKS_LEFT = 6;
 }
 
 // SIGNUP-RETRY: what a person whose sign-up still waits is told of its check.
 enum SignupTryState {
   // Nothing to say: the check has not answered, or an approver has the
-  // sign-up (an email mismatch and another local group among them).
+  // sign-up (another local group among them).
   SIGNUP_TRY_STATE_UNSPECIFIED = 0;
   // The check did not confirm the details; the owner may send them again
-  // (SubmitSignup retry_of). Never which detail, nor why.
+  // (SubmitSignup retry_of). Never which detail, nor why: an email that
+  // differs reads as a person not found does.
   SIGNUP_TRY_STATE_NOT_CONFIRMED = 1;
   // The same, with every try used: an officer helps from here.
   SIGNUP_TRY_STATE_NO_TRIES_LEFT = 2;
@@ -191,11 +195,47 @@ message SignupRequest {
   // approved member's fresh check that found an email mismatch. It never opens
   // officer tools by itself: ApproveSignup with confirmed_warning confirms the
   // check, RejectSignup declines it, and neither changes the account.
+  // With hand_approval NEEDS_CHECK: a member whose three fresh checks are used
+  // and did not open their officer tools, with what the last one said. There is
+  // nothing to approve; RejectSignup lets them ask three more times.
   bool fresh_check = 16;
   // SIGNUP-RETRY: which of the person's tries this is, from 1, and how many
   // they have. Both 0 for a fresh check.
   int32 try_number = 17;
   int32 tries_allowed = 18;
+  // The membership check has not answered and the sign-up is less than 24
+  // hours old: ApproveSignup refuses it, whatever is sent. Later, still
+  // unanswered (verification UNCHECKED, OFFICER_VERIFY on), it is approved only
+  // with confirmed_warning. False while OFFICER_VERIFY is off.
+  bool awaiting_check = 19;
+  // The sign-up as this answer shows it, as a short value: another one as soon
+  // as anything shown here, or that its decision rests on, has changed.
+  // ApproveSignup, RejectSignup and GrantAffiliate take it back.
+  string seen = 20;
+}
+
+// An answer of the membership check that came after an approver had approved
+// the sign-up without it. It changed nothing: not the sign-up's check, not the
+// account. Shown to the approvers until one of them has seen it.
+message LateCheck {
+  string request_id = 1;
+  string display_name = 2;
+  string email = 3;
+  // The names and the number as the member's profile holds them now.
+  string first_name = 4;
+  string last_name = 5;
+  string membership_number = 6;
+  google.protobuf.Timestamp approved_at = 7;
+  // What the check answered, and the day: as SignupRequest has them.
+  Verification verification = 8;
+  Date reported_on = 9;
+  optional bool first_name_matched = 10;
+  string local_group = 11;
+  LocalGroupStanding local_group_standing = 12;
+  EarlierClaim earlier_claim = 13;
+  // The names above are not the ones the check was asked about: they were
+  // changed after the approval. first_name_matched is then left out.
+  bool name_changed = 14;
 }
 
 // OFFICER-VERIFY (switched on): what an approver may do with a sign-up by hand.
@@ -226,6 +266,28 @@ message EarlierClaim {
   string first_name = 4;
   string last_name = 5;
   string membership_number = 6;
+  // NAME-HISTORY: the names above were changed after the membership check
+  // confirmed others. The confirmed names are for the Admin and the Membership
+  // Officer alone; empty for every other approver.
+  bool name_changed_after_check = 7;
+  string confirmed_first_name = 8;
+  string confirmed_last_name = 9;
+  // The email of the earlier sign-up's sign-in, as SignupRequest email: a
+  // person chooses their display name, so it never tells two people apart by
+  // itself. Empty when closed, as the display name is.
+  string email = 10;
+}
+
+// NAME-HISTORY: a name a member's profile held before it was changed. For the
+// Admin and the Membership Officer alone; erased with the person's record.
+message EarlierName {
+  // Empty for a sign-up sent before the first name was asked for.
+  string first_name = 1;
+  string last_name = 2;
+  // The membership check had confirmed this very name.
+  bool confirmed_by_check = 3;
+  // When it was changed to the next one.
+  google.protobuf.Timestamp changed_at = 4;
 }
 
 // A rejected sign-up that can still be reopened, as the Admin or the Membership Officer sees it,
@@ -329,6 +391,8 @@ message SignupRecord {
   google.protobuf.Timestamp decided_at = 8;
   // The account's standing now; unset when the person has no account.
   MemberStatus account_status = 9;
+  // NAME-HISTORY: an approved member's earlier names, newest first.
+  repeated EarlierName earlier_names = 10;
 }
 
 // Accounts and approvals. The subject, display name and email come from the
@@ -345,9 +409,12 @@ service MembershipService {
   // name as sent replace the profile's; the membership number never changes
   // (sent, it must be the one on file, else INVALID_ARGUMENT). The account
   // keeps its standing meanwhile, and the answer carries the same request_id.
-  // While a fresh check runs, and for everyone else with a sign-up on file:
+  // Three fresh checks, then an approver has it (officer_check
+  // NO_CHECKS_LEFT). While a fresh check runs, with none left, and for everyone else with a sign-up on file:
   // ALREADY_EXISTS, as before. NAME-FREE: names the check confirmed before may
-  // change here too.
+  // change here too. For a sign-up approved before its first check answered,
+  // whose answer may still come, only the names of the sign-up are asked about:
+  // any others are FAILED_PRECONDITION until a check has answered.
   //
   // SIGNUP-RETRY: with retry_of naming the caller's own waiting sign-up, which
   // the check did not confirm (GetMyAccount signup_try NOT_CONFIRMED), that
@@ -366,6 +433,9 @@ service MembershipService {
   // names a check is still checking are INVALID_ARGUMENT too, which a site from
   // before the lock already says as "not saved". NAME-FREE: names the check
   // confirmed may change, and the change touches nothing the check said.
+  // NAME-HISTORY: the names before the change are kept (EarlierName). The same
+  // names again change nothing. At most five changes a day for each person, a
+  // fresh check with other names (SubmitSignup) among them: RESOURCE_EXHAUSTED.
   rpc UpdateMyProfile(UpdateMyProfileRequest) returns (UpdateMyProfileResponse);
   // Approvers only.
   rpc ListSignupRequests(ListSignupRequestsRequest) returns (ListSignupRequestsResponse) {
@@ -385,9 +455,18 @@ service MembershipService {
   // mismatch; anything else is FAILED_PRECONDITION: reject or reopen it. VET
   // fix 1: an email mismatch, a duplicate claim, or a check that ended in an
   // error or did not find the person, is approved only with confirmed_warning
-  // set; without it, FAILED_PRECONDITION, and nothing changes.
+  // set; without it, FAILED_PRECONDITION, and nothing changes. OFFICER_VERIFY
+  // on: so is one the check has not answered, and not in its first 24 hours
+  // (SignupRequest awaiting_check), and only with seen.
+  // seen (SignupRequest) names the state the approver decided on: when the
+  // sign-up has changed since, either call is ABORTED and nothing changes.
+  // Without it, as before it was asked for, but for the unanswered one above.
   rpc ApproveSignup(ApproveSignupRequest) returns (ApproveSignupResponse);
   rpc RejectSignup(RejectSignupRequest) returns (RejectSignupResponse);
+  // Approvers only (and the Admin), never about themselves: takes a LateCheck
+  // off the approvers' list. It changes nothing else, and the answer stays on
+  // file with who saw it. None waiting to be seen: NOT_FOUND.
+  rpc MarkLateCheckSeen(MarkLateCheckSeenRequest) returns (MarkLateCheckSeenResponse);
   // Accounts with member-level standing or past it: for removal and the yearly re-check.
   rpc ListMembers(ListMembersRequest) returns (ListMembersResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -407,6 +486,9 @@ service MembershipService {
   // member, which dates its verification today (a lapsed account becomes a
   // member again). No one confirms themselves.
   rpc ConfirmMember(ConfirmMemberRequest) returns (ConfirmMemberResponse);
+  // Not a sign-up the check has not answered in its first 24 hours, nor later
+  // without seen (FAILED_PRECONDITION), and not one that has changed since it
+  // was seen (ABORTED), as ApproveSignup.
   // Admin or Webmaster only. Member-level reading for an invited affiliate,
   // with the verifier's other-group result as its verification when there is
   // one, and the grantor's attestation otherwise. OFFICER-VERIFY (switched
@@ -487,6 +569,9 @@ message GetMyAccountResponse {
   OfficerCheck officer_check = 4;
   // SIGNUP-RETRY: while the caller's sign-up waits, what its check came to.
   SignupTry signup_try = 5;
+  // With officer_check CONFIRM_DETAILS or NOT_CONFIRMED only: how many more
+  // times a fresh check may be asked for.
+  int32 checks_left = 6;
 }
 
 message GetSignupRequestRequest {
@@ -508,16 +593,29 @@ message ListSignupRequestsRequest {}
 
 message ListSignupRequestsResponse {
   repeated SignupRequest requests = 1;
+  // The check's answers that came after an approval by hand, not yet seen by
+  // an approver, oldest first. OFFICER_VERIFY on only.
+  repeated LateCheck late_checks = 2;
 }
+
+message MarkLateCheckSeenRequest {
+  // LateCheck request_id.
+  string request_id = 1;
+}
+
+message MarkLateCheckSeenResponse {}
 
 message ApproveSignupRequest {
   string request_id = 1;
   // VET fix 1: the approver confirmed with the member (an email mismatch),
   // resolved the earlier claim (a duplicate claim) or confirmed the membership
-  // another way (a check that ended in an error or did not find the person).
+  // another way (a check that ended in an error, did not find the person or,
+  // OFFICER_VERIFY on, has not answered in 24 hours).
   // Needed to approve any of them; the audit records it. Ignored for every
   // other outcome.
   bool confirmed_warning = 2;
+  // SignupRequest seen, as it was shown to the approver.
+  string seen = 3;
 }
 
 message ApproveSignupResponse {
@@ -526,6 +624,8 @@ message ApproveSignupResponse {
 
 message RejectSignupRequest {
   string request_id = 1;
+  // SignupRequest seen, as it was shown to the approver.
+  string seen = 2;
 }
 
 message RejectSignupResponse {}
@@ -557,6 +657,8 @@ message GetMemberResponse {
   // For the Admin and the Membership Officer only, when the person's approved
   // sign-up holds it; name_lock is not set here.
   MemberProfile profile = 2;
+  // NAME-HISTORY: with the profile only, the names it held before, newest first.
+  repeated EarlierName earlier_names = 3;
 }
 
 message RemoveMemberRequest {
@@ -576,8 +678,12 @@ message ConfirmMemberResponse {
 }
 
 message GrantAffiliateRequest {
-  // The Authentik subject of the account.
+  // The Authentik subject of the account: a lowercase UUID, else
+  // INVALID_ARGUMENT, so nothing else is ever kept as an account's id.
   string subject = 1;
+  // SignupRequest seen of the person's waiting sign-up, as it was shown to the
+  // Admin; empty for a person with none.
+  string seen = 2;
 }
 
 message GrantAffiliateResponse {

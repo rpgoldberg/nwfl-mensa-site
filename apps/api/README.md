@@ -186,6 +186,17 @@ This repository's whole history is meant to be publishable.
 
 ## Contract
 
+A kind of piece the API does not know is on no list, page, search, issue or
+officers' screen of it: the reads take only the kinds on one list
+(`src/content/readable.ts` `LISTED_KINDS`), so rolling the API back past the
+release that brought a kind shows nothing of it
+(`test/content/unknown-kinds.test.ts`).
+
+`proto/media/pictures/v1/picture_store.proto` is the picture store's contract,
+vendored as agreed with its service: never edited here, and pinned by its hash
+in `test/pictures/store-contract.test.ts`. The tests use a store in memory in
+its place (`test/helpers/picture-store.ts`).
+
 `proto/nwfl/mensa/v1` holds the API: `EventService`, `ContentService`,
 `MembershipService`, `NewsletterService`, `MembershipVerifierService` and
 `SearchService`. The
@@ -260,8 +271,8 @@ grant. `CHAPTER_GROUP_NAME` (e.g. `Northwest Florida Mensa`, one of
 when off) tells a chapter member from a guest by the local group the
 membership check reported, compared each time a standing is read
 (`src/auth/standing.ts`): only the reported group is stored. Guests follow one
-policy (`guestPolicy`): the public's pages, events as members see them, no
-officer power but by that grant. Every rule of the unit (the invite route for officers, the first
+policy (`guestPolicy`): they read what members read, and hold no officer
+power but by that grant. Every rule of the unit (the invite route for officers, the first
 name, the hand-approval rule, guest approval, approval by the report) applies
 only with the switch on; off, the API behaves as before. One startup line
 names the mode.
@@ -332,6 +343,26 @@ by the handler for a precise answer, and by the database (`0007`).
   changes no group or account there. The list holds the latest 50 rejections,
   with no paging (`MAX_REJECTED_LISTED`); when it is full the site says
   "Showing the latest 50", so an older one is never hidden without a word.
+- **A sign-up the check has not answered** (`src/membership/late-check.ts`,
+  migration `0048`), while `OFFICER_VERIFY` is on: for its first 24 hours no
+  one approves or grants it by hand (`awaiting_check`; FAILED_PRECONDITION);
+  after that an approver may, with `confirmed_warning`. A report that arrives
+  after such an approval is kept in `signup_late_check` and listed for the
+  approvers (`late_checks`) until one of them has seen it
+  (`MarkLateCheckSeen`). It changes neither the sign-up nor the account, and
+  goes with the person's record. When the name was changed after the approval,
+  the list says so (`name_changed`): the answer is about the name before.
+  A report names the sign-up, not the question it answers. So while that first
+  answer may still come, a fresh check is taken for the names of the sign-up
+  only (`openQuestion`), and a report answers a fresh check only once the
+  checker was given it (`givenSinceAsked`).
+- **A decision is on what its card showed** (`src/membership/seen-card.ts`):
+  each open sign-up is listed with `seen`, a digest of the whole card and of
+  what its decision rests on. ApproveSignup, RejectSignup and GrantAffiliate
+  send it back; it is compared under the sign-up's lock, and one that has
+  changed since is refused (ABORTED), with nothing written. Without `seen` (an
+  earlier site) all is as before, but an unanswered sign-up is then never
+  approved or granted while `OFFICER_VERIFY` is on.
 - **Erasing a sign-up record, and correcting a number** (PROFILE-ERASE,
   `src/membership/service.ts`, migration `0036`): the Admin alone, never on
   their own sign-up. `ListSignupRecords` lists the decided sign-ups not yet
@@ -357,6 +388,16 @@ by the handler for a precise answer, and by the database (`0007`).
   `0036` itself erased the members removed before it. Each erasure analyses
   the table again, so `pg_stats` holds no erased value (and since `0037`
   only a superuser is shown that table's statistics at all).
+- **Earlier names** (NAME-HISTORY, `src/membership/name-history.ts`, migration
+  `0047`): when a member changes their name, a trigger keeps the names before
+  the change in `member_name_history`, in the same transaction, with whether
+  the check had confirmed them (`signup_request.names_confirmed` says it of the
+  names on file). The app role can only read the table. The Admin and the
+  Membership Officer read it (`GetMember`, and the Admin's `ListSignupRecords`);
+  where two sign-ups claim one number, every approver is told that the earlier
+  name was changed after the check, and those two are told which name it
+  confirmed. Both erasures empty it. The same names again change nothing, and a
+  person makes at most five changes a day (RESOURCE_EXHAUSTED).
 
 ## Seeding the calendar and roster
 
@@ -1400,6 +1441,21 @@ The rules the database itself enforces:
   and times each event, and its payload never holds a membership number or a
   last name under any spelling; `content_version_editor` is append-only and a
   version is never deleted;
+- a picture set (0049, event pictures) goes to ready, approval and publishing
+  only while every question about each picture is answered, in texts a reader
+  can see, and only at READ COMMITTED; from ready on its
+  pictures, texts and places are frozen; it is never for the newsletter, an
+  edition (a pin, its layout, every issue) or email; a picture that is taken down is refused to everyone at
+  once and for good, and its id is never used again; a version made from the
+  live one keeps its pictures but a removed one. Two open questions of the
+  group (may a picture show people who were not asked; may a public text name
+  anyone) are one row, `picture_rule`, which only the Admin changes
+  (`picture_rule_set`, audited); it starts at the stricter answers. Sets start
+  CLOSED: none becomes ready, approved or published and no picture is given out
+  until the app role may call `picture_take_down` (a later migration, with the
+  API's own call) and the schema's owner runs `SELECT picture_sets_open(true,
+  'system:<the release>', NULL)`, a step taken once the API that shows sets is
+  live; the app role cannot run it;
 - a member's home has no street address, city or link; a `.docx` is
   officers-only; an edition's hosted PDF is a public file of that edition;
 - a sign-up keeps the first name, last name and membership number it typed
@@ -1453,7 +1509,8 @@ Ops notes:
   --inserts`. As the owner, pg_dump (row_security = off) errors on these
   tables, and `COPY ... FROM` is refused for a role under RLS. CNPG's
   backups and the restore drill are physical and not affected.
-- After a roll, this lists exactly the tables of `0037`:
+- After a roll, this lists exactly the tables of `0037` and those a later
+  migration forces it on (the last is `0048`, `signup_late_check`):
   `SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relrowsecurity AND relforcerowsecurity ORDER BY 1`.
 - The rollback is `rollback/lgn4_rls_off.sql`, outside `migrations/` so the
   Job never applies it by itself; its header gives the steps (copy it in as

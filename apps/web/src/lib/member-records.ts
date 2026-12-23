@@ -5,7 +5,7 @@
 // The forms are checked here before the API is asked: the new number as the sign-up form checks one
 // (digitsOf), and the reason as one of the three choices (fix 1, F5): no free text, so the record of a
 // correction never holds a number or a name. The API and the database check again.
-import type { CorrectionCode, SignupRecord, Standing } from './api/membership';
+import type { CorrectionCode, EarlierName, SignupRecord, Standing } from './api/membership';
 import { MAX_NUMBER_DIGITS, digitsOf, formatMoment, typedFacts } from './signup';
 
 export const RECORDS_PATH = '/officer-area/member-records';
@@ -90,6 +90,17 @@ export function endsAccess(record: SignupRecord): boolean {
   return record.decision === 'approved' && STANDS.includes(record.status);
 }
 
+/** NAME-HISTORY: an earlier name as one text, whichever of the two it holds. */
+const nameText = (name: EarlierName): string => [name.firstName, name.lastName].filter(Boolean).join(' ');
+
+/** NAME-HISTORY: a member's earlier names, in the API's order (newest first): the name, and what to say of it. */
+export function earlierNameLines(names: readonly EarlierName[] = []): Array<{ name: string; said: string }> {
+  return names.map((name) => ({
+    name: nameText(name),
+    said: [name.changedAt && `Changed on ${formatMoment(name.changedAt)}.`, name.confirmed && 'Confirmed by the membership check.'].filter(Boolean).join(' '),
+  }));
+}
+
 /** Everything an erasure erases, by name and value, for the confirmation step. */
 export function eraseList(record: SignupRecord): string[] {
   const names = [record.firstName, record.lastName].filter((name) => name !== undefined);
@@ -97,6 +108,7 @@ export function eraseList(record: SignupRecord): string[] {
   return [
     `The name and email address from their sign-in: ${record.displayName}, ${record.email}.`,
     ...(names.length > 0 ? [`Their ${which}: ${names.join(' ')}.`] : []),
+    ...(record.earlierNames ? [`Their earlier names: ${record.earlierNames.map(nameText).join('; ')}.`] : []),
     ...(record.membershipNumber !== undefined ? [`Their membership number: ${record.membershipNumber}.`] : []),
   ];
 }
@@ -107,9 +119,12 @@ export function recordsShownNote(count: number): string | undefined {
 
 export type Done = 'erased' | 'erased-access' | 'already' | 'corrected';
 
+/** The site erases its own record only. The account at the sign-in service is the Admin's to remove, there. */
+const SIGN_IN_ACCOUNT = 'One step is left, and it is yours: remove their sign-in account too, in the sign-in service. It still holds their name and email address.';
+
 const DONE_TEXT: Record<Done, string> = {
-  erased: 'Erased. Only the date and the decision are kept.',
-  'erased-access': 'Erased. Only the date and the decision are kept, and the person’s member access has ended.',
+  erased: `Erased here. Only the date and the decision are kept. ${SIGN_IN_ACCOUNT}`,
+  'erased-access': `Erased here. Only the date and the decision are kept, and the person’s member access has ended. ${SIGN_IN_ACCOUNT}`,
   already: 'Nothing was changed: this record was already erased.',
   corrected: 'Corrected. The member’s account page now shows the new number.',
 };

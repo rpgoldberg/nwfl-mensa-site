@@ -99,6 +99,17 @@ const FROZEN: Record<Name, unknown[]> = {
     { function: 'pdf_stale_on_edition_item()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
     { function: 'pdf_stale_on_mark()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
     { function: 'pdf_stale_on_policy()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
+    // Event pictures (0049): none of the five names pdf_original, pdf_copy or any PDF table; pictures are not in the database.
+    // The Admin's two answers, one row of picture_rule; an audit row. The api calls it.
+    { function: 'picture_rule_set(text,text,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
+    // Copies the live version's picture entries and places to the draft made from it; an audit row. The api calls it.
+    { function: 'picture_set_carry(uuid,uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
+    // Marks as removed the pictures no version under way shows, for the set's office, the Admin or the system; an audit row each. No api calls it yet, so the owner alone may.
+    { function: 'picture_set_clear(uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
+    // Reads whether sets are open and holds that row until the transaction ends. The app role's own triggers call it.
+    { function: 'picture_sets_hold()', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
+    // Marks one picture removed and may blank its two texts; an audit row. No api calls it yet, so the owner alone may.
+    { function: 'picture_take_down(uuid,boolean,uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
     { function: 'publication_ledger_lock()', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator', 'nwfl_worker'] },
     { function: 'publication_ledger_lock_trigger()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
     { function: 'publication_ledger_original(bigint,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
@@ -139,6 +150,12 @@ const FROZEN: Record<Name, unknown[]> = {
     // signup_request again (the profile's erasure) and signup_claim_release.
     { function: 'signup_request_correct_number(uuid,text,text,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
     { function: 'signup_request_erase(uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
+    // 0048: the trigger on signup_request that deletes its one row of signup_late_check with the record; it reads no PDF.
+    { function: 'signup_request_late_check_erased()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
+    // NAME-HISTORY (0047): the two triggers on signup_request. One keeps the names before a change in member_name_history, or
+    // empties it with the record; the other says whether the check confirmed the names on file. Neither reads or writes a PDF.
+    { function: 'signup_request_name_history()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
+    { function: 'signup_request_names_confirmed()', owner: 'nwfl_migrator', executors: ['nwfl_migrator'] },
     // PUBLISH-TRUTH (0043): a copy of an original already stored for the same piece; reviewed against UNTRUSTED-PDF-GATE.
     { function: 'version_files_carry(uuid,uuid,text,text[],text)', owner: 'nwfl_migrator', executors: ['nwfl', 'nwfl_migrator'] },
   ],

@@ -246,13 +246,15 @@ describe('authInterceptor: officer powers need member standing (OFFICER-VERIFY)'
     expect(caller).toEqual({ kind: 'user', subject: 'sub-verified', groups: ALL, scopes: [], audience: 'officers' });
   });
 
-  it('switched on, an affiliate keeps every power; an unconfirmed member reads as a member, a guest as the public but events as a member, powers withheld', async () => {
+  it('switched on, an affiliate keeps every power; an unconfirmed member reads as a member, a guest too, powers withheld', async () => {
     expect(await harness(holding('sub-affiliate'), verified, undefined, true).events(bearer('t'))).toMatchObject({ groups: ALL, audience: 'officers' });
     const kept = ['nwfl-members', 'nwfl-invited', 'nwfl-role-rvc'];
     const unconfirmed = await harness(holding('sub-unconfirmed'), verified, undefined, true).events(bearer('t'));
     expect(unconfirmed).toMatchObject({ groups: kept, audience: 'members' });
     expect(unconfirmed).not.toHaveProperty('eventsAudience');
-    expect(await harness(holding('sub-guest'), verified, undefined, true).events(bearer('t'))).toMatchObject({ groups: kept, audience: 'public', eventsAudience: 'members' });
+    const guest = await harness(holding('sub-guest'), verified, undefined, true).events(bearer('t'));
+    expect(guest).toMatchObject({ groups: kept, audience: 'members' });
+    expect(guest).not.toHaveProperty('eventsAudience');
   });
 
   // Fix round 1 (the orchestrator's rule: switched off, everything as develop) replaces a test that pinned

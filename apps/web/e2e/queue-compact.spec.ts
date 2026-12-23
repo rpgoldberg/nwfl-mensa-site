@@ -24,7 +24,7 @@ const PHONE = { width: 390, height: 844 };
 const CEILING = { desktop: Math.floor(8364 * 0.6), phone: Math.floor(9576 * 0.7) };
 const PENDING_LABELS = ['First name', 'Last name', 'Membership number', 'How they came', 'Signed up', 'Membership check'];
 /** The stand-in's cards added after QUEUE-C measured its page heights (OFFICER-VERIFY, SITE-ERROR-CONFIRM). */
-const LATER_CARDS = ['Indy Unconfirmed', 'Lou Unlisted', 'Remy Incomplete'];
+const LATER_CARDS = ['Indy Unconfirmed', 'Lou Unlisted', 'Remy Incomplete', 'Wren Waiting', 'Zuri Unanswered'];
 /** SITE-ERROR-CONFIRM: the card measured then with no warning and no box, which has both now. */
 const LATER_WARNING = 'Kendall Sample';
 /** SIGNUP-RETRY: the card that is a person's second try, and says so. */
@@ -157,6 +157,10 @@ test.describe('QUEUE-C: a compact approvers\' queue', () => {
           if (name === warned) for (const el of card.querySelectorAll('.notice, .confirm-warning')) el.remove();
         }
         for (const dt of document.querySelectorAll('.signup-card dl.facts--grid > div > dt')) if (dt.textContent === 'First name check' || dt.textContent === 'Local group' || dt.textContent === 'Try') dt.parentElement?.remove();
+        // The answers that came after an approval, a list of their own.
+        document.querySelector('section[aria-labelledby="late-title"]')?.remove();
+        // NAME-HISTORY: whose the earlier claim is, with its email, and that its name was changed.
+        for (const el of document.querySelectorAll('.earlier-claim__who, .earlier-claim__changed')) el.remove();
         return document.documentElement.scrollHeight;
       }, { added: LATER_CARDS, warned: LATER_WARNING });
       test.info().annotations.push({ type: 'height', description: `${width}: ${height}` });

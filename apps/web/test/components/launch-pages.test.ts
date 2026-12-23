@@ -34,12 +34,13 @@ describe('/privacy', () => {
     text = mainText(html);
   });
 
-  // OFFICER-VERIFY: 580 (was 520): the page is 564 words, up from the local group and first-name text and the later erasure text (PROFILE-ERASE).
-  it('is a page in the site layout, headed Privacy, under 580 words, and never says draft', () => {
+  // OFFICER-VERIFY: 580 (was 520): the local group and first-name text and the later erasure text (PROFILE-ERASE).
+  // NAME-HISTORY: 600, for the 20 words on earlier names; 620, for the 18 on the sign-in account.
+  it('is a page in the site layout, headed Privacy, under 620 words, and never says draft', () => {
     expect(html).toContain('<title>Privacy | Northwest Florida Mensa</title>');
     expect(html).toMatch(/<h1[^>]*>Privacy<\/h1>/);
     expect(html).toContain('class="skip-link"');
-    expect(text.split(' ').length).toBeLessThan(580);
+    expect(text.split(' ').length).toBeLessThan(620);
     expect(text.split(' ').length).toBeGreaterThan(150);
     expect(text).not.toMatch(/draft/i);
   });
@@ -150,7 +151,7 @@ describe('/privacy', () => {
   });
 
   it('says the Admin erases the rest on request, and what is then left: migration 0036\'s signup_request_erase, which only the Admin may call', () => {
-    expect(text).toContain('If you ask us to remove your record, the Admin also erases your name and email, and your access ends. The dates and decisions stay.');
+    expect(text).toContain('If you ask us to remove your record, the Admin also erases your name and email, and your access ends. The Admin removes your sign-in account too, which is kept apart and holds your name and email address. The dates and decisions stay.');
     expect(text).not.toContain('we remove it by hand');
     const m0036 = readFileSync('../api/migrations/0036_profile_erase.sql', 'utf8');
     const erase = /CREATE FUNCTION signup_request_erase\([\s\S]*?\$fn\$;/.exec(m0036)?.[0] ?? '';
@@ -274,6 +275,8 @@ describe('/privacy', () => {
         'the result of the membership check, and of any new check you ask for, and the date your membership was last confirmed.',
         'If your sign-up needs more than one try, we keep the earlier entries too.',
         'Once you are approved, the Your account page shows your name, number and local group, and you can correct your name there.',
+        // NAME-HISTORY (0047, api membership/service.ts): held by apps/api/test/membership/name-history.test.ts.
+        "If you change your name, we keep the earlier names. The site's Admin and the Membership Officer can see them.",
         "What we do not keep We never ask for the user name or password you use at American Mensa's website, and we do not keep them. We check your membership with Mensa's own records.",
         "Your password for this site is kept by our sign-in service; the site's own pages never see it. We do not keep your address, phone number or birthday.",
         "Who can see it You. The officers who approve sign-ups, and the site's Admin: what you typed, your email address and the result of the membership check.",
@@ -282,7 +285,7 @@ describe('/privacy', () => {
         'No page on this site shows it to other members or to the public.',
         'How long we keep it Member access lasts 13 months from the last time your membership was confirmed. After that it is paused until an officer confirms it again.',
         "If an officer removes a member's account, we erase their typed names, membership number and local group.",
-        'If you ask us to remove your record, the Admin also erases your name and email, and your access ends. The dates and decisions stay.',
+        'If you ask us to remove your record, the Admin also erases your name and email, and your access ends. The Admin removes your sign-in account too, which is kept apart and holds your name and email address. The dates and decisions stay.',
         'Backups keep erased details for about three months.',
         'Cookies A cookie is a small note a site leaves in your browser.',
         'This site uses cookies only to sign you in and keep you signed in, and to remember your text size, your theme and your choice about links that leave the site.',

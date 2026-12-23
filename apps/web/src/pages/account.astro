@@ -57,10 +57,12 @@ import {
   REJECTED_CONTACT,
   RETRY_REFUSED,
   RETRY_UNKNOWN,
+  SIGNUP_NOT_SENT,
   SIGNUP_REFUSED,
   type SignupErrors,
   accountView,
   adminContactHref,
+  checksLeftText,
   errorSummary,
   formatDay,
   freshCheckErrorSummary,
@@ -160,7 +162,11 @@ if (posted) {
         await api.submitSignup(reader, { ...names.value, membershipNumber: '' });
         return Astro.redirect(`${HERE}?asked=1`, 303);
       } catch (error) {
-        if (error instanceof SignupRefused) {
+        if (error instanceof ProfileRefused) {
+          // NAME-HISTORY: the names are another name, and today's changes are used.
+          recheckRefused = 'too_many';
+          Astro.response.status = 409;
+        } else if (error instanceof SignupRefused) {
           recheckRefused = error.reason;
           Astro.response.status = error.reason === 'invalid' ? 400 : 409;
         } else {
@@ -208,10 +214,11 @@ let account: MyAccount | undefined;
 let officerTools: OfficerToolsState = 'none';
 let officerCheck: OfficerCheckState | undefined;
 let signupTry: SignupTryInfo | undefined;
+let checksLeft: number | undefined;
 let loaded = false;
 if (api !== undefined && reader !== undefined) {
   try {
-    ({ account, officerTools, officerCheck, signupTry } = await api.getMyStanding(reader));
+    ({ account, officerTools, officerCheck, signupTry, checksLeft } = await api.getMyStanding(reader));
     loaded = true;
   } catch (error) {
     problem ??= error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
@@ -230,7 +237,8 @@ const showForm = view === 'form' || again !== undefined;
 const shownFor = again?.requestId ?? (view === 'form' ? 'first' : undefined);
 const outdated = view !== undefined && invalid !== undefined && sentFor !== shownFor;
 // One message that agrees with the page: wherever tries are spoken of, an old sign-up form is refused in the same words.
-const refusal = outdated ? RETRY_REFUSED.on_file : refused && (sentFor !== 'first' || signupTry !== undefined ? RETRY_REFUSED : SIGNUP_REFUSED)[refused];
+// "an officer will look at it" only while one will.
+const refusal = outdated ? RETRY_REFUSED.on_file : refused === 'on_file' && sentFor === 'first' && view !== undefined && view !== 'waiting' && view !== 'form' ? SIGNUP_NOT_SENT : refused && (sentFor !== 'first' || signupTry !== undefined ? RETRY_REFUSED : SIGNUP_REFUSED)[refused];
 const checked = account?.verifiedOn !== undefined && (view === 'member' || view === 'affiliate' || view === 'lapsed') ? formatDay(account.verifiedOn) : undefined;
 const errors = invalid?.errors ?? {};
 const problems = errorSummary(errors);
@@ -289,7 +297,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
         <>
           <p class="lead">{standingText(view, account, again)}</p>
           <p class="notice" role="note" data-tries-left><strong>{triesLeftText(again.triesLeft)}</strong> Check your names and your number against your Mensa membership card or renewal email, then send them again below.</p>
-          <p>If they are all correct, do not send them again. Please contact the club's <a href="/officers">Membership Officer</a>.</p>
+          <p>The email address you sign in with must also be the one Mensa has for you. If they are all correct, do not send them again. Please contact the club's <a href="/officers">Membership Officer</a>.</p>
         </>
       )}
       <p><a href="/privacy">What we keep about you, and who can see it</a></p>
@@ -412,6 +420,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
       {askAgain && profile && (
         <section aria-labelledby="recheck-title" data-fresh-check>
           <h2 id="recheck-title">Check my membership again</h2>
+          {checksLeft !== undefined && <p data-checks-left><strong>{checksLeftText(checksLeft)}</strong> After that, an officer has to help.</p>}
           {recheckProblems.length > 0 && (
             <>
               <section class="error-summary" aria-labelledby="recheck-error-title" tabindex="-1" data-error-summary>
@@ -475,7 +484,8 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
       {view === 'rejected' && <p>{contactBefore}<a href="/officers">Membership Officer</a>{contactAfter}</p>}
       {view === 'officer' && <p><a href="/officer-area">Go to the officer area</a></p>}
       <p><a href="/privacy">What we keep about you, and who can see it</a></p>
-      {(view === 'lapsed' || view === 'removed' || view === 'not-club') && <p>If you think this is a mistake, please <a href="/officers">contact an officer</a>.</p>}
+      {view === 'removed' && <p>If you want to join again, or think this is a mistake, please <a href="/officers">contact an officer</a>.</p>}
+      {(view === 'lapsed' || view === 'not-club') && <p>If you think this is a mistake, please <a href="/officers">contact an officer</a>.</p>}
     </>
   )}
   <SignInLinks links={signInLinks} />

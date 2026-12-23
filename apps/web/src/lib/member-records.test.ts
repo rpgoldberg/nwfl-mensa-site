@@ -12,6 +12,7 @@ import {
   doneFromQuery,
   doneText,
   endsAccess,
+  earlierNameLines,
   eraseList,
   parseRecordForm,
   recordFacts,
@@ -134,6 +135,15 @@ describe('a record, in words', () => {
     expect(canCorrect({ requestId: ID, displayName: 'Kai Example', email: 'kai@example.org', decision: 'approved', status: 'member' })).toBe(false);
   });
 
+  it('NAME-HISTORY: says each earlier name, its day and whether the check confirmed it, with what an old record lacks left out', () => {
+    const changedAt = new Date('2026-12-20T18:00:00Z');
+    expect(earlierNameLines([{ firstName: 'Jo', lastName: 'Before', confirmed: true, changedAt }, { lastName: 'Alone', confirmed: false }])).toEqual([
+      { name: 'Jo Before', said: 'Changed on December 20, 2026. Confirmed by the membership check.' },
+      { name: 'Alone', said: '' },
+    ]);
+    expect(earlierNameLines()).toEqual([]);
+  });
+
   it('names everything an erasure erases, and whether member access ends with it', () => {
     expect(eraseList(MEMBER)).toEqual([
       'The name and email address from their sign-in: Jordan Example, jordan@example.org.',
@@ -163,8 +173,8 @@ describe('what happened, in words', () => {
   });
 
   it('says each outcome plainly', () => {
-    expect(doneText('erased')).toBe('Erased. Only the date and the decision are kept.');
-    expect(doneText('erased-access')).toBe('Erased. Only the date and the decision are kept, and the person’s member access has ended.');
+    expect(doneText('erased')).toBe('Erased here. Only the date and the decision are kept. One step is left, and it is yours: remove their sign-in account too, in the sign-in service. It still holds their name and email address.');
+    expect(doneText('erased-access')).toBe('Erased here. Only the date and the decision are kept, and the person’s member access has ended. One step is left, and it is yours: remove their sign-in account too, in the sign-in service. It still holds their name and email address.');
     expect(doneText('already')).toBe('Nothing was changed: this record was already erased.');
     expect(doneText('corrected')).toBe('Corrected. The member’s account page now shows the new number.');
   });
