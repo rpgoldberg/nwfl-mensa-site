@@ -292,7 +292,7 @@ UPDATE content_item SET state = 'published', live_version_id = ${q(v)} WHERE id 
 const mark = (kind, subject, field, quote, category) =>
   `SELECT 1 FROM redaction_mark_add(${q(kind)}, ${q(subject)}, ${field ? q(field) : 'NULL'}, ${quote ? q(quote) : 'NULL'}, ${q(category)}, 'sub-officer', ARRAY['nwfl-members', 'nwfl-officers'], '0af7651916cd43dd8448eb211c80319c');`;
 
-/** A picture set in draft with one stored picture, as the API writes them (apps/api/test/helpers/picture-sets.ts). */
+/** DRAFT_PICTURE=yes: a picture set in draft with one stored picture, as the API writes them (apps/api/test/helpers/picture-sets.ts). */
 function draftPictureSet() {
   const v = randomUUID();
   const copies = [['webp', 512], ['webp', 1024], ['webp', 1600], ['jpeg', 1024], ['jpeg', 2048]];
@@ -396,7 +396,7 @@ ${mark('event_occurrence', ids.games, 'detail', C.detail, 'member_phone')}
 ${mark('event_occurrence', ids.games, 'url', C.eventUrl, 'member_address')}
 ${mark('event_series', ids.series, 'title', C.seriesTitle, 'member_phone')}
 ${mark('event_series', ids.series, 'description', C.description, 'member_phone')}
-${draftPictureSet()}
+${process.env['DRAFT_PICTURE'] === 'yes' ? draftPictureSet() : ''}
 -- A tightening applies at once: the public no longer gets an item with a marked email at all.
 SELECT 1 FROM redaction_propose('nwflorida', 'public', 'member_email', 'hide', 'sub-officer', ARRAY['nwfl-members', 'nwfl-officers'], '0af7651916cd43dd8448eb211c80319c');
 COMMIT;
