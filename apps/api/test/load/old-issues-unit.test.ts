@@ -172,14 +172,15 @@ describe('a bundle that replaces an issue (approval.replaces)', () => {
 
   it('names the state and the files of what it replaces, with the counts of marks', async () => {
     expect(parseBundle(await v3Json({ replaces: NAMED })).approval).toMatchObject({ replaces: NAMED, goneMarks: {}, notInPublic: {} });
+    expect(parseBundle(await v3Json({ replaces: { ...NAMED, state: 'withdrawn' } })).approval.replaces?.state).toBe('withdrawn');
     const membersOnly = { state: NAMED.state, members: NAMED.members };
     expect(parseBundle(await v3Json({ replaces: membersOnly, notInPublic: { member_phone: 2 } })).approval).toMatchObject({ replaces: membersOnly, notInPublic: { member_phone: 2 } });
   });
 
   it.each([
     ['a hash alone', 'a'.repeat(64), 'approval.replaces must be a JSON object'],
-    ['no state', { ...NAMED, state: undefined }, /^approval\.replaces\.state must be live/],
-    ['another state', { ...NAMED, state: 'draft' }, /^approval\.replaces\.state must be live/],
+    ['no state', { ...NAMED, state: undefined }, 'approval.replaces.state must be live or withdrawn'],
+    ['another state', { ...NAMED, state: 'draft' }, 'approval.replaces.state must be live or withdrawn'],
     ['no members file', { ...NAMED, members: undefined }, 'approval.replaces.members must be 64 lower-case hex digits'],
     ['a public file that is null', { ...NAMED, public: null }, 'approval.replaces.public must be 64 lower-case hex digits'],
     ['a slug', { ...NAMED, slug: 'x' }, 'approval.replaces: unknown field slug'],

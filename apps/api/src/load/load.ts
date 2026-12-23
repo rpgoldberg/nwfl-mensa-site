@@ -140,7 +140,8 @@ export interface Mark {
 
 /** The issue an nwfl-issue/3 bundle replaces (approval.replaces): its state, and its files by sha256; no `public` when it is for members only. */
 export interface Replaced {
-  state: 'live';
+  /** withdrawn: an officer took it down, and the bundle is its correction. */
+  state: 'live' | 'withdrawn';
   public?: string;
   members: string;
 }
@@ -240,7 +241,7 @@ function replacedOf(value: unknown): Replaced {
   const json = object(value, where);
   known(json, where, ['state', 'public', 'members']);
   const state = own(json, 'state');
-  if (state !== 'live') throw new LoadError(`${where}.state must be live`);
+  if (state !== 'live' && state !== 'withdrawn') throw new LoadError(`${where}.state must be live or withdrawn`);
   return {
     state,
     ...(Object.hasOwn(json, 'public') ? { public: matching(json['public'], HEX64, `${where}.public`, '64 lower-case hex digits') } : {}),
@@ -530,13 +531,20 @@ async function replaceIssue(client: TxClient, bundle: Bundle, contract: Contract
   const named = bundle.approval.replaces;
   if (existing.kind !== 'document' || !existing.loaded) throw new LoadError(`${slug} already exists and was not written by the loader: it is never touched`);
   if (named !== undefined && existing.state === 'published' && existing.approval_reason === approvalReason(bundle)) return unchanged(client, bundle, slug, existing);
-  if (existing.state !== 'published') throw new LoadError(`${slug} is not published: only a live issue's files are replaced`);
+  if (named === undefined) {
+    if (existing.state !== 'published') throw new LoadError(`${slug} is not published: only a live issue's files are replaced`);
+  } else {
+    // Loaded once, by its approval: an officer who took it down since, or a later bundle, has the last word.
+    const again = await client.query(`SELECT 1 FROM content_version WHERE created_by_sub = $1 AND approval_reason = $2 LIMIT 1`, [LOADER, approvalReason(bundle)]);
+    if (again.rows.length > 0) throw new LoadError(`${slug}: this bundle was loaded before, and what it loaded was taken down or replaced since: it is never loaded twice`);
+    if (existing.state !== (named.state === 'live' ? 'published' : 'withdrawn')) throw new LoadError(`${slug} is ${existing.state}, and approval.replaces.state says ${named.state}: nothing is replaced`);
+  }
   if (existing.created_by_sub !== LOADER || existing.working_version_id !== null) throw new LoadError(`${slug} was edited after loading: its files are not replaced`);
   const files = await loadedFiles(client, existing.live_version_id as string);
   // This very bundle, already applied (or refused as any repeat that differs in its marks, links or approval is).
   if (named === undefined && fileOf(files, 'public', sha256(bundle.pdfs.public as Uint8Array)) !== undefined) return unchanged(client, bundle, slug, existing);
   const old = named === undefined ? revisedFiles(files, bundle, slug) : namedFiles(files, named, slug);
-  if (old.public !== undefined && bundle.audience === 'members') throw new LoadError(`${slug} is open to the public: only an officer takes it down`);
+  if (old.public !== undefined && bundle.audience === 'members' && existing.state === 'published') throw new LoadError(`${slug} is open to the public: only an officer takes it down`);
 
   const item = await loadItem(client, existing.id);
   const live = await loadVersion(client, existing.live_version_id as string);
@@ -548,6 +556,9 @@ async function replaceIssue(client: TxClient, bundle: Bundle, contract: Contract
   const kept = new Map<string, string>(bundle.marks.map((mark) => [mark.quote, mark.category]));
   const lost = marks.filter((mark) => mark.field !== 'file' || kept.get(mark.quote) !== mark.category).length;
   if (lost > 0) throw new LoadError(`${lost} of ${slug}'s active marks are not in the bundle: a mark is taken off by two officers, never by the loader`);
+  if (named !== undefined && marks.length === bundle.marks.length && filesOf(bundle).every(({ audience, bytes }) => old[audience]?.sha256.equals(sha256(bytes)) === true) && filesOf(bundle).length === files.length) {
+    throw new LoadError(`the bundle changes nothing of ${slug}: its files and marks are the ones it replaces`);
+  }
   // An issue for members only has no links: they are approved for two files (links.ts).
   if (old.public !== undefined) await refuseLostLinks(client, slug, { public: old.public.id, members: old.members.id }, bundle.links);
   // What the replaced public file held; with none, nothing about a public file was ever approved, so every mark is new to it.
@@ -581,7 +592,7 @@ async function replaceIssue(client: TxClient, bundle: Bundle, contract: Contract
     }
     // The slug first, so the withdrawal's ledger row is of the item as it stays. Its own id: never taken, however often an issue is replaced.
     await client.query(`UPDATE content_item SET slug = $2, updated_at = now() WHERE id = $1`, [item.id, `${slug}-replaced-${item.id}`]);
-    await withdrawItem(client, LOADER_CALLER, item, { voidedFor: null, payload: { slug, replaced_by: itemId } });
+    await withdrawItem(client, LOADER_CALLER, item, { voidedFor: null, note: 'Replaced by a newer copy of this issue. It cannot be restored.', payload: { slug, replaced_by: itemId } });
     await client.query(`UPDATE content_item SET slug = $2 WHERE id = $1`, [itemId, slug]);
   });
   return { ...result, status: 'replaced', replacedItemId: item.id, ...found };

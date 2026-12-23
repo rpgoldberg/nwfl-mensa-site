@@ -5,14 +5,17 @@
 import { ConnectError } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { REPLACED } from '../../src/content/replaced.js';
+import { RedactionPolicyService } from '../../src/gen/nwfl/mensa/v1/redaction_pb.js';
+import { ledgerAsOf, verifyLedger } from '../../src/ledger/ledger.js';
 import type { LoadResult, Mark } from '../../src/load/load.js';
 import { MEMBER, OFFICER, as } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
 import { linesPdf } from '../pdf/fixtures.js';
-import { ADDRESS, EMAIL, KEPT, MARKS, MEMBERS_ONLY, NAME, PHONE, type V3Options, mailLink, sha256, webLink } from './bundle.js';
+import { ADDRESS, EMAIL, KEPT, MARKS, MEMBERS_ONLY, NAME, PHONE, type V3Options, bundleJson, mailLink, sha256, webLink } from './bundle.js';
 import { type IssueDb, issueDb } from './issue-db.js';
 
 const ADMIN = as('admin-token');
+const WEBMASTER = as('webmaster-token');
 const MISSING = '[not_found] file not found';
 const hex = (bytes: Uint8Array): string => sha256(bytes).toString('hex');
 const SHARED = [`Game night host: ${NAME}`, `Rides: call ${PHONE} by Friday.`, `Potluck at ${ADDRESS} on Sunday.`, `Write to ${EMAIL} to join.`, KEPT];
@@ -169,7 +172,7 @@ describe.skipIf(!live)('replacing an older issue', () => {
       await db.refused({ ...other.options, audience: 'everyone', replaces: other.named, publicInputHash: 'b'.repeat(64) }, /inputs are not the approved ones/);
     });
 
-    it('members only in place of a live issue the public has: that is an officer\'s step', async () => {
+    it('members only in place of a live issue the public has: that is a step for an officer', async () => {
       const both = await issue();
       await db.refused({ ...both.options, audience: 'members', replaces: both.named }, /is open to the public: only an officer takes it down/);
     });
@@ -179,6 +182,177 @@ describe.skipIf(!live)('replacing an older issue', () => {
       const { itemId } = edited.first;
       await db.content.saveDraft({ itemId, title: 'Corrected', summary: '', visibility: 2, bodyMarkup: '' }, ADMIN);
       await db.refused({ ...edited.options, audience: 'everyone', replaces: edited.named }, /edited after loading/);
+    });
+  });
+
+  /** An officer takes the issue down; what a bundle then names. */
+  const takeDown = async (at: Loaded, itemId = at.first.itemId) => {
+    await db.content.withdraw({ itemId }, WEBMASTER);
+    return { ...at.named, state: 'withdrawn' };
+  };
+
+  describe('one an officer took down, with its correction', () => {
+    let at: Loaded;
+    let correction: V3Options;
+    let result: LoadResult;
+    let liveAt: Date;
+    let downAt: Date;
+    let down: Record<string, string[]>;
+    const now = async (): Promise<Date> => {
+      const { rows } = await db.api.pool.query<{ at: Date }>(`SELECT clock_timestamp() AS at`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return rows[0]!.at;
+    };
+
+    beforeAll(async () => {
+      // The miss: a phone number nobody marked. The files stay; the correction marks it.
+      const missed = '850-555-0199';
+      const files = { publicPdf: await linesPdf([...SHARED, `Late rides: ${missed}`]), membersPdf: await linesPdf([...SHARED, `Late rides: ${missed}`, MEMBERS_ONLY]) };
+      at = await issue(files);
+      await db.work();
+      expect(await db.textOf(at.first.publicFileId)).toContain(missed);
+      liveAt = await now();
+      const replaces = await takeDown(at);
+      downAt = await now();
+      down = { public: await db.answers(at.first.publicFileId), members: await db.answers(at.first.membersFileId) };
+      correction = { ...at.options, reference: 'CORRECT-1', marks: [...MARKS, { quote: missed, category: 'member_phone' }], replaces };
+      result = await db.apply(correction);
+      await db.work();
+      expect(await db.textOf(result.publicFileId)).not.toContain(missed);
+      expect(await db.textOf(result.publicFileId)).toContain(KEPT);
+    }, 90_000);
+
+    it('is published at the address the issue had, and the withdrawn item is set aside', async () => {
+      expect(down).toEqual({ public: [MISSING, MISSING, MISSING], members: [MISSING, MISSING, MISSING] });
+      expect(result).toMatchObject({ status: 'replaced', replacedItemId: at.first.itemId, marks: 5, gone: {}, notInPublic: {} });
+      expect(await db.item(result.itemId)).toEqual({ slug: at.slug, state: 'published' });
+      expect(await db.item(at.first.itemId)).toEqual({ slug: `${at.slug}-replaced-${at.first.itemId}`, state: 'withdrawn' });
+      expect((await db.version(result.itemId)).approval_reason).toContain(`, replaces the withdrawn issue: public sha256 ${at.named.public}, members sha256 ${at.named.members}, `);
+      expect(await db.indexed(at.first.itemId)).toEqual([0, 0, 0, 0]);
+      expect((await db.indexed(result.itemId)).every((rows) => rows > 0)).toBe(true);
+      for (const id of [at.first.publicFileId, at.first.membersFileId]) expect(await db.answers(id)).toEqual([MISSING, MISSING, MISSING]);
+    });
+
+    it('leaves the withdrawn one no way back: no step of an officer takes it', async () => {
+      const { itemId } = at.first;
+      const refusal = `[failed_precondition] ${REPLACED}`;
+      expect(await told(db.content.restore({ itemId }, ADMIN))).toBe(refusal);
+      expect(await told(db.content.saveDraft({ itemId, title: 'Back', summary: '', visibility: 1, bodyMarkup: '' }, ADMIN))).toBe(refusal);
+      expect(await told(db.content.markReady({ itemId, targets: { website: true, newsletter: false, email: false } }, ADMIN))).toBe(refusal);
+      expect(await told(db.content.publish({ itemId, contentHash: Buffer.alloc(32), republishWithdrawn: true }, WEBMASTER))).not.toBe('done');
+      expect((await db.item(itemId)).state).toBe('withdrawn');
+    });
+
+    it("tells an officer what happened, in each item's history", async () => {
+      const history = async (itemId: string) => (await db.content.listItemHistory({ itemId }, ADMIN)).entries.map(({ action, actorLabel, fromState, toState, note }) => ({ action, actorLabel, fromState, toState, note }));
+      expect((await history(at.first.itemId)).slice(-2)).toEqual([
+        { action: 'withdraw', actorLabel: 'Webmaster', fromState: 'published', toState: 'withdrawn', note: '' },
+        { action: 'withdraw', actorLabel: 'System', fromState: 'withdrawn', toState: 'withdrawn', note: 'Replaced by a newer copy of this issue. It cannot be restored.' },
+      ]);
+      const approved = (await history(result.itemId)).find((entry) => entry.action === 'approve_self');
+      expect(approved?.note).toMatch(/^Issue loader, approved as CORRECT-1 for everyone: .*, replaces the withdrawn issue: /);
+      const { rows } = await db.api.pool.query(`SELECT payload FROM audit_event WHERE item_id = $1 AND actor_sub = 'system:issue-loader' AND action = 'withdraw'`, [at.first.itemId]);
+      expect(rows).toEqual([{ payload: { slug: at.slug, replaced_by: result.itemId } }]);
+    });
+
+    it('keeps the ledger whole: what each reader was given while it was live, down, and set aside', async () => {
+      expect(await verifyLedger(db.api.pool)).toMatchObject({ intact: true });
+      const { id } = await db.version(at.first.itemId);
+      for (const audience of ['public', 'members', 'officers'] as const) {
+        for (const [when, time] of Object.entries({ liveAt, downAt, now: new Date() })) {
+          expect(await ledgerAsOf(db.api.pool, 'content_version', id, audience, time), `${audience} ${when}`).toMatchObject({ matches: true, detail: '' });
+        }
+      }
+    });
+
+    it('is unchanged when run again; the first bundle is refused', async () => {
+      const before = await db.snapshot();
+      expect(await db.apply(correction)).toMatchObject({ status: 'unchanged', itemId: result.itemId });
+      expect(await db.snapshot()).toEqual(before);
+      await db.refused(at.options, /already loaded, and its files, marks or state differ/);
+    });
+
+    it('is refused once an officer took the correction down too: the same bundle never puts it back', async () => {
+      await db.content.withdraw({ itemId: result.itemId }, WEBMASTER);
+      await db.refused(correction, /this bundle was loaded before, and what it loaded was taken down or replaced since/);
+      // A second correction names the same two files, and is another approval.
+      const again = await db.apply({ ...correction, reference: 'CORRECT-2', marks: [...(correction.marks as Mark[]), { quote: KEPT, category: 'member_name' }] });
+      expect(again).toMatchObject({ status: 'replaced', replacedItemId: result.itemId });
+      await db.refused(correction, /this bundle was loaded before/);
+      expect((await db.item(again.itemId)).slug).toBe(at.slug);
+    });
+  });
+
+  it('corrects an issue of the earlier formats too, once an officer took it down', async () => {
+    const period = '1960-10';
+    const files = { publicPdf: await PUBLIC(period), membersPdf: await MEMBERS(period) };
+    const first = await db.load(await bundleJson({ period, ...files }));
+    const named = { state: 'withdrawn', public: hex(files.publicPdf), members: hex(files.membersPdf) };
+    await db.content.withdraw({ itemId: first.itemId }, WEBMASTER);
+    const next: V3Options = { period, months: 2, volume: 30, number: 5, publicPdf: await PUBLIC('cut'), membersPdf: files.membersPdf, replaces: named };
+    await db.refused({ ...next, months: 1 }, /office, months, volume or number is not/);
+    expect(await db.apply(next)).toMatchObject({ status: 'replaced', replacedItemId: first.itemId });
+  });
+
+  it('corrects one for members only, and puts a full issue back for members first, for everyone later', async () => {
+    const only = await issue({ audience: 'members' });
+    const second = await db.apply({ ...only.options, reference: 'C-1', membersPdf: only.options.membersPdf, marks: [...MARKS, { quote: KEPT, category: 'member_name' }], replaces: await takeDown(only) });
+    expect(second).toMatchObject({ status: 'replaced', publicFileId: '' });
+
+    const both = await issue();
+    const down = await takeDown(both);
+    const forMembers = await db.apply({ ...both.options, audience: 'members', replaces: down });
+    expect(forMembers).toMatchObject({ status: 'replaced', publicFileId: '', replacedItemId: both.first.itemId });
+    expect(await told(db.content.getPublishedItem({ slug: both.slug }, {}))).toBe('[not_found] item not found');
+    const later = await db.apply({ ...both.options, reference: 'C-2', replaces: { state: 'live', members: both.named.members } });
+    expect(later).toMatchObject({ status: 'replaced', replacedItemId: forMembers.itemId });
+    expect((await db.content.getPublishedItem({ slug: both.slug }, {})).item?.id).toBe(later.itemId);
+  });
+
+  describe('refused, with the withdrawn issue as it was', () => {
+    it('a bundle made for the issue while it was live, and one made for a withdrawn issue that is live', async () => {
+      const at = await issue();
+      const next = { ...at.options, publicPdf: await PUBLIC('next') };
+      await db.refused({ ...next, replaces: { ...at.named, state: 'withdrawn' } }, /is published, and approval\.replaces\.state says withdrawn/);
+      await takeDown(at);
+      await db.refused({ ...next, replaces: at.named }, /is withdrawn, and approval\.replaces\.state says live/);
+    });
+
+    it('a bundle that does not say what it replaces, or names other files', async () => {
+      const at = await issue();
+      const replaces = await takeDown(at);
+      const next = { ...at.options, publicPdf: await PUBLIC('next') };
+      await db.refused(next, /already loaded, and its files, marks or state differ/);
+      await db.refused(at.options, /already loaded, and its files, marks or state differ/);
+      await db.refused({ ...next, replaces: { ...replaces, public: 'a'.repeat(64) } }, /approval\.replaces\.public is not the sha256/);
+      await db.refused({ ...next, replaces: { ...replaces, members: 'a'.repeat(64) } }, /approval\.replaces\.members is not the sha256/);
+    });
+
+    it('the same files with the same marks: putting it back as it was is a step for an officer', async () => {
+      const at = await issue();
+      await db.refused({ ...at.options, reference: 'SAME', replaces: await takeDown(at) }, /the bundle changes nothing of /);
+    });
+
+    it('one an officer restored to edit, or had edited', async () => {
+      const at = await issue();
+      const replaces = await takeDown(at);
+      const next = { ...at.options, publicPdf: await PUBLIC('next'), replaces };
+      await db.content.restore({ itemId: at.first.itemId }, ADMIN);
+      await db.refused(next, /edited after loading/);
+    });
+
+    it('a mark dropped, or one the public must not see that the corrected public file does not hold', async () => {
+      const at = await issue();
+      const replaces = await takeDown(at);
+      await db.refused({ ...at.options, marks: MARKS.slice(1), replaces }, /1 of .*active marks are not in the bundle/);
+      const cut = { ...at.options, publicPdf: await linesPdf(['cut', ...SHARED.filter((line) => !line.includes(PHONE))]), replaces };
+      await db.refused({ ...cut, goneMarks: { member_phone: 1 } }, /marks\[1\]: the public policy withholds it .* the new one's text layer does not/);
+      // Two officers take the mark off the withdrawn issue; the bundle then marks it anew, and counts it as not in the public file.
+      const { rows } = await db.api.pool.query<{ id: string }>(`SELECT id FROM redaction_mark WHERE content_item_id = $1 AND quote = $2`, [at.first.itemId, PHONE]);
+      const marks = db.api.client(RedactionPolicyService);
+      const removal = await marks.proposeMarkRemoval({ markId: rows[0]!.id }, OFFICER);
+      await marks.approveMarkRemoval({ removalId: removal.removal!.removalId }, WEBMASTER);
+      expect(await db.apply({ ...cut, notInPublic: { member_phone: 1 } })).toMatchObject({ status: 'replaced', notInPublic: { member_phone: 1 } });
     });
   });
 });
