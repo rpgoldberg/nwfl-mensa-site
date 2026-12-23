@@ -762,6 +762,20 @@ export declare type ListPublishedItemsRequest = Message<"nwfl.mensa.v1.ListPubli
    * @generated from field: nwfl.mensa.v1.PublishedItemOrder order = 5;
    */
   order: PublishedItemOrder;
+
+  /**
+   * Only the newsletter's loaded issues, and their extras, whose first month is
+   * in these years, both included; 0 leaves that end open, and both 0 (the
+   * default) name no issue and leave nothing out. From 1 to 9999.
+   *
+   * @generated from field: int32 issue_year_from = 6;
+   */
+  issueYearFrom: number;
+
+  /**
+   * @generated from field: int32 issue_year_to = 7;
+   */
+  issueYearTo: number;
 };
 
 /**
