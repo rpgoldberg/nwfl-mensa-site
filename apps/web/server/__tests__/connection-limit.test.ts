@@ -4,12 +4,13 @@ import http from 'node:http';
 import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_MAX_CONNECTIONS, SPARE_CONNECTIONS, connectionLimit, maxConnections } from '../connection-limit.mjs';
+import { bodyMayTake } from '../answer.mjs';
+import { BODY_MS, DEFAULT_MAX_CONNECTIONS, LONGEST_BODY_MS, SPARE_CONNECTIONS, connectionLimit, maxConnections } from '../connection-limit.mjs';
 import { createSiteServer } from '../siteServer.mjs';
 import { start } from '../start.mjs';
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => void;
-type Limits = { max?: number; stallMs?: number; slowest?: number; headersMs?: number; requestMs?: number; idleMs?: number; checkMs?: number; everyMs?: number; log?: (line: string) => void };
+type Limits = { max?: number; stallMs?: number; slowest?: number; headersMs?: number; requestMs?: number; bodyMs?: number; idleMs?: number; checkMs?: number; everyMs?: number; log?: (line: string) => void };
 
 let server: http.Server | undefined;
 const sockets: net.Socket[] = [];
@@ -206,9 +207,10 @@ describe('several requests sent at once on one connection', () => {
 });
 
 describe('the time limits: no place is held for long', () => {
-  it('are ten seconds for the header, thirty for the whole request, two minutes of silence, checked every five seconds', async () => {
+  it('are ten seconds for the header, thirty for a body (150 at the most for a page that asks), two minutes of silence, checked every five seconds', async () => {
     await serve();
-    expect(server).toMatchObject({ headersTimeout: 10_000, requestTimeout: 30_000, timeout: 120_000, keepAliveTimeout: 5000, maxConnections: 256 + SPARE_CONNECTIONS });
+    expect([BODY_MS, LONGEST_BODY_MS]).toEqual([30_000, 150_000]);
+    expect(server).toMatchObject({ headersTimeout: 10_000, requestTimeout: 160_000, timeout: 120_000, keepAliveTimeout: 5000, maxConnections: 256 + SPARE_CONNECTIONS });
   });
 
   it('end a header that never finishes with a 408', async () => {
@@ -226,6 +228,26 @@ describe('the time limits: no place is held for long', () => {
     await Promise.all(slow.map((s) => s.ended));
     expect(slow.every((s) => s.text().startsWith('HTTP/1.1 408 '))).toBe(true);
     expect(await ask(port, '/about')).toMatchObject({ status: 200 });
+  });
+
+  it('give a body more time only when its page asks for it, never past the longest there is; the others keep theirs', async () => {
+    const handler: Handler = (req, res) => {
+      if (req.url === '/upload') bodyMayTake(res, 1_000_000);
+      req.on('end', () => res.end('read')).resume();
+    };
+    const { port } = await serve({ headersMs: 300, requestMs: 300, checkMs: 50, bodyMs: 1500 }, handler);
+    const send = (path: string) => raw(port, `POST ${path} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Length: 2\r\nConnection: close\r\n\r\nx`);
+    const from = performance.now();
+    const [form, whole, never] = await Promise.all([send('/form'), send('/upload'), send('/upload')]);
+    await form.ended;
+    expect(form.text()).toMatch(/^HTTP\/1\.1 408 /);
+    expect(whole.text()).toBe('');
+    whole.socket.write('y');
+    await whole.ended;
+    expect(whole.text()).toMatch(/^HTTP\/1\.1 200 [\s\S]*read$/);
+    await never.ended;
+    expect(never.text()).toMatch(/^HTTP\/1\.1 408 /);
+    expect(performance.now() - from).toBeGreaterThan(1400);
   });
 
   it('close a reader who stops reading a long answer', async () => {

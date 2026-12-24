@@ -27,7 +27,7 @@
 // kernel for as long as they like; one that is not finished in time is reset, which lets go of it.
 import http from 'node:http';
 import { performance } from 'node:perf_hooks';
-import { setShare } from './answer.mjs';
+import { setBodyTime, setShare } from './answer.mjs';
 import { logEntry } from './log.mjs';
 import { securityHeaders } from './policy.mjs';
 import { UNNAMED_VISITOR, visitorOf, visitorShares } from './visitor.mjs';
@@ -37,6 +37,9 @@ export const SPARE_CONNECTIONS = 16;
 export const DEFAULT_MAX_CONNECTIONS = 256;
 /** The most requests with a body served at once. */
 export const FORMS_AT_ONCE = 60;
+/** How long a body may take to arrive, and the longest a page can ask for one (bodyMayTake, answer.mjs). */
+export const BODY_MS = 30_000;
+export const LONGEST_BODY_MS = 150_000;
 const LEAST = 32;
 const MOST = 4096;
 
@@ -50,7 +53,7 @@ export const LARGE_BUDGET = 24 * MB;
 
 /**
  * max: the most connections open at once. headersMs: for the whole header to arrive. requestMs: for the
- * whole request, body and all (at most 64 KiB, astro.config.mjs). idleMs: no byte either way while a request is
+ * body after it (at most 64 KiB, astro.config.mjs). bodyMs: the most of that for a page that asks for more; node's own limit, for the whole request, ends it there. idleMs: no byte either way while a request is
  * answered; longer than the longest call to the API (a file's, 60 s). checkMs: how often the first two are
  * checked. largeMs: for a large answer to be taken, from its first byte,
  * or as long as a reader of `slowest` bytes a second needs for a very large one. stallMs: for its reader to take
@@ -59,12 +62,13 @@ export const LARGE_BUDGET = 24 * MB;
  * budget: LARGE_BUDGET. shares: count each visitor. everyMs: how often the log says that a limit is still being met.
  * unnamedMs: and that no request has named its visitor.
  *
- * @typedef {{ max?: number, headersMs?: number, requestMs?: number, idleMs?: number, checkMs?: number, largeMs?: number, stallMs?: number, slowest?: number, lingerMs?: number, budget?: number, shares?: boolean, everyMs?: number, unnamedMs?: number, log?: (line: string) => void }} Limits
+ * @typedef {{ max?: number, headersMs?: number, requestMs?: number, bodyMs?: number, idleMs?: number, checkMs?: number, largeMs?: number, stallMs?: number, slowest?: number, lingerMs?: number, budget?: number, shares?: boolean, everyMs?: number, unnamedMs?: number, log?: (line: string) => void }} Limits
  */
 const LIMITS = {
   max: DEFAULT_MAX_CONNECTIONS,
   headersMs: 10_000,
-  requestMs: 30_000,
+  requestMs: BODY_MS,
+  bodyMs: LONGEST_BODY_MS,
   idleMs: 120_000,
   checkMs: 5_000,
   largeMs: 300_000,
@@ -131,7 +135,7 @@ const YOURS = { status: 429, ...page('Too many pages were asked for at once', 'T
  * @param {Limits} [limits]
  */
 export function connectionLimit(limits = {}) {
-  const { max, largeMs, stallMs, slowest, lingerMs, budget, shares, everyMs, unnamedMs, log } = { ...LIMITS, ...limits };
+  const { max, requestMs, largeMs, stallMs, slowest, lingerMs, budget, shares, everyMs, unnamedMs, log } = { ...LIMITS, ...limits };
   const serving = max - SPARE_CONNECTIONS;
   const visitors = shares ? visitorShares() : undefined;
   /** Sockets with a request under way or a large answer not yet taken, and how many. @type {Map<Socket, number>} */
@@ -209,6 +213,26 @@ export function connectionLimit(limits = {}) {
       active.delete(socket);
       if (!socket.destroyed) waiting.add(socket);
     };
+  };
+
+  /**
+   * The time a request's body has. At its end the connection goes, with Node's own 408 if nothing was answered yet.
+   *
+   * @param {http.IncomingMessage} req
+   * @param {http.ServerResponse} res
+   */
+  const timeBody = (req, res) => {
+    const late = () => {
+      if (req.complete) return;
+      if (!res.headersSent) req.socket.write('HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n');
+      req.socket.destroy();
+    };
+    let timer = setTimeout(late, requestMs).unref();
+    setBodyTime(res, (ms) => {
+      clearTimeout(timer);
+      if (!res.closed) timer = setTimeout(late, ms).unref();
+    });
+    res.once('close', () => clearTimeout(timer));
   };
 
   /** @param {http.IncomingMessage} req @param {http.ServerResponse} res @param {typeof BUSY} refusal */
@@ -355,6 +379,7 @@ export function connectionLimit(limits = {}) {
       if (form) {
         forms++;
         res.once('close', () => forms--);
+        timeBody(req, res);
       }
       if (place) res.once('close', () => taken || place.done());
       const share = setShare(res, (bytes) => {
@@ -451,10 +476,10 @@ function inTurns() {
  * @returns {http.Server}
  */
 export function limitedServer(listener, limits = {}) {
-  const { max, headersMs, requestMs, idleMs, checkMs } = { ...LIMITS, ...limits };
+  const { max, headersMs, bodyMs, idleMs, checkMs } = { ...LIMITS, ...limits };
   const limit = connectionLimit(limits);
   const turns = inTurns();
-  const server = http.createServer({ headersTimeout: headersMs, requestTimeout: requestMs, connectionsCheckingInterval: checkMs }, (req, res) => {
+  const server = http.createServer({ headersTimeout: headersMs, requestTimeout: headersMs + bodyMs, connectionsCheckingInterval: checkMs }, (req, res) => {
     if (!limit.admit(req, res)) return;
     if (req.url === '/healthz') listener(req, res);
     else {

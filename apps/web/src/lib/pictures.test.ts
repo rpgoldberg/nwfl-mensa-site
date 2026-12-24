@@ -3,10 +3,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import http from 'node:http';
+import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setShare } from '../../server/answer.mjs';
-import { withSitePolicy } from '../../server/siteServer.mjs';
+import { createSiteServer, withSitePolicy } from '../../server/siteServer.mjs';
 import { SESSION_COOKIE } from '../../server/policy.mjs';
 import { ApiTokenRefused, ApiUnavailable, type PictureOptions, type PictureRead, type Reader } from './api/client';
 import { PICTURE_LIMITS, PictureRoom, type RoomLimits } from './picture-room';
@@ -32,6 +33,8 @@ const all = async (response: Response) => ({ status: response.status, headers: [
 class Answer extends EventEmitter {
   destroyed = false;
   closed = false;
+  req = {};
+  getHeader = () => undefined;
   destroy = vi.fn(() => {
     this.destroyed = true;
     this.emit('close');
@@ -236,6 +239,37 @@ describe('the bytes of an answer', () => {
     expect(e.room.held.bytes).toBe(0);
   });
 
+  it('of a large one count until its reader has taken them, not only until all is written', async () => {
+    const size = 2 * 1024 * 1024;
+    const large: Api = (_i, _s, _a, { room }) => Promise.resolve(room(size) ? { kind: 'picture', info: { ...info, size }, bytes: Buffer.alloc(size) } : { kind: 'no_room', info: { ...info, size } });
+    const room = new PictureRoom(PICTURE_LIMITS);
+    let written = false;
+    const server = createSiteServer(
+      async (_req, res) => {
+        res.once('close', () => (written = true));
+        const response = await get(deps(large, { room, answer: res }));
+        res.writeHead(response.status, Object.fromEntries(response.headers));
+        res.end(Buffer.from(await response.arrayBuffer()));
+      },
+      { connections: { log: () => undefined } },
+    );
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const socket = net.connect((server.address() as AddressInfo).port, '127.0.0.1');
+    socket.pause();
+    socket.write('GET /pictures/x HTTP/1.1\r\nHost: localhost\r\n\r\n');
+    try {
+      await vi.waitFor(() => expect(written).toBe(true), { timeout: 5000 });
+      expect(room.held).toEqual({ reads: 0, bytes: size });
+      socket.on('data', () => undefined).on('end', () => socket.end()).resume();
+      await vi.waitFor(() => expect(room.held.bytes).toBe(0), { timeout: 5000 });
+    } finally {
+      socket.destroy();
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
   it("are given back when a reader's time for a picture is over", async () => {
     vi.useFakeTimers();
     const answer = answered();
@@ -257,10 +291,14 @@ describe('the bytes of an answer', () => {
 });
 
 describe('a page of twelve pictures in two tabs', () => {
+  type Handler = Parameters<typeof withSitePolicy>[0];
   const servers: http.Server[] = [];
   afterEach(() => servers.splice(0).forEach((server) => (server.closeAllConnections(), server.close())));
 
-  it('shows all 24 to one signed-in reader, as each reader has a number of places and the others wait', async () => {
+  it.each([
+    ['alone', (handler: Handler) => http.createServer(withSitePolicy(handler))],
+    ["within the server's limits", (handler: Handler) => createSiteServer(handler, { connections: { log: () => undefined } })],
+  ])('shows all 24 to one signed-in reader, as each reader has a number of places and the others wait: %s', async (_how, serverOf) => {
     let [now, most, refused] = [0, 0, 0];
     const strict: Api = async (...args) => {
       if (now >= 4) return (refused += 1), { kind: 'busy' };
@@ -277,7 +315,7 @@ describe('a page of twelve pictures in two tabs', () => {
       res.writeHead(response.status, Object.fromEntries(response.headers));
       res.end(Buffer.from(await response.arrayBuffer()));
     };
-    const server = http.createServer(withSitePolicy(handler));
+    const server = serverOf(handler);
     servers.push(server.listen(0, '127.0.0.1'));
     await once(server, 'listening');
     const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

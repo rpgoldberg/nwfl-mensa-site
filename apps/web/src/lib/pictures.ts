@@ -9,12 +9,12 @@
 //             picture taken down since is a 404.
 //   Waiting   for a place and for memory (picture-room.ts), and a moment when the API has no place: a wait is no
 //             error, up to WAIT_MS. After each wait the API is asked anew.
-//   Memory    the copy counts until the answer has closed, as Astro's adapter writes it without waiting for its
-//             reader. Each reader has a set time for it (PATIENCE_MS, SLOWEST).
+//   Memory    the copy counts until its reader has it (whenTaken, server/answer.mjs), as Astro's adapter writes it
+//             without waiting for them. Each reader has a set time for it (PATIENCE_MS, SLOWEST).
 //   Names     the address has no file ending, on purpose: a cache at the edge keeps files by their ending.
 import type { ServerResponse } from 'node:http';
 import { setTimeout as pause } from 'node:timers/promises';
-import { takeBytes } from '../../server/answer.mjs';
+import { readersConnection, takeBytes, whenTaken } from '../../server/answer.mjs';
 import { PRIVATE_CACHE } from '../../server/policy.mjs';
 import { ApiTokenRefused, ApiUnavailable, PICTURE_SIZES, type PictureInfo, type PictureOptions, type PictureRead, type PictureSizeName, type Reader } from './api/client';
 import { type PictureRoom, type Who } from './picture-room';
@@ -67,11 +67,11 @@ function headersOf(info: PictureInfo): Record<string, string> {
   };
 }
 
-/** Calls `giveBack` once the answer has closed; ends it for a reader who takes too long. */
-function untilClosed(answer: ServerResponse | undefined, size: number, giveBack: () => void): void {
-  if (answer === undefined || answer.destroyed || answer.closed) return giveBack();
-  const slow = setTimeout(() => answer.destroy(), PATIENCE_MS + (size / SLOWEST) * 1000);
-  answer.once('close', () => {
+/** Calls `giveBack` once the reader has the answer; ends it for one who takes too long. */
+function untilTaken(answer: ServerResponse | undefined, size: number, giveBack: () => void): void {
+  if (answer === undefined) return giveBack();
+  const slow = setTimeout(() => (readersConnection(answer) ?? answer).destroy(), PATIENCE_MS + (size / SLOWEST) * 1000);
+  whenTaken(answer, () => {
     clearTimeout(slow);
     giveBack();
   });
@@ -119,7 +119,7 @@ export async function servePicture({ live, room, answer, waitMs = WAIT_MS }: Pic
       place.leave();
     }
     if (got.kind === 'picture' && held !== undefined) {
-      untilClosed(answer, got.bytes.length, held);
+      untilTaken(answer, got.bytes.length, held);
       return new Response(got.bytes as Uint8Array<ArrayBuffer>, { headers: { ...headersOf(got.info), 'Content-Type': got.info.type, 'Content-Length': String(got.info.size) } });
     }
     const full = held === undefined;
