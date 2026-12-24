@@ -76,7 +76,7 @@ export function bodyMayTake(answer, ms) {
   /** @type {any} */ (answer)[BODY_TIME]?.(ms);
 }
 
-/** The visitor's share, and whether the page has asked for it. @typedef {{ may(bytes: number): boolean, asked: boolean }} Share */
+/** The visitor's share, and whether the page has asked for it. @typedef {{ may(bytes: number, part?: import('./visitor.mjs').Part): boolean, asked: boolean }} Share */
 const SHARE = Symbol.for('nwfl-mensa.answer-share');
 
 /**
@@ -84,7 +84,7 @@ const SHARE = Symbol.for('nwfl-mensa.answer-share');
  * the connection has given them all to the reader.
  *
  * @param {Answer} answer
- * @param {(bytes: number) => boolean} may
+ * @param {Share['may']} may
  * @returns {Share}
  */
 export function setShare(answer, may) {
@@ -92,16 +92,17 @@ export function setShare(answer, may) {
 }
 
 /**
- * For a page that counts an answer's bytes against a total of its own (a PDF, src/lib/pdf-answer.ts), before it
- * reads them: whether the visitor may have them. The budget of the other large answers then leaves this one out.
+ * For a page that counts an answer's bytes against a total of its own (a PDF, src/lib/pdf-answer.ts; an event
+ * picture, src/lib/pictures.ts), before it reads them: whether the visitor may have them. The budget of the other large answers then leaves this one out.
  *
  * @param {Answer} answer
  * @param {number} bytes
+ * @param {import('./visitor.mjs').Part} [part]
  */
-export function takeBytes(answer, bytes) {
+export function takeBytes(answer, bytes, part) {
   /** @type {Share | undefined} */
   const share = /** @type {any} */ (answer)[SHARE];
   if (!share) return true;
   share.asked = true;
-  return share.may(bytes);
+  return share.may(bytes, part);
 }
