@@ -11,6 +11,7 @@ import LookFirst from '../../../../components/LookFirst.astro';
 import PasswordNote from '../../../../components/PasswordNote.astro';
 import Unavailable from '../../../../components/Unavailable.astro';
 import Base from '../../../../layouts/Base.astro';
+import FigureTable from '../../../../components/FigureTable.astro';
 import { ApiNotFound } from '../../../../lib/api/client';
 import { type IssueFigures, NotAllowed, SignInAgain, type TreasurerFigures, editorApi, editorReader } from '../../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
@@ -120,16 +121,12 @@ const MONEY: { name: TreasurerField; label: string; hint: string }[] = [
     <>
       <p class="lead">This issue is frozen for print. This is its Treasurer's report as it prints; it cannot be changed now.</p>
       {report ? (
-        <table class="figures">
-          <caption>{report.periodLabel}</caption>
-          <thead><tr><th scope="col">Item</th><th scope="col">Amount</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">Beginning balance</th><td>{dollars(report.beginningCents)}</td></tr>
-            <tr><th scope="row">Deposits</th><td>{dollars(report.depositsCents)}</td></tr>
-            <tr><th scope="row">Checks and deductions</th><td>{dollars(report.checksCents)}</td></tr>
-            <tr><th scope="row">Ending balance</th><td>{dollars(report.endingCents)}</td></tr>
-          </tbody>
-        </table>
+        <FigureTable caption={report.periodLabel} column="Amount" rows={[
+          ['Beginning balance', dollars(report.beginningCents)],
+          ['Deposits', dollars(report.depositsCents)],
+          ['Checks and deductions', dollars(report.checksCents)],
+          ['Ending balance', dollars(report.endingCents)],
+        ]} />
       ) : <p>No Treasurer's report was entered for it.</p>}
     </>
   )}

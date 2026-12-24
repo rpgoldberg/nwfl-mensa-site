@@ -235,7 +235,7 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
   {problem === 'unavailable' && <Unavailable what="The sign-up list" />}
 
   {reopening ? (
-    <section class="card" aria-labelledby="confirm-title">
+    <section class="card record-step" aria-labelledby="confirm-title">
       <h2 id="confirm-title">Reopen this sign-up?</h2>
       <p>{reopening.displayName} ({reopening.email}).</p>
       <p><b>The person will be able to send the sign-up form again from their account page. The rejection stays in the records.</b></p>
@@ -250,7 +250,7 @@ const reopening = confirming?.decision === 'reopen' ? rejected?.find((r) => r.re
       </form>
     </section>
   ) : confirmed ? (
-    <section class="card" aria-labelledby="confirm-title">
+    <section class="card record-step" aria-labelledby="confirm-title">
       <h2 id="confirm-title">{freshCheckOf(confirmed)?.usedUp ? 'Let this person ask again?' : freshCheckOf(confirmed) ? 'Reject this new check?' : 'Reject this sign-up?'}</h2>
       <p>{confirmed.displayName} ({confirmed.email}).</p>
       <p><b>{freshCheckOf(confirmed)?.reject ?? 'A rejected sign-up is removed from the queue. Only the Admin or the Membership Officer can reopen it, so the person can sign up again.'}</b></p>
