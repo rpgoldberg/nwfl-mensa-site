@@ -402,7 +402,7 @@ for (const width of [320, 360, 412]) {
   });
 }
 
-test('the header, the breadcrumbs and the Aa panel stay the same size at every text size; the content grows', async ({ page, context, baseURL }) => {
+test('the header, the breadcrumbs and the heading of the Aa panel stay the same size at every text size; the content grows', async ({ page, context, baseURL }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   const measure = () =>
     page.evaluate(() => {
@@ -410,8 +410,8 @@ test('the header, the breadcrumbs and the Aa panel stay the same size at every t
       return {
         header: Math.round(document.querySelector('.site-header')!.getBoundingClientRect().height),
         crumbs: px('.crumbs ol'),
-        panel: px('.reader-panel .theme-btn'),
-        legend: px('.reader-panel legend'),
+        panel: px('.reader-panel h2'),
+        label: px('.reader-panel .group-label'),
         content: px('main .lead'),
       };
     });

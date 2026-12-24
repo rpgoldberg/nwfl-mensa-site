@@ -51,6 +51,18 @@ async function foldOuts(page: Page, route: string, touch: boolean): Promise<{ na
       [...(el as Element).querySelectorAll('*')].filter((e) => e.checkVisibility() && !e.closest('.visually-hidden') && e.getBoundingClientRect().left < -0.5).map((e) => e.tagName.toLowerCase()),
     );
     if (cut.length > 0) finds.push(`${at}: cut off on the left, ${cut.slice(0, 3).join(', ')}`);
+    // A fold-out that scrolls inside itself keeps what is too wide from the page: nobody would look for it there.
+    const over = await fold.evaluate((el) => Math.max(0, ...[...(el as Element).querySelectorAll('div, ul, section')].map((e) => e.scrollWidth - e.clientWidth)));
+    if (over > 0) finds.push(`${at}: ${over} px too wide inside`);
+    // The bar keeps its size; what opens from it follows the reader's, but for a side note's smaller letters.
+    const small = await fold.evaluate((el) => {
+      const size = (e: Element) => parseFloat(getComputedStyle(e).fontSize);
+      const own = (e: Element) => [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
+      return [...(el as Element).querySelectorAll('*')]
+        .filter((e) => own(e) && e.checkVisibility() && !e.closest('summary, .visually-hidden') && size(e) < 0.8 * size(document.documentElement))
+        .map((e) => `"${e.textContent!.trim()}" at ${size(e)} px`);
+    });
+    if (small.length > 0) finds.push(`${at}: does not grow, ${small.join(', ')}`);
     for (const control of await fold.$$('a, button')) {
       if (!(await control.isVisible())) continue;
       const free = await control.click({ trial: true, timeout: 3_000 }).then(() => true, () => false);
@@ -139,11 +151,12 @@ for (const width of PHONE_WIDTHS) {
         add('div', '', { width: '900px', height: '20px' });
         add('span', 'Far left', { position: 'relative', left: '-900px' });
         add('button', 'Under glass', { pointerEvents: 'none' });
+        add('b', 'Small print', { fontSize: '16px' });
         add('img', '', {});
       });
       expect([...(await tooNarrow(page, '/account')), ...(await axe(page, '/account'))]).toEqual([]);
       const { finds } = await foldOuts(page, '/account', hasTouch);
-      for (const wrong of ['cut off on the left', '"Under glass" cannot be pressed', '"Announcement" on two lines', 'px too wide', 'axe image-alt']) {
+      for (const wrong of ['cut off on the left', '"Under glass" cannot be pressed', '"Announcement" on two lines', 'px too wide', 'does not grow, "Small print" at 16 px', 'axe image-alt']) {
         expect(finds, wrong).toContainEqual(expect.stringMatching(`^/account, "Account" open: .*${wrong}`));
       }
     });
