@@ -12,7 +12,7 @@ import { officerPicturesApi } from '../../../lib/api/officer-pictures';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
 import { SET_MAX } from '../../../lib/editor/add-picture-limits';
-import { questionId, questionOf } from '../../../lib/editor/picture-facts';
+import { missingText, questionId, questionOf } from '../../../lib/editor/picture-facts';
 import { PICTURE_LINKS, SETS_CLOSED } from '../../../lib/editor/picture-links';
 import { type NotSaved, changedSince, hadRunOut, nothingDone, notSaved, openSet } from '../../../lib/editor/picture-page';
 import { goneText } from '../../../lib/editor/picture-removal';
@@ -59,6 +59,11 @@ if (post) {
   }
 }
 if (opened.view === 'unavailable') markUnavailable(Astro.response);
+// On from the page that adds pictures: to the first one with an open question, or here when there is none.
+if (!post && opened.view === 'set' && Astro.url.searchParams.get('go') === 'questions') {
+  const open = opened.version.pictures.find((p) => !p.removed && p.problems.length > 0);
+  if (open) return Astro.redirect(PICTURE_LINKS.picture(id, open.pictureId), 303);
+}
 const done = post ? undefined : Astro.url.searchParams.get('done');
 /** The picture the officer is asked about once more before it leaves the draft. */
 const asked = post ? undefined : Astro.url.searchParams.get('out');
@@ -120,11 +125,11 @@ const leaving = all.findIndex((p) => p.pictureId === asked);
                     <>
                       <p><b>Still missing:</b></p>
                       <ul>
-                        {p.problems.map((text) => <li>{questionOf(text) ? <a href={`${questions}#${questionId(questionOf(text)!)}`}>{text}</a> : text}</li>)}
+                        {p.problems.map((text) => <li>{questionOf(text) ? <a href={`${questions}#${questionId(questionOf(text)!)}`}>{missingText(text)}</a> : text}</li>)}
                       </ul>
                     </>
                   ))}
-                {!p.removed && <p><a class="button" href={questions}>Answer the questions<span class="visually-hidden"> about {name.toLowerCase()}</span></a></p>}
+                {!p.removed && <p><a class="button" href={questions}>{p.problems.length === 0 ? 'Change the answers' : 'Answer the questions'}<span class="visually-hidden"> about {name.toLowerCase()}</span></a></p>}
                 {!p.removed && all.length > 1 && (
                   <form method="post" action={HERE} class="btns">
                     <input type="hidden" name="base" value={opened.base} />

@@ -12,7 +12,7 @@ import { officerPicturesApi } from '../../../../lib/api/officer-pictures';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
 import { todayCentral } from '../../../../lib/calendar';
-import { type Answers, CREDIT_MAX, type ChoiceField, PARTS, TEXT_MAX, answersIn, answersOf, factsFrom, mistakesIn, openIn, openText, questionId } from '../../../../lib/editor/picture-facts';
+import { type Answers, CREDIT_MAX, type ChoiceField, PARTS, TEXT_MAX, answersIn, answersOf, everSaved, factsFrom, mistakesIn, openIn, openText, questionId } from '../../../../lib/editor/picture-facts';
 import { PICTURE_LINKS } from '../../../../lib/editor/picture-links';
 import { type NotSaved, changedSince, notSaved, openSet } from '../../../../lib/editor/picture-page';
 import { answered } from '../../../../lib/editor/picture-set';
@@ -44,6 +44,9 @@ const picture = all[at];
 if (opened.view === 'set' && picture === undefined && !post) return Astro.rewrite('/404');
 
 let answers: Answers = answersOf(picture?.facts, picture?.places ?? []);
+/** What is saved, for the counts of open questions. After a post there are none: this page comes back only when nothing was saved. */
+const last = post || picture === undefined ? undefined : answers;
+const before = last !== undefined && everSaved(last);
 let wrong: ReturnType<typeof mistakesIn> = {};
 let failed: NotSaved | undefined;
 let base = opened.view === 'set' ? opened.base : '';
@@ -120,10 +123,10 @@ const FIELD_OF: Record<string, string> = { consentOn: 'consentOn', month: 'month
       {picture && <img class="ask__shot" src={PICTURE_LINKS.copy(id, pictureId, '512')} srcset={`${PICTURE_LINKS.copy(id, pictureId, '512')} 512w, ${PICTURE_LINKS.copy(id, pictureId, '1024')} 1024w`} sizes="(min-width: 64rem) 28rem, 92vw" width={picture.width || 4} height={picture.height || 3} alt={picture.facts?.altText || 'The picture these questions are about'} />}
       <form method="post" action={HERE} class="rule-form editor-form ask__form" novalidate>
         <input type="hidden" name="base" value={base} />
-        <p>You can save at any time and finish later.</p>
+        <p>{failed?.unsure ? 'Your answers stand below.' : post ? 'Not saved yet. Your answers stand below.' : 'You can save at any time and finish later.'}</p>
 
         <h2 id="part-what">{PARTS[0].title}</h2>
-        <p class="hint" data-open="what">{openText(openIn(PARTS[0], answers))}</p>
+        {last && <p class="hint" data-open="what">{openText(openIn(PARTS[0], last), before)}</p>}
         <div class="field" id={questionId('alt')}>
           <label for="alt">What does it show?</label>
           <p class="hint" id="alt-hint">For somebody who cannot see it, like “Four people play a board game at a round table”.</p>
@@ -149,17 +152,17 @@ const FIELD_OF: Record<string, string> = { consentOn: 'consentOn', month: 'month
         <fieldset id={questionId('rights')}>
           <legend>Do we have the right to show it?</legend>
           <div class="choice"><input type="radio" id="rights-own" name="rights" value="own" checked={c.rights === 'own'} /><label for="rights-own">Yes, I took it myself</label></div>
-          <div class="choice"><input type="radio" id="rights-agreed" name="rights" value="agreed" checked={c.rights === 'agreed'} /><label for="rights-agreed">Yes, somebody else took it and agrees</label></div>
+          <div class="choice"><input type="radio" id="rights-agreed" name="rights" value="agreed" checked={c.rights === 'agreed'} /><label for="rights-agreed">Yes, somebody else took it or gave it to us, and we may use it</label></div>
         </fieldset>
         <div class="field">
-          <label for="credit">Who took it?</label>
-          <p class="hint" id="credit-hint">Only if it was somebody else. Officers see this name; it stands on no page.</p>
+          <label for="credit">Who took it, or who gave it to us?</label>
+          <p class="hint" id="credit-hint">Officers see this; it stands on no page. If you do not know who took it, write who gave it to us.</p>
           {wrong.credit && <p class="error" id="credit-error">Problem: {wrong.credit}</p>}
           <input type="text" id="credit" name="credit" maxlength={CREDIT_MAX} value={answers.credit} {...tied('credit', 'credit-hint')} autocomplete="off" />
         </div>
 
         <h2 id="part-who">{PARTS[1].title}</h2>
-        <p class="hint" data-open="who">{openText(openIn(PARTS[1], answers))}</p>
+        {last && <p class="hint" data-open="who">{openText(openIn(PARTS[1], last), before)}</p>}
         <fieldset id={questionId('people')} aria-describedby="people-hint">
           <legend>Can anybody in it be recognized?</legend>
           <p class="hint" id="people-hint">Somebody seen from behind, or far away: no. {people}</p>
@@ -188,7 +191,7 @@ const FIELD_OF: Record<string, string> = { consentOn: 'consentOn', month: 'month
         ))}
 
         <h2 id="part-where">{PARTS[2].title}</h2>
-        <p class="hint" data-open="where">{openText(openIn(PARTS[2], answers))}</p>
+        {last && <p class="hint" data-open="where">{openText(openIn(PARTS[2], last), before)}</p>}
         <fieldset id={questionId('shown')}>
           <legend>Who may see it?</legend>
           <div class="choice"><input type="radio" id="shown-members" name="shown" value="members" checked={c.shown === 'members'} /><label for="shown-members">Members only (a new picture starts with this)</label></div>

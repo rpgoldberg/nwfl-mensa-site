@@ -54,7 +54,7 @@ export function saidOf(picture: SetPicture, { events, offices }: { events: reado
   const on = f?.consentOn && DAY.format(Date.UTC(f.consentOn.year, f.consentOn.month - 1, f.consentOn.day));
   const agreed = how && on && f?.consentOfficeId ? `: ${how}, on ${on}, to ${office ? `the ${office}` : 'an office no longer listed'}.` : ', but how, when and to whom is not said.';
   const people = f?.people === PicturePeople.NOBODY ? 'Nobody can be recognized.' : f?.people === PicturePeople.ALL_AGREED ? `Can be recognized, and all of them said yes${agreed}` : f?.people === PicturePeople.NOT_ALL_AGREED ? 'Can be recognized, and not all of them said yes.' : undefined;
-  const taken = f?.rights === PictureRights.OWN ? 'The officer who added it.' : f?.rights === PictureRights.AGREED ? (f.credit === '' ? 'Somebody else, who agrees, but their name is not said.' : `${f.credit}, who agrees.`) : undefined;
+  const taken = f?.rights === PictureRights.OWN ? 'The officer who added it.' : f?.rights === PictureRights.AGREED ? (f.credit === '' ? 'Somebody else, and we may use it, but their name is not said.' : `${f.credit}. We may use it.`) : undefined;
   const month = asOnPage(picture).month;
   const event = events.find((e) => e.id === f?.seriesId)?.title;
   return [
@@ -64,7 +64,7 @@ export function saidOf(picture: SetPicture, { events, offices }: { events: reado
     say('A child', answer(f?.child, 'No child in it can be recognized.', 'A child in it can be recognized.'), f?.child === PictureAnswer.YES),
     say('At somebody’s home', answer(f?.takenAtHome, 'No.', 'Yes, it was taken at somebody’s home.'), f?.takenAtHome === PictureAnswer.YES),
     say('Something private to read', answer(f?.privateDetails, 'No.', 'Yes: a name badge, a screen, a paper, a house number, a street sign or a car plate.'), f?.privateDetails === PictureAnswer.YES),
-    say('Who took it', taken, taken?.includes('is not said')),
+    say('Who took it or gave it to us', taken, taken?.includes('is not said')),
     say('When', month === undefined ? undefined : `${month}${event ? `, ${event}` : ''}.`),
   ];
 }

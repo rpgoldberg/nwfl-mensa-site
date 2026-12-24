@@ -192,7 +192,11 @@ export function openIn(part: Part, answers: Answers): number {
     }
   }).length;
 }
-export const openText = (open: number): string => (open === 0 ? 'All answered.' : open === 1 ? '1 question still open.' : `${open} questions still open.`);
+/** Whether anybody answered anything: a new picture is for members only without anybody saying so. */
+export const everSaved = ({ choices: { shown, ...choices }, places, ...texts }: Answers): boolean =>
+  places.length > 0 || shown === 'everyone' || [...Object.values(choices), ...Object.values(texts)].some((said) => said !== '');
+/** Of the answers that are saved: what stands in the form now may be more, and is not counted. */
+export const openText = (open: number, saved: boolean): string => (open === 0 ? 'All answered.' : `${saved ? 'Still open when you last saved' : 'Still to answer'}: ${open}.`);
 
 /** Which question a sentence of the API's (apps/api/src/pictures/set.ts) belongs to, by what it speaks of; undefined for one about the picture itself. */
 const ABOUT: readonly [RegExp, string][] = [
@@ -207,6 +211,13 @@ const ABOUT: readonly [RegExp, string][] = [
   [/who took it/i, 'rights'],
   [/for members only|marked for the public/i, 'shown'],
 ];
+/** The API asks who took it; the form also takes who gave it to us, and what is missing says the same. */
+const OURS: Record<string, string> = {
+  'Say who took it and that they agree to its use.': 'Say who took it or gave it to us, and that we may use it.',
+  'Say who took it.': 'Say who took it or gave it to us.',
+};
+/** One of the API's sentences on what is missing, in the words of the form. */
+export const missingText = (sentence: string): string => OURS[sentence] ?? sentence;
 /** The part of the questions page a question stands in, and its id there. */
 export const questionId = (key: string): string => `q-${key}`;
 export const questionOf = (sentence: string): string | undefined => ABOUT.find(([words]) => words.test(sentence))?.[1];

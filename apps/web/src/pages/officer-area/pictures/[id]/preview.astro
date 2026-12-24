@@ -12,6 +12,7 @@ import { officerEventsApi } from '../../../../lib/api/officer-events';
 import { officerPicturesApi } from '../../../../lib/api/officer-pictures';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
+import { missingText } from '../../../../lib/editor/picture-facts';
 import { PICTURE_LINKS, SETS_CLOSED } from '../../../../lib/editor/picture-links';
 import { type NotSaved, changedSince, hadRunOut, nothingDone, notSaved, openSet } from '../../../../lib/editor/picture-page';
 import { goneText } from '../../../../lib/editor/picture-removal';
@@ -38,7 +39,7 @@ const opened = await openSet({ editor, pictures: officerPicturesApi(), reader },
 if (opened.view === 'not_found') return Astro.rewrite('/404');
 const set = opened.view === 'set' ? opened : undefined;
 const all = set?.version.pictures ?? [];
-const missing = [...(set?.version.problems ?? []), ...all.flatMap((p, n) => p.problems.map((text) => `Picture ${n + 1}: ${text}`))];
+const missing = [...(set?.version.problems ?? []), ...all.flatMap((p, n) => p.problems.map((text) => `Picture ${n + 1}: ${missingText(text)}`))];
 const status = set?.item.working?.status;
 const mayBeSent = set !== undefined && set.open && status === 'draft' && missing.length === 0;
 

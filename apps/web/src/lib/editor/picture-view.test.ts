@@ -39,16 +39,16 @@ describe('what is said of a picture', () => {
       'A child': 'No child in it can be recognized.',
       'At somebody’s home': 'Yes, it was taken at somebody’s home.',
       'Something private to read': 'No.',
-      'Who took it': 'Wren Example, who agrees.',
+      'Who took it or gave it to us': 'Wren Example. We may use it.',
       'When': 'October 2026, Wednesday lunch.',
     });
-    expect(said({ people: PicturePeople.NOBODY, names: PictureNames.NONE, rights: PictureRights.OWN, shownTo: PictureShownTo.MEMBERS, child: PictureAnswer.YES })).toMatchObject({ 'Who may see it': 'Members only.', 'The people in it': 'Nobody can be recognized.', Names: 'It names nobody.', 'Who took it': 'The officer who added it.', 'A child': 'A child in it can be recognized.' });
+    expect(said({ people: PicturePeople.NOBODY, names: PictureNames.NONE, rights: PictureRights.OWN, shownTo: PictureShownTo.MEMBERS, child: PictureAnswer.YES })).toMatchObject({ 'Who may see it': 'Members only.', 'The people in it': 'Nobody can be recognized.', Names: 'It names nobody.', 'Who took it or gave it to us': 'The officer who added it.', 'A child': 'A child in it can be recognized.' });
     expect(said({ people: PicturePeople.NOT_ALL_AGREED })['The people in it']).toBe('Can be recognized, and not all of them said yes.');
   });
   it('says plainly what nobody answered, and marks what the approver must look at', () => {
     expect(Object.values(said({})).filter((text) => text === 'Not said yet.')).toHaveLength(8);
     expect(said({ people: PicturePeople.ALL_AGREED })['The people in it']).toBe('Can be recognized, and all of them said yes, but how, when and to whom is not said.');
-    expect(said({ rights: PictureRights.AGREED })['Who took it']).toBe('Somebody else, who agrees, but their name is not said.');
+    expect(said({ rights: PictureRights.AGREED })['Who took it or gave it to us']).toBe('Somebody else, and we may use it, but their name is not said.');
     expect(doubts({ people: PicturePeople.NOT_ALL_AGREED, child: PictureAnswer.YES, takenAtHome: PictureAnswer.YES, privateDetails: PictureAnswer.YES, names: PictureNames.FIRST_NAMES_AGREED, shownTo: PictureShownTo.EVERYONE, rights: PictureRights.OWN, takenMonth: { year: 2026, month: 1, day: 1 } })).toEqual(['The people in it', 'Names', 'A child', 'At somebody’s home', 'Something private to read']);
     expect(doubts({ people: PicturePeople.NOBODY, child: PictureAnswer.NO, takenAtHome: PictureAnswer.NO, privateDetails: PictureAnswer.NO, names: PictureNames.NONE, shownTo: PictureShownTo.MEMBERS, rights: PictureRights.OWN, takenMonth: { year: 2026, month: 1, day: 1 } })).toEqual([]);
   });

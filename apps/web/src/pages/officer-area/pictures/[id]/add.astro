@@ -8,6 +8,7 @@
 // office the person does not hold: the plain not-found page. Astro's origin check refuses a cross-site post first.
 import { currentAnswer } from '../../../../../server/answer.mjs';
 import PasswordNote from '../../../../components/PasswordNote.astro';
+import PicturesNext from '../../../../components/PicturesNext.astro';
 import Unavailable from '../../../../components/Unavailable.astro';
 import Base from '../../../../layouts/Base.astro';
 import { ApiNotFound } from '../../../../lib/api/client';
@@ -17,6 +18,7 @@ import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
 import { type AddOutcome, NOT_REACHED, addTo, placeTaken } from '../../../../lib/editor/add-picture';
 import { KEEP_COPY, PICTURE_LINKS } from '../../../../lib/editor/picture-links';
+import { versionIn } from '../../../../lib/editor/picture-set';
 import { mayWriteFor, postingOffices } from '../../../../lib/editor/writer';
 
 export const prerender = false;
@@ -36,7 +38,7 @@ const notFound = async (): Promise<Response> => (post ? unread(new Response('Not
 // What the script asks for, before it sends a picture (is the place free?) and with each. It is told in words of its own that
 // the sign-in has run out: a way to the sign-in page would tell it nothing.
 const json = Astro.request.headers.get('accept') === 'application/json';
-const inJson = (state: AddOutcome['kind'] | 'free', status: number, text?: string): Response => Response.json({ state, ...(text === undefined ? {} : { text }) }, { status, headers: { 'Cache-Control': 'private, no-store' } });
+const inJson = (state: AddOutcome['kind'] | 'free', status: number, text?: string, open?: boolean): Response => Response.json({ state, ...(text === undefined ? {} : { text }), ...(open === undefined ? {} : { open }) }, { status, headers: { 'Cache-Control': 'private, no-store' } });
 const session = Astro.locals.session;
 if (!session && json) return unread(inJson('sign_in', 401, RUN_OUT));
 if (!session && post) return unread(signInFirst(SIGN_IN));
@@ -68,15 +70,25 @@ if (post) {
 }
 if (!post && json) return view === 'form' ? inJson(placeTaken() ? 'busy' : 'free', 200) : view === 'sign-in' ? inJson('sign_in', 401, RUN_OUT) : inJson('again', NOT_REACHED.status, NOT_REACHED.text);
 const said = outcome && wordsOf(outcome);
+const added = !post && Astro.url.searchParams.get('added') === '1';
+/** A picture is in the set, so there is a way on: whether to a question that is still open. A new picture has some. */
+const open = outcome?.kind === 'added' ? true : view === 'form' && (added || outcome?.kind === 'already') ? await anyOpen() : undefined;
 if (outcome?.close) Astro.response.headers.set('Connection', 'close');
 if (outcome && said && json) {
-  const answer = inJson(outcome.kind, said.status, said.text);
+  const answer = inJson(outcome.kind, said.status, said.text, open);
   if (outcome.close) answer.headers.set('Connection', 'close');
   return answer;
 }
 if (outcome?.kind === 'added') return Astro.redirect(`${HERE}?added=1`, 303);
 if (said) Astro.response.status = said.status;
 if (view === 'unavailable') markUnavailable(Astro.response);
+
+/** Whether any picture of the set lacks an answer; undefined for a set with none. Not known counts as yes: that way leads to the set when no question is open. */
+async function anyOpen(): Promise<boolean | undefined> {
+  const set = await pictures!.set(reader!, id).catch(() => undefined);
+  const there = set && versionIn(set)?.pictures.filter((p) => !p.removed);
+  return there === undefined ? true : there.length === 0 ? undefined : there.some((p) => p.problems.length > 0);
+}
 
 /** The words for an outcome, on the page and in the script's line alike. */
 function wordsOf(o: AddOutcome): { status: number; text: string } {
@@ -95,13 +107,12 @@ function wordsOf(o: AddOutcome): { status: number; text: string } {
       return { status: o.status, text: o.text };
   }
 }
-const added = !post && Astro.url.searchParams.get('added') === '1';
 const signInAgain = view === 'sign-in' || outcome?.kind === 'sign_in';
 ---
 <Base path={HERE} title={`Add pictures: ${title}`} description="Add pictures of an event to a set.">
   <h1>Add pictures</h1>
   <p class="lead words">To the set “{title}”.</p>
-  {added && <p class="notice" role="status">Added. You can add another one, or <a href={PICTURE_LINKS.set(id)}>go to the set and answer the questions about it</a>.</p>}
+  {added && <p class="notice" role="status">Added. You can add another one below.</p>}
   {said && !signInAgain && <p class="notice" role="alert">{said.text}{outcome?.kind === 'unknown' && <> <a href={PICTURE_LINKS.set(id)} target="_blank" rel="noopener">Look at the set (opens a new tab)</a></>}</p>}
   {signInAgain && (
     <>
@@ -112,6 +123,7 @@ const signInAgain = view === 'sign-in' || outcome?.kind === 'sign_in';
   {view === 'unavailable' && <Unavailable what="Adding pictures" />}
   {view === 'form' && (
     <form method="post" action={HERE} enctype="multipart/form-data" class="rule-form editor-form" data-add-pictures>
+      {open !== undefined && <PicturesNext set={id} open={open} />}
       <p class="notice" role="note"><strong>{KEEP_COPY}</strong></p>
       <div class="field">
         <label for="picture" data-many="Choose your pictures">Choose a picture</label>
@@ -127,6 +139,7 @@ const signInAgain = view === 'sign-in' || outcome?.kind === 'sign_in';
       </div>
       <ol class="sending" data-add-list hidden></ol>
       <p><button class="button button--secondary" type="button" data-add-again hidden>Send again</button></p>
+      {open === undefined && <PicturesNext set={id} open={open} />}
       <script is:inline type="module" src="/scripts/add-pictures.js"></script>
     </form>
   )}

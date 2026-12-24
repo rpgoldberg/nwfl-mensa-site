@@ -644,6 +644,19 @@ main:focus:not(:focus-visible) { outline: none; }
 .button svg { width: 1.5rem; height: 1.5rem; flex: none; }
 /* The draft's secondary button: outlined in the accent, on the surface. */
 .button--secondary { background: var(--surface); color: var(--accent); }
+/* The browser's own button in a file field is small and grey: here it is one of the site's, as large as the others. */
+input[type="file"]::file-selector-button {
+  min-height: var(--target);
+  margin: 0 var(--space-3) 0 0;
+  padding: 0 var(--space-4);
+  color: var(--accent);
+  background: var(--surface);
+  border: var(--border) solid var(--accent);
+  border-radius: var(--radius);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
 
 /* ARCHIVE-SEARCH S4: /search's results. A numbered list of cards; each card's first line is the link, a
    whole row at least a full target tall, then a few lines of the text with the words found marked. */
@@ -2118,6 +2131,11 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
   border: var(--border) solid var(--line);
   border-radius: var(--radius);
   font: inherit;
+}
+/* A phone at the largest text: the button of a file field is nearly as wide as the field. */
+@container page (width < 16rem) {
+  .editor-form input[type="file"] { padding-inline: var(--space-2); }
+  input[type="file"]::file-selector-button { margin: 0; padding: 0 var(--space-1); }
 }
 .ask__form fieldset, .ask__form .field { scroll-margin-top: var(--space-4); }
 /* Three by three, as the picture lies; one under the other where a word would not fit, in rem, so at large text too. */
