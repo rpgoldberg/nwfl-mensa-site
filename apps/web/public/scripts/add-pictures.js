@@ -4,10 +4,9 @@
 
 export const MOST = 10;
 /**
- * The site takes one picture at a time. While another is under way this asks every LOOK_MS whether the place is free, a
- * question of a few bytes, up to LOOKS times, and only then sends. Nothing is sent either while the sign-in has run out, the
- * site cannot reach its records, or it gives the question no answer SILENT times in a row. When somebody was quicker all the same, the whole
- * picture was sent for nothing: that is tried TRIES times.
+ * The site takes one picture at a time, so this asks whether the place is free before it sends one, and waits while it is
+ * not. It sends nothing without a clear yes. These are how long it waits between two questions, how often it asks, how often
+ * it sends when somebody was quicker, and how many questions in a row may stay without an answer.
  */
 export const LOOK_MS = 3_000;
 export const LOOKS = 40;

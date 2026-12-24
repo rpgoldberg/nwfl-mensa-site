@@ -43,7 +43,7 @@ describe('several pictures', () => {
     expect(result).toEqual(['added', 'problem', 'already']);
   });
 
-  it('wait for another officer\'s picture without sending: asked every few seconds, and sent as soon as the place is free', async () => {
+  it('sends a picture only when its place is free, and then soon', async () => {
     const send = answers({ state: 'added', text: 'Added.' });
     const place = [{ state: 'busy' }, { state: 'busy' }, { state: 'free' }];
     const { shown, pause, result } = await run([file('a')], send, () => Promise.resolve(place.shift()!));
@@ -54,7 +54,7 @@ describe('several pictures', () => {
     expect(LOOK_MS, 'no page sits there longer once its turn has come').toBeLessThanOrEqual(3_000);
   });
 
-  it('give up after two minutes of that, still without sending, and say so', async () => {
+  it('offers Send again when no place came free', async () => {
     const send = answers();
     const gaveUp = await run([file('a')], send, () => Promise.resolve({ state: 'busy' }));
     expect(send).not.toHaveBeenCalled();
@@ -64,7 +64,7 @@ describe('several pictures', () => {
     expect(gaveUp.shown[0]!.at(-1)).toBe('Another picture is being sent just now. Try again in a minute.');
   });
 
-  it('try again when somebody was quicker, a few times and no more: each costs the whole picture', async () => {
+  it('tries again when somebody was quicker, a few times and no more', async () => {
     const busy = { state: 'busy', text: 'Another picture is being sent just now. Try again in a minute.' };
     expect((await run([file('a')], answers(busy, { state: 'added', text: 'Added.' }))).result).toEqual(['added']);
     const always = answers(...Array.from({ length: TRIES }, () => busy));
