@@ -8,7 +8,7 @@ import { SIZES } from '../server/prefs.mjs';
 import { drawing } from './drawings.mjs';
 import { THEMES, setPrefs } from './prefs';
 import { SITE_URL } from './servers';
-import { signIn } from './signin';
+import { atProvider, signIn } from './signin';
 
 const LIST = '/officer-area/pictures';
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'wcag2aaa', 'best-practice'];
@@ -167,11 +167,22 @@ test('when the sign-in has ended, no picture goes out, the page says how to go o
   await expect(told).toBeHidden();
   await page.goto(at);
   await expect(page.locator('.set-pictures > li')).toHaveCount(2);
-  // A button pressed after the session ended: on the way back the page says that nothing came of it.
+  // A button pressed after the session ended: through the sign-in and back, where the page says that nothing came of it.
+  const first = await page.locator('.set-pictures > li').first().getAttribute('id');
   await context.clearCookies();
   await page.getByRole('button', { name: /^Move down/ }).click();
-  await expect(page).toHaveURL(/\/sign-in\?return=/);
-  expect(decodeURIComponent(page.url())).toContain(`${at}?done=not`);
+  await atProvider(page, 'pictures-officer');
+  await expect(page).toHaveURL(`${SITE_URL}${at}?done=not`);
+  await expect(page.getByRole('status').filter({ hasText: 'so nothing was changed. If you still want it, press the button again.' })).toBeVisible();
+  await expect(page.locator('.set-pictures > li').first()).toHaveAttribute('id', first!);
+  await page.goto(`${LIST}/new`);
+  await page.getByRole('textbox', { name: 'What are the pictures of?' }).fill('Made after the end');
+  await context.clearCookies();
+  await page.getByRole('button', { name: 'Go on to the pictures' }).click();
+  await atProvider(page, 'pictures-officer');
+  await expect(page.getByRole('status').filter({ hasText: 'so no set was made.' })).toBeVisible();
+  await page.goto(LIST);
+  await expect(page.getByText('Made after the end')).toHaveCount(0);
 });
 
 test.describe('with no script', () => {
