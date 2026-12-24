@@ -10,6 +10,7 @@ import type { AuthConfig } from '../../../server/auth-config.mjs';
 import { SESSION_COOKIE, newSession, sessionSetCookie } from '../../../server/session.mjs';
 import { TokenStore } from '../../../server/token-store.mjs';
 import { ConsumedStates, beginSignIn, completeSignIn, signOut, type Deps } from './flow';
+import { SignOutAnswers } from './sign-out-answers';
 import * as realOidc from './oidc';
 
 const NAME = 'Robin Fakename';
@@ -76,7 +77,7 @@ const deps = (): Deps & { raw: string[] } => {
     groupPrefix: 'nwfl-',
     timeoutMs: 3000,
   };
-  return { setup: { enabled: true, config: cfg }, key: randomBytes(32), now: () => Math.floor(Date.now() / 1000), oidc: realOidc, tokens: new TokenStore(), consumed: new ConsumedStates(), log: (l: string) => raw.push(l), raw };
+  return { setup: { enabled: true, config: cfg }, key: randomBytes(32), now: () => Math.floor(Date.now() / 1000), oidc: realOidc, tokens: new TokenStore(), consumed: new ConsumedStates(), signedOut: new SignOutAnswers(), log: (l: string) => raw.push(l), raw };
 };
 const jar = (c: string[]) => c.map((x) => x.split(';')[0]).filter((x) => !x!.endsWith('=')).join('; ');
 const LEAK = /Robin|Fakename|robin|example\.com|idp\.example|https?:/;
@@ -85,6 +86,13 @@ const bare = (line: string | undefined) => {
   const { time, service, ...rest } = JSON.parse(String(line)) as Record<string, unknown>;
   expect([typeof time, service]).toEqual(['string', 'nwfl-web']);
   return rest;
+};
+
+/** A session's cookie, its tokens held. */
+const signedIn = (d: Deps, idToken?: string) => {
+  const session = newSession({ sub: 'u', groups: ['nwfl-members'] }, d.now());
+  d.tokens.put(session.sid, { access_token: 'a', ...(idToken === undefined ? {} : { id_token: idToken }) }, session.exp);
+  return sessionSetCookie(session, d.key!, d.now()).split(';')[0]!;
 };
 
 /** The callback's line for a token answer in `m`, after a real sign-in start. */
@@ -128,7 +136,7 @@ describe('real provider errors through the real flow', () => {
       mode = m;
       const d = deps();
       await beginSignIn(d, { cookieHeader: undefined, back: '/' });
-      await signOut(d, { cookieHeader: undefined });
+      await signOut(d, { cookieHeader: signedIn(d, 'id-7') });
       expect(d.raw).toHaveLength(2);
       expect(d.raw.join('\n')).not.toMatch(LEAK);
     });
@@ -147,9 +155,8 @@ describe('real provider errors through the real flow', () => {
   });
 });
 
-// SIGNOUT-NOTOKEN: the real flow and the real openid-client. The provider accepts a return address only with an
-// ID token, so no sign-out ever sends one without it: with no ID token held (a server restart, a page left open),
-// end-session gets neither, and the provider shows its own page.
+// The real flow and the real openid-client. The provider takes a return address only with an ID token, so none is ever
+// sent without one.
 describe('sign-out through the real flow: a return address only with an ID token', () => {
   const endOf = (location: string) => {
     const via = new URL(location);
@@ -158,12 +165,6 @@ describe('sign-out through the real flow: a return address only with an ID token
     expect(`${end.origin}${end.pathname}`).toBe(`${base}/end`);
     return Object.fromEntries(end.searchParams);
   };
-  const signedIn = (d: Deps, idToken?: string) => {
-    const session = newSession({ sub: 'u', groups: ['nwfl-members'] }, d.now());
-    d.tokens.put(session.sid, { access_token: 'a', ...(idToken === undefined ? {} : { id_token: idToken }) }, session.exp);
-    return sessionSetCookie(session, d.key!, d.now()).split(';')[0]!;
-  };
-
   it('with an ID token: the hint and the return address, as before', async () => {
     realOidc.forgetDiscovery();
     mode = 'ok';
@@ -181,13 +182,14 @@ describe('sign-out through the real flow: a return address only with an ID token
     }],
     ['tokens held without an ID token', (d: Deps) => signedIn(d)],
     ['no session cookie at all', () => undefined],
-  ])('with %s: no return address and no hint, only the client', async (_, cookie) => {
-    realOidc.forgetDiscovery();
-    mode = 'ok';
-    const d = deps();
-    const out = await signOut(d, { cookieHeader: cookie(d) });
-    expect(endOf(out.location)).toEqual({ client_id: 'site' });
-    expect(out.location).not.toMatch(/post_logout_redirect_uri|id_token_hint/);
-    expect(out.cookies[0]).toMatch(new RegExp(`^${SESSION_COOKIE}=; `));
+  ])('with %s: no return address and no hint; with the provider down, our own page', async (_, cookie) => {
+    for (const [now, location] of [['ok', `${base}/flows/-/cancel/?next=%2Fend`], ['disc-500', '/signed-out']] as const) {
+      realOidc.forgetDiscovery();
+      mode = now;
+      const d = deps();
+      const out = await signOut(d, { cookieHeader: cookie(d) });
+      expect(out.location, now).toBe(location);
+      expect(out.cookies[0]).toMatch(new RegExp(`^${SESSION_COOKIE}=; `));
+    }
   });
 });

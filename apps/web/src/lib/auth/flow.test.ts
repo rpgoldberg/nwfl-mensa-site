@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { SIZE_COOKIE, THEME_COOKIE } from '../../../server/prefs.mjs';
-import { AUTH_COOKIE, SESSION_COOKIE, TRANSACTION_SECONDS, newSession, openTransaction, readSession, sessionSetCookie, transactionSetCookie } from '../../../server/session.mjs';
+import { AUTH_COOKIE, SESSION_COOKIE, SIGNED_OUT_COOKIE, TRANSACTION_SECONDS, newSession, openTransaction, readSession, sessionSetCookie, transactionSetCookie } from '../../../server/session.mjs';
 import type { AuthConfig, AuthSetup } from '../../../server/auth-config.mjs';
 import { TokenStore } from '../../../server/token-store.mjs';
-import { ConsumedStates, REFUSALS, beginSignIn, completeSignIn, depsFromEnv, passing, signOut, type Deps } from './flow';
+import { ConsumedStates, REFUSALS, beginSignIn, completeSignIn, depsFromEnv, passing, signOut, signedOutPage, type Deps } from './flow';
+import { SignOutAnswers } from './sign-out-answers';
 
 const key = randomBytes(32);
 const NOW = 1_800_000_000;
@@ -40,6 +41,7 @@ function deps(over: Partial<Deps> = {}): Deps & { lines: string[] } {
     },
     tokens: new TokenStore(),
     consumed: new ConsumedStates(),
+    signedOut: new SignOutAnswers(),
     log: (line: string) => lines.push(line),
     lines,
     ...over,
@@ -667,6 +669,9 @@ describe('beginSignIn: the fresh round', () => {
 });
 
 describe('signOut', () => {
+  /** What an answer leaves in the browser: the names, with "gone" for one it expires. */
+  const left = (cookies: string[]) => cookies.map((c) => `${c.split('=')[0]}${/=; .*Max-Age=0;/.test(c) ? ' gone' : ''}`);
+  const ENDED = [`${SESSION_COOKIE} gone`, `${AUTH_COOKIE} gone`, SIGNED_OUT_COOKIE];
   const expired = [`${SESSION_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly; Secure`, `${AUTH_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly; Secure`];
 
   it('expires our own cookies by name, drops the tokens, and ends the provider’s session, clearing no site data', async () => {
@@ -680,7 +685,7 @@ describe('signOut', () => {
     // navigation, and nothing members-only is ever stored (every such answer is private, no-store);
     // "storage" has nothing to clear (the site keeps nothing in the browser's storage).
     expect(out).not.toHaveProperty('clearSiteData');
-    expect(out.cookies).toEqual(expired);
+    expect(left(out.cookies)).toEqual(ENDED);
     expect(d.tokens.get(session.sid, NOW)).toBeUndefined();
     expect(d.oidc.endSessionUrl).toHaveBeenCalledWith(cfg, { idToken: 'id-9' });
     expect(out.location).toBe('https://login.nwflorida.us/flows/-/cancel/?next=%2Fend');
@@ -695,7 +700,8 @@ describe('signOut', () => {
     const session = newSession({ sub: 'u', groups: ['nwfl-members'] }, NOW);
     d.tokens.put(session.sid, { access_token: 'a', id_token: 'id-9' }, session.exp);
     const out = await signOut(d, { cookieHeader: sessionSetCookie(session, key, NOW).split(';')[0]! });
-    expect(out).toEqual({ cookies: expired, location: '/signed-out' });
+    expect(out.location).toBe('/signed-out');
+    expect(left(out.cookies)).toEqual(ENDED);
     expect(d.tokens.get(session.sid, NOW)).toBeUndefined();
     expect(d.lines).toHaveLength(warns);
   });
@@ -720,7 +726,7 @@ describe('signOut', () => {
       vi.mocked(d.oidc.endSessionUrl).mockResolvedValueOnce(endOf());
       const out = await signOut(d, { cookieHeader: sessionSetCookie(session, key, NOW).split(';')[0]! });
       expect(d.oidc.endSessionUrl).toHaveBeenCalledWith(cfg, { idToken });
-      expect(out.cookies).toEqual(expired);
+      expect(left(out.cookies)).toEqual(ENDED);
       return out.location;
     };
 
@@ -770,35 +776,166 @@ describe('signOut', () => {
     expect(await beginSignIn(d, { cookieHeader: kept, back: '/about' })).toMatchObject({ location: expect.stringMatching(/^https:\/\/login\.nwflorida\.us\//) });
   });
 
-  // SIGNOUT-NOTOKEN: the tokens live in the server's memory, so after a restart a page left open still shows
-  // Sign out, with a cookie whose tokens are gone. Sign-out does the same for it: our cookies and any
-  // tokens go first, and only then is the end-session URL asked for, with no ID token.
-  describe('with a lapsed session (no ID token held)', () => {
-    const lapsed = [
+  // The provider takes no return address without an ID token, so the reader ends at the sign-in page, signed out there.
+  describe('with no ID token held', () => {
+    const END = new URL('https://login.nwflorida.us/application/o/nwfl-site/end-session/');
+    const THERE = 'https://login.nwflorida.us/flows/-/cancel/?next=%2Fapplication%2Fo%2Fnwfl-site%2Fend-session%2F';
+    const NOTHING_NOTED = [...ENDED.slice(0, 2), `${SIGNED_OUT_COOKIE} gone`];
+
+    it.each([
       ['its tokens gone (the server restarted)', false, undefined],
       ['its tokens held without an ID token', true, undefined],
       ['its tokens held with an empty ID token', true, ''],
-    ] as const;
-
-    it.each(lapsed)('%s: expires our cookies, drops the tokens, and asks for end-session with no ID token', async (_, held, idToken) => {
+    ] as const)('%s: expires our cookies, drops the tokens, and asks for end-session with no ID token', async (_, held, idToken) => {
       const d = deps();
       const session = newSession({ sub: 'u', groups: ['nwfl-members'] }, NOW);
       if (held) d.tokens.put(session.sid, { access_token: 'a', ...(idToken === undefined ? {} : { id_token: idToken }) }, session.exp);
       let heldAtEnd: unknown = 'not asked';
       vi.mocked(d.oidc.endSessionUrl).mockImplementationOnce(async () => {
         heldAtEnd = d.tokens.get(session.sid, NOW);
-        return new URL('https://login.nwflorida.us/application/o/nwfl-site/end-session/?client_id=nwfl-site');
+        return END;
       });
       const out = await signOut(d, { cookieHeader: sessionSetCookie(session, key, NOW).split(';')[0]! });
-      expect(out.cookies).toEqual(expired);
+      expect(out.location).toBe(THERE);
+      expect(left(out.cookies)).toEqual(NOTHING_NOTED);
       expect(heldAtEnd).toBeUndefined();
       expect(d.tokens.get(session.sid, NOW)).toBeUndefined();
-      expect(d.oidc.endSessionUrl).toHaveBeenCalledWith(cfg, { idToken: held ? idToken : undefined });
-      expect(out).not.toHaveProperty('clearSiteData');
-      const next = new URL(out.location).searchParams.get('next')!;
-      expect(next).toBe('/application/o/nwfl-site/end-session/?client_id=nwfl-site');
+      expect(d.oidc.endSessionUrl).toHaveBeenCalledExactlyOnceWith(cfg, {});
+      // Nothing comes back from there, so /signed-out opened next says only what is known.
+      expect(signedOutPage(d, { cookieHeader: jar(out.cookies), arriving: true, site: 'same-site' })).toEqual({ ended: false, cookies: [] });
     });
 
+    it.each([
+      ['no session cookie', undefined],
+      ['a cookie that is not ours', `${SESSION_COOKIE}=v1.madeup`],
+    ])('%s: the same way', async (_, cookieHeader) => {
+      const d = deps();
+      vi.mocked(d.oidc.endSessionUrl).mockResolvedValue(END);
+      const out = await signOut(d, { cookieHeader });
+      expect(out.location).toBe(THERE);
+      expect(left(out.cookies)).toEqual(NOTHING_NOTED);
+    });
+
+    it('comes to the signed-out page directly when the provider offers no logout, or cannot be reached', async () => {
+      const d = deps();
+      const here = { location: '/signed-out', cookies: [...expired, `${SIGNED_OUT_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly; Secure`] };
+      vi.mocked(d.oidc.endSessionUrl).mockResolvedValueOnce(undefined);
+      expect(await signOut(d, { cookieHeader: undefined })).toEqual(here);
+      vi.mocked(d.oidc.endSessionUrl).mockRejectedValueOnce(new Error('down'));
+      expect(await signOut(d, { cookieHeader: undefined })).toEqual(here);
+      expect(d.lines).toHaveLength(1);
+    });
+  });
+
+  // What /signed-out may say: that the provider was asked too, only of a browser that was sent there by a
+  // sign-out in the last minute and comes from there.
+  describe('the signed-out page', () => {
+    const asked = async (d: Deps) => {
+      const session = newSession({ sub: 'u', groups: ['nwfl-members'] }, NOW);
+      d.tokens.put(session.sid, { access_token: 'a', id_token: 'id-9' }, session.exp);
+      return jar((await signOut(d, { cookieHeader: sessionSetCookie(session, key, NOW).split(';')[0]! })).cookies);
+    };
+
+    // WebKit says same-origin of a way back that was redirects only.
+    it.each(['same-site', 'cross-site', 'same-origin', undefined])('back from the provider (Sec-Fetch-Site %s): ended, and still so when opened again; Sign out then stays here', async (site) => {
+      const d = deps();
+      const first = signedOutPage(d, { cookieHeader: await asked(d), arriving: true, site });
+      expect(first).toMatchObject({ ended: true });
+      expect(left(first.cookies)).toEqual([SIGNED_OUT_COOKIE]);
+      expect(first.cookies[0]).toContain('; Max-Age=60; ');
+      const cookieHeader = jar(first.cookies);
+      expect(signedOutPage(d, { cookieHeader, arriving: true, site: 'none' })).toEqual({ ended: true, cookies: [] });
+      expect(await signOut(d, { cookieHeader })).toEqual({ location: '/signed-out', cookies: expired });
+      expect(d.oidc.endSessionUrl).toHaveBeenCalledTimes(1);
+    });
+
+    it('signed in again since, and its tokens gone: the ending before does not count for this session', async () => {
+      const d = deps();
+      const ended = jar(signedOutPage(d, { cookieHeader: await asked(d), arriving: true, site: 'same-site' }).cookies);
+      const since = sessionSetCookie(newSession({ sub: 'u', groups: ['nwfl-members'] }, NOW), key, NOW).split(';')[0]!;
+      const out = await signOut(d, { cookieHeader: `${ended}; ${since}` });
+      expect(left(out.cookies)).toEqual([...ENDED.slice(0, 2), `${SIGNED_OUT_COOKIE} gone`]);
+    });
+
+    // Back, a reload, or the text-size form of a /signed-out already open: the browser says the same of them as of a way back.
+    it.each(['same-site', 'cross-site', 'same-origin', undefined])('shown again while the provider is still being asked (Sec-Fetch-Site %s): not known to have ended', async (site) => {
+      const d = deps();
+      const cookieHeader = await asked(d);
+      expect(signedOutPage(d, { cookieHeader, arriving: false, site })).toEqual({ ended: false, cookies: [] });
+      expect(signedOutPage(d, { cookieHeader, arriving: true, site })).toMatchObject({ ended: true });
+    });
+
+    it('typed, or from a bookmark, after a sign-out: not known to have ended', async () => {
+      const d = deps();
+      expect(signedOutPage(d, { cookieHeader: await asked(d), arriving: true, site: 'none' })).toMatchObject({ ended: false, cookies: [] });
+    });
+
+    it('when the provider could not be reached: not ended, and the next request says the same', async () => {
+      const d = deps();
+      vi.mocked(d.oidc.endSessionUrl).mockRejectedValueOnce(new Error('down'));
+      const cookieHeader = await asked(d);
+      expect(signedOutPage(d, { cookieHeader, arriving: true, site: 'same-site' })).toMatchObject({ ended: false, cookies: [] });
+      expect((await signOut(d, { cookieHeader })).location).toBe('/signed-out');
+      expect(d.lines).toHaveLength(1);
+    });
+
+    it('a new sign-in, as it starts and as it completes, ends what the sign-out before said', async () => {
+      const d = deps();
+      const gone = `${SIGNED_OUT_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly; Secure`;
+      const before = jar(signedOutPage(d, { cookieHeader: await asked(d), arriving: true, site: 'same-site' }).cookies);
+      const begun = await beginSignIn(d, { cookieHeader: before, back: '/about' });
+      if (begun.kind !== 'redirect') throw new Error(begun.kind);
+      expect(begun.cookies.at(-1)).toBe(gone);
+      // Another tab signed out in between, so the browser has one again.
+      const url = new URL('https://nwflorida.us/auth/callback?code=c&state=state-1');
+      const done = await completeSignIn(d, { url, cookieHeader: `${jar(begun.cookies)}; ${before}` });
+      expect(done).toMatchObject({ kind: 'redirect', location: '/about' });
+      expect(done.kind === 'redirect' && left(done.cookies)).toEqual([`${AUTH_COOKIE} gone`, `${SIGNED_OUT_COOKIE} gone`, SESSION_COOKIE]);
+    });
+
+    // Signed out in one tab while a sign-in was open in another, which then comes back.
+    describe('a sign-in that comes back from the provider and is refused here', () => {
+      const refused = async (query: string, over: Partial<Deps> = {}) => {
+        const d = deps(over);
+        const before = jar(signedOutPage(d, { cookieHeader: await asked(d), arriving: true, site: 'same-site' }).cookies);
+        expect(signedOutPage(d, { cookieHeader: before, arriving: false, site: 'none' }).ended).toBe(true);
+        // Somebody else has come in since.
+        if (over.tokens) d.tokens.put('other', { access_token: 'b' }, NOW + 600, { person: 'other', now: NOW });
+        const tx = transactionSetCookie({ state: 's', nonce: 'n', verifier: 'v', back: '/about' }, key, NOW).split(';')[0]!;
+        const out = await completeSignIn(d, { url: new URL(`https://nwflorida.us/auth/callback${query}`), cookieHeader: over.oidc || over.tokens ? `${tx}; ${before}` : before });
+        return { kind: out.kind, gone: left('cookies' in out ? (out.cookies ?? []) : []).includes(`${SIGNED_OUT_COOKIE} gone`) };
+      };
+
+      it.each([
+        ['its cookie taken by the sign-out', '?code=c&state=s'],
+        ['the provider said no', '?error=access_denied&state=s'],
+      ])('%s: ends what the sign-out said', async (_, query) => {
+        expect(await refused(query)).toEqual({ kind: 'refused', gone: true });
+      });
+
+      it('no room for one more session, or the provider’s answer lost on the way: the same', async () => {
+        const tokens = new TokenStore<{ access_token: string }>(1);
+        expect(await refused('?code=c&state=s', { tokens: tokens as unknown as Deps['tokens'] })).toEqual({ kind: 'unavailable', gone: true });
+        const oidc = { ...deps().oidc, finishSignIn: vi.fn(async () => Promise.reject(Object.assign(new Error('x'), { code: 'ECONNRESET' }))) };
+        expect(await refused('?code=c&state=s', { oidc })).toEqual({ kind: 'redirect', gone: true });
+      });
+
+      it('the address opened with nothing from the provider: takes nothing away', async () => {
+        expect(await refused('')).toEqual({ kind: 'refused', gone: false });
+        expect(await refused('?state=s')).toEqual({ kind: 'refused', gone: false });
+      });
+    });
+
+    it('with no cookie, a made-up one, or the session cookie in its place: not ended', async () => {
+      const d = deps();
+      const real = await asked(d);
+      for (const cookieHeader of [undefined, `${SIGNED_OUT_COOKIE}=v1.madeup`, real.replace(SIGNED_OUT_COOKIE, SESSION_COOKIE)]) {
+        expect(signedOutPage(d, { cookieHeader, arriving: true, site: 'same-site' }), String(cookieHeader)).toMatchObject({ ended: false });
+      }
+    });
+  });
+
+  describe('with an ID token', () => {
     it('with an ID token, the tokens are gone before end-session is asked for, too', async () => {
       const d = deps();
       const session = newSession({ sub: 'u', groups: ['nwfl-members'] }, NOW);
@@ -810,19 +947,166 @@ describe('signOut', () => {
       });
       const out = await signOut(d, { cookieHeader: sessionSetCookie(session, key, NOW).split(';')[0]! });
       expect(heldAtEnd).toBeUndefined();
-      expect(out.cookies).toEqual(expired);
+      expect(left(out.cookies)).toEqual(ENDED);
     });
   });
 
-  it('comes to the signed-out page directly when the provider offers no logout, or cannot be reached', async () => {
-    const d = deps();
-    vi.mocked(d.oidc.endSessionUrl).mockResolvedValueOnce(undefined);
-    expect(await signOut(d, { cookieHeader: undefined })).toEqual({ location: '/signed-out', cookies: expired });
-    vi.mocked(d.oidc.endSessionUrl).mockRejectedValueOnce(new Error('down'));
-    expect(await signOut(d, { cookieHeader: undefined })).toEqual({ location: '/signed-out', cookies: expired });
+  // The signed-out page's button, "Sign out of the sign-in page too".
+  describe('asked to sign out of the sign-in page too', () => {
+    const BARE = 'https://login.nwflorida.us/flows/-/cancel/?next=%2Fapplication%2Fo%2Fsite%2Fend-session%2F';
+    /** The provider as it is: with a token, the token goes along; without one, its bare address. */
+    const provider = (over: Partial<Deps> = {}) => {
+      const d = deps(over);
+      vi.mocked(d.oidc.endSessionUrl).mockImplementation(async (_cfg, { idToken }) => new URL(idToken ? `https://login.nwflorida.us/end?id_token_hint=${idToken}` : 'https://login.nwflorida.us/application/o/site/end-session/'));
+      return d;
+    };
+    const signedIn = (d: Deps) => {
+      const session = newSession({ sub: 'u', groups: ['nwfl-members'] }, NOW);
+      d.tokens.put(session.sid, { access_token: 'a', id_token: 'id-9' }, session.exp);
+      return sessionSetCookie(session, key, NOW).split(';')[0]!;
+    };
+
+    it('with no session here: through the cancel view to end-session, no token, no return address, and nothing noted of a way back', async () => {
+      const d = provider();
+      const out = await signOut(d, { cookieHeader: undefined, signInPage: true });
+      expect(out.location).toBe(BARE);
+      expect(left(out.cookies)).toEqual([...ENDED.slice(0, 2), `${SIGNED_OUT_COOKIE} gone`]);
+      expect(d.oidc.endSessionUrl).toHaveBeenCalledExactlyOnceWith(cfg, {});
+      expect(signedOutPage(d, { cookieHeader: jar(out.cookies), arriving: true, site: 'same-site' })).toMatchObject({ ended: false });
+    });
+
+    it('with a session here, from a sign-in in another tab: ends as by any Sign out, with its token and the way back', async () => {
+      const d = provider();
+      const cookieHeader = signedIn(d);
+      const out = await signOut(d, { cookieHeader, signInPage: true });
+      expect(out.location).toBe(`https://login.nwflorida.us/flows/-/cancel/?next=${encodeURIComponent('/end?id_token_hint=id-9')}`);
+      expect(left(out.cookies)).toEqual(ENDED);
+      expect(readSession(cookieHeader, key, NOW, d.tokens)).toBeUndefined();
+      expect(signedOutPage(d, { cookieHeader: jar(out.cookies), arriving: true, site: 'same-site' })).toMatchObject({ ended: true });
+    });
+
+    it('with a session whose ID token is not held: its cookies go, and the reader goes on to the sign-in page', async () => {
+      const d = provider();
+      const session = newSession({ sub: 'u', groups: ['nwfl-members'] }, NOW);
+      const out = await signOut(d, { cookieHeader: sessionSetCookie(session, key, NOW).split(';')[0]!, signInPage: true });
+      expect(out.location).toBe(BARE);
+      expect(left(out.cookies)).toEqual([...ENDED.slice(0, 2), `${SIGNED_OUT_COOKIE} gone`]);
+    });
+
+    it('after a Sign out that could not reach the provider: asks it anew, within the minute too', async () => {
+      const d = provider();
+      vi.mocked(d.oidc.endSessionUrl).mockRejectedValueOnce(new Error('down'));
+      const first = await signOut(d, { cookieHeader: signedIn(d) });
+      expect(first.location).toBe('/signed-out');
+      expect((await signOut(d, { cookieHeader: jar(first.cookies), signInPage: true })).location).toBe(BARE);
+    });
+
+    it('does as it says even when a sign-out just now is known to have ended', async () => {
+      const d = provider();
+      const out = await signOut(d, { cookieHeader: signedIn(d) });
+      const ended = jar(signedOutPage(d, { cookieHeader: jar(out.cookies), arriving: true, site: 'same-site' }).cookies);
+      expect((await signOut(d, { cookieHeader: ended, signInPage: true })).location).toBe(BARE);
+    });
+
+    it('leads to the cancel view alone when the provider names no end-session address or cannot be reached', async () => {
+      const d = deps();
+      const alone = 'https://login.nwflorida.us/flows/-/cancel/';
+      vi.mocked(d.oidc.endSessionUrl).mockResolvedValueOnce(undefined);
+      expect((await signOut(d, { cookieHeader: undefined, signInPage: true })).location).toBe(alone);
+      vi.mocked(d.oidc.endSessionUrl).mockRejectedValueOnce(new Error('down'));
+      expect((await signOut(d, { cookieHeader: undefined, signInPage: true })).location).toBe(alone);
+      expect(d.lines).toHaveLength(1);
+    });
+
+    it('stays here with sign-in off', async () => {
+      const d = deps({ key: undefined, setup: { enabled: false, reason: 'x' } });
+      expect((await signOut(d, { cookieHeader: undefined, signInPage: true })).location).toBe('/signed-out');
+    });
   });
 
-  it('does the same when sign-in is not set up', async () => {
+  describe('one answer for every request', () => {
+    /** A provider that takes its time, and answers each token with an address of its own. */
+    const slowly = (over: Partial<Deps> = {}) => {
+      const clock = { now: NOW };
+      const d = deps({ now: () => clock.now, ...over });
+      vi.mocked(d.oidc.endSessionUrl).mockImplementation(async (_cfg, { idToken }) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return new URL(`https://login.nwflorida.us/end?id_token_hint=${idToken ?? 'id-of-nobody'}`);
+      });
+      const signedIn = (sub: string) => {
+        const session = newSession({ sub, groups: ['nwfl-members'] }, clock.now);
+        d.tokens.put(session.sid, { access_token: 'a', id_token: `id-of-${sub}` }, session.exp);
+        return sessionSetCookie(session, key, clock.now).split(';')[0]!;
+      };
+      return { d, clock, signedIn };
+    };
+    const toEnd = (sub: string) => `https://login.nwflorida.us/flows/-/cancel/?next=${encodeURIComponent(`/end?id_token_hint=id-of-${sub}`)}`;
+
+    it('two at once get the same answer, and the provider’s address is asked for once', async () => {
+      const { d, signedIn } = slowly();
+      const cookieHeader = signedIn('u');
+      const [one, two] = await Promise.all([signOut(d, { cookieHeader }), signOut(d, { cookieHeader })]);
+      expect([one.location, two.location]).toEqual([toEnd('u'), toEnd('u')]);
+      expect([left(one.cookies), left(two.cookies)]).toEqual([ENDED, ENDED]);
+      expect(d.oidc.endSessionUrl).toHaveBeenCalledTimes(1);
+    });
+
+    // The browser may have taken the first answer's cookies already, or not yet.
+    it.each(['sends the session cookie', 'has taken the first answer’s cookies'])('up to 60 seconds later, by a browser that %s: the same answer, then the way with no token', async (which) => {
+      const { d, clock, signedIn } = slowly();
+      const cookieHeader = signedIn('u');
+      const first = await signOut(d, { cookieHeader });
+      const sent = which.startsWith('sends') ? cookieHeader : jar(first.cookies);
+      for (const after of [0, 1, 59]) {
+        clock.now = NOW + after;
+        const again = await signOut(d, { cookieHeader: sent });
+        expect(again.location, `${after} s`).toBe(toEnd('u'));
+        expect(left(again.cookies), `${after} s`).toEqual(ENDED);
+      }
+      expect(d.oidc.endSessionUrl).toHaveBeenCalledTimes(1);
+      for (const after of [60, 61, 3600]) {
+        clock.now = NOW + after;
+        expect((await signOut(d, { cookieHeader: sent })).location, `${after} s`).toBe(toEnd('nobody'));
+      }
+    });
+
+    it('gives a session its own answer only: another one’s, a made-up one and none at all never get it', async () => {
+      const { d, signedIn } = slowly();
+      const [a, b] = [signedIn('a'), signedIn('b')];
+      const first = await signOut(d, { cookieHeader: a });
+      expect((await signOut(d, { cookieHeader: b })).location).toBe(toEnd('b'));
+      for (const cookieHeader of [undefined, '', `${SESSION_COOKIE}=v1.madeup`, `${SIGNED_OUT_COOKIE}=v1.madeup`, a.replace(SESSION_COOKIE, SIGNED_OUT_COOKIE), jar(first.cookies).replace(SIGNED_OUT_COOKIE, SESSION_COOKIE)]) {
+        expect((await signOut(d, { cookieHeader })).location, String(cookieHeader)).toBe(toEnd('nobody'));
+      }
+    });
+
+    it('signs out the session of now, not the one before, whose answer the browser may still hold', async () => {
+      const { d, signedIn } = slowly();
+      const before = await signOut(d, { cookieHeader: signedIn('before') });
+      const both = `${jar(before.cookies)}; ${signedIn('now')}`;
+      expect((await signOut(d, { cookieHeader: both })).location).toBe(toEnd('now'));
+    });
+
+    it('opens nothing: neither cookie reads as signed in, and no line holds the address or the token', async () => {
+      const { d, signedIn } = slowly();
+      const cookieHeader = signedIn('u');
+      const { cookies } = await signOut(d, { cookieHeader });
+      await signOut(d, { cookieHeader });
+      for (const sent of [cookieHeader, jar(cookies)]) expect(readSession(sent, key, NOW, d.tokens)).toBeUndefined();
+      expect(jar(cookies)).not.toContain('id-of-u');
+      expect(d.lines).toEqual([]);
+    });
+
+    it('the same when the provider cannot be reached: the signed-out page, said once in the log', async () => {
+      const { d, signedIn } = slowly();
+      vi.mocked(d.oidc.endSessionUrl).mockRejectedValue(new Error('down'));
+      const cookieHeader = signedIn('u');
+      for (let i = 0; i < 3; i++) expect((await signOut(d, { cookieHeader })).location).toBe('/signed-out');
+      expect(d.lines).toHaveLength(1);
+    });
+  });
+
+  it('comes to the signed-out page directly when sign-in is not set up', async () => {
     const out = await signOut(deps({ key: undefined, setup: { enabled: false, reason: 'x' } }), { cookieHeader: undefined });
     expect(out).toEqual({ location: '/signed-out', cookies: expired });
   });

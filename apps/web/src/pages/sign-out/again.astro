@@ -1,0 +1,16 @@
+---
+// What a press of Sign out shows when it was not done: one the server could not tell came from a page of this
+// site (server/siteServer.mjs, pressedHere). It never looks like a sign-out that worked, and pressing the
+// button here does work. Nobody is signed out on the way, and no link leads here.
+import Base from '../../layouts/Base.astro';
+
+Astro.response.status = 403;
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+const title = 'Sign out did not work';
+---
+<Base path="/sign-out/again" title={title} description="Press the button to sign out." noindex>
+  <h1>{title}</h1>
+  <p class="lead">{Astro.locals.session ? 'You are still signed in.' : 'You may still be signed in.'} Press the button to sign out.</p>
+  <div class="btns"><form method="post" action="/sign-out"><button class="button" type="submit">Sign out</button></form></div>
+  <p><a href="/">Go to the home page</a></p>
+</Base>

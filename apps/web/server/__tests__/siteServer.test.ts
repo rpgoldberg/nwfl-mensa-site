@@ -628,6 +628,66 @@ describe('a state-changing request with no origin to check', () => {
   });
 });
 
+// Sign out acts only for a press on one of this site's own pages, whatever the kind of body. Any other gets the
+// page that says it did not work, with the button again (src/pages/sign-out/again.astro).
+describe('POST /sign-out: from this site’s own pages only', () => {
+  const FORM = 'application/x-www-form-urlencoded';
+  const JSON_TYPE = 'application/json';
+  /** Sent raw: fetch would not send these headers as given. What the handler was asked for, and the status it was left. */
+  async function press(headers: Record<string, string>, path = '/sign-out', method = 'POST'): Promise<string> {
+    let seen = 'nothing';
+    const base = await serve((req, res) => {
+      seen = `${req.method} ${req.url}`;
+      res.end('handled');
+    });
+    await new Promise<void>((resolve, reject) => {
+      const req = http.request(`${base}${path}`, { method, headers }, (res) => res.resume().on('end', resolve));
+      req.on('error', reject).end('x=1');
+    });
+    await new Promise<void>((resolve) => server!.close(() => resolve()));
+    server = undefined;
+    return seen;
+  }
+  const AGAIN = 'GET /sign-out/again';
+
+  it.each([
+    ['the same site’s own page', { 'sec-fetch-site': 'same-origin', origin: 'https://nwflmensa.us', host: 'nwflmensa.us' }],
+    ['the same, its Origin "null" (a page that sends no referrer)', { 'sec-fetch-site': 'same-origin', origin: 'null', host: 'nwflmensa.us' }],
+    ['the same, with no Origin', { 'sec-fetch-site': 'same-origin', host: 'nwflmensa.us' }],
+    ['an older browser: the site’s own address as Origin', { origin: 'https://nwflmensa.us', host: 'nwflmensa.us' }],
+    ['a local run over http', { origin: 'http://localhost:8080', host: 'localhost:8080' }],
+  ])('goes on for %s, with a form or any other body', async (_, headers) => {
+    for (const type of [FORM, JSON_TYPE]) expect(await press({ ...headers, 'content-type': type } as Record<string, string>), type).toBe('POST /sign-out');
+  });
+
+  it.each([
+    ['another address of the same site', { 'sec-fetch-site': 'same-site', origin: 'https://login.nwflmensa.us' }],
+    ['another site', { 'sec-fetch-site': 'cross-site', origin: 'https://evil.example' }],
+    ['another site that names our Origin', { 'sec-fetch-site': 'cross-site', origin: 'https://nwflmensa.us' }],
+    ['no page at all', { 'sec-fetch-site': 'none', origin: 'https://nwflmensa.us' }],
+    ['two answers at once', { 'sec-fetch-site': 'same-origin, cross-site' }],
+    ['an older browser, another address', { origin: 'https://login.nwflmensa.us' }],
+    ['an older browser, a longer name', { origin: 'https://nwflmensa.us.evil.example' }],
+    ['an older browser, another port', { origin: 'https://nwflmensa.us:8443' }],
+    ['an older browser, plain http', { origin: 'http://nwflmensa.us' }],
+    ['an older browser, Origin "null"', { origin: 'null' }],
+    ['neither header', {}],
+  ])('is not done for %s: the page that says so, with a form or any other body', async (_, headers) => {
+    for (const type of [FORM, 'text/plain', JSON_TYPE, 'text/csv', 'application/octet-stream']) {
+      expect(await press({ host: 'nwflmensa.us', ...headers, 'content-type': type } as Record<string, string>), type).toBe(AGAIN);
+    }
+    expect(await press({ host: 'nwflmensa.us', ...headers } as Record<string, string>)).toBe(AGAIN);
+  });
+
+  it('however the address ends; and only a POST to it', async () => {
+    const foreign = { host: 'nwflmensa.us', origin: 'https://login.nwflmensa.us', 'content-type': JSON_TYPE };
+    expect(await press(foreign, '/sign-out/')).toBe(AGAIN);
+    expect(await press(foreign, '/sign-out?x=1')).toBe(AGAIN);
+    expect(await press({ host: 'nwflmensa.us' }, '/sign-out', 'GET')).toBe('GET /sign-out');
+    expect(await press(foreign, '/prefs')).toBe('POST /prefs');
+  });
+});
+
 describe('renamed pages (W-LOOK)', () => {
   it('answers /calendar and /newsletter with 301 to /events and /news, query kept, under the site policy', async () => {
     const base = await serve(() => {
