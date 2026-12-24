@@ -1,6 +1,6 @@
 // A name or a title can hold a word longer than a phone is wide: it is broken, never the page widened. And an ordinary
 // word at the same place stays whole. The words are put into the page as it is served, so that no other test's names change.
-import { expect, test } from '@playwright/test';
+import { type Page, expect, test } from '@playwright/test';
 import { SIZES } from '../server/prefs.mjs';
 import { setPrefs } from './prefs';
 import { type Login, signIn } from './signin';
@@ -11,8 +11,10 @@ const SURNAME = 'Featherstonehaughwaytons';
 const TITLE = 'Sommerfestvorbereitungsausschusssitzung at https://club.example/how-to-find-the-picnic-by-the-water';
 const ORDINARY = 'Announcements: International events, Treasurer, Membership Verification';
 
-/** An event with a text about it: next week's or this week's lunch, on a Wednesday. */
-const LUNCH = `/events/${LUNCH_SERIES}_${addDays(centralToday(), (10 - new Date(`${centralToday()}T00:00:00Z`).getUTCDay()) % 7 || 7)}`;
+/** A Wednesday's lunch, so many weeks after the next one: the next has a text about it, the cancelled one a note beside its status. */
+const lunch = (weeks: number) => `/events/${LUNCH_SERIES}_${addDays(centralToday(), ((3 - new Date(`${centralToday()}T00:00:00Z`).getUTCDay() + 7) % 7) + 7 * weeks)}`;
+const LUNCH = lunch(1);
+const CANCELLED = lunch(2);
 
 interface Place {
   at: string;
@@ -23,8 +25,18 @@ interface Place {
   says?: (words: string) => string;
   /** Where the same title stands a second time. */
   again?: { text: string; says: (words: string) => string };
+  /** What is done on the page before the words are there. */
+  first?: (page: Page) => Promise<void>;
 }
 const welcome = (name: string) => `Welcome, ${name}.`;
+const REPORT = '/officer-area/news/c0e20000-0000-4000-8000-000000000003';
+/** The step before a change of the approval setting: it repeats the reason. Nothing is changed by it. */
+async function askForRule(page: Page) {
+  const form = page.locator('main form').first();
+  await form.getByRole('radio', { checked: false }).first().check();
+  await form.getByRole('textbox').fill('A reason');
+  await form.getByRole('button', { name: 'Review this change' }).click();
+}
 const PLACES: { who?: Login; places: Place[] }[] = [
   {
     places: [
@@ -36,9 +48,12 @@ const PLACES: { who?: Login; places: Place[] }[] = [
       { at: LUNCH, text: 'main h1', long: TITLE, again: { text: '#about-title', says: (title) => `About ${title}` } },
       { at: LUNCH, text: 'dl.facts div:nth-child(1) dd', long: TITLE },
       { at: LUNCH, text: 'dl.facts div:nth-child(2) dd', long: TITLE },
+      { at: LUNCH, text: '#about-title + p', long: TITLE },
+      { at: CANCELLED, text: 'main > .status > :not(.chip)', long: TITLE },
       ...['/minutes', '/finances', '/news'].flatMap((at) => ['.item > :is(h2, h3)', '.item > .prose > p'].map((text) => ({ at, text, long: TITLE }))),
       { at: '/officers', text: '.offices .holder', long: SURNAME },
       { at: '/search?q=picnic', text: '.hit__link', long: TITLE },
+      { at: '/search?q=picnic', text: '.hit__snippet', long: TITLE },
     ],
   },
   { who: 'newcomer', places: [{ at: '/account', text: 'main .lead', long: SURNAME, says: welcome }] },
@@ -49,6 +64,9 @@ const PLACES: { who?: Login; places: Place[] }[] = [
       { at: '/officer-area', text: '.link-list a', long: TITLE },
       { at: '/officer-area/sign-ups', text: '.signup-card .signup-who h2', long: SURNAME },
       { at: '/officer-area/member-records', text: '.record-card .signup-who h2', long: SURNAME },
+      { at: REPORT, text: '.report-events__list li p b', long: TITLE },
+      { at: REPORT, text: '.report-events__list .status > :not(.chip)', long: TITLE },
+      { at: '/officer-area/approval-rules', text: '#review-title ~ p:last-of-type', long: TITLE, first: askForRule, says: (reason) => `Reason: ${reason}` },
     ],
   },
 ];
@@ -65,8 +83,9 @@ for (const width of [320, 360, 375, 390]) {
         const finds: string[] = [];
         for (const size of SIZES.slice(3)) {
           await setPrefs(context, baseURL!, { size });
-          for (const { at, text, long, says = String, again } of places) {
+          for (const { at, text, long, says = String, again, first } of places) {
             await page.goto(at);
+            await first?.(page);
             const place = page.locator(text).filter({ visible: true }).first();
             await expect(place, at).toBeVisible();
             // The very sentence, not another at its place.
