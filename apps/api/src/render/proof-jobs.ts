@@ -12,7 +12,9 @@
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import type { EditionRow } from '../content/editions.js';
+import { inTurn, readBytes } from '../db/bytes.js';
 import type { Db } from '../db/pool.js';
+import { type TxClient, inSnapshot } from '../db/tx.js';
 import { Audience } from '../gen/nwfl/mensa/v1/common_pb.js';
 import { type ProofJob, ProofJobSchema, ProofStatus, ProofWarningSchema } from '../gen/nwfl/mensa/v1/content_pb.js';
 import type { ExportAudience } from '../newsletter/content-json.js';
@@ -142,8 +144,13 @@ export async function latestProofs(db: Queryable, calendar: CalendarReader, edit
   return rows.map((row) => proofMessage(row, old.has(row.id)));
 }
 
-/** A done proof's PDF, when it is still kept. */
-export async function proofPdf(db: Queryable, jobId: string): Promise<Buffer | undefined> {
-  const { rows } = await db.query<{ pdf: Buffer | null }>(`SELECT p.pdf FROM render_payload p JOIN render_job j ON j.id = p.job_id WHERE p.job_id = $1 AND j.status = 'done'`, [jobId]);
-  return rows[0]?.pdf ?? undefined;
+/** A done job's PDF, when it is still kept and at most `maxBytes` long. */
+export function proofPdf(db: Db, jobId: string, maxBytes = Infinity): Promise<Uint8Array | undefined> {
+  const read = async (tx: TxClient): Promise<Uint8Array | undefined> => {
+    const { rows } = await tx.query<{ size: number | null }>(`SELECT octet_length(p.pdf) AS size FROM render_payload p JOIN render_job j ON j.id = p.job_id WHERE p.job_id = $1 AND j.status = 'done'`, [jobId]);
+    const size = rows[0]?.size ?? undefined;
+    if (size === undefined || size > maxBytes) return undefined;
+    return readBytes(tx, size, `SELECT substring(pdf FROM $1 FOR $2) AS piece FROM render_payload WHERE job_id = $3`, [jobId]);
+  };
+  return inTurn(() => inSnapshot(db, read));
 }

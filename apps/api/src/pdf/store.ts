@@ -39,7 +39,8 @@
 // ============================================================================
 import { createHash } from 'node:crypto';
 import type { Db } from '../db/pool.js';
-import { inTransaction } from '../db/tx.js';
+import { inTurn, readBytes } from '../db/bytes.js';
+import { type TxClient, inSnapshot } from '../db/tx.js';
 import { markActive, policyCells } from '../redaction/lens.js';
 import { CATEGORIES, TENANT, cellKey, resolveAction } from '../redaction/policy.js';
 import { targetHolds, wideEnough } from '../load/links.js';
@@ -255,24 +256,27 @@ export async function storeOriginal(
   await db.query(`SELECT pdf_original_put($1, $2, $3, $4, $5)`, [input.fileId, Buffer.from(input.bytes), input.sub, [...input.groups], input.trace ?? null]);
 }
 
-/** This audience's PDF for the file, read in one snapshot. */
-export function readPdf(db: Db, fileId: string, audience: string): Promise<ReadResult> {
-  return inTransaction(db, async (tx): Promise<ReadResult> => {
-    await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+/** This audience's PDF for the file, read in one snapshot. One over `maxBytes` is not read, and answered as not found. */
+export function readPdf(db: Db, fileId: string, audience: string, maxBytes = Infinity): Promise<ReadResult> {
+  const read = async (tx: TxClient): Promise<ReadResult> => {
     const inputs = await inputsFor(tx, fileId, audience);
     if (inputs === null) return { kind: 'not_found' };
     if (inputs.kind === 'hidden') return inputs;
     if (inputs.kind === 'original') {
-      const original = await tx.query<{ bytes: Buffer }>(`SELECT pdf_original_read($1, $2) AS bytes`, [fileId, audience]);
-      return { kind: 'pdf', pdf: new Uint8Array((original.rows[0] as { bytes: Buffer }).bytes), original: true };
+      const { size } = (await tx.query<{ size: number }>(`SELECT octet_length(pdf_original_read($1, $2)) AS size`, [fileId, audience])).rows[0] as { size: number };
+      if (size > maxBytes) return { kind: 'not_found' };
+      return { kind: 'pdf', pdf: await readBytes(tx, size, `SELECT substring(pdf_original_read($3, $4) FROM $1 FOR $2) AS piece`, [fileId, audience]), original: true };
     }
-    const copy = await tx.query<{ status: string; bytes: Buffer | null; reason: string | null }>(
-      `SELECT status, bytes, reason FROM pdf_copy WHERE file_id = $1 AND input_hash = $2`,
+    const copy = await tx.query<{ id: string; status: string; size: number | null; reason: string | null }>(
+      `SELECT id, status, octet_length(bytes) AS size, reason FROM pdf_copy WHERE file_id = $1 AND input_hash = $2`,
       [fileId, inputs.hash],
     );
     const row = copy.rows[0];
     if (row === undefined) return { kind: 'not_ready' };
-    if (row.status === 'ready') return { kind: 'pdf', pdf: new Uint8Array(row.bytes as Buffer), original: false };
-    return { kind: 'refused', reason: row.reason as string };
-  });
+    if (row.status !== 'ready') return { kind: 'refused', reason: row.reason as string };
+    const size = row.size as number;
+    if (size > maxBytes) return { kind: 'not_found' };
+    return { kind: 'pdf', pdf: await readBytes(tx, size, `SELECT substring(bytes FROM $1 FOR $2) AS piece FROM pdf_copy WHERE id = $3`, [row.id]), original: false };
+  };
+  return inTurn(() => inSnapshot(db, read));
 }

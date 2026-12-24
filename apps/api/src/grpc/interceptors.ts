@@ -1,6 +1,8 @@
 // ============================================================================
 // Server interceptors for the gRPC port, outermost first:
 //
+//   fileCallInterceptor     for a call that carries a file, its place in the
+//                           file calls' budget (file-calls.ts).
 //   pictureCallInterceptor  (picture-calls.ts) knows when a call that carries a
 //                           picture works and when it waits for its reader.
 //
@@ -37,6 +39,7 @@ import { Code, ConnectError, type Interceptor } from '@connectrpc/connect';
 import { connectionError } from '../db/errors.js';
 import { type AuthOptions, authInterceptor } from '../auth/caller.js';
 import type { StructuredLogger } from '../platform/logger.js';
+import { fileCallInterceptor } from './file-calls.js';
 import { pictureCallInterceptor, pictureReaderInterceptor } from './picture-calls.js';
 import { requestInfoOf } from './request.js';
 
@@ -142,5 +145,5 @@ export function accessLogInterceptor(logger: StructuredLogger): Interceptor {
 /** The production chain, outermost first. */
 export function apiInterceptors(options: { logger: StructuredLogger } & AuthOptions): Interceptor[] {
   const { logger, ...auth } = options;
-  return [pictureCallInterceptor(), traceServerInterceptor(), accessLogInterceptor(logger.child({ component: 'grpc' })), authInterceptor(auth), pictureReaderInterceptor()];
+  return [fileCallInterceptor(), pictureCallInterceptor(), traceServerInterceptor(), accessLogInterceptor(logger.child({ component: 'grpc' })), authInterceptor(auth), pictureReaderInterceptor()];
 }
