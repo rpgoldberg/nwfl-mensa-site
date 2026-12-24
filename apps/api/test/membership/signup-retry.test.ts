@@ -363,7 +363,12 @@ describe.skipIf(!live).each([
   describe('SR-5: the verifier', () => {
     it('is given the new sign-up like any other and the old one never again; the claim is released; a late report is refused', async () => {
       const p = await refused(1);
-      const { nextCursor } = await v().listReleasedClaims({}, as('verifier'));
+      let nextCursor = '';
+      for (;;) {
+        const page = await v().listReleasedClaims({ after: nextCursor }, as('verifier'));
+        if (page.nextCursor === nextCursor) break;
+        nextCursor = page.nextCursor;
+      }
       const second = await retry(p, p.open);
       const pending = [];
       for (;;) {
