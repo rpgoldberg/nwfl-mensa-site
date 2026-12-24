@@ -45,7 +45,7 @@ describe('the memory', () => {
     expect(room.held()).toEqual({ bytes: LARGE + 2 * ROOM.connection, copies: 1, readers: 2, waiting: 0 });
   });
 
-  it('has room for fifteen people at once on both copies of the largest issue there is', async () => {
+  it('has room for many people at once on both copies of the largest issue there is', async () => {
     const people = [...many(8, person), ...many(7, address)];
     expect(await crowd(people, (n) => (n < 8 ? 'members' : 'public'), LARGE)).toHaveLength(15);
   });
@@ -68,7 +68,7 @@ describe('the memory', () => {
 });
 
 describe('a share each', () => {
-  it('lets one person take four large files, one address five, and everybody else as before', async () => {
+  it('lets one person, and one address, take a few large files, and everybody else as before', async () => {
     expect(await crowd(many(24, () => person('one')), () => 'a', LARGE)).toHaveLength(4);
     expect(await crowd(many(48, () => address('one')), () => 'b', LARGE)).toHaveLength(5);
     expect(await now(person('two'), 'a', LARGE)).toBeDefined();
@@ -78,7 +78,7 @@ describe('a share each', () => {
   it.each([
     ['person', person],
     ['address', address],
-  ])('lets one %s bring two large files into memory at once, and read more of what is there already', async (_kind, of) => {
+  ])('lets one %s bring a few large files into memory at once, and read more of what is there already', async (_kind, of) => {
     const one = of('one');
     const stays = await crowd(many(5, () => one), (n) => `file ${n}`, LARGE);
     expect(stays).toHaveLength(2);
@@ -113,7 +113,7 @@ describe('a share each', () => {
     expect(await now(address('three'), 'd', LARGE)).toBeUndefined();
   });
 
-  it('takes the biggest file there is, a proof of 20 MiB', async () => {
+  it('takes the biggest file there is, a proof', async () => {
     expect(await now(person(1), 'proof', PROOF_MAX_BYTES)).toBeDefined();
   });
 
@@ -126,7 +126,7 @@ describe('a share each', () => {
     expect(waiting.over).toBe(false);
   });
 
-  it('lets ten people at one address read a large issue in two rounds', async () => {
+  it('lets people at one address read a large issue, in turns if they are many', async () => {
     const all = many(10, () => address('room')).map((asker) => later(asker, 'a', LARGE));
     await tick();
     const first = all.filter((one) => one.stay);
@@ -136,7 +136,7 @@ describe('a share each', () => {
     expect(all.filter((one) => one.stay)).toHaveLength(10);
   });
 
-  it('refuses past eight waiting for one person and twenty for one address, at once, and nobody else', async () => {
+  it('has an end for one person and for one address: past it they are told at once, and nobody else is', async () => {
     await crowd(many(4, () => person('one')), () => 'a', LARGE);
     await crowd(many(5, () => address('one')), () => 'b', LARGE);
     const people = many(12, () => person('one')).map((asker) => later(asker, 'a', LARGE));
@@ -157,7 +157,7 @@ describe('a share each', () => {
 });
 
 describe('the parts', () => {
-  it('leaves signed-in readers room for large files when visitors from many addresses fill theirs', async () => {
+  it('leaves signed-in readers room for large files, however many visitors read', async () => {
     expect(await crowd(many(100, address), () => 'public', LARGE)).toHaveLength(10);
     expect((await crowd(many(10, person), () => 'members', LARGE)).length).toBeGreaterThanOrEqual(4);
   });
@@ -174,7 +174,7 @@ describe('the parts', () => {
     expect(await crowd(many(100, address), (n) => `other ${n}`, LARGE)).toHaveLength(3);
   });
 
-  it('keeps places for small files, for signed-in readers and for visitors apart, when large ones fill the rest', async () => {
+  it('keeps places for small files, for signed-in readers and for visitors apart', async () => {
     await crowd([...many(100, address), ...many(100, person)], (n) => (n < 100 ? 'public' : 'members'), LARGE);
     expect(await now(person('large'), 'members', LARGE)).toBeUndefined();
     const visitors = await crowd(many(20, (n) => address(`small ${n}`)), () => 'small public', SMALL);
@@ -264,7 +264,7 @@ describe('waiting', () => {
     expect(member.stay).toBeDefined();
   });
 
-  it('is for at most two hundred of a kind', async () => {
+  it('has an end for each kind', async () => {
     room.fill();
     const all = many(201, person).map((asker) => later(asker, 'a', LARGE));
     await tick();
@@ -301,7 +301,7 @@ describe('a popular issue', () => {
 });
 
 describe('a copy nobody reads any more', () => {
-  it('rests fifteen seconds, and is the same copy for whoever comes meanwhile', async () => {
+  it('rests for a moment, and is the same copy for whoever comes meanwhile', async () => {
     const first = (await now(person(1), 'a', LARGE)) as Stay<Copy>;
     first.leave();
     await vi.advanceTimersByTimeAsync(REST_MS - 1);

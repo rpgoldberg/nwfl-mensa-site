@@ -144,8 +144,11 @@ export async function latestProofs(db: Queryable, calendar: CalendarReader, edit
   return rows.map((row) => proofMessage(row, old.has(row.id)));
 }
 
+/** The most of a proof that is read: what the renderer may give (typst.ts DEFAULT_LIMITS). */
+export const MAX_PROOF_BYTES = 20 * 1024 * 1024;
+
 /** A done job's PDF, when it is still kept and at most `maxBytes` long. */
-export function proofPdf(db: Db, jobId: string, maxBytes = Infinity): Promise<Uint8Array | undefined> {
+export function proofPdf(db: Db, jobId: string, maxBytes: number): Promise<Uint8Array | undefined> {
   const read = async (tx: TxClient): Promise<Uint8Array | undefined> => {
     const { rows } = await tx.query<{ size: number | null }>(`SELECT octet_length(p.pdf) AS size FROM render_payload p JOIN render_job j ON j.id = p.job_id WHERE p.job_id = $1 AND j.status = 'done'`, [jobId]);
     const size = rows[0]?.size ?? undefined;

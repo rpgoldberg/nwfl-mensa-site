@@ -108,7 +108,7 @@ async function reader(port: number, path: string, rate?: number): Promise<{ stat
 const GOOD = { status: 200, whole: true };
 const times = <T>(count: number, of: (n: number) => T) => Array.from({ length: count }, (_, n) => of(n));
 
-describe('thirty readers of one 9.5 MB file', () => {
+describe('many readers of one large file', () => {
   it('all get it whole, members and visitors, for two readings from the API', async () => {
     const { seen, url } = await api();
     const { port, sharedFiles } = await site(url);
@@ -118,7 +118,7 @@ describe('thirty readers of one 9.5 MB file', () => {
     await vi.waitFor(() => expect(sharedFiles.held()).toMatchObject({ readers: 0, waiting: 0 }));
   }, 60_000);
 
-  it('all get it when no request names its visitor, and thirty from one address wait in turn', async () => {
+  it('all get it when no request names its visitor, and many from one address wait in turn', async () => {
     const { url } = await api();
     const { port } = await site(url);
     expect(await Promise.all(times(30, () => reader(port, '/visitor/unnamed')))).toEqual(times(30, () => GOOD));
@@ -182,7 +182,7 @@ describe('asking which copy a reader is served', () => {
     expect(seen.mostNoToken).toBe(4);
   }, 20_000);
 
-  it('opens the page of an issue for sixty readers at once', async () => {
+  it('opens the page of an issue for many readers at once', async () => {
     const { live, readView } = await heads(20);
     const views = await Promise.all(times(60, (n) => readView(live, FILE, n % 2 ? MEMBER : undefined)));
     expect(views.map((view) => view.kind)).toEqual(times(60, () => 'ok'));
@@ -225,19 +225,19 @@ describe('an API that says it is busy', () => {
 });
 
 describe('with the limits on connections in front', () => {
-  it('thirty visitors read the 9.5 MB file, each from an address of their own', async () => {
+  it('many visitors read a large file, each from an address of their own', async () => {
     const { url } = await api();
     const { port } = await site(url, { shares: true });
     expect(await Promise.all(times(30, (n) => reader(port, `/visitor/192.0.2.${n + 1}`, 3_000_000)))).toEqual(times(30, () => GOOD));
   }, 60_000);
 
-  it('thirty visitors read it when no request names its visitor', async () => {
+  it('many visitors read it when no request names its visitor', async () => {
     const { url } = await api();
     const { port } = await site(url, { shares: true });
     expect(await Promise.all(times(30, () => reader(port, '/visitor/unnamed', 3_000_000)))).toEqual(times(30, () => GOOD));
   }, 60_000);
 
-  it('ten people at one address read it at the same time as other large files do not count against it', async () => {
+  it('several people at one address read it at the same time', async () => {
     const { url } = await api();
     const { port } = await site(url, { shares: true });
     expect(await Promise.all(times(10, () => reader(port, '/visitor/192.0.2.1', 6_000_000)))).toEqual(times(10, () => GOOD));

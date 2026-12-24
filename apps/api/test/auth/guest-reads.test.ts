@@ -190,6 +190,7 @@ describe.skipIf(!live)('Guest members: an approved guest reads what members read
   const OWN = new Set(['MembershipService/SubmitSignup', 'MembershipService/GetMyAccount', 'MembershipService/UpdateMyProfile']);
   /** Every other call that answers a member with no role. Reading only; one more here is a decision about guests too. */
   const OPEN_TO_MEMBERS = [
+    'ContentService/GetFileHead',
     'ContentService/GetLinkTarget',
     'ContentService/GetPublishedItem',
     'ContentService/GetRoster',

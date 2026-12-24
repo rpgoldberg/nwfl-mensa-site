@@ -8,6 +8,10 @@ import { patternOf } from './routes';
 import { type Login, signIn } from './signin';
 import { LINKS, NEWSLETTER } from './stand-in';
 import { PHONE_WIDTHS, brokenWords, tooNarrow } from './words';
+import { OWN_VISITOR } from './visitor';
+
+// It searches.
+test.use(OWN_VISITOR);
 
 /** No page to read: files, and addresses that do something or only pass the reader on. */
 const NO_PAGE = /\.(pdf|ics|xml|txt)$|^\/(auth|prefs|sign-in|sign-out|pictures)(\/|$)|\[size\]$/;

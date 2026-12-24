@@ -237,7 +237,7 @@ describe('grpcReads.fileHead', () => {
     expect([...missing.lines, ...lines]).toEqual([]);
   });
 
-  it('is busy, refused or unavailable as the API says, and unavailable for a head that names no copy or a file over 10 MiB', async () => {
+  it('is busy, refused or unavailable as the API says, and unavailable for a head that names no copy or a file that is too large', async () => {
     const of = (code: Code) => () => Promise.reject(new ConnectError('pg: secret', code));
     await expect((await answering(of(Code.ResourceExhausted))).reads.fileHead(FILE)).rejects.toBeInstanceOf(ApiBusy);
     await expect((await answering(of(Code.Unauthenticated))).reads.fileHead(FILE, { bearer: 'member.token' })).rejects.toBeInstanceOf(ApiTokenRefused);

@@ -136,7 +136,7 @@ export type Hosted = HostedNone | { kind: 'pdf'; pdf: Uint8Array; title: string;
 export type HostedHead = HostedNone | { kind: 'pdf'; jobId: string; size: number; sha256: Buffer; title: string };
 
 /**
- * R5b-2: what a stored final gives this audience, with none of it read: 'none' when the file is no final; 'withheld' (answered
+ * What a stored final gives this audience, with none of it read: 'none' when the file is no final; 'withheld' (answered
  * as missing) unless its edition is published and it is the hosted copy this audience may have, still kept and within the cap;
  * 'not_ready' when it is out of date.
  */

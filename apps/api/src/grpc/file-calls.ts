@@ -5,7 +5,8 @@
 //
 //   - at most MAX_FILE_CALLS at once, and at most MAX_ANONYMOUS_FILE_CALLS of
 //     them with no token (one with a token the caller gate refuses ends before
-//     any file is read). One over is refused RESOURCE_EXHAUSTED at once, and
+//     any file is read), and at most MAX_PROOF_CALLS of them for a proof, which
+//     may be larger than any other file. One over is refused RESOURCE_EXHAUSTED at once, and
 //     the rest of the site's budget always stays for every other call;
 //   - a place is given back once the call's stream is closed AND the work done
 //     for it has stopped: a reader who leaves while the file is still being
@@ -20,6 +21,9 @@ import { requestInfoOf } from './request.js';
 export const FILE_CALLS: ReadonlySet<string> = new Set(['nwfl.mensa.v1.ContentService/ReadFile', 'nwfl.mensa.v1.ContentService/ReadProof']);
 export const MAX_FILE_CALLS = 8;
 export const MAX_ANONYMOUS_FILE_CALLS = 5;
+/** The call that carries a proof (render/proof-jobs.ts MAX_PROOF_BYTES). */
+export const PROOF_CALL = 'nwfl.mensa.v1.ContentService/ReadProof';
+export const MAX_PROOF_CALLS = 2;
 export const FILE_IDLE_MS = 10_000;
 
 /** One file call's place, from its admission until its stream is closed and its work has stopped. */

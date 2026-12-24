@@ -6,7 +6,7 @@
 // verified and removes any copy a caller sends. Every other request, and one without exactly one address, is
 // the unnamed visitor: they share one small share, so that none goes uncounted.
 //
-// An address is held in memory for the count alone, for ten seconds after its last request at most. It is
+// An address is held in memory for the count alone, and only for a short while after its last request. It is
 // written nowhere, in no form.
 import { isIP } from 'node:net';
 
@@ -71,8 +71,7 @@ const MOST_ADDRESSES = 5_000;
  * active: requests in progress. forms: those of them that send a body. bytes: large answers not
  * yet taken, each at its whole size (connection-limit.mjs). files: those of them that are
  * no PDF. pictures: those that are event pictures, one of the largest size (src/lib/picture-room.ts has the total). requests: new ones in
- * ten seconds. A page is about 15 files, so a family, an office or a phone network behind one address can open
- * at least six pages at the same moment.
+ * WINDOW_MS. A family, an office or a phone network behind one address can open several pages at the same moment.
  */
 export const NAMED_SHARE = Object.freeze({ active: 120, forms: 10, bytes: 24 * MB, files: 12 * MB, pictures: 4 * MB, requests: 400 });
 export const UNNAMED_SHARE = Object.freeze({ active: 16, forms: 4, bytes: 10 * MB, files: 6 * MB, pictures: 4 * MB, requests: 100 });

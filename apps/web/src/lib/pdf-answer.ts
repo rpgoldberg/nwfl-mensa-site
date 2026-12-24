@@ -11,14 +11,14 @@ import { type OpenFile, countLetGo } from './shared-files';
 
 /** A reader who takes nothing for this long is let go (patience says more). */
 export const IDLE_MS = 30_000;
-/** A reader has at least this long for the whole file (wholeTime). */
+/**
+ * A reader has at least this long for the whole file (wholeTime). A small one is with the connection at once, and what
+ * a reader takes of it from there does not show here: so they have this long for its end too.
+ */
 export const LEAST_MS = 60_000;
 /** The slowest steady reader who gets the whole of any file, in bytes a second. */
 export const SLOWEST = 50_000;
-/**
- * What a reader takes shows here only in large steps, and at the end of a file not until all of what the
- * connection held is taken. So a slow but steady reader is given the time for that, on top of IDLE_MS.
- */
+/** What a reader takes shows here in steps: a steady one has the time for a step, or at the end for what the connection holds, on top of IDLE_MS. */
 const STEP = 1.5 * 1024 * 1024;
 /** How long a reader of `size` bytes may seem to take nothing. */
 export const patience = (size: number, last = false) => IDLE_MS + (Math.min(size, last ? ROOM.connection : STEP) / SLOWEST) * 1000;
@@ -94,7 +94,7 @@ export function pdfAnswer(file: OpenFile, headers: Record<string, string>): Resp
   };
   waitForReader();
   if (answer && socket) {
-    // Counted already (file-room.ts): the server's own count of large answers leaves this one out.
+    // Counted already (file-room.ts), and timed here: the server leaves this one out of its own large answers.
     takeBytes(answer, 0);
     answer.setHeader('Connection', 'close');
     // Node would close its side as soon as all is written; this says so to the reader, and waits for theirs.

@@ -29,6 +29,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
 import { ContentService, ProofStatus } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { NewsletterService } from '../../src/gen/nwfl/mensa/v1/newsletter_pb.js';
+import { MAX_PROOF_BYTES } from '../../src/render/proof-jobs.js';
+import { DEFAULT_LIMITS } from '../../src/render/typst.js';
 import { drainRenderJobs, localRender } from '../../src/render/render-job.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
 import { freezeChecked, paragraph, publishItem, text } from '../helpers/content.js';
@@ -209,6 +211,25 @@ describe.skipIf(!live)('the Editor’s proof (NEWS-RENDER R5a)', () => {
       const lone = await content().getEditionIssue({ editionId: open, audience: Audience.PUBLIC }, LONE_ADMIN);
       expect(lone.proofs.map((p) => p.id)).toEqual([pub]);
     });
+
+    it('is read up to its size limit, and one byte more is answered as not kept, whatever the database holds', async () => {
+      const as = async (size: number) => {
+        await owner.query(`UPDATE render_payload SET pdf = decode('255044462d312e370a', 'hex') || convert_to(repeat('x', $2::int - 9), 'UTF8') WHERE job_id = $1`, [members, size]);
+        return (await read(open, members)).bytes.length;
+      };
+      const kept = (await owner.query<{ pdf: Buffer }>(`SELECT pdf FROM render_payload WHERE job_id = $1`, [members])).rows[0]!.pdf;
+      await owner.query(`ALTER TABLE render_payload DISABLE TRIGGER USER`);
+      await owner.query(`ALTER TABLE render_payload DROP CONSTRAINT render_payload_pdf`);
+      try {
+        expect(await as(MAX_PROOF_BYTES)).toBe(MAX_PROOF_BYTES);
+        await expect(as(MAX_PROOF_BYTES + 1)).rejects.toMatchObject({ code: Code.NotFound });
+        expect(MAX_PROOF_BYTES).toBe(DEFAULT_LIMITS.maxOutputBytes);
+      } finally {
+        await owner.query(`UPDATE render_payload SET pdf = $2 WHERE job_id = $1`, [members, kept]);
+        await owner.query(`ALTER TABLE render_payload ADD CONSTRAINT render_payload_pdf CHECK (octet_length(pdf) BETWEEN 1 AND 20971520)`);
+        await owner.query(`ALTER TABLE render_payload ENABLE TRIGGER USER`);
+      }
+    }, 180_000);
 
     it('refuses a read that cannot be audited', async () => {
       await owner.query(`ALTER TABLE audit_event ADD CONSTRAINT r5a_refuse_proof_read CHECK (action <> 'proof_read') NOT VALID`);

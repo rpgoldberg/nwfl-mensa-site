@@ -172,11 +172,30 @@ describe('when there is no room', () => {
     setShare(answer, may);
     const d = deps(whole, { answer, waitMs: 5_000 });
     const response = get(d);
-    await vi.waitFor(() => expect(may).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(may).toHaveBeenCalled());
     free = true;
     expect((await response).status).toBe(200);
-    expect(may.mock.calls).toEqual([[BYTES.length, 'pictures'], [BYTES.length, 'pictures']]);
+    expect(new Set(may.mock.calls.map(String))).toEqual(new Set([`${BYTES.length},pictures`]));
+    expect(may.mock.results.filter((r) => r.value === true)).toHaveLength(1);
     expect(d.room.held).toEqual({ reads: 0, bytes: BYTES.length });
+  });
+
+  it("asks the api no more while the visitor's own share is taken: once for the size, and once when there is room", async () => {
+    const answer = Object.assign(new EventEmitter(), { destroyed: false, closed: false, req: {}, getHeader: () => undefined, destroy: () => undefined }) as never;
+    let tries = 0;
+    setShare(answer, () => ++tries > 4);
+    const d = deps(whole, { answer, waitMs: 5000 });
+    expect((await get(d)).status).toBe(200);
+    expect([tries, d.asked.mock.calls.length]).toEqual([5, 2]);
+  });
+
+  it("waits for the visitor's own share for its waiting time only, then says try again", async () => {
+    const answer = new Answer() as unknown as NonNullable<PictureDeps['answer']>;
+    setShare(answer, () => false);
+    const d = deps(whole, { answer, waitMs: 600 });
+    const response = await get(d);
+    expect([response.status, response.headers.get('retry-after')]).toEqual([503, '30']);
+    expect(d.room.held).toEqual({ reads: 0, bytes: 0 });
   });
 
   it('waits a moment when the api has no place, and asks again', async () => {
@@ -270,7 +289,7 @@ describe('the bytes of an answer', () => {
     }
   });
 
-  it('of one address that takes none of them leave the pictures of everybody else room', async () => {
+  it('of one address have a part of their own, and leave everybody else room', async () => {
     const room = new PictureRoom(PICTURE_LIMITS);
     const size = 500_000;
     const half: Api = (_i, _s, _a, { room: has }) => Promise.resolve(has(size) ? { kind: 'picture', info: { ...info, size }, bytes: Buffer.alloc(size) } : { kind: 'no_room', info: { ...info, size } });

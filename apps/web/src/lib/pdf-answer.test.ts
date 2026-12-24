@@ -163,10 +163,10 @@ describe('pdfAnswer', () => {
     const failed = new Promise((resolve) => s.once('close', resolve));
     while (!answer?.writableFinished) await new Promise(setImmediate);
     await new Promise(setImmediate);
-    // Four seconds more than the usual, for the 200 KB at the slowest pace.
-    await vi.advanceTimersByTimeAsync(IDLE_MS + 3_500);
+    // Whether they take it slowly does not show here, so they have the time every file has.
+    await vi.advanceTimersByTimeAsync(LEAST_MS - 5_000);
     expect(readers()).toBe(1);
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(5_000);
     while (readers() > 0) await new Promise(setImmediate);
     s.resume();
     await failed;
@@ -181,9 +181,9 @@ describe('pdfAnswer', () => {
     const s = await idle(port);
     while (!answer?.writableFinished) await new Promise(setImmediate);
     await new Promise(setImmediate);
-    await vi.advanceTimersByTimeAsync(patience(size) + 5_000);
+    await vi.advanceTimersByTimeAsync(LEAST_MS - 5_000);
     expect(readers()).toBe(1);
-    await vi.advanceTimersByTimeAsync(patience(size, true) - patience(size));
+    await vi.advanceTimersByTimeAsync(5_000);
     while (readers() > 0) await new Promise(setImmediate);
     s.destroy();
   });
@@ -244,6 +244,35 @@ describe('pdfAnswer', () => {
     expect(sharedFiles.held().bytes).toBe(0);
   });
 
+  it('counts in the room for files alone, never in the server’s total of the other large answers', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const size = 10 * MIB;
+    const script = Buffer.alloc(MIB);
+    const server = createSiteServer(
+      async (req, res) => {
+        if (req.url === '/script') return void res.end(script);
+        const given = await answered(file(size), { 'Content-Type': 'application/pdf', 'Content-Length': String(size) }, { who: 'address 192.0.2.1', signedIn: false });
+        await writeResponse(given ?? new Response('busy', { status: 503 }), res);
+      },
+      // Room for one other large answer, and none for a PDF.
+      { connections: { shares: true, budget: MIB } },
+    );
+    servers.push(server);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as net.AddressInfo;
+    const from = { 'l5d-client-id': 'cloudflared.nwfl-edge.serviceaccount.identity.linkerd.mesh.example', 'cf-connecting-ip': '192.0.2.1' };
+    const idle = net.connect(port, '127.0.0.1').on('error', () => undefined);
+    sockets.push(idle);
+    idle.pause();
+    idle.write(`GET / HTTP/1.1\r\nHost: x\r\n${Object.entries(from).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`);
+    await vi.waitFor(() => expect(readers()).toBe(1));
+    expect((await fetch(`http://127.0.0.1:${port}/script`, { headers: from })).status).toBe(200);
+    // A second fits into the same visitor's share beside the first.
+    const second = await fetch(`http://127.0.0.1:${port}/`, { headers: from });
+    expect([second.status, (await second.arrayBuffer()).byteLength]).toEqual([200, size]);
+  });
+
   it('fails, with nothing sent and nothing held, when the file breaks off or is not its size', async () => {
     await expect(answered(file(MIB, { broken: true }))).rejects.toThrow('the api broke off');
     await expect(answered({ ...file(MIB), size: MIB + 1 })).rejects.toBeInstanceOf(ApiUnavailable);
@@ -277,7 +306,7 @@ describe('pdfAnswer', () => {
     await vi.waitFor(() => expect(memory.buffer.byteLength).toBe(0));
   });
 
-  it('waits 30 seconds, and the time the slowest steady reader needs for what the connection takes at once', () => {
+  it('waits a while, and the time a slow but steady reader needs for what the connection takes at once', () => {
     expect(patience(0)).toBe(IDLE_MS);
     expect(patience(200_000)).toBe(IDLE_MS + 4_000);
     expect(patience(10 * MIB)).toBe(IDLE_MS + (1.5 * MIB * 1000) / SLOWEST);
@@ -287,12 +316,14 @@ describe('pdfAnswer', () => {
     expect(patience(10 * MIB, true)).toBeGreaterThan(IDLE_MS + 80_000);
   });
 
-  it('gives 220 seconds for 9.5 MB, and a minute at least', () => {
+  it('gives more time for a larger file, and a least time for any', () => {
     expect(wholeTime(9_500_000)).toBe(220_000);
     expect(wholeTime(950_000)).toBe(LEAST_MS);
+    // An issue of the usual size, over a slow line.
+    expect(950_000 / (LEAST_MS / 1000)).toBeLessThan(6_000);
   });
 
-  it('gives a steady reader at 50 KB a second the whole of the biggest files there are', async () => {
+  it('gives a slow but steady reader the whole of the biggest files there are', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     for (const size of [FILE_MAX_BYTES, PROOF_MAX_BYTES]) {
       const reader = (await answered(file(size)))!.body!.getReader();
@@ -310,7 +341,7 @@ describe('pdfAnswer', () => {
   it('lets a reader go once the whole time is up, however steadily they read', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    const reader = (await answered(file(MIB)))!.body!.getReader();
+    const reader = (await answered(file(2 * MIB)))!.body!.getReader();
     for (let t = 0; t + 10_000 < LEAST_MS; t += 10_000) {
       expect((await reader.read()).done).toBe(false);
       await vi.advanceTimersByTimeAsync(10_000);
