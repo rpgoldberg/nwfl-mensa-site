@@ -1,7 +1,11 @@
 ---
+// About us, on request: its two pictures are the API's answer now, so one that is taken down is gone with the next request.
 import SitePage from '../components/SitePage.astro';
+import { liveData } from '../data';
+import { readerFor } from '../lib/auth/bearer';
+import { runtimeDeps } from '../lib/auth/flow';
 import { page } from '../lib/site';
 
-export const prerender = true;
+const [first, second] = (await liveData()?.pagePictures('about', readerFor(Astro.locals.session, runtimeDeps()).reader)) ?? [];
 ---
-<SitePage page={page('/about')} entry="about" />
+<SitePage page={page('/about')} entry="about" pictures={[{ before: 'our-history', picture: first, first: true }, { before: 'gifted-youth', picture: second }]} />

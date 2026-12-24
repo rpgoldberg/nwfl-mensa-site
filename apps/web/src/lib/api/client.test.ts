@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ContentKind, ContentService, LinkTargetKind, LinkTargetStatus, PublishedItemOrder } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { EventOccurrenceSchema, EventService, EventVisibility } from '../../gen/nwfl/mensa/v1/event_pb.js';
-import { PictureService, PictureSize, type ReadPictureRequest, type ReadPictureResponseSchema } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
+import { PicturePlace, PictureService, PictureSize, type ReadPictureRequest, type ReadPictureResponseSchema } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
 import { SearchService } from '../../gen/nwfl/mensa/v1/search_pb.js';
 import { ApiNotFound, ApiTokenRefused, ApiUnavailable, type ApiReads, type Reader, apiSetup, grpcReads, unavailableReads } from './client';
 
@@ -816,6 +816,38 @@ describe('grpcReads.readPicture', () => {
     });
     await expect(reads.readPicture(PICTURE, '1024', { bearer: 'abc' }, { room: open })).rejects.toBeInstanceOf(ApiTokenRefused);
     await expect(unavailableReads().readPicture(PICTURE, '1024', undefined, { room: open })).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+});
+
+describe('grpcReads.getPlacedPicture', () => {
+  it('asks by place, and by series for an event, as the public or the reader; no picture is none', async () => {
+    const asked: [PicturePlace, string][] = [];
+    const api = await grpcServer((router) => router.service(PictureService, { getPlacedPicture: (req) => (asked.push([req.place, req.seriesId]), req.place === PicturePlace.HOME ? { picture: { pictureId: 'x', caption: 'Lunch' } } : {}) }));
+    const reads = grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, () => {});
+    expect((await reads.getPlacedPicture('home', ''))!.caption).toBe('Lunch');
+    for (const place of ['about-first', 'about-second', 'join'] as const) expect(await reads.getPlacedPicture(place, '')).toBeUndefined();
+    await reads.getPlacedPicture('event', SERIES, { bearer: 'abc' });
+    expect(asked).toEqual([[PicturePlace.HOME, ''], [PicturePlace.ABOUT_FIRST, ''], [PicturePlace.ABOUT_SECOND, ''], [PicturePlace.JOIN, ''], [PicturePlace.EVENT, SERIES]]);
+    expect(api.seen.map((s) => s.headers['authorization'])).toEqual([undefined, undefined, undefined, undefined, 'Bearer abc']);
+  });
+
+  it('gives up after 0.7 seconds, and leaves the log line to its caller; an API that does not know the call is no other case', async () => {
+    const { lines, log } = logs();
+    const from = performance.now();
+    await expect(grpcReads({ baseUrl: await silentServer(), timeoutMs: 60_000 }, log).getPlacedPicture('home', '')).rejects.toBeInstanceOf(ApiUnavailable);
+    expect(performance.now() - from).toBeGreaterThan(600);
+    expect(performance.now() - from).toBeLessThan(5_000);
+    const old = await grpcServer(() => {});
+    await expect(grpcReads({ baseUrl: old.url, timeoutMs: 2000 }, log).getPlacedPicture('home', '')).rejects.toBeInstanceOf(ApiUnavailable);
+    expect(lines).toEqual([]);
+    await expect(unavailableReads().getPlacedPicture('home', '')).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+
+  it('says that a token was refused', async () => {
+    const api = await grpcServer((router) => router.service(PictureService, { getPlacedPicture: () => { throw new ConnectError('no', Code.Unauthenticated); } }));
+    const reads = grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, () => {});
+    await expect(reads.getPlacedPicture('home', '', { bearer: 'abc' })).rejects.toBeInstanceOf(ApiTokenRefused);
+    await expect(reads.getPlacedPicture('home', '')).rejects.toBeInstanceOf(ApiUnavailable);
   });
 });
 

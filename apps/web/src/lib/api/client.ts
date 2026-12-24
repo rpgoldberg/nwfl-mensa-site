@@ -33,7 +33,7 @@ import { traceInterceptor } from '../../../server/trace.mjs';
 import { timestampDate } from '@bufbuild/protobuf/wkt';
 import { type ContentItem, ContentKind, ContentService, LinkTargetKind, LinkTargetStatus, PublishedItemOrder, type ReadFileResponse } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { type EventOccurrence, type EventSeries, EventService } from '../../gen/nwfl/mensa/v1/event_pb.js';
-import { PictureService, PictureSize } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
+import { PicturePlace, PictureService, PictureSize, type PlacedPicture } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
 import type { Office } from '../../gen/nwfl/mensa/v1/roster_pb.js';
 import { type SearchHit, SearchService } from '../../gen/nwfl/mensa/v1/search_pb.js';
 
@@ -125,6 +125,11 @@ export class ApiNotFound extends Error {
 export const PICTURE_SIZES = ['512', '1024', '1600', '1024-jpeg'] as const;
 export type PictureSizeName = (typeof PICTURE_SIZES)[number];
 const PICTURE_SIZE: Record<PictureSizeName, PictureSize> = { 512: PictureSize.WEBP_512, 1024: PictureSize.WEBP_1024, 1600: PictureSize.WEBP_1600, '1024-jpeg': PictureSize.JPEG_1024 };
+/** The places on the pages that show a picture (src/lib/page-pictures.ts). */
+export type PlaceName = 'home' | 'about-first' | 'about-second' | 'join' | 'event';
+const PLACE: Record<PlaceName, PicturePlace> = { home: PicturePlace.HOME, 'about-first': PicturePlace.ABOUT_FIRST, 'about-second': PicturePlace.ABOUT_SECOND, join: PicturePlace.JOIN, event: PicturePlace.EVENT };
+/** The longest a page waits to hear which picture it shows. */
+export const PLACED_TIMEOUT_MS = 700;
 /** The API gives out no larger copy. */
 const PICTURE_MAX_BYTES = 4 * 1024 * 1024;
 /** How long one copy may take from the API. */
@@ -183,6 +188,11 @@ export interface ApiReads {
   search(query: string, page: number, as?: Reader): Promise<SearchRead>;
   /** A picture's copy, whole. With a reader, as them; a refused token rejects with ApiTokenRefused. */
   readPicture(id: string, size: PictureSizeName, as: Reader | undefined, options: PictureOptions): Promise<PictureRead>;
+  /**
+   * The picture at a place for the public, or the reader; `seriesId` for an event's, '' otherwise. Logs nothing: the
+   * page goes on without one, and page-pictures.ts says so once. A refused token rejects with ApiTokenRefused.
+   */
+  getPlacedPicture(place: PlaceName, seriesId: string, as?: Reader): Promise<PlacedPicture | undefined>;
 }
 
 const codeName = (code: Code) => Code[code].replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
@@ -330,6 +340,16 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
     }
   };
 
+  const getPlacedPicture = async (place: PlaceName, seriesId: string, as?: Reader): Promise<PlacedPicture | undefined> => {
+    const headers = authorization(as);
+    try {
+      return (await pictures.getPlacedPicture({ place: PLACE[place], seriesId }, { timeoutMs: PLACED_TIMEOUT_MS, ...(headers ? { headers } : {}) })).picture;
+    } catch (error) {
+      if (headers !== undefined && ConnectError.from(error).code === Code.Unauthenticated) throw new ApiTokenRefused('GetPlacedPicture');
+      throw new ApiUnavailable('GetPlacedPicture');
+    }
+  };
+
   const getLinkTarget = async (id: string, as?: Reader): Promise<LinkRead> => {
     const headers = authorization(as);
     try {
@@ -389,6 +409,7 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
   return {
     readFile,
     readPicture,
+    getPlacedPicture,
     getLinkTarget,
     search,
     listOccurrences: (from, to) =>
@@ -436,5 +457,6 @@ export function unavailableReads(): ApiReads {
     getLinkTarget: fail('GetLinkTarget'),
     search: fail('Search'),
     readPicture: fail('ReadPicture'),
+    getPlacedPicture: fail('GetPlacedPicture'),
   };
 }

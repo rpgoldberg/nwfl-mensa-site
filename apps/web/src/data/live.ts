@@ -30,6 +30,7 @@ import { type ContentItem, ContentKind, FileAudience, FileRole, ItemState, ItemV
 import { Area, EventCategory, type EventOccurrence, EventVisibility, OccurrenceStatus, type Venue, VenueKind } from '../gen/nwfl/mensa/v1/event_pb.js';
 import { TermStatus } from '../gen/nwfl/mensa/v1/roster_pb.js';
 import { ApiNotFound, type ApiReads, ApiTokenRefused, ApiUnavailable, type FileRead, type LinkRead, type PictureOptions, type PictureRead, type PictureSizeName, type Reader, type SearchRead, type Years, sendable } from '../lib/api/client';
+import { type PagePicture, type PicturePage, pagePictures } from '../lib/page-pictures';
 import { type CalendarEvent, type CalendarVenue, type EventCategoryName, type EventStatus, centralParts, eventPath, todayCentral } from '../lib/calendar';
 import { type View, documentHtml, hasMembers, hasRedacted, withheldHtml } from '../lib/document';
 import { LINK_ID } from '../lib/out';
@@ -152,6 +153,8 @@ export interface LiveData {
   search(query: string, page: number, as?: Reader): Promise<SearchAnswer>;
   /** An event picture's copy, as the API answers for this reader (src/lib/pictures.ts asks again as a visitor when their token is refused). */
   picture(id: string, size: PictureSizeName, as: Reader | undefined, options: PictureOptions): Promise<PictureRead>;
+  /** The pictures a page shows this reader, one entry for each of its places; never rejects for an API that does not answer. */
+  pagePictures(page: PicturePage, as?: Reader, seriesId?: string): Promise<(PagePicture | undefined)[]>;
 }
 
 /** search()'s answer: the API's, marked tokenRefused when the API refused the reader's token and the public's answer is given instead (as news()). */
@@ -160,6 +163,8 @@ export type SearchAnswer = SearchRead & { tokenRefused?: true };
 export interface LiveOptions {
   /** D1: list members items to the public by title and summary, with the box. Off: they are not listed at all. On in production (index.ts). */
   membersTeasers?: boolean;
+  /** Takes one JSON line. */
+  log?: (line: string) => void;
 }
 
 export const AREAS: Record<Area, string> = {
@@ -375,7 +380,8 @@ function newsItemViews(items: readonly ContentItem[], answer: Answer, signIn: st
 /** D4: the reader whose token may go, only with the nwfl enrolee claim; anything but true is no. */
 const withEnroleeClaim = (reader: Reader | undefined): Reader | undefined => (reader?.enrolee === true ? reader : undefined);
 
-export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOptions = {}): LiveData {
+export function liveData(reads: ApiReads, { membersTeasers = false, log = () => {} }: LiveOptions = {}): LiveData {
+  const placed = pagePictures((...args) => reads.getPlacedPicture(...args), { log });
   /** The articles, or undefined when the API could not give them: the issues, there before A14, never wait on them. */
   const articles = (as: Reader | undefined) =>
     reads.listPublishedItems(ContentKind.ARTICLE, ARTICLES_PAGE, as).catch((error: unknown) => {
@@ -454,9 +460,11 @@ export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOption
         throw error;
       }
       if (found === undefined || !isPublicEvent(found)) return undefined;
-      const event = toEvent(found);
-      const [series, roster] = await Promise.all([event.seriesId ? reads.listSeries() : Promise.resolve([]), reads.getRoster()]);
-      const own = series.find((s) => s.id === event.seriesId);
+      const base = toEvent(found);
+      const [series, roster] = await Promise.all([base.seriesId ? reads.listSeries() : Promise.resolve([]), reads.getRoster()]);
+      const own = series.find((s) => s.id === base.seriesId);
+      const category = own && CATEGORIES[own.category];
+      const event = category === undefined ? base : { ...base, category };
       const office = event.venue?.kind === 'home' ? event.venue.hostOfficeId : event.ownerOfficeId || own?.hostOfficeId;
       return { event, cadence: own?.cadenceLabel ?? '', about: own?.description ?? '', contact: roster.find((o) => o.id === office)?.roleAlias || undefined };
     },
@@ -573,5 +581,6 @@ export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOption
     },
 
     picture: (id, size, given, options) => reads.readPicture(id, size, withEnroleeClaim(sendable(given)), options),
+    pagePictures: (page, given, seriesId) => placed(page, withEnroleeClaim(sendable(given)), seriesId),
   };
 }

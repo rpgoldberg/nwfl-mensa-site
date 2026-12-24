@@ -9,6 +9,7 @@
 import { PUBLIC_ONLY } from 'astro:env/server';
 import EmptyEvents from '../components/EmptyEvents.astro';
 import EventList from '../components/EventList.astro';
+import EventPicture from '../components/EventPicture.astro';
 import Icon from '../components/Icon.astro';
 import IssueCard from '../components/IssueCard.astro';
 import ItemFiles from '../components/ItemFiles.astro';
@@ -39,10 +40,11 @@ const onTokenRefused = () => {
   refused = true;
 };
 const signIn = signInLink(auth, PUBLIC_ONLY, '/');
-const [week, report, announcements, issues] = live
-  ? await Promise.all([attempt(() => live.events(today, addDays(today, 6))), attempt(() => live.presidentReport(reader, { signIn, onTokenRefused })), attempt(() => live.announcements(reader, { signIn, onTokenRefused })), attempt(() => live.issues(reader, { onTokenRefused }))])
+const [week, report, announcements, issues, pictures] = live
+  ? await Promise.all([attempt(() => live.events(today, addDays(today, 6))), attempt(() => live.presidentReport(reader, { signIn, onTokenRefused })), attempt(() => live.announcements(reader, { signIn, onTokenRefused })), attempt(() => live.issues(reader, { onTokenRefused })), live.pagePictures('home', reader)])
   : [];
 if ([week, report, announcements, issues].some((loaded) => loaded && !loaded.ok)) markUnavailable(Astro.response);
+const picture = pictures?.[0];
 // W-LOOK2: what ended earlier today has left "Coming up".
 const coming = week?.ok ? comingUp(week.value, now) : [];
 // The current issue by its own date, as /news finds it. None, or a read that failed: the card names none,
@@ -61,7 +63,7 @@ const issue = issues?.ok ? currentIssue(issues.value, today) : undefined;
           : coming.length > 0 ? <EventList events={coming} label="Coming up this week" />
           : <EmptyEvents when="for the next seven days" />}
         <p class="btns"><a class="button button--secondary" href="/events"><Icon name="calendar" />See all events</a></p>
-      </section>
+      </section>{picture && <EventPicture picture={picture} sizes="(min-width: 56rem) 45rem, calc(100vw - 2rem)" crop />}
       <IssueCard issue={issue} home />
       {report && (
         <section class="card" aria-labelledby="president-title">

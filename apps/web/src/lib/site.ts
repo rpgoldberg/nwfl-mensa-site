@@ -23,13 +23,11 @@ export const SECTIONS: readonly Page[] = [
     path: '/about',
     title: 'About us',
     description: 'Who we are: the Northwest Florida local group of American Mensa, and our history.',
-    prerender: true,
   },
   {
     path: '/join',
     title: 'Join Mensa',
     description: 'How to join American Mensa and come to our events.',
-    prerender: true,
   },
   { path: '/officers', title: 'Officers', description: 'Who holds each office, and the email address for each one.' },
   {

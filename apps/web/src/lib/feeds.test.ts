@@ -42,6 +42,7 @@ const live = (over: Partial<LiveData> = {}): LiveData => ({
   link: () => Promise.resolve({ kind: 'not_found' }),
   search: () => Promise.reject(new Error('a feed never searches')),
   picture: () => Promise.resolve({ kind: 'not_found' }),
+  pagePictures: () => Promise.resolve([]),
   ...over,
 });
 
