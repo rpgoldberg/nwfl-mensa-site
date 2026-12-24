@@ -43,7 +43,11 @@ let title = '';
 let office = '';
 let errors: { title?: string; office?: string } = {};
 let notice: { status: number; text: string; look?: Look; signIn?: true } | undefined;
-if (post && api && offices && offices.length > 0) {
+if (post && open === false && offices && offices.length > 0) {
+  // Before the form is looked at: whatever an older page or a second tab sends has this one answer. Its body stays unread.
+  notice = { status: 409, text: 'It was not made.' };
+  Astro.response.headers.set('Connection', 'close');
+} else if (post && api && offices && offices.length > 0) {
   const read = await readForm(Astro.request, MAX_FORM_BYTES);
   if (!read.ok) return new Response(read.status === 413 ? 'Too large.' : 'Send the form.', { status: read.status, headers: read.status === 413 ? { Connection: 'close' } : {} });
   title = (read.field('title') ?? '').trim();
@@ -52,8 +56,7 @@ if (post && api && offices && offices.length > 0) {
     ...(title === '' ? { title: 'Give the set a title, like “Lunch in October”.' } : [...title].length > TITLE_MAX ? { title: `Use at most ${TITLE_MAX} letters.` } : {}),
     ...(offices.some((o) => o.id === office) ? {} : { office: 'Choose the office.' }),
   };
-  if (open === false) notice = { status: 409, text: 'It was not made.' };
-  else if (errors.title === undefined && errors.office === undefined) {
+  if (errors.title === undefined && errors.office === undefined) {
     const again = () => (newId = nextId(newId, session.sub, todayCentral(new Date()), { office, title }));
     try {
       if (!reader) throw new SignInAgain('CreateItem');

@@ -286,6 +286,21 @@ describe('while picture sets are closed', () => {
     expect(sent.text).toContain('Event pictures come soon.');
     expect(site.created).toEqual([]);
   });
+  it('that is the one answer to whatever an older page sends: no office, no title, a whole form, or far too much', async () => {
+    site.rule = CLOSED;
+    const send = (form: Record<string, string>) => ask(New, '/officer-area/pictures/new?form=9b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20', { form, session: officer('nwfl-admin') });
+    for (const form of [{ title: 'Lunch in October' }, { title: '' }, { title: 'Lunch in October', office: OFFICE }, { title: 'x'.repeat(9000) }]) {
+      const got = await send(form);
+      expect(got.status).toBe(409);
+      expect(got.text).toContain('It was not made.');
+      expect(got.text).toContain('Event pictures come soon. No set can be started yet.');
+      expect(got.text).not.toContain('Problem:');
+    }
+    expect(site.created).toEqual([]);
+    site.rule = { ...CLOSED, setsOpen: true };
+    expect((await send({ title: 'Lunch in October' })).status, 'open, the office is asked for').toBe(400);
+    expect((await send({ title: 'Lunch in October', office: OFFICE })).status, 'and the whole form makes one').toBe(303);
+  });
   it('and once they are open, all of it is there, for whom the pages admit', async () => {
     site.rule = { ...CLOSED, setsOpen: true };
     expect(await area(SECRETARY)).toBe(true);

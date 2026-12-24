@@ -201,8 +201,12 @@ test.describe('while picture sets are closed', () => {
       await page.goto(`${LIST}/new`);
       await expect(page.getByRole('textbox')).toHaveCount(0);
       // From an older page or a second tab: refused, for whoever holds an office and for whoever does not.
-      const sent = await page.request.post(`${LIST}/new?form=0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20`, { headers: { Origin: SITE_URL }, form: { title: 'Made meanwhile' }, maxRedirects: 0 });
-      expect([403, 409]).toContain(sent.status());
+      const send = async (form: Record<string, string>) => (await page.request.post(`${LIST}/new?form=0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20`, { headers: { Origin: SITE_URL }, form, maxRedirects: 0 })).status();
+      expect([403, 409]).toContain(await send({ title: 'Made meanwhile' }));
+      // With an office too (the President's), as the Admin chooses one: a whole form, which only the closed state refuses.
+      const whole = await send({ title: 'Made meanwhile', office: '11111111-1111-4111-8111-111111111111' });
+      if (login === 'admin' || login === 'lone-admin') expect(whole).toBe(409);
+      else expect([403, 409]).toContain(whole);
       await page.goto('/officer-area/news');
       await expect(page.getByText('Made meanwhile')).toHaveCount(0);
     });
