@@ -1,19 +1,19 @@
 // A picture set through the workflow every piece takes (content/workflow.ts), over the api's own calls:
-//   CLOSED   until the release opens the sets, a set is prepared but not sent, and the officer is told so.
+//   CLOSED   until the release opens the sets there is no new one, and one that is there is read, not sent.
 //   READY    what is missing is said in sentences, picture by picture; never the newsletter, an edition or email.
 //   HASH     a form of its own over every fact; worked out again at Approve, so nothing changed behind it gets through.
 //   CARRY    an edited set and a restored one keep their pictures, but a removed one.
 //   LISTS    a published set is still in no list, search or issue.
 // Every person and text is made up.
 import { type Client, Code } from '@connectrpc/connect';
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ContentKind, ContentService, ItemState, ItemVisibility } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { SearchService } from '../../src/gen/nwfl/mensa/v1/search_pb.js';
 import { PROBLEM_WORDS } from '../../src/pictures/set.js';
 import { type Api, MEMBER, OFFICER, as, dump, insertId, startApi } from '../helpers/api.js';
 import { enterPicture, openSets, storedPicture } from '../helpers/picture-sets.js';
-import { grantRemovals } from '../helpers/picture-grants.js';
-import { live, url, withClient } from '../helpers/pg.js';
+import { MIGRATOR, MIGRATOR_PW, live, url, urlFor, withClient } from '../helpers/pg.js';
 
 const PUB = as('pub-token');
 const TREASURER = as('treasurer-token');
@@ -63,7 +63,6 @@ describe.skipIf(!live)('a picture set in the workflow', () => {
 
   beforeAll(async () => {
     api = await startApi('nwfl_set_flow');
-    await grantRemovals(api.db);
     content = api.client(ContentService);
     office = await insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('publications', 'Publications Officer', 'appointed') RETURNING id`);
     await insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('treasurer', 'Treasurer', 'elected') RETURNING id`);
@@ -77,7 +76,42 @@ describe.skipIf(!live)('a picture set in the workflow', () => {
   });
 
   describe('CLOSED', () => {
-    it('lets a set be prepared, and says why it cannot be sent, approved or published yet', async () => {
+    it('refuses a new set, with nothing written; one that is there is still read, and withdrawn', async () => {
+      const [{ item }, live] = [await make(), await make()];
+      await publish(live.item);
+      const newId = randomUUID();
+      const again = { kind: ContentKind.PICTURE_SET, officeId: office, slug: 'made-while-open', title: 'Made while open', newId };
+      await content.createItem(again, PUB);
+      const written = async () => (await api.pool.query<Record<string, string>>(`SELECT (SELECT count(*) FROM content_item) AS items, (SELECT count(*) FROM content_version) AS versions, (SELECT count(*) FROM audit_event) AS audits`)).rows;
+      await openSets(api.db, false);
+      const before = await written();
+      for (const more of [{}, { newId: randomUUID() }]) {
+        await expect(content.createItem({ kind: ContentKind.PICTURE_SET, officeId: office, slug: 'made-while-closed', title: 'Too early', ...more }, PUB)).rejects.toMatchObject({ code: Code.FailedPrecondition, rawMessage: 'Picture sets are not open yet.' });
+      }
+      expect(await written()).toEqual(before);
+      // Whoever may not write for the office is told that, as ever; a form sent twice is told what it made; other pieces go on.
+      await expect(content.createItem({ kind: ContentKind.PICTURE_SET, officeId: office, slug: 'not-theirs', title: 'x' }, TREASURER)).rejects.toMatchObject({ code: Code.PermissionDenied });
+      expect((await content.createItem(again, PUB)).already).toBe(true);
+      await expect(content.createItem({ kind: ContentKind.ARTICLE, officeId: office, slug: 'an-article', title: 'An article' }, PUB)).resolves.toBeDefined();
+      expect((await content.getWorkingItem({ itemId: item }, PUB)).item).toMatchObject({ id: item, state: ItemState.DRAFT });
+      expect((await content.withdraw({ itemId: live.item }, PUB)).item!.state).toBe(ItemState.WITHDRAWN);
+      await openSets(api.db);
+      await expect(make()).resolves.toBeDefined();
+    });
+
+    it('waits for a closing that is under way, and then refuses', async () => {
+      const outcome = await withClient(urlFor(MIGRATOR, MIGRATOR_PW, api.db), async (owner) => {
+        await owner.query('BEGIN');
+        await owner.query(`SELECT picture_sets_open(false, 'system:made-up-release', NULL)`);
+        const made = make().then(() => 'made', (error: { rawMessage: string }) => error.rawMessage);
+        expect(await Promise.race([made, new Promise((resolve) => setTimeout(resolve, 200, 'waits'))])).toBe('waits');
+        await owner.query('COMMIT');
+        return made;
+      });
+      expect(outcome).toBe('Picture sets are not open yet.');
+    });
+
+    it('says why a set that is there cannot be sent, approved or published now', async () => {
       const [fresh, sent, cleared] = [await make(), await make(), await make()];
       const sentHash = await ready(sent.item);
       const clearedHash = await ready(cleared.item);
@@ -87,7 +121,6 @@ describe.skipIf(!live)('a picture set in the workflow', () => {
       await expect(ready(fresh.item)).rejects.toMatchObject(closed);
       await expect(content.approve({ itemId: sent.item, contentHash: sentHash }, TREASURER)).rejects.toMatchObject(closed);
       await expect(content.publish({ itemId: cleared.item, contentHash: clearedHash }, WEBMASTER)).rejects.toMatchObject(closed);
-      await expect(make()).resolves.toBeDefined();
       await expect(content.sendBack({ itemId: sent.item, note: 'Later, please.' }, TREASURER)).resolves.toBeDefined();
     });
   });
@@ -194,7 +227,7 @@ describe.skipIf(!live)('a picture set in the workflow', () => {
       await publish(item);
       expect(await shown(item)).toEqual([a, b, c]);
 
-      await api.pool.query(`SELECT picture_take_down($1, false, NULL, 'sub-officer', ARRAY['nwfl-officers'], NULL)`, [b]);
+      await api.pool.query(`SELECT picture_take_down($1, 'asked', 'sub-admin', ARRAY['nwfl-admin'], NULL)`, [b]);
       expect(await shown(item)).toEqual([a, c]);
       await content.withdraw({ itemId: item }, PUB);
       expect(await shown(item)).toEqual([]);

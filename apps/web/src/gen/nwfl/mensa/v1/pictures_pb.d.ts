@@ -288,6 +288,25 @@ export declare type SetPicture = Message<"nwfl.mensa.v1.SetPicture"> & {
    * @generated from field: repeated string problems = 7;
    */
   problems: string[];
+
+  /**
+   * When it was taken down, which office did, and why; unset for one that
+   * was not, or that the nightly clearing removed. No office: the Admin or the
+   * Webmaster.
+   *
+   * @generated from field: google.protobuf.Timestamp taken_down_at = 8;
+   */
+  takenDownAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: string taken_down_by_office_id = 9;
+   */
+  takenDownByOfficeId: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.PictureRemovalReason taken_down_reason = 10;
+   */
+  takenDownReason: PictureRemovalReason;
 };
 
 /**
@@ -399,6 +418,16 @@ export declare type AddPictureRequest_Head = Message<"nwfl.mensa.v1.AddPictureRe
    * @generated from field: bytes sha256 = 3;
    */
   sha256: Uint8Array;
+
+  /**
+   * A picture of the same set that the new one stands in for: it leaves the
+   * draft, and the new one has its position and its places. Every question is
+   * open again. It may be taken down already, or be shown until this draft is
+   * published.
+   *
+   * @generated from field: string replaces = 4;
+   */
+  replaces: string;
 };
 
 /**
@@ -537,6 +566,39 @@ export declare type SavePictureSetResponse = Message<"nwfl.mensa.v1.SavePictureS
  * Use `create(SavePictureSetResponseSchema)` to create a new message.
  */
 export declare const SavePictureSetResponseSchema: GenMessage<SavePictureSetResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.TakeDownPictureRequest
+ */
+export declare type TakeDownPictureRequest = Message<"nwfl.mensa.v1.TakeDownPictureRequest"> & {
+  /**
+   * @generated from field: string picture_id = 1;
+   */
+  pictureId: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.PictureRemovalReason reason = 2;
+   */
+  reason: PictureRemovalReason;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.TakeDownPictureRequest.
+ * Use `create(TakeDownPictureRequestSchema)` to create a new message.
+ */
+export declare const TakeDownPictureRequestSchema: GenMessage<TakeDownPictureRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.TakeDownPictureResponse
+ */
+export declare type TakeDownPictureResponse = Message<"nwfl.mensa.v1.TakeDownPictureResponse"> & {
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.TakeDownPictureResponse.
+ * Use `create(TakeDownPictureResponseSchema)` to create a new message.
+ */
+export declare const TakeDownPictureResponseSchema: GenMessage<TakeDownPictureResponse>;
 
 /**
  * @generated from message nwfl.mensa.v1.PictureInfo
@@ -1198,6 +1260,61 @@ export enum PictureSize {
 export declare const PictureSizeSchema: GenEnum<PictureSize>;
 
 /**
+ * Why a picture is taken down. It must be said; nothing about a person is.
+ *
+ * @generated from enum nwfl.mensa.v1.PictureRemovalReason
+ */
+export enum PictureRemovalReason {
+  /**
+   * @generated from enum value: PICTURE_REMOVAL_REASON_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Someone in it asked.
+   *
+   * @generated from enum value: PICTURE_REMOVAL_REASON_ASKED = 1;
+   */
+  ASKED = 1,
+
+  /**
+   * It was shown without a yes.
+   *
+   * @generated from enum value: PICTURE_REMOVAL_REASON_NO_YES = 2;
+   */
+  NO_YES = 2,
+
+  /**
+   * A private detail can be seen in it.
+   *
+   * @generated from enum value: PICTURE_REMOVAL_REASON_PRIVATE_DETAIL = 3;
+   */
+  PRIVATE_DETAIL = 3,
+
+  /**
+   * It is not ours to show.
+   *
+   * @generated from enum value: PICTURE_REMOVAL_REASON_RIGHTS = 4;
+   */
+  RIGHTS = 4,
+
+  /**
+   * @generated from enum value: PICTURE_REMOVAL_REASON_WRONG_PICTURE = 5;
+   */
+  WRONG_PICTURE = 5,
+
+  /**
+   * @generated from enum value: PICTURE_REMOVAL_REASON_OTHER = 6;
+   */
+  OTHER = 6,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.PictureRemovalReason.
+ */
+export declare const PictureRemovalReasonSchema: GenEnum<PictureRemovalReason>;
+
+/**
  * @generated from service nwfl.mensa.v1.PictureService
  */
 export declare const PictureService: GenService<{
@@ -1257,6 +1374,21 @@ export declare const PictureService: GenService<{
     methodKind: "unary";
     input: typeof SavePictureSetRequestSchema;
     output: typeof SavePictureSetResponseSchema;
+  },
+  /**
+   * One picture, at once and for good. The set's office, the Admin and the
+   * Webmaster: any picture of the set, whatever state the set is in, for any
+   * reason. Whoever holds another office: one that is published, for the three
+   * reasons that are about a person. Nobody is given it from then on, its texts
+   * are gone from every version, and its file is deleted. Again for the same
+   * picture: the same answer, and nothing changes.
+   *
+   * @generated from rpc nwfl.mensa.v1.PictureService.TakeDownPicture
+   */
+  takeDownPicture: {
+    methodKind: "unary";
+    input: typeof TakeDownPictureRequestSchema;
+    output: typeof TakeDownPictureResponseSchema;
   },
   /**
    * Officers, the Admin and the Webmaster: a picture of a set they can read,

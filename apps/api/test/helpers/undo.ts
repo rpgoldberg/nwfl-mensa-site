@@ -38,6 +38,10 @@ const UNDO: Readonly<Record<number, string>> = {
   // The CHECK and the four functions 0051 wrote again apply as well over themselves.
   51: `DROP TRIGGER member_account_hold_officer_tools ON member_account; DROP FUNCTION member_account_hold_officer_tools(); DROP TABLE officer_tools_hold; DROP FUNCTION officer_tools_hold_guard()`,
   52: `DROP TRIGGER signup_request_check_erased ON signup_request; DROP FUNCTION signup_request_check_erased(); DROP TABLE signup_check`,
+  // The two functions 0053 replaced in place keep its bodies, and work again once 0053 is back. 0049's take-down is made
+  // again as a name alone, for 0049's own removal to drop.
+  53: `ALTER TABLE picture DROP COLUMN erase_failed_at; DROP TABLE picture_clearing, picture_stray; DROP FUNCTION picture_clear_unused(uuid, text), picture_take_down(uuid, text, text, text[], text);
+       CREATE FUNCTION picture_take_down(uuid, boolean, uuid, text, text[], text) RETURNS boolean LANGUAGE sql AS 'SELECT false'`,
 };
 
 /** Drops migration `from` and every later one listed. Refuses to run past one it does not know. */

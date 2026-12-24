@@ -286,6 +286,8 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     // The officers' own words, back to the officer who wrote them; read through the lens (test/pictures/pictures.test.ts).
     'PictureService.AddPicture',
     'PictureService.SavePictureSet',
+    // Its answer is empty; that no word of the picture is in its errors or the log either: test/pictures/pictures.test.ts.
+    'PictureService.TakeDownPicture',
   ]);
   const rpcName = (method: DescMethod): string => `${method.parent.name}.${method.name}`;
   const allMethods = (): DescMethod[] => SERVED_SERVICES.flatMap((service) => service.methods);

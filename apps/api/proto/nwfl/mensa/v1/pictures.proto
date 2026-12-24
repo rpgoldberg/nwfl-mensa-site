@@ -32,6 +32,13 @@ service PictureService {
   // The set's office, or the Admin: the draft's pictures as they are to be, in
   // order. A picture left out is taken out of the draft.
   rpc SavePictureSet(SavePictureSetRequest) returns (SavePictureSetResponse);
+  // One picture, at once and for good. The set's office, the Admin and the
+  // Webmaster: any picture of the set, whatever state the set is in, for any
+  // reason. Whoever holds another office: one that is published, for the three
+  // reasons that are about a person. Nobody is given it from then on, its texts
+  // are gone from every version, and its file is deleted. Again for the same
+  // picture: the same answer, and nothing changes.
+  rpc TakeDownPicture(TakeDownPictureRequest) returns (TakeDownPictureResponse);
   // Officers, the Admin and the Webmaster: a picture of a set they can read,
   // published or not. One that was taken down is NOT_FOUND.
   rpc PreviewPicture(PreviewPictureRequest) returns (stream PreviewPictureResponse) {
@@ -217,6 +224,12 @@ message SetPicture {
   bool removed = 6;
   // What this picture still lacks, in sentences.
   repeated string problems = 7;
+  // When it was taken down, which office did, and why; unset for one that
+  // was not, or that the nightly clearing removed. No office: the Admin or the
+  // Webmaster.
+  google.protobuf.Timestamp taken_down_at = 8;
+  string taken_down_by_office_id = 9;
+  PictureRemovalReason taken_down_reason = 10;
 }
 
 message PictureSetVersion {
@@ -239,6 +252,11 @@ message AddPictureRequest {
     int64 size_bytes = 2;
     // Of the file as it is sent.
     bytes sha256 = 3;
+    // A picture of the same set that the new one stands in for: it leaves the
+    // draft, and the new one has its position and its places. Every question is
+    // open again. It may be taken down already, or be shown until this draft is
+    // published.
+    string replaces = 4;
   }
   oneof part {
     Head head = 1;
@@ -278,6 +296,28 @@ message SavePictureSetRequest {
 message SavePictureSetResponse {
   PictureSetVersion working = 1;
 }
+
+// Why a picture is taken down. It must be said; nothing about a person is.
+enum PictureRemovalReason {
+  PICTURE_REMOVAL_REASON_UNSPECIFIED = 0;
+  // Someone in it asked.
+  PICTURE_REMOVAL_REASON_ASKED = 1;
+  // It was shown without a yes.
+  PICTURE_REMOVAL_REASON_NO_YES = 2;
+  // A private detail can be seen in it.
+  PICTURE_REMOVAL_REASON_PRIVATE_DETAIL = 3;
+  // It is not ours to show.
+  PICTURE_REMOVAL_REASON_RIGHTS = 4;
+  PICTURE_REMOVAL_REASON_WRONG_PICTURE = 5;
+  PICTURE_REMOVAL_REASON_OTHER = 6;
+}
+
+message TakeDownPictureRequest {
+  string picture_id = 1;
+  PictureRemovalReason reason = 2;
+}
+
+message TakeDownPictureResponse {}
 
 message PictureInfo {
   string mime_type = 1;

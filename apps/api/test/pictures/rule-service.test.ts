@@ -4,7 +4,6 @@ import { type Client, Code } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PictureNamesRule, PicturePeopleRule, PictureService } from '../../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { type Api, as, startApi } from '../helpers/api.js';
-import { grantRemovals } from '../helpers/picture-grants.js';
 import { MIGRATOR, MIGRATOR_PW, live, urlFor, withClient } from '../helpers/pg.js';
 
 const ADMIN = as('admin-token');
@@ -14,7 +13,6 @@ describe.skipIf(!live)('PictureService: the rule', () => {
   let pictures: Client<typeof PictureService>;
   beforeAll(async () => {
     api = await startApi('nwfl_picture_rule');
-    await grantRemovals(api.db);
     pictures = api.client(PictureService);
   });
   afterAll(async () => {

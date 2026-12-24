@@ -26,6 +26,7 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { type Api, insertId, startApi } from '../helpers/api.js';
 import { membersSpan, paragraph, publishItem, text } from '../helpers/content.js';
 import { live } from '../helpers/pg.js';
+import { openSets } from '../helpers/picture-sets.js';
 import { seedAccount } from '../helpers/standing.js';
 
 /** Every group with a power (groups.ts isPowerGroup), plus the enrolee group. */
@@ -108,6 +109,7 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     item = (await publishItem(api.pool, { slug: 'report', officeId: publications, title: 'Report', body: { blocks: [paragraph(text('Call 850-555-0143.'))] } })).itemId;
     await publishItem(api.pool, { slug: 'board-only', officeId: publications, visibility: 'officers', title: 'Board only', body: { blocks: [paragraph(text('For the board.'))] } });
     await publishItem(api.pool, { slug: 'members-note', officeId: publications, visibility: 'members', title: 'Members note', body: { blocks: [paragraph(membersSpan('Members only line.'))] } });
+    await openSets(api.db);
     pictureSet = (await api.client(ContentService).createItem({ kind: ContentKind.PICTURE_SET, officeId: publications, slug: 'ov-pictures', title: 'Pictures' }, as('verified'))).item!.id;
   });
 
@@ -162,6 +164,8 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     ['PictureService.AddPicture', (who) => pictures().addPicture(headOf(pictureSet), as(who))],
     ['PictureService.GetPictureSet', (who) => pictures().getPictureSet({ itemId: pictureSet }, as(who))],
     ['PictureService.SavePictureSet', (who) => pictures().savePictureSet({ itemId: pictureSet }, as(who))],
+    // Without a reason: whoever may take a picture down is asked for one, and nothing changes.
+    ['PictureService.TakeDownPicture', (who) => pictures().takeDownPicture({ pictureId: OTHER }, as(who))],
     ['PictureService.PreviewPicture', async (who) => { for await (const _ of pictures().previewPicture({ pictureId: OTHER, size: PictureSize.WEBP_512 }, as(who))) void _; }],
     // events/writes.ts: requireOfficer, requireOwner (requireOffice, or the Admin).
     ['EventService.SaveVenue', (who) => events().saveVenue({ venue: { kind: VenueKind.BUSINESS, name: `Grill ${who}`, businessAddress: '1 Example Way', area: Area.BAY } }, as(who))],
@@ -231,6 +235,12 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     ['MembershipService.ListRejectedSignups', (who) => membership().listRejectedSignups({}, as(who))],
     ['MembershipService.ReopenSignup', (who) => membership().reopenSignup({ requestId: OTHER }, as(who))],
   ];
+
+  it('has every call of PictureService but the two that anyone may make', () => {
+    const open = ['PictureService.GetPlacedPicture', 'PictureService.ReadPicture'];
+    const named = ROWS.map(([name]) => name).filter((name) => name.startsWith('PictureService.'));
+    expect([...named, ...open].sort()).toEqual(PictureService.methods.map((method) => `PictureService.${method.name}`).sort());
+  });
 
   it.each(ROWS)('%s: no standing gets what the powerless get; standing gets the power', async (_name, call) => {
     const powerless = await outcome(() => call('powerless'));
