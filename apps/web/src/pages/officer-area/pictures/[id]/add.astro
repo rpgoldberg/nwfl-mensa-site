@@ -15,7 +15,7 @@ import { SignInAgain, editorAdmits, editorApi, editorReader } from '../../../../
 import { officerPicturesApi } from '../../../../lib/api/officer-pictures';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
-import { type AddOutcome, addTo } from '../../../../lib/editor/add-picture';
+import { type AddOutcome, addTo, placeTaken } from '../../../../lib/editor/add-picture';
 import { KEEP_COPY, PICTURE_LINKS } from '../../../../lib/editor/picture-links';
 import { mayWriteFor, postingOffices } from '../../../../lib/editor/writer';
 
@@ -59,9 +59,12 @@ if (post) {
   if (view === 'form') outcome = await addTo(currentAnswer(), { api: pictures!, reader, setId: id });
   else outcome = view === 'sign-in' ? { kind: 'sign_in', close: true } : { kind: 'problem', status: 503, text: 'It was not added: the site could not reach its records just now. Try again in a few minutes.', close: true };
 }
+// The script's question whether the place is free, before it sends a picture.
+const json = Astro.request.headers.get('accept') === 'application/json';
+if (!post && json && view === 'form') return Response.json({ state: placeTaken() ? 'busy' : 'free' }, { headers: { 'Cache-Control': 'private, no-store' } });
 const said = outcome && wordsOf(outcome);
 if (outcome?.close) Astro.response.headers.set('Connection', 'close');
-if (outcome && said && Astro.request.headers.get('accept') === 'application/json') {
+if (outcome && said && json) {
   return new Response(JSON.stringify({ state: outcome.kind, text: said.text }), { status: said.status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...(outcome.close ? { Connection: 'close' } : {}) } });
 }
 if (outcome?.kind === 'added') return Astro.redirect(`${HERE}?added=1`, 303);

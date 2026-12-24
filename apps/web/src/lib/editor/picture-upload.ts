@@ -45,6 +45,10 @@ export function statedLength(headers: IncomingHttpHeaders): number | UploadRefus
 export class UploadPlace {
   #holder: symbol | undefined;
 
+  get taken(): boolean {
+    return this.#holder !== undefined;
+  }
+
   /** What gives the place back, or nothing while somebody has it. */
   take(): (() => void) | undefined {
     if (this.#holder !== undefined) return undefined;

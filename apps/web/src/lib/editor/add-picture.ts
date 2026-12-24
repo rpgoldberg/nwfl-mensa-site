@@ -90,6 +90,9 @@ export async function addPicture({ req, api, reader, setId, place, times = UPLOA
   }
 }
 
+/** Whether a picture is on its way just now, for a page that waits for its turn without sending. */
+export const placeTaken = (): boolean => uploadPlace.taken;
+
 /** The upload of the request being served (server/answer.mjs has Node's own answer to it, and that its request). */
 export function addTo(answer: ServerResponse | undefined, given: Pick<AddDeps, 'api' | 'reader' | 'setId'>): Promise<AddOutcome> {
   if (answer === undefined) return Promise.resolve(problem(503, 'It was not added: the site could not read the picture just now. Try again in a few minutes.'));

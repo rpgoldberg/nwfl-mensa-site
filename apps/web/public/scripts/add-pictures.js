@@ -3,9 +3,16 @@
 // that says where it is, in the page's own words. Same-origin module (CSP script-src 'self'), loaded by that page alone.
 
 export const MOST = 10;
-/** How long a picture waits for another officer's, each time: soon at first, then more slowly. */
-const WAIT_MS = [4_000, 8_000, 16_000, 32_000, 45_000];
-export const WAITS = WAIT_MS.length;
+/**
+ * The site takes one picture at a time. While another is under way this asks every LOOK_MS whether the place is free, a
+ * question of a few bytes, up to LOOKS times, and only then sends. When somebody was quicker all the same, the whole
+ * picture was sent for nothing: that is tried TRIES times.
+ */
+export const LOOK_MS = 3_000;
+export const LOOKS = 40;
+export const TRIES = 3;
+const TURN = { state: 'waiting', text: 'Another picture is being sent just now. Waiting for our turn.' };
+const BUSY = { state: 'busy', text: 'Another picture is being sent just now. Try again in a minute.' };
 const LARGEST = 20 * 1024 * 1024;
 const UNKNOWN = { state: 'unknown', text: 'We could not confirm that this picture was added. Look at the set first. Sending it again never adds it twice.' };
 
@@ -30,10 +37,10 @@ export function wordsFor(status, body) {
 
 /**
  * @param {readonly File[]} files
- * @param {{ send(file: File, progress: (part: number) => void): Promise<Line>, show(n: number, line: Line): void, say(text: string): void, pause(ms: number): Promise<void> }} page
+ * @param {{ send(file: File, progress: (part: number) => void): Promise<Line>, free(): Promise<boolean>, show(n: number, line: Line): void, say(text: string): void, pause(ms: number): Promise<void> }} page
  * @returns {Promise<string[]>} what became of each
  */
-export async function sendAll(files, { send, show, say, pause }) {
+export async function sendAll(files, { send, free, show, say, pause }) {
   /** @type {string[]} */
   const states = [];
   files.forEach((_file, n) => show(n, { state: 'waiting', text: 'Waiting' }));
@@ -44,12 +51,20 @@ export async function sendAll(files, { send, show, say, pause }) {
     else if (file.size > LARGEST) line = { state: 'problem', text: 'This file is larger than 20 MB, so it was not sent. Send a smaller copy of the picture.' };
     else {
       if (files.length > 1) say(`Sending picture ${n + 1} of ${files.length}.`);
-      for (let tries = 0; ; tries++) {
+      let looks = 0;
+      const wait = async () => {
+        looks++;
+        show(n, TURN);
+        await pause(LOOK_MS);
+      };
+      for (let tries = 1; ; tries++) {
+        while (looks < LOOKS && !(await free())) await wait();
+        line = BUSY;
+        if (looks >= LOOKS) break;
         show(n, { state: 'sending', text: 'Sending, 0 %' });
         line = await send(file, (part) => show(n, { state: 'sending', text: part < 1 ? `Sending, ${Math.floor(part * 100)} %` : 'Being prepared. This can take a minute.' }));
-        if (line.state !== 'busy' || tries >= WAITS) break;
-        show(n, { state: 'waiting', text: 'Another picture is being sent just now. Waiting for our turn.' });
-        await pause(WAIT_MS[tries] ?? 0);
+        if (line.state !== 'busy' || tries >= TRIES) break;
+        await wait();
       }
     }
     show(n, line);
@@ -79,6 +94,20 @@ function post(action, file, progress) {
     request.onloadend = () => resolve(wordsFor(request.status, request.responseText));
     request.send(form);
   });
+}
+
+/**
+ * Whether the place is free. Without a clear answer it counts as free: the picture's own answer then says what is wrong.
+ *
+ * @param {string} action
+ */
+async function placeIsFree(action) {
+  try {
+    const answer = await fetch(action, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    return (await answer.json()).state !== 'busy';
+  } catch {
+    return true;
+  }
 }
 
 /** @param {Document} doc */
@@ -113,6 +142,7 @@ export function wireAddPictures(doc) {
     again.hidden = true;
     const states = await sendAll(rows.map(({ file }) => file), {
       send: (file, progress) => post(form.action, file, progress),
+      free: () => placeIsFree(form.action),
       show: (n, line) => {
         const at = rows[n];
         if (!at) return;

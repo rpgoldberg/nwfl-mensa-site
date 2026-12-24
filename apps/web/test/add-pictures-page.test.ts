@@ -32,7 +32,9 @@ class El {
   }
 }
 /** What the site answers, by the file's name; and what was sent. */
-function page(answer: (name: string, nth: number) => [number, object]) {
+function page(answer: (name: string, nth: number) => [number, object], place: () => Promise<Response> = () => Promise.resolve(Response.json({ state: 'free' }))) {
+  const fetched = vi.fn(place);
+  vi.stubGlobal('fetch', fetched);
   const [form, input, list, status, button, one, more, many, view] = Array.from({ length: 9 }, () => new El()) as [El, El, El, El, El, El, El, El, El];
   many.attributes['data-many'] = 'Choose your pictures';
   more.attributes['hidden'] = '';
@@ -68,7 +70,7 @@ function page(answer: (name: string, nth: number) => [number, object]) {
   };
   const lines = () => list.children.map((row) => row.children.slice(0, 2).map((c) => c.textContent).join(': '));
   const again = () => form.found['[data-add-again]']!;
-  return { form, input, list, status, button, one, more, many, view, sent, seen, choose, lines, again };
+  return { form, input, list, status, button, one, more, many, view, sent, seen, choose, lines, again, fetched };
 }
 const ADDED: [number, object] = [201, { state: 'added', text: 'Added.' }];
 const SIGN_IN: [number, object] = [401, { state: 'sign_in', text: 'Your sign-in has run out.' }];
@@ -117,6 +119,15 @@ describe('the page for sending pictures', () => {
     const p = page((_name, nth) => (nth === 1 ? SIGN_IN : ADDED));
     await p.choose('b.jpg');
     expect(p.again().textContent).toBe('Send b.jpg again');
+  });
+  it.each([
+    ['cannot be reached', () => Promise.reject(new TypeError('no network'))],
+    ['answers with another page, as to somebody signed out', () => Promise.resolve(new Response('<!doctype html>'))],
+  ])('sends the picture all the same when the question %s: its own answer says what is wrong', async (_label, place) => {
+    const p = page(() => ADDED, place);
+    await p.choose('a.jpg');
+    expect(p.fetched).toHaveBeenCalledWith('/officer-area/pictures/x/add', expect.objectContaining({ headers: { Accept: 'application/json' }, cache: 'no-store' }));
+    expect(p.lines()).toEqual(['a.jpg: Added.']);
   });
   it('takes ten at a time, and says how many are left to choose', async () => {
     const p = page(() => ADDED);

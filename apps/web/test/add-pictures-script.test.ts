@@ -1,18 +1,18 @@
 // public/scripts/add-pictures.js: without it the page sends one picture; with it several, one after the other, each with
 // words of its own. Here the sending runs against a stand-in for the site; the page's elements are the browser specs'.
 import { describe, expect, it, vi } from 'vitest';
-import { MOST, WAITS, sendAll, wordsFor } from '../public/scripts/add-pictures.js';
+import { LOOKS, LOOK_MS, MOST, TRIES, sendAll, wordsFor } from '../public/scripts/add-pictures.js';
 
 const file = (name: string, size = 1000) => ({ name, size }) as File;
 const answers = (...given: { state: string; text?: string }[]) => {
   const left = [...given];
   return vi.fn<(file: File, progress: (part: number) => void) => Promise<{ state: string; text: string }>>(() => Promise.resolve({ text: '', ...left.shift()! }));
 };
-async function run(files: File[], send: ReturnType<typeof answers>) {
+async function run(files: File[], send: ReturnType<typeof answers>, free: () => Promise<boolean> = () => Promise.resolve(true)) {
   const shown: string[][] = files.map(() => []);
   const said: string[] = [];
   const pause = vi.fn(() => Promise.resolve());
-  const result = await sendAll(files, { send, show: (n: number, line: { text: string }) => shown[n]!.push(line.text), say: (text: string) => said.push(text), pause });
+  const result = await sendAll(files, { send, show: (n: number, line: { text: string }) => shown[n]!.push(line.text), say: (text: string) => said.push(text), pause, free });
   return { shown, said, pause, result };
 }
 
@@ -43,21 +43,33 @@ describe('several pictures', () => {
     expect(result).toEqual(['added', 'problem', 'already']);
   });
 
-  it('wait for another officer\'s picture, a few times and no longer', async () => {
+  it('wait for another officer\'s picture without sending: asked every few seconds, and sent as soon as the place is free', async () => {
+    const send = answers({ state: 'added', text: 'Added.' });
+    const place = [false, false, true];
+    const { shown, pause, result } = await run([file('a')], send, () => Promise.resolve(place.shift()!));
+    expect(send).toHaveBeenCalledOnce();
+    expect(shown[0]).toContain('Another picture is being sent just now. Waiting for our turn.');
+    expect(result).toEqual(['added']);
+    expect(pause.mock.calls).toEqual([[LOOK_MS], [LOOK_MS]]);
+    expect(LOOK_MS, 'no page sits there longer once its turn has come').toBeLessThanOrEqual(3_000);
+  });
+
+  it('give up after two minutes of that, still without sending, and say so', async () => {
+    const send = answers();
+    const gaveUp = await run([file('a')], send, () => Promise.resolve(false));
+    expect(send).not.toHaveBeenCalled();
+    expect(gaveUp.pause).toHaveBeenCalledTimes(LOOKS);
+    expect(LOOKS * LOOK_MS).toBe(120_000);
+    expect(gaveUp.result).toEqual(['busy']);
+    expect(gaveUp.shown[0]!.at(-1)).toBe('Another picture is being sent just now. Try again in a minute.');
+  });
+
+  it('try again when somebody was quicker, a few times and no more: each costs the whole picture', async () => {
     const busy = { state: 'busy', text: 'Another picture is being sent just now. Try again in a minute.' };
-    const once = answers(busy, { state: 'added', text: 'Added.' });
-    const waited = await run([file('a')], once);
-    expect(waited.pause).toHaveBeenCalledOnce();
-    expect(waited.shown[0]).toContain('Another picture is being sent just now. Waiting for our turn.');
-    expect(waited.result).toEqual(['added']);
-    const always = answers(...Array.from({ length: WAITS + 1 }, () => busy));
+    expect((await run([file('a')], answers(busy, { state: 'added', text: 'Added.' }))).result).toEqual(['added']);
+    const always = answers(...Array.from({ length: TRIES }, () => busy));
     const gaveUp = await run([file('a')], always);
-    expect(always).toHaveBeenCalledTimes(WAITS + 1);
-    // Soon at first, as most pictures take a few seconds; then more slowly, in all as long as the server gives one.
-    const waits = gaveUp.pause.mock.calls.map(([ms]: unknown[]) => Number(ms));
-    expect(waits[0]).toBeLessThanOrEqual(5_000);
-    expect(waits).toEqual([...waits].sort((a, b) => a - b));
-    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThanOrEqual(100_000);
+    expect(always).toHaveBeenCalledTimes(TRIES);
     expect(gaveUp.shown[0]!.at(-1)).toBe(busy.text);
   });
 

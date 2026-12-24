@@ -19,6 +19,7 @@ import { ApiNotFound, ApiUnavailable } from '../../src/lib/api/client';
 import { EditorRefused, SignInAgain } from '../../src/lib/api/editor';
 import { AlreadyInSet, PicturesBusy } from '../../src/lib/api/officer-pictures';
 import { NotConfirmed } from '../../src/lib/api/saving';
+import { uploadPlace } from '../../src/lib/editor/picture-upload';
 import Add from '../../src/pages/officer-area/pictures/[id]/add.astro';
 
 const SET = '0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20';
@@ -43,6 +44,22 @@ async function ask(method: 'GET' | 'POST', session: unknown = SECRETARY, { accep
   const html = await res.text();
   return { status: res.status, location: res.headers.get('location'), connection: res.headers.get('connection'), cache: res.headers.get('cache-control'), html, text: html.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ') };
 }
+
+describe('the question whether the place for a picture is free', () => {
+  const asked = async (session: unknown = SECRETARY) => ask('GET', session, { accept: 'application/json' });
+  it('is answered to those who may add one, kept nowhere: free, or not while a picture is on its way', async () => {
+    const free = await asked();
+    expect([free.status, free.cache, JSON.parse(free.html)]).toEqual([200, 'private, no-store', { state: 'free' }]);
+    const giveBack = uploadPlace.take()!;
+    expect(JSON.parse((await asked()).html)).toEqual({ state: 'busy' });
+    giveBack();
+    expect(JSON.parse((await asked()).html)).toEqual({ state: 'free' });
+  });
+  it('tells nobody else anything', async () => {
+    expect((await asked(null)).status).toBe(303);
+    for (const session of [officer('nwfl-members'), officer('nwfl-officers', 'nwfl-office-president')]) await expect(asked(session)).rejects.toThrow(/404/);
+  });
+});
 
 describe('who may not add a picture', () => {
   it.each([
