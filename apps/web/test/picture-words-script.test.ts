@@ -7,7 +7,9 @@ import { wirePictureWords } from '../public/scripts/picture-words.js';
 const shot = (width: number, complete: boolean) => {
   const classes = new Set<string>();
   const words = { hidden: false };
-  const img = Object.assign(new EventTarget(), { naturalWidth: width, complete });
+  const img = Object.assign(new EventTarget(), { naturalWidth: width, complete, asked: 0 });
+  Object.defineProperty(img, 'src', { get: () => '/pictures/a1/1024', set: (to: string) => (img.asked += to === '/pictures/a1/1024' ? 1 : 100) });
+  Object.assign(img, { getAttribute: () => '/pictures/a1/1024' });
   const figure = {
     querySelector: (name: string) => (name === 'img' ? img : words),
     classList: { toggle: (name: string, on: boolean) => (on ? classes.add(name) : classes.delete(name)) },
@@ -29,9 +31,21 @@ describe('the words behind a picture', () => {
     expect(second.state()).toEqual([true, []]);
   });
 
-  it('follow what happened before the script came', () => {
-    const [there, failed] = [shot(1024, true), shot(0, true)];
-    wire(there, failed);
-    expect([there.state(), failed.state()]).toEqual([[true, []], [false, ['shot--words']]]);
+  it('are gone at once for one that was there before the script came', () => {
+    const there = shot(1024, true);
+    wire(there);
+    expect([there.state(), there.img.asked]).toEqual([[true, []], 0]);
+  });
+
+  it('wait for one that is said to be complete with nothing in it: it failed before, or the browser has not fetched it yet', () => {
+    const [failed, further] = [shot(0, true), shot(0, true)];
+    wire(failed, further);
+    // Neither is taken for failed; each is started again, once, and says itself what comes of it.
+    expect([failed.state(), further.state()]).toEqual([[false, []], [false, []]]);
+    expect([failed.img.asked, further.img.asked]).toEqual([1, 1]);
+    failed.now('error', 0);
+    expect([failed.state(), failed.img.asked]).toEqual([[false, ['shot--words']], 1]);
+    further.now('load', 1024);
+    expect([further.state(), further.img.asked]).toEqual([[true, []], 1]);
   });
 });

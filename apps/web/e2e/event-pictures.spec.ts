@@ -220,6 +220,28 @@ test('a picture that is there has no words behind it', async ({ page }) => {
   await expect(page.locator('main .shot--words')).toHaveCount(0);
 });
 
+test('a picture further down that nobody has scrolled to does not count as failed', async ({ page }) => {
+  // The page as it is, with the second picture far below the screen, where no browser fetches it yet.
+  await page.route('**/about', async (route) => {
+    const body = await (await route.fetch()).text();
+    const at = body.lastIndexOf('<figure class="shot');
+    await route.fulfill({ contentType: 'text/html', body: `${body.slice(0, at)}<div style="height: 50000px"></div>${body.slice(at)}` });
+  });
+  await page.goto(`${site}/about`);
+  const [first, second] = [page.locator('main .shot').first(), page.locator('main .shot').last()];
+  // The first one has arrived, so the script has been at both.
+  await first.scrollIntoViewIfNeeded();
+  await expect(first.locator('.shot__words')).toBeHidden();
+  expect(edge.asked.filter((path) => path.includes(id(3)))).toEqual([]);
+  await expect(second).not.toHaveClass(/shot--words/);
+  const space = await second.locator('.shot__frame').evaluate((el) => el.getBoundingClientRect().height);
+  // Scrolled to, it comes, in the space it had.
+  await second.scrollIntoViewIfNeeded();
+  await expect(second.locator('.shot__words')).toBeHidden();
+  await expect(second).not.toHaveClass(/shot--words/);
+  expect(await second.locator('.shot__frame').evaluate((el) => el.getBoundingClientRect().height)).toBeCloseTo(space, 0);
+});
+
 test('a picture taken down is shown to nobody two minutes later, not even to who has it', async ({ page }) => {
   await page.goto(`${site}/join`);
   await arrived(page);
