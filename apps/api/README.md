@@ -274,6 +274,16 @@ plain line and retries, waiting 1 s at first and doubling up to 15 s. Only a
 positive mismatch (another tenant's row, no row, or several rows) logs the
 reason and exits 1.
 
+CHECK_ID_REQUIRED: each question `ListPendingVerifications` gives out has an
+id (`check_id`, migration `0052`), and `ReportVerification` answers the question
+it names (`src/membership/check-question.ts`). `on`, a report without one is
+refused with INVALID_ARGUMENT, nothing is recorded and the sign-up is still
+listed; the log line `a report without check_id is refused` counts them in
+`refused_without_id`. Default off: a report without one is taken as before.
+Any other value refuses to start; the start-up line `check_id_required` names
+the state. The API is released first, then the membership verification service,
+then the switch goes on; before a service without ids comes back, it goes off.
+
 OFFICER-VERIFY: an officer power (officers, a seat, Admin, Webmaster,
 membership approvers) needs member standing as well as its group once
 `OFFICER_VERIFY=on` (default off; unset or empty is off; any other value

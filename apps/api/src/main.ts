@@ -37,6 +37,11 @@ logger.info(
   { officer_verify: auth.officerVerify !== null ? 'on' : 'off', chapter_group: auth.officerVerify?.chapterGroup ?? '' },
   auth.officerVerify !== null ? 'officer powers need member standing' : 'officer powers do not need member standing',
 );
+// One line naming the mode, read once here (auth/config.ts CHECK_ID_REQUIRED; default off).
+logger.info(
+  { check_id_required: auth.checkIdRequired ? 'on' : 'off' },
+  auth.checkIdRequired ? 'an answer of the membership check must name its question' : 'an answer of the membership check may name its question',
+);
 
 // Event pictures: with no store, pages show without them and none can be added.
 logger.info({ picture_store: config.pictureStore ?? 'none' }, 'picture store');
@@ -63,6 +68,7 @@ const server = await startServer({
   edgeClientIds: auth.edgeClientIds,
   groupPrefix: auth.groupPrefix,
   officerVerify: auth.officerVerify,
+  checkIdRequired: auth.checkIdRequired,
   tenantGate,
   pictures,
   copyShas: shas,

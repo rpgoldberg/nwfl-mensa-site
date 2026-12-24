@@ -96,7 +96,11 @@ describe('/privacy', () => {
     // What the check is sent: the columns ListPendingVerifications reads, and the fields it returns.
     const verifier = readFileSync('../api/src/membership/verifier.ts', 'utf8');
     expect(/SELECT id, ([a-z_, ]+) FROM signup_request WHERE \$\{WAITING\}/.exec(verifier)?.[1]?.split(', ')).toEqual(['membership_number', 'last_name', 'email']);
-    expect(verifier).toContain('pending: rows.map((row) => ({ requestId: row.id, membershipNumber: row.membership_number, lastName: row.last_name, email: row.email }))');
+    // Beside the four, two ids that say nothing of the person: the sign-up's and the question's. No other field.
+    const listed = /pending: given\.map\(\(row\) => \(\{([\s\S]*?)\}\)\)/.exec(verifier)?.[1] ?? '';
+    expect(listed.split(/,\s+/).map((field) => field.trim().replace(/,$/, '')).filter((field) => field !== '')).toEqual([
+      'requestId: row.id', 'membershipNumber: row.membership_number', 'lastName: row.last_name', 'email: row.email', 'firstName: row.first_name', 'checkId: questions.get(row.id) as string',
+    ]);
     // OFFICER-VERIFY (OFFICER_VERIFY on): and the typed first name, read for the listed sign-ups only.
     expect(verifier).toContain('SELECT id, first_name FROM signup_request WHERE id = ANY($1::uuid[])');
   });

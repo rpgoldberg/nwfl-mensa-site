@@ -17,7 +17,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file nwfl/mensa/v1/membership_verifier.proto.
  */
 export const file_nwfl_mensa_v1_membership_verifier: GenFile = /*@__PURE__*/
-  fileDesc("Cidud2ZsL21lbnNhL3YxL21lbWJlcnNoaXBfdmVyaWZpZXIucHJvdG8SDW53ZmwubWVuc2EudjEiNAofTGlzdFBlbmRpbmdWZXJpZmljYXRpb25zUmVxdWVzdBIRCglwYWdlX3NpemUYASABKAUiVwogTGlzdFBlbmRpbmdWZXJpZmljYXRpb25zUmVzcG9uc2USMwoHcGVuZGluZxgBIAMoCzIiLm53ZmwubWVuc2EudjEuUGVuZGluZ1ZlcmlmaWNhdGlvbiJ6ChNQZW5kaW5nVmVyaWZpY2F0aW9uEhIKCnJlcXVlc3RfaWQYASABKAkSGQoRbWVtYmVyc2hpcF9udW1iZXIYAiABKAkSEQoJbGFzdF9uYW1lGAMgASgJEg0KBWVtYWlsGAQgASgJEhIKCmZpcnN0X25hbWUYBSABKAki0QEKGVJlcG9ydFZlcmlmaWNhdGlvblJlcXVlc3QSEgoKcmVxdWVzdF9pZBgBIAEoCRIzCgdvdXRjb21lGAIgASgOMiIubndmbC5tZW5zYS52MS5WZXJpZmljYXRpb25PdXRjb21lEh4KFmNvbmZsaWN0aW5nX3JlcXVlc3RfaWQYAyABKAkSHwoSZmlyc3RfbmFtZV9tYXRjaGVkGAQgASgISACIAQESEwoLbG9jYWxfZ3JvdXAYBSABKAlCFQoTX2ZpcnN0X25hbWVfbWF0Y2hlZCIcChpSZXBvcnRWZXJpZmljYXRpb25SZXNwb25zZSI9ChlMaXN0UmVsZWFzZWRDbGFpbXNSZXF1ZXN0Eg0KBWFmdGVyGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBSJhChpMaXN0UmVsZWFzZWRDbGFpbXNSZXNwb25zZRIuCghyZWxlYXNlZBgBIAMoCzIcLm53ZmwubWVuc2EudjEuUmVsZWFzZWRDbGFpbRITCgtuZXh0X2N1cnNvchgCIAEoCSKDAQoNUmVsZWFzZWRDbGFpbRISCgpyZXF1ZXN0X2lkGAEgASgJEi8KC3JlbGVhc2VkX2F0GAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCgRraW5kGAMgASgOMh8ubndmbC5tZW5zYS52MS5DbGFpbVJlbGVhc2VLaW5kKqoCChNWZXJpZmljYXRpb25PdXRjb21lEiQKIFZFUklGSUNBVElPTl9PVVRDT01FX1VOU1BFQ0lGSUVEEAASJwojVkVSSUZJQ0FUSU9OX09VVENPTUVfVkVSSUZJRURfTE9DQUwQARItCilWRVJJRklDQVRJT05fT1VUQ09NRV9WRVJJRklFRF9PVEhFUl9HUk9VUBACEiIKHlZFUklGSUNBVElPTl9PVVRDT01FX05PVF9GT1VORBADEh4KGlZFUklGSUNBVElPTl9PVVRDT01FX0VSUk9SEAQSJwojVkVSSUZJQ0FUSU9OX09VVENPTUVfRU1BSUxfTUlTTUFUQ0gQBRIoCiRWRVJJRklDQVRJT05fT1VUQ09NRV9EVVBMSUNBVEVfQ0xBSU0QBirAAQoQQ2xhaW1SZWxlYXNlS2luZBIiCh5DTEFJTV9SRUxFQVNFX0tJTkRfVU5TUEVDSUZJRUQQABIfChtDTEFJTV9SRUxFQVNFX0tJTkRfUkVKRUNURUQQARIfChtDTEFJTV9SRUxFQVNFX0tJTkRfUkVPUEVORUQQAhImCiJDTEFJTV9SRUxFQVNFX0tJTkRfQUNDT1VOVF9ERUxFVEVEEAMSHgoaQ0xBSU1fUkVMRUFTRV9LSU5EX0RFTEVURUQQBDL5AgoZTWVtYmVyc2hpcFZlcmlmaWVyU2VydmljZRKAAQoYTGlzdFBlbmRpbmdWZXJpZmljYXRpb25zEi4ubndmbC5tZW5zYS52MS5MaXN0UGVuZGluZ1ZlcmlmaWNhdGlvbnNSZXF1ZXN0Gi8ubndmbC5tZW5zYS52MS5MaXN0UGVuZGluZ1ZlcmlmaWNhdGlvbnNSZXNwb25zZSIDkAIBEmkKElJlcG9ydFZlcmlmaWNhdGlvbhIoLm53ZmwubWVuc2EudjEuUmVwb3J0VmVyaWZpY2F0aW9uUmVxdWVzdBopLm53ZmwubWVuc2EudjEuUmVwb3J0VmVyaWZpY2F0aW9uUmVzcG9uc2USbgoSTGlzdFJlbGVhc2VkQ2xhaW1zEigubndmbC5tZW5zYS52MS5MaXN0UmVsZWFzZWRDbGFpbXNSZXF1ZXN0GikubndmbC5tZW5zYS52MS5MaXN0UmVsZWFzZWRDbGFpbXNSZXNwb25zZSIDkAIBYgZwcm90bzM", [file_google_protobuf_timestamp]);
+  fileDesc("Cidud2ZsL21lbnNhL3YxL21lbWJlcnNoaXBfdmVyaWZpZXIucHJvdG8SDW53ZmwubWVuc2EudjEiNAofTGlzdFBlbmRpbmdWZXJpZmljYXRpb25zUmVxdWVzdBIRCglwYWdlX3NpemUYASABKAUiVwogTGlzdFBlbmRpbmdWZXJpZmljYXRpb25zUmVzcG9uc2USMwoHcGVuZGluZxgBIAMoCzIiLm53ZmwubWVuc2EudjEuUGVuZGluZ1ZlcmlmaWNhdGlvbiKMAQoTUGVuZGluZ1ZlcmlmaWNhdGlvbhISCgpyZXF1ZXN0X2lkGAEgASgJEhkKEW1lbWJlcnNoaXBfbnVtYmVyGAIgASgJEhEKCWxhc3RfbmFtZRgDIAEoCRINCgVlbWFpbBgEIAEoCRISCgpmaXJzdF9uYW1lGAUgASgJEhAKCGNoZWNrX2lkGAYgASgJIuMBChlSZXBvcnRWZXJpZmljYXRpb25SZXF1ZXN0EhIKCnJlcXVlc3RfaWQYASABKAkSMwoHb3V0Y29tZRgCIAEoDjIiLm53ZmwubWVuc2EudjEuVmVyaWZpY2F0aW9uT3V0Y29tZRIeChZjb25mbGljdGluZ19yZXF1ZXN0X2lkGAMgASgJEh8KEmZpcnN0X25hbWVfbWF0Y2hlZBgEIAEoCEgAiAEBEhMKC2xvY2FsX2dyb3VwGAUgASgJEhAKCGNoZWNrX2lkGAYgASgJQhUKE19maXJzdF9uYW1lX21hdGNoZWQiHAoaUmVwb3J0VmVyaWZpY2F0aW9uUmVzcG9uc2UiPQoZTGlzdFJlbGVhc2VkQ2xhaW1zUmVxdWVzdBINCgVhZnRlchgBIAEoCRIRCglwYWdlX3NpemUYAiABKAUiYQoaTGlzdFJlbGVhc2VkQ2xhaW1zUmVzcG9uc2USLgoIcmVsZWFzZWQYASADKAsyHC5ud2ZsLm1lbnNhLnYxLlJlbGVhc2VkQ2xhaW0SEwoLbmV4dF9jdXJzb3IYAiABKAkigwEKDVJlbGVhc2VkQ2xhaW0SEgoKcmVxdWVzdF9pZBgBIAEoCRIvCgtyZWxlYXNlZF9hdBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoEa2luZBgDIAEoDjIfLm53ZmwubWVuc2EudjEuQ2xhaW1SZWxlYXNlS2luZCqqAgoTVmVyaWZpY2F0aW9uT3V0Y29tZRIkCiBWRVJJRklDQVRJT05fT1VUQ09NRV9VTlNQRUNJRklFRBAAEicKI1ZFUklGSUNBVElPTl9PVVRDT01FX1ZFUklGSUVEX0xPQ0FMEAESLQopVkVSSUZJQ0FUSU9OX09VVENPTUVfVkVSSUZJRURfT1RIRVJfR1JPVVAQAhIiCh5WRVJJRklDQVRJT05fT1VUQ09NRV9OT1RfRk9VTkQQAxIeChpWRVJJRklDQVRJT05fT1VUQ09NRV9FUlJPUhAEEicKI1ZFUklGSUNBVElPTl9PVVRDT01FX0VNQUlMX01JU01BVENIEAUSKAokVkVSSUZJQ0FUSU9OX09VVENPTUVfRFVQTElDQVRFX0NMQUlNEAYqwAEKEENsYWltUmVsZWFzZUtpbmQSIgoeQ0xBSU1fUkVMRUFTRV9LSU5EX1VOU1BFQ0lGSUVEEAASHwobQ0xBSU1fUkVMRUFTRV9LSU5EX1JFSkVDVEVEEAESHwobQ0xBSU1fUkVMRUFTRV9LSU5EX1JFT1BFTkVEEAISJgoiQ0xBSU1fUkVMRUFTRV9LSU5EX0FDQ09VTlRfREVMRVRFRBADEh4KGkNMQUlNX1JFTEVBU0VfS0lORF9ERUxFVEVEEAQy+QIKGU1lbWJlcnNoaXBWZXJpZmllclNlcnZpY2USgAEKGExpc3RQZW5kaW5nVmVyaWZpY2F0aW9ucxIuLm53ZmwubWVuc2EudjEuTGlzdFBlbmRpbmdWZXJpZmljYXRpb25zUmVxdWVzdBovLm53ZmwubWVuc2EudjEuTGlzdFBlbmRpbmdWZXJpZmljYXRpb25zUmVzcG9uc2UiA5ACARJpChJSZXBvcnRWZXJpZmljYXRpb24SKC5ud2ZsLm1lbnNhLnYxLlJlcG9ydFZlcmlmaWNhdGlvblJlcXVlc3QaKS5ud2ZsLm1lbnNhLnYxLlJlcG9ydFZlcmlmaWNhdGlvblJlc3BvbnNlEm4KEkxpc3RSZWxlYXNlZENsYWltcxIoLm53ZmwubWVuc2EudjEuTGlzdFJlbGVhc2VkQ2xhaW1zUmVxdWVzdBopLm53ZmwubWVuc2EudjEuTGlzdFJlbGVhc2VkQ2xhaW1zUmVzcG9uc2UiA5ACAWIGcHJvdG8z", [file_google_protobuf_timestamp]);
 
 /**
  * @generated from message nwfl.mensa.v1.ListPendingVerificationsRequest
@@ -90,6 +90,14 @@ export type PendingVerification = Message<"nwfl.mensa.v1.PendingVerification"> &
    * @generated from field: string first_name = 5;
    */
   firstName: string;
+
+  /**
+   * The question's own id: send it back unchanged with the answer, and with
+   * every repeat of it. A UUID.
+   *
+   * @generated from field: string check_id = 6;
+   */
+  checkId: string;
 };
 
 /**
@@ -141,6 +149,14 @@ export type ReportVerificationRequest = Message<"nwfl.mensa.v1.ReportVerificatio
    * @generated from field: string local_group = 5;
    */
   localGroup: string;
+
+  /**
+   * PendingVerification.check_id of the question this answers, unchanged.
+   * Empty when the list gave none.
+   *
+   * @generated from field: string check_id = 6;
+   */
+  checkId: string;
 };
 
 /**
@@ -355,6 +371,11 @@ export const MembershipVerifierService: GenService<{
    * with the names as they are now; check it afresh (its own earlier claim on
    * its number is not a duplicate).
    *
+   * Each item is a question with its own id (check_id). A question not
+   * answered yet is listed again under the same id. A fresh check, or details
+   * changed since they were listed, are a new question under a new id, also
+   * for the same request id: check it afresh.
+   *
    * @generated from rpc nwfl.mensa.v1.MembershipVerifierService.ListPendingVerifications
    */
   listPendingVerifications: {
@@ -409,6 +430,23 @@ export const MembershipVerifierService: GenService<{
    *                        too, and its deletion appears in ListReleasedClaims
    *                        as DELETED.
    * An approval never releases a claim.
+   *
+   * With a check_id, the report answers the question of that id, whatever else
+   * was asked about the sign-up since:
+   *   the open question     recorded as said above.
+   *   an earlier question   kept as a late answer and answered OK: it confirms
+   *                         no name and changes neither the sign-up nor the
+   *                         account. Refused with FAILED_PRECONDITION once the
+   *                         sign-up is rejected or its record erased.
+   *   answered already      the same report again: OK, and nothing changes.
+   *                         Another one: FAILED_PRECONDITION.
+   *   not an id this service gave out for this sign-up
+   *                         INVALID_ARGUMENT, and nothing is recorded.
+   * Without a check_id the report is taken as the answer to the check that
+   * waits, until the service is set to require one (CHECK_ID_REQUIRED); then
+   * it is refused with INVALID_ARGUMENT, nothing is recorded, and the sign-up
+   * is still listed. After INVALID_ARGUMENT change no claim and do not send
+   * the same report again.
    *
    * @generated from rpc nwfl.mensa.v1.MembershipVerifierService.ReportVerification
    */

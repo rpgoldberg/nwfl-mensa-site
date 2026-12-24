@@ -111,7 +111,7 @@ describe.skipIf(!live)('search with 200 older issues', () => {
       const shas = copyShas();
       expect(await shas.warm(api.pool, () => Promise.resolve(true))).toBe(3 * ISSUES);
       const logger = createStructuredLogger({ sink: () => {} });
-      const server = await startServer({ host: '127.0.0.1', grpcPort: 0, healthPort: 0, db: api.pool, logger, copyShas: shas });
+      const server = await startServer({ host: '127.0.0.1', grpcPort: 0, healthPort: 0, db: api.pool, logger, copyShas: shas, checkIdRequired: false });
       try {
         const fresh = createClient(SearchService, createGrpcTransport({ baseUrl: `http://127.0.0.1:${server.grpcPort}` }));
         const first = await watch(() => fresh.search({ query: 'picnic', page: 10 }));
