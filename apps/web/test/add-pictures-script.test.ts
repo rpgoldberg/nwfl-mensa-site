@@ -53,6 +53,11 @@ describe('several pictures', () => {
     const always = answers(...Array.from({ length: WAITS + 1 }, () => busy));
     const gaveUp = await run([file('a')], always);
     expect(always).toHaveBeenCalledTimes(WAITS + 1);
+    // Soon at first, as most pictures take a few seconds; then more slowly, in all as long as the server gives one.
+    const waits = gaveUp.pause.mock.calls.map(([ms]: unknown[]) => Number(ms));
+    expect(waits[0]).toBeLessThanOrEqual(5_000);
+    expect(waits).toEqual([...waits].sort((a, b) => a - b));
+    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThanOrEqual(100_000);
     expect(gaveUp.shown[0]!.at(-1)).toBe(busy.text);
   });
 

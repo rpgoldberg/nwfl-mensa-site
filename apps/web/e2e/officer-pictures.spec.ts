@@ -15,9 +15,21 @@ const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'wcag2aaa'
 /** A drawing as a file, as large as a phone's; the site's usual limits stay for every other form. No two are alike. */
 const photo = (name: string, bytes = 3 * 1024 * 1024) => ({ name, mimeType: 'image/png', buffer: Buffer.concat([drawing(300, 200, [40, 110, 120]), randomBytes(bytes)]) });
 const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+/** From the end of the page, as a11y.spec.ts runs it: mid-page the phone's sticky bottom bar lies over controls, which axe counts as small targets. */
 async function axe(page: Page): Promise<string[]> {
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const result = await new AxeBuilder({ page }).withTags(TAGS).analyze();
   return result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+}
+/** The server takes one picture at a time, and other tests send theirs meanwhile: a page waits its turn, and so do these. */
+const TURN = 60_000;
+/** One picture sent as the form sends it, with no browser; its answer once it was taken. */
+async function post(page: Page, to: string, file: ReturnType<typeof photo>): Promise<number> {
+  let status = 0;
+  await expect
+    .poll(async () => (status = (await page.request.post(to, { multipart: { picture: file }, headers: { Origin: SITE_URL }, maxRedirects: 0 })).status()), { timeout: TURN })
+    .not.toBe(503);
+  return status;
 }
 const heading = (page: Page) => page.getByRole('heading', { level: 1 });
 
@@ -50,7 +62,7 @@ async function answer(page: Page, caption: string): Promise<void> {
 }
 
 test('an officer adds pictures, answers for each, sees them as visitors will and sends them; another officer approves', async ({ page, browser }) => {
-  test.slow();
+  test.setTimeout(240_000);
   await page.goto('/');
   await signIn(page, 'pictures-officer');
   const { title, at } = await newSet(page);
@@ -58,12 +70,12 @@ test('an officer adds pictures, answers for each, sees them as visitors will and
   const [first, second] = [photo('table.png'), photo('window.png')];
   await page.getByLabel('Choose your pictures').setInputFiles([first, second]);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: '2 of 2 added.' })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('status').filter({ hasText: '2 of 2 added.' })).toBeVisible({ timeout: 2 * TURN });
   for (const { name } of [first, second]) await expect(page.getByRole('listitem').filter({ hasText: name })).toContainText('Added');
   // The same file again: said, and there once.
   await page.getByLabel('Choose your pictures').setInputFiles([first]);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(page.getByRole('listitem').filter({ hasText: first.name })).toContainText('there');
+  await expect(page.getByRole('listitem').filter({ hasText: first.name })).toContainText('there', { timeout: TURN });
 
   await page.goto(at);
   await expect(heading(page)).toHaveText(title);
@@ -110,12 +122,13 @@ test('an officer adds pictures, answers for each, sees them as visitors will and
 });
 
 test('what one officer typed stays when another changed the set meanwhile', async ({ page }) => {
+  test.setTimeout(150_000);
   await page.goto('/');
   await signIn(page, 'pictures-officer');
   const { at } = await newSet(page);
   await page.getByLabel('Choose your pictures').setInputFiles([photo('one.png')]);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(page.getByRole('listitem').filter({ hasText: 'one.png' })).toContainText('Added', { timeout: 30_000 });
+  await expect(page.getByRole('listitem').filter({ hasText: 'one.png' })).toContainText('Added', { timeout: TURN });
   await page.goto(at);
   await page.getByRole('link', { name: /^Answer the questions/ }).click();
   const second = await page.context().newPage();
@@ -132,13 +145,17 @@ test('what one officer typed stays when another changed the set meanwhile', asyn
 test.describe('with no script', () => {
   test.use({ javaScriptEnabled: false });
   test('one picture at a time is sent, moved to and taken out again', async ({ page }) => {
+    test.setTimeout(150_000);
     await page.goto('/');
     await signIn(page, 'pictures-officer');
     const { at } = await newSet(page);
     for (const name of ['one.png', 'two.png']) {
-      await page.getByLabel('Choose a picture').setInputFiles(photo(name));
-      await page.getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(page.getByRole('status').filter({ hasText: 'Added. You can add another one' })).toBeVisible({ timeout: 30_000 });
+      // While another picture is under way the page says so, and the officer presses again.
+      await expect(async () => {
+        await page.getByLabel('Choose a picture').setInputFiles(photo(name));
+        await page.getByRole('button', { name: 'Send', exact: true }).click();
+        await expect(page.getByRole('status').filter({ hasText: 'Added. You can add another one' })).toBeVisible();
+      }).toPass({ timeout: TURN });
     }
     await page.goto(at);
     await expect(page.locator('.set-pictures > li')).toHaveCount(2);
@@ -151,6 +168,7 @@ test.describe('with no script', () => {
 });
 
 test('no other address takes a request as large as a picture, and the upload takes one from its officers alone', async ({ page, context }) => {
+  test.setTimeout(150_000);
   const large = { headers: { Origin: SITE_URL, 'Content-Type': 'application/x-www-form-urlencoded' }, data: `title=${'x'.repeat(65 * 1024)}`, maxRedirects: 0 };
   const file = { multipart: { picture: photo('large.png', 200 * 1024) }, headers: { Origin: SITE_URL }, maxRedirects: 0 };
   const upload = `${LIST}/c0e20000-0000-4000-8000-000000000003/add`;
@@ -163,7 +181,7 @@ test('no other address takes a request as large as a picture, and the upload tak
   for (const path of [set, `${set}/preview`, `${LIST}/new?form=0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20`, `${area}/news/new?form=0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20`, `${area}/approvals/${set.split('/').at(-1)}`]) {
     expect((await page.request.post(path, large)).status(), path).toBe(413);
   }
-  expect((await page.request.post(`${set}/add`, file)).status()).toBe(303);
+  expect(await post(page, `${set}/add`, photo('large.png', 200 * 1024))).toBe(303);
   // A set of another office: not theirs to add to.
   expect((await page.request.post(upload, file)).status()).toBe(404);
 });
@@ -203,14 +221,14 @@ test.describe('for every reader', () => {
     await page.getByRole('button', { name: 'Go on to the pictures' }).click();
     await expect(heading(page)).toHaveText('Add pictures');
     const at = new URL(page.url()).pathname.replace(/\/add$/, '');
-    await page.request.post(`${at}/add`, { multipart: { picture: photo('one.png', 90_000) }, headers: { Origin: SITE_URL } });
+    expect(await post(page, `${at}/add`, photo('one.png', 90_000))).toBe(303);
     await page.goto(at);
     const questions = await page.getByRole('link', { name: /^Answer the questions/ }).getAttribute('href');
     return [LIST, `${LIST}/new`, `${LIST}/rule`, `${at}/add`, at, `${at}?out=${questions!.split('/').at(-1)}`, questions!, `${at}/preview`];
   }
   for (const theme of THEMES) {
     test(`axe finds nothing in the ${theme} theme`, async ({ page, context, baseURL }) => {
-      test.slow();
+      test.setTimeout(240_000);
       await setPrefs(context, baseURL!, { theme });
       for (const path of await pages(page)) {
         await page.goto(path);
@@ -220,7 +238,7 @@ test.describe('for every reader', () => {
     });
   }
   test('at the largest text on a 320 px screen nothing scrolls sideways, and every button is large enough', async ({ page, context, baseURL }) => {
-    test.slow();
+    test.setTimeout(240_000);
     await page.setViewportSize({ width: 320, height: 640 });
     await setPrefs(context, baseURL!, { size: SIZES[6] });
     for (const path of await pages(page)) {

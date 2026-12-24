@@ -3,9 +3,9 @@
 // that says where it is, in the page's own words. Same-origin module (CSP script-src 'self'), loaded by that page alone.
 
 export const MOST = 10;
-/** How often a picture waits for another officer's, and how long each time. */
-export const WAITS = 5;
-const WAIT_MS = 20_000;
+/** How long a picture waits for another officer's, each time: soon at first, then more slowly. */
+const WAIT_MS = [4_000, 8_000, 16_000, 32_000, 45_000];
+export const WAITS = WAIT_MS.length;
 const LARGEST = 20 * 1024 * 1024;
 const UNKNOWN = { state: 'unknown', text: 'We could not confirm that this picture was added. Look at the set first. Sending it again never adds it twice.' };
 
@@ -49,7 +49,7 @@ export async function sendAll(files, { send, show, say, pause }) {
         line = await send(file, (part) => show(n, { state: 'sending', text: part < 1 ? `Sending, ${Math.floor(part * 100)} %` : 'Being prepared. This can take a minute.' }));
         if (line.state !== 'busy' || tries >= WAITS) break;
         show(n, { state: 'waiting', text: 'Another picture is being sent just now. Waiting for our turn.' });
-        await pause(WAIT_MS);
+        await pause(WAIT_MS[tries] ?? 0);
       }
     }
     show(n, line);
