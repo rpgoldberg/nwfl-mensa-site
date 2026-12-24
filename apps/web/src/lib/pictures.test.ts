@@ -175,7 +175,7 @@ describe('when there is no room', () => {
     await vi.waitFor(() => expect(may).toHaveBeenCalledTimes(1));
     free = true;
     expect((await response).status).toBe(200);
-    expect(may.mock.calls).toEqual([[BYTES.length], [BYTES.length]]);
+    expect(may.mock.calls).toEqual([[BYTES.length, 'pictures'], [BYTES.length, 'pictures']]);
     expect(d.room.held).toEqual({ reads: 0, bytes: BYTES.length });
   });
 
@@ -265,6 +265,40 @@ describe('the bytes of an answer', () => {
       await vi.waitFor(() => expect(room.held.bytes).toBe(0), { timeout: 5000 });
     } finally {
       socket.destroy();
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  it('of one address that takes none of them leave the pictures of everybody else room', async () => {
+    const room = new PictureRoom(PICTURE_LIMITS);
+    const size = 500_000;
+    const half: Api = (_i, _s, _a, { room: has }) => Promise.resolve(has(size) ? { kind: 'picture', info: { ...info, size }, bytes: Buffer.alloc(size) } : { kind: 'no_room', info: { ...info, size } });
+    const server = createSiteServer(
+      async (_req, res) => {
+        const response = await get(deps(half, { room, answer: res }));
+        res.writeHead(response.status, Object.fromEntries(response.headers));
+        res.end(Buffer.from(await response.arrayBuffer()));
+      },
+      { connections: { shares: true, log: () => undefined } },
+    );
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+    const from = (ip: string) => ({ 'l5d-client-id': 'cloudflared.nwfl-edge.serviceaccount.identity.linkerd.mesh.example', 'cf-connecting-ip': ip });
+    const idle = Array.from({ length: 30 }, () => {
+      const socket = net.connect(port, '127.0.0.1').on('error', () => undefined);
+      socket.pause();
+      socket.write(`GET /pictures/x HTTP/1.1\r\nHost: localhost\r\n${Object.entries(from('192.0.2.1')).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`);
+      return socket;
+    });
+    try {
+      // One address has as much as one picture of the largest size.
+      await vi.waitFor(() => expect(room.held.bytes).toBe(8 * size), { timeout: 3000 });
+      const others = await Promise.all(Array.from({ length: 6 }, (_, n) => fetch(`http://127.0.0.1:${port}/pictures/x`, { headers: from(`198.51.100.${n}`) }).then(async (r) => [r.status, (await r.arrayBuffer()).byteLength])));
+      expect(others).toEqual(Array(6).fill([200, size]));
+    } finally {
+      for (const socket of idle) socket.destroy();
       server.closeAllConnections();
       server.close();
     }

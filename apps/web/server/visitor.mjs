@@ -70,18 +70,19 @@ const MOST_ADDRESSES = 5_000;
 /**
  * active: requests in progress. forms: those of them that send a body. bytes: large answers not
  * yet taken, each at its whole size (connection-limit.mjs). files: those of them that are
- * no PDF. requests: new ones in
+ * no PDF. pictures: those that are event pictures, one of the largest size (src/lib/picture-room.ts has the total). requests: new ones in
  * ten seconds. A page is about 15 files, so a family, an office or a phone network behind one address can open
  * at least six pages at the same moment.
  */
-export const NAMED_SHARE = Object.freeze({ active: 120, forms: 10, bytes: 24 * MB, files: 12 * MB, requests: 400 });
-export const UNNAMED_SHARE = Object.freeze({ active: 16, forms: 4, bytes: 10 * MB, files: 6 * MB, requests: 100 });
+export const NAMED_SHARE = Object.freeze({ active: 120, forms: 10, bytes: 24 * MB, files: 12 * MB, pictures: 4 * MB, requests: 400 });
+export const UNNAMED_SHARE = Object.freeze({ active: 16, forms: 4, bytes: 10 * MB, files: 6 * MB, pictures: 4 * MB, requests: 100 });
 
-/** @typedef {{ bytes(n: number, file?: boolean): boolean, done(): void }} Place bytes: whether the visitor may have n more, of a file that is no PDF; done: the request is over. */
+/** @typedef {'files' | 'pictures'} Part a part of the share of bytes, with a limit of its own */
+/** @typedef {{ bytes(n: number, part?: Part): boolean, done(): void }} Place bytes: whether the visitor may have n more, in that part; done: the request is over. */
 
 /** Each visitor's count, in this process's memory. */
 export function visitorShares({ most = MOST_ADDRESSES } = {}) {
-  /** @type {Map<string, { active: number, forms: number, bytes: number, files: number, requests: number }>} */
+  /** @type {Map<string, { active: number, forms: number, bytes: number, files: number, pictures: number, requests: number }>} */
   const visitors = new Map();
   /** @type {NodeJS.Timeout | undefined} */
   let timer;
@@ -106,7 +107,7 @@ export function visitorShares({ most = MOST_ADDRESSES } = {}) {
       let visitor = visitors.get(key);
       if (visitor === undefined) {
         if (visitors.size >= most) makeRoom();
-        visitor = { active: 0, forms: 0, bytes: 0, files: 0, requests: 0 };
+        visitor = { active: 0, forms: 0, bytes: 0, files: 0, pictures: 0, requests: 0 };
         visitors.set(key, visitor);
         timer ??= setTimeout(sweep, WINDOW_MS).unref();
       }
@@ -116,16 +117,16 @@ export function visitorShares({ most = MOST_ADDRESSES } = {}) {
       v.active++;
       if (form) v.forms++;
       let mine = 0;
-      let mineFiles = 0;
+      const parts = { files: 0, pictures: 0 };
       let over = false;
       return {
-        bytes(n, file = false) {
-          if (v.bytes + n > share.bytes || (file && v.files + n > share.files)) return false;
+        bytes(n, part) {
+          if (v.bytes + n > share.bytes || (part && v[part] + n > share[part])) return false;
           v.bytes += n;
           mine += n;
-          if (file) {
-            v.files += n;
-            mineFiles += n;
+          if (part) {
+            v[part] += n;
+            parts[part] += n;
           }
           return true;
         },
@@ -135,7 +136,8 @@ export function visitorShares({ most = MOST_ADDRESSES } = {}) {
           v.active--;
           if (form) v.forms--;
           v.bytes -= mine;
-          v.files -= mineFiles;
+          v.files -= parts.files;
+          v.pictures -= parts.pictures;
         },
       };
     },
