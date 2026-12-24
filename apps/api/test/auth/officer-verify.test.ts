@@ -26,6 +26,7 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { type Api, insertId, startApi } from '../helpers/api.js';
 import { membersSpan, paragraph, publishItem, text } from '../helpers/content.js';
 import { live } from '../helpers/pg.js';
+import { openSets } from '../helpers/picture-sets.js';
 import { seedAccount } from '../helpers/standing.js';
 
 /** Every group with a power (groups.ts isPowerGroup), plus the enrolee group. */
@@ -108,6 +109,7 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     item = (await publishItem(api.pool, { slug: 'report', officeId: publications, title: 'Report', body: { blocks: [paragraph(text('Call 850-555-0143.'))] } })).itemId;
     await publishItem(api.pool, { slug: 'board-only', officeId: publications, visibility: 'officers', title: 'Board only', body: { blocks: [paragraph(text('For the board.'))] } });
     await publishItem(api.pool, { slug: 'members-note', officeId: publications, visibility: 'members', title: 'Members note', body: { blocks: [paragraph(membersSpan('Members only line.'))] } });
+    await openSets(api.db);
     pictureSet = (await api.client(ContentService).createItem({ kind: ContentKind.PICTURE_SET, officeId: publications, slug: 'ov-pictures', title: 'Pictures' }, as('verified'))).item!.id;
   });
 

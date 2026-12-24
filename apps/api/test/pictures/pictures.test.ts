@@ -1065,6 +1065,17 @@ describe.skipIf(!live)('PictureService: pictures', () => {
       }
     });
 
+    it('goes on for a draft that is there while sets are closed: it is still edited, and a picture in it taken down', async () => {
+      const item = await newSet();
+      const [first, second] = [(await add(item)).pictureId, (await add(item)).pictureId];
+      await openSets(api.db, false);
+      await save(item, [entry(second, { caption: 'Put right while closed' }), entry(first)]);
+      expect((await working(item)).pictures.map((p) => p.pictureId)).toEqual([second, first]);
+      await takeDown(first);
+      expect((await refusal(preview(first, OFFICER))).code).toBe(Code.NotFound);
+      await expect(preview(second, OFFICER)).resolves.toBeDefined();
+    });
+
     it('is refused to everyone else before the picture is looked for', async () => {
       const { pictureId } = await add(await newSet());
       for (const id of [pictureId, randomUUID()]) {

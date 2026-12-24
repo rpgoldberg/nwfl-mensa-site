@@ -85,7 +85,7 @@ import { NESTED_TOO_DEEPLY, parseMarkup } from './markup.js';
 import { REPLACED, setAside } from './replaced.js';
 import { asLf, refuseHidden } from './save-text.js';
 import { deriveForApproval, normalizeTree, referencedFiles, toProtoDocument } from './tree.js';
-import { PICTURE_SET, carryPictures, pictureSetHash, refuseSetPrint, refuseSetText, requireComplete } from '../pictures/set.js';
+import { PICTURE_SET, carryPictures, pictureSetHash, refuseSetPrint, refuseSetText, requireComplete, requireOpen } from '../pictures/set.js';
 import { bylineFor, itemHidden, slugFor } from './redact.js';
 import { loadLens } from '../redaction/lens.js';
 import { TENANT } from '../redaction/policy.js';
@@ -916,6 +916,7 @@ export function workflowHandlers(deps: WorkflowDeps): Partial<ServiceImpl<typeof
         if (office === undefined) throw invalid('unknown office');
         const { onBehalfOf } = requireOffice(caller, office.slug);
         if (newId !== null && (await madeBefore(client, caller, 'content_item', newId))) return { item: await officerItem(client, newId, caller), already: true };
+        if (kind === PICTURE_SET) await requireOpen(client);
         // The form is checked here; for a taken address (this instant's included) the unique rule decides, and the insert
         // adds nothing.
         if (!SLUG.test(request.slug)) throw invalid('a web address has small letters, digits and hyphens only, and is at most 100 characters');

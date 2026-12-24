@@ -62,6 +62,15 @@ export function refuseSetPrint(asked: { newsletter: boolean; email: boolean; edi
   if (asked.newsletter || asked.email || asked.editionId !== null || asked.printAsIs === true) throw invalid('a picture set goes to the website only, not to the newsletter or email');
 }
 
+/**
+ * No new set while sets are closed, not even a draft: a site from before the sets has no page for one. Whether they are
+ * open is held until this ends, so a closing waits for it. A set that is there already is read and withdrawn as ever.
+ */
+export async function requireOpen(client: TxClient): Promise<void> {
+  const open = (await client.query<{ open: boolean }>(`SELECT picture_sets_hold() AS open`)).rows[0]!.open;
+  if (!open) throw precondition('Picture sets are not open yet.');
+}
+
 /** `publishing`: a picture taken down since the approval is no reason to stop; it is shown to nobody. */
 export async function requireComplete(client: TxClient, version: { id: string; visibility: string }, publishing = false): Promise<void> {
   const open = (await client.query<{ open: boolean }>(`SELECT picture_sets_are_open() AS open`)).rows[0]!.open;
