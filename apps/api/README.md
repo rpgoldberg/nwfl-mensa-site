@@ -214,8 +214,8 @@ night. Then the store's list is compared with the database, and what the
 database does not know is deleted on the third night. When the list cannot be
 right, only the comparison stops, with one line at `error`, "the picture store
 was not compared", and the reason in `why`: `list`, `strangers`, `missing` or
-`shorter`. Then somebody has to look, above all after the database was put back
-from a backup; with `strangers` the line says how many and since which night.
+`shorter`. Then somebody has to look; with `strangers` the line says how many and
+since which night.
 
 `proto/nwfl/mensa/v1` holds the API: `EventService`, `ContentService`,
 `MembershipService`, `NewsletterService`, `MembershipVerifierService`,

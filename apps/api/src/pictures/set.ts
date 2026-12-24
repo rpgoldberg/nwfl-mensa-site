@@ -63,8 +63,8 @@ export function refuseSetPrint(asked: { newsletter: boolean; email: boolean; edi
 }
 
 /**
- * No new set while sets are closed, not even a draft: a site from before the sets has no page for one. Whether they are
- * open is held until this ends, so a closing waits for it. A set that is there already is read and withdrawn as ever.
+ * No new set while sets are closed, not even a draft. Whether they are open is held until this ends, so a closing waits
+ * for it. A set that is there already is read and withdrawn as ever.
  */
 export async function requireOpen(client: TxClient): Promise<void> {
   const open = (await client.query<{ open: boolean }>(`SELECT picture_sets_hold() AS open`)).rows[0]!.open;

@@ -17,9 +17,7 @@
 //               still or again there is deleted again, and an id nobody knows on
 //               the third night it is seen, two days after the first.
 //
-// Before anything is deleted by the comparison stand the brakes. A database put back
-// from a backup does not know its newest pictures, and a store can answer with too
-// little. So the comparison ends there when the list is no list, more than
+// The brakes: the comparison deletes nothing when the list is no list, more than
 // MAX_STRANGERS ids are unknown, more than a tenth of the pictures in use are
 // missing, or it is shorter than half of the last one. A picture that is in use is
 // never deleted, whatever the list says.

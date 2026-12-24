@@ -332,7 +332,7 @@ describe.skipIf(!live)('the nightly clearing', () => {
       expect(lines().at(-1)).toMatchObject({ level: 'error', msg: 'the picture store was not compared: its list cannot be right', why });
     };
 
-    it('deletes no stranger when more than ten are unknown, as after a database is put back', async () => {
+    it('deletes no stranger when more than ten are unknown', async () => {
       const { ids } = await published(12);
       await removed([ids[0]!]);
       for (let at = 0; at < 11; at += 1) await inStore(randomUUID());
