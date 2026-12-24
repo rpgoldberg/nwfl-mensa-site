@@ -22,6 +22,7 @@ import {
   VersionChanged,
 } from '../api/editor';
 import { editionLabel } from './issue';
+import { type Look, unconfirmed } from '../not-confirmed';
 
 type Field = (name: string) => string | undefined;
 
@@ -166,9 +167,12 @@ export function parseSignStep(field: Field): { ok: true; value: SignStep } | { o
   }
 }
 
+/** What each step does, for a page that cannot confirm it. */
+const STEP_DONE = { ask: 'asked for', told: 'recorded', aside: 'recorded', away: 'recorded', sign: 'signed off', back: 'sent back' } as const;
+
 export type SignOutcome =
   | { redirect: string }
-  | { status: number; notice?: string; signIn?: boolean; unavailable?: boolean; gone?: boolean; confirm?: SignConfirm };
+  | { status: number; notice?: string; look?: Look; signIn?: boolean; unavailable?: boolean; gone?: boolean; confirm?: SignConfirm };
 
 /** Runs one posted step of the sign page. Nothing is decided before the confirm step's own post. */
 export async function runSignStep(api: EditorApi, reader: Reader | undefined, editionId: string, field: Field): Promise<SignOutcome> {
@@ -200,7 +204,8 @@ export async function runSignStep(api: EditorApi, reader: Reader | undefined, ed
         return back('sent');
     }
   } catch (error) {
-    return refusal(error, 'Nothing was changed');
+    const look = { href: SIGN_LINKS.page(editionId), label: 'Look at the sign-off' };
+    return unconfirmed(error, look, STEP_DONE[value.step]) ?? refusal(error, 'Nothing was changed');
   }
 }
 
@@ -222,7 +227,8 @@ export async function runPublish(api: EditorApi, reader: Reader | undefined, edi
     await api.publishEdition(reader, editionId);
     return { redirect: `${SIGN_LINKS.publish(editionId)}?published=1` };
   } catch (error) {
-    return refusal(error, 'Nothing was published');
+    const look = { href: SIGN_LINKS.publish(editionId), label: 'Look at the issue' };
+    return unconfirmed(error, look, 'published') ?? refusal(error, 'Nothing was published');
   }
 }
 

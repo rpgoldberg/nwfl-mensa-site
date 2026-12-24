@@ -1,11 +1,15 @@
 // The OIDC client (W4): a confidential client using the authorization code
 // flow with PKCE S256, state and nonce, through openid-client, which checks
-// the ID token's signature, issuer, audience, expiry and nonce. The tokens it
+// the ID token's issuer, audience, expiry and nonce, and its signature against
+// the provider's key set (enableNonRepudiationChecks, in discover). The tokens it
 // returns stay on the server. The secret goes in the token request's body
 // (client_secret_post): Basic authentication URL-encodes the client id first
 // ("nwfl-site" becomes "nwfl%2Dsite"), which not every provider decodes.
 import * as client from 'openid-client';
 import type { AuthConfig } from '../../../server/auth-config.mjs';
+
+/** The API's rule too (apps/api/src/auth/jwt.ts): each with its own key type, RSA, P-256 or P-384, which openid-client matches. */
+const ALGORITHMS = ['RS256', 'ES256', 'ES384'];
 
 let discovered: { key: string; config: Promise<client.Configuration> } | undefined;
 
@@ -19,7 +23,10 @@ function discover(cfg: AuthConfig): Promise<client.Configuration> {
     const config = client
       .discovery(cfg.issuer, cfg.clientId, undefined, client.ClientSecretPost(cfg.clientSecret), {
         timeout: cfg.timeoutMs / 1000,
-        ...(cfg.allowInsecure ? { execute: [client.allowInsecureRequests] } : {}),
+        // The key set is read at the first sign-in, within the same timeout, and kept by the library for five
+        // minutes; for a key id it does not hold, a copy over a minute old is read again, once. When it cannot
+        // be read, the sign-in fails.
+        execute: [client.enableNonRepudiationChecks, ...(cfg.allowInsecure ? [client.allowInsecureRequests] : [])],
       })
       .catch((error: unknown) => {
         discovered = undefined;
@@ -31,12 +38,16 @@ function discover(cfg: AuthConfig): Promise<client.Configuration> {
 }
 
 /**
- * The ID token's algorithm is not one the held metadata lists: the provider's key has changed type since
- * the metadata was read (RS256 to ES384, say). openid-client says so in the error's cause.
+ * The provider has changed its key since we read about it: the ID token's algorithm is not one the held
+ * metadata lists (RS256 to ES384, say), or its key is not in the held key set.
  */
-function algorithmChanged(error: unknown): boolean {
-  return (error as { cause?: { cause?: { reason?: unknown } } }).cause?.cause?.reason === 'authorization server metadata';
+function keyChanged(error: unknown): boolean {
+  const { code, cause } = error as { code?: unknown; cause?: { cause?: { reason?: unknown } } };
+  return code === 'OAUTH_KEY_SELECTION_FAILED' || cause?.cause?.reason === 'authorization server metadata';
 }
+
+/** The algorithm an ID token names. openid-client has read this header by now. */
+const algorithmOf = (idToken: string): unknown => (JSON.parse(Buffer.from(idToken.split('.')[0] as string, 'base64url').toString()) as { alg?: unknown }).alg;
 
 /** For tests: read the metadata afresh. */
 export function forgetDiscovery(): void {
@@ -96,11 +107,12 @@ export async function finishSignIn(cfg: AuthConfig, responseUrl: URL, tx: Pick<S
       idTokenExpected: true,
     })
     .catch((error: unknown) => {
-      // This sign-in fails (its code is single-use); the next one reads the metadata again and works.
-      if (algorithmChanged(error)) discovered = undefined;
+      // This sign-in fails (its code is single-use); the next one reads the metadata and the keys again.
+      if (keyChanged(error)) discovered = undefined;
       throw error;
     });
-  // idTokenExpected: the grant fails without an ID token, so its claims are there.
+  // idTokenExpected: the grant fails without an ID token, so it and its claims are there.
+  if (!ALGORITHMS.includes(algorithmOf(response.id_token as string) as string)) throw new Error('unexpected ID token algorithm');
   const claims = response.claims() as client.IDToken;
   return {
     claims: { ...claims },

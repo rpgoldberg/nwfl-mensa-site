@@ -10,7 +10,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { SITE_URL } from './servers';
 import { openAccount, signIn, signOutButton } from './signin';
 import { ALL_PAGES } from './pages';
-import { ALL_NUMBERS, CHECK_FACTS, EARLIER_CLAIM, MEMBER_CHECKED_ON, MEMBER_PROFILE, QUEUE_IDS, SIGNUP_QUEUE, VET_CONFIRMS, VET_WARNINGS } from './stand-in';
+import { ALL_NUMBERS, CHECK_FACTS, EARLIER_CLAIM, MEMBER_CHECKED_ON, MEMBER_PROFILE, OTHER_NOTES, QUEUE_IDS, SIGNUP_QUEUE, VET_CONFIRMS, VET_WARNINGS } from './stand-in';
 
 const ACCOUNT = '/account';
 const QUEUE = '/officer-area/sign-ups';
@@ -204,7 +204,9 @@ test.describe('the approvers\' queue (D4)', () => {
       }
     }
     await expect(page.locator('.lead')).toHaveText('People who signed up and are waiting for member access. Approve a sign-up to give the account member access, or reject it.');
-    await expect(page.locator('main')).not.toContainText(/erase|never shown/i);
+    // What they typed is shown and kept, so nothing says it is not. A record is erased on another page only.
+    await expect(page.locator('main')).not.toContainText(/never shown|(is|are|then|be) erased/i);
+    await expect(page.locator('main').getByRole('button', { name: /erase/i })).toHaveCount(0);
     // Found in another local group: no Approve, only Reject, and words saying why.
     const other = cards.filter({ hasText: 'Harper Placeholder' });
     await expect(other.getByRole('button', { name: 'Approve' })).toHaveCount(0);
@@ -213,7 +215,7 @@ test.describe('the approvers\' queue (D4)', () => {
     // OFFICER-VERIFY, as the API switched on says it: another group's member approved as a guest, in words.
     const guest = cards.filter({ hasText: 'Lou Unlisted' });
     await expect(guest.getByRole('button', { name: 'Approve' })).toHaveCount(1);
-    await expect(guest).toContainText('Approving gives them guest member access: the public pages, and the events as members see them.');
+    await expect(guest).toContainText('If you approve, they can read everything our own members read. That includes older newsletters with members’ printed names, phone numbers and home addresses.');
     // An invited sign-up the check did not confirm: no Approve, only Reject, and words saying why.
     const unconfirmed = cards.filter({ hasText: 'Indy Unconfirmed' });
     await expect(unconfirmed.getByRole('button', { name: 'Approve' })).toHaveCount(0);
@@ -237,7 +239,11 @@ test.describe('the approvers\' queue (D4)', () => {
     await page.goto(QUEUE);
     const cardOf = (name: string) => page.locator('.signup-card').filter({ has: page.getByRole('heading', { level: 2, name, exact: true }) });
     const earlier = EARLIER_CLAIM['Drew Secondclaim'];
-    const section = cardOf('Drew Secondclaim').getByRole('region', { name: `The earlier claim (${earlier.name})` });
+    const section = cardOf('Drew Secondclaim').getByRole('region', { name: 'The earlier claim' });
+    // Never the display name alone: a person chooses it.
+    await expect(section).toContainText(`${earlier.name}${earlier.email}`);
+    // NAME-HISTORY: this approver also holds the Membership Officer's seat, so the confirmed name is given.
+    await expect(section).toContainText(`The name was changed after the membership check. The check confirmed the name ${earlier.confirmed}.`);
     for (const [label, value] of [['First name', earlier.first], ['Last name', earlier.last], ['Membership number', earlier.number]] as const) {
       await expect(section.locator('div').filter({ has: page.getByText(label, { exact: true }) }).locator('dd')).toHaveText(value);
     }
@@ -265,7 +271,7 @@ test.describe('the approvers\' queue (D4)', () => {
       await expect(box).toHaveAccessibleDescription(`Before approving: ${warning}`);
     }
     // No warning and no box on the others: a local match, another group, not checked.
-    for (const s of SIGNUP_QUEUE.filter((q) => !(q.name in VET_WARNINGS) && q.name !== 'Indy Unconfirmed')) {
+    for (const s of SIGNUP_QUEUE.filter((q) => !(q.name in VET_WARNINGS) && !OTHER_NOTES.includes(q.name))) {
       await expect(cardOf(s.name).getByRole('note')).toHaveCount(0);
       await expect(cardOf(s.name).getByRole('checkbox')).toHaveCount(0);
     }
@@ -291,17 +297,17 @@ test.describe('the approvers\' queue (D4)', () => {
     await expect(page).toHaveURL(`${SITE_URL}${QUEUE}?done=approved&request=${QUEUE_IDS['Dana Mismatch']}`);
     await expect(cardOf('Dana Mismatch')).toHaveCount(0);
     // A post without the box (no browser check at all) is refused by the API, and the page says why.
-    const drew = 'b1000000-0000-4000-8000-000000000006';
-    const refused = await post(page, QUEUE, { decision: 'approve', request: drew });
+    const eli = QUEUE_IDS['Eli Thirdclaim'];
+    const refused = await post(page, QUEUE, { decision: 'approve', request: eli });
     expect(refused.status()).toBe(409);
     expect(await refused.text()).toContain('Nothing was changed: tick the box by the warning to say you confirmed it, then approve.');
     await page.goto(QUEUE);
-    await expect(cardOf('Drew Secondclaim')).toHaveCount(1);
-    const done = await post(page, QUEUE, { decision: 'approve', request: drew, confirmed: 'yes' });
+    await expect(cardOf('Eli Thirdclaim')).toHaveCount(1);
+    const done = await post(page, QUEUE, { decision: 'approve', request: eli, confirmed: 'yes' });
     expect(done.status()).toBe(303);
-    expect(done.headers()['location']).toBe(`${QUEUE}?done=approved&request=${drew}`);
+    expect(done.headers()['location']).toBe(`${QUEUE}?done=approved&request=${eli}`);
     await page.goto(QUEUE);
-    await expect(cardOf('Drew Secondclaim')).toHaveCount(0);
+    await expect(cardOf('Eli Thirdclaim')).toHaveCount(0);
     // SITE-ERROR-CONFIRM: the same for a check that could not be completed or did not confirm the person, in the browser and posted without it.
     for (const name of ['Remy Incomplete', 'Kendall Sample'] as const) {
       const card = cardOf(name);
@@ -342,7 +348,7 @@ test.describe('the approvers\' queue (D4)', () => {
     await expect(card('Kendall Sample')).toHaveCount(0);
 
     await card('Blair Example').getByRole('button', { name: 'Approve' }).click();
-    await expect(page.getByRole('alert')).toHaveText('Nothing was changed: no one approves or rejects their own sign-up.');
+    await expect(page.getByRole('alert')).toHaveText('Nothing was changed: no one decides on their own sign-up, or on another with their own membership number.');
     await expect(card('Blair Example')).toHaveCount(1);
   });
 
@@ -430,7 +436,7 @@ test.describe('fix 1: a rejected sign-up (SHOULD-1)', () => {
     await signIn(page, 'turned-down');
     const res = await post(page, ACCOUNT, { firstName: 'Morgan', lastName: 'Fakename', membershipNumber: FAKE_NUMBER });
     expect(res.status()).toBe(409);
-    expect(await res.text()).toContain('A sign-up is already on file for this account.');
+    expect(await res.text()).toContain('Your sign-up was not sent: this account already has one on file.');
   });
 });
 
@@ -486,7 +492,7 @@ test.describe('OFFICER-VERIFY: an officer whose check waits confirms their membe
   test('the officer area sends an officer whose check waits to /account, from every page in it', async ({ page }) => {
     await page.goto('/');
     await signIn(page, 'officer-unverified');
-    for (const path of ['/officer-area', QUEUE, '/officer-area/news', '/officer-area/events']) {
+    for (const path of ['/officer-area', QUEUE, '/officer-area/news', '/officer-area/pictures', '/officer-area/events']) {
       const res = await page.request.get(`${SITE_URL}${path}`, { maxRedirects: 0 });
       expect(res.status(), path).toBe(303);
       expect(res.headers()['location']).toBe(ACCOUNT);
@@ -513,7 +519,8 @@ test.describe('OFFICER-VERIFY: an officer whose check waits confirms their membe
 
 test.describe('fix 1: the officer area admits each role, with only its own links', () => {
   const links = (page: Page) => page.locator('main .link-list a');
-  // EDITOR E3: "Write news" for everyone the editor admits (an officer, the Admin, the Webmaster).
+  // EDITOR E3: "Write news" for everyone the editor admits (an officer, the Admin, the Webmaster). No "Event pictures" for
+  // anybody while picture sets are closed, as they are here for each of these (e2e/officer-pictures.spec.ts has them open).
   // EDITOR E6: "Our events" for whom the events pages admit (an officer or the Admin): not a lone Webmaster.
   // EDITOR E4: "Approve news (N waiting)" for every reviewer; N is whatever other tests left waiting.
   const queue = /^Approve news \(\d+ waiting\)$/;

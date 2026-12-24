@@ -1,0 +1,209 @@
+// Progressive enhancement for adding event pictures. Without this file the page sends one picture and comes back. With it
+// up to ten may be chosen; they go one after the other, each a request of its own as the page's form is, and each has a line
+// that says where it is, in the page's own words. Same-origin module (CSP script-src 'self'), loaded by that page alone.
+
+export const MOST = 10;
+/**
+ * The site takes one picture at a time, so this asks whether the place is free before it sends one, and waits while it is
+ * not. It sends nothing without a clear yes. These are how long it waits between two questions, how often it asks, how often
+ * it sends when somebody was quicker, and how many questions in a row may stay without an answer.
+ */
+export const LOOK_MS = 3_000;
+export const LOOKS = 40;
+export const TRIES = 3;
+const SILENT = 3;
+const NO_ANSWER = { state: 'again', text: 'The site did not answer, so this picture was not sent. Try again in a minute.' };
+const ASKING = { state: 'waiting', text: 'The site does not answer just now. Asking again.' };
+const TURN = { state: 'waiting', text: 'Another picture is being sent just now. Waiting for our turn.' };
+const BUSY = { state: 'busy', text: 'Another picture is being sent just now. Try again in a minute.' };
+const LARGEST = 20 * 1024 * 1024;
+const UNKNOWN = { state: 'unknown', text: 'We could not confirm that this picture was added. Look at the set first. Sending it again never adds it twice.' };
+
+/** @typedef {{ state: string, text: string }} Line */
+
+/**
+ * The site's answer as a line. One that is not the page's own (the connection broke, the edge gave up) says nothing of
+ * the picture, so nothing is claimed.
+ *
+ * @param {number} status @param {string} body
+ * @returns {Line}
+ */
+export function wordsFor(status, body) {
+  try {
+    const said = JSON.parse(body);
+    if (status >= 200 && typeof said?.state === 'string' && typeof said.text === 'string') return { state: said.state, text: said.text };
+  } catch {
+    // Not the page's answer.
+  }
+  return UNKNOWN;
+}
+
+/**
+ * @param {readonly File[]} files
+ * @param {{ send(file: File, progress: (part: number) => void): Promise<Line>, ask(): Promise<Line>, show(n: number, line: Line): void, say(text: string): void, pause(ms: number): Promise<void> }} page
+ * @returns {Promise<string[]>} what became of each
+ */
+export async function sendAll(files, { send, ask, show, say, pause }) {
+  /** @type {string[]} */
+  const states = [];
+  files.forEach((_file, n) => show(n, { state: 'waiting', text: 'Waiting' }));
+  for (const [n, file] of files.entries()) {
+    /** @type {Line} */
+    let line;
+    if (states.includes('sign_in')) line = { state: 'not_sent', text: 'Not sent yet. Sign in again first.' };
+    else if (file.size > LARGEST) line = { state: 'problem', text: 'This file is larger than 20 MB, so it was not sent. Send a smaller copy of the picture.' };
+    else {
+      if (files.length > 1) say(`Sending picture ${n + 1} of ${files.length}.`);
+      let looks = 0;
+      const wait = async (/** @type {Line} */ why) => {
+        looks++;
+        show(n, why);
+        await pause(LOOK_MS);
+      };
+      /** Asks until there is something to go by: `free`, or why this picture cannot go now. */
+      const turn = async () => {
+        for (let silent = 0; ; ) {
+          const said = await ask();
+          silent = said.state === 'unclear' ? silent + 1 : 0;
+          if (silent >= SILENT) return NO_ANSWER;
+          if (said.state !== 'busy' && said.state !== 'unclear') return said;
+          if (looks >= LOOKS) return BUSY;
+          await wait(said.state === 'busy' ? TURN : ASKING);
+        }
+      };
+      for (let tries = 1; ; tries++) {
+        line = await turn();
+        if (line.state !== 'free') break;
+        show(n, { state: 'sending', text: 'Sending, 0 %' });
+        line = await send(file, (part) => show(n, { state: 'sending', text: part < 1 ? `Sending, ${Math.floor(part * 100)} %` : 'Being prepared. This can take a minute.' }));
+        if (line.state !== 'busy' || tries >= TRIES) break;
+        await wait(TURN);
+      }
+    }
+    show(n, line);
+    states.push(line.state);
+  }
+  const there = states.filter((state) => state === 'added' || state === 'already').length;
+  const rest = states.length - there;
+  say(`${there} of ${states.length} added.${rest === 0 ? '' : ` ${rest} ${rest === 1 ? 'needs' : 'need'} another look: see the list below.`}`);
+  return states;
+}
+
+/**
+ * One request, as the form would send it.
+ *
+ * @param {string} action @param {File} file @param {(part: number) => void} progress
+ * @returns {Promise<Line>}
+ */
+function post(action, file, progress) {
+  return new Promise((resolve) => {
+    const request = new XMLHttpRequest();
+    const form = new FormData();
+    form.append('picture', file);
+    request.open('POST', action);
+    request.setRequestHeader('Accept', 'application/json');
+    request.upload.onprogress = (event) => progress(event.lengthComputable ? Math.min(event.loaded / event.total, 0.99) : 0);
+    request.upload.onload = () => progress(1);
+    request.onloadend = () => resolve(wordsFor(request.status, request.responseText));
+    request.send(form);
+  });
+}
+
+/**
+ * The page's answer to whether a picture may come now: `free`, `busy`, or why not. `unclear` when it is not the page's own.
+ *
+ * @param {string} action
+ * @returns {Promise<Line>}
+ */
+async function askPage(action) {
+  try {
+    const answer = await fetch(action, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    const { state, text } = await answer.json();
+    if (typeof state === 'string') return { state, text: typeof text === 'string' ? text : '' };
+  } catch {
+    // No network, or another page.
+  }
+  return { state: 'unclear', text: '' };
+}
+
+/** @param {Document} doc */
+export function wireAddPictures(doc) {
+  const form = /** @type {HTMLFormElement | null} */ (doc.querySelector('[data-add-pictures]'));
+  const input = /** @type {HTMLInputElement | null} */ (form?.querySelector('input[type="file"]') ?? null);
+  const list = /** @type {HTMLElement | null} */ (form?.querySelector('[data-add-list]') ?? null);
+  const status = form?.querySelector('[data-add-status]');
+  const button = /** @type {HTMLButtonElement | null} */ (form?.querySelector('button[type="submit"]') ?? null);
+  const again = /** @type {HTMLButtonElement | null} */ (form?.querySelector('[data-add-again]') ?? null);
+  const signIn = /** @type {HTMLElement | null} */ (form?.querySelector('[data-add-sign-in]') ?? null);
+  if (!form || !input || !list || !status || !button || !again || !signIn) return;
+  input.multiple = true;
+  const label = form.querySelector('[data-many]');
+  if (label) label.textContent = label.getAttribute('data-many');
+  form.querySelector('[data-one]')?.setAttribute('hidden', '');
+  form.querySelector('[data-more]')?.removeAttribute('hidden');
+
+  let sending = false;
+  doc.defaultView?.addEventListener('beforeunload', (event) => {
+    if (sending) event.preventDefault();
+  });
+
+  /** @typedef {{ file: File, row: HTMLElement, text: HTMLElement }} Row */
+  /** Those that may still get there: not in the set, and not refused for what they are. @type {Row[]} */
+  let left = [];
+
+  /** Sends these and leaves the lines of the others as they are. @param {Row[]} rows */
+  const start = async (rows) => {
+    sending = true;
+    button.disabled = true;
+    input.disabled = true;
+    again.hidden = true;
+    signIn.hidden = true;
+    const states = await sendAll(rows.map(({ file }) => file), {
+      send: (file, progress) => post(form.action, file, progress),
+      ask: () => askPage(form.action),
+      show: (n, line) => {
+        const at = rows[n];
+        if (!at) return;
+        at.row.dataset['state'] = line.state;
+        at.text.textContent = line.text;
+      },
+      say: (text) => {
+        status.textContent = text;
+      },
+      pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    });
+    left = rows.filter((_row, n) => !['added', 'already', 'problem'].includes(states[n] ?? ''));
+    again.hidden = left.length === 0;
+    signIn.hidden = !states.includes('sign_in');
+    again.textContent = left.length === 1 ? `Send ${left[0]?.file.name} again` : `Send the other ${left.length} again`;
+    sending = false;
+    button.disabled = false;
+    input.disabled = false;
+    input.value = '';
+  };
+  again.addEventListener('click', () => void start(left));
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const chosen = [...(input.files ?? [])];
+    if (chosen.length === 0) {
+      status.textContent = 'Choose a picture first, then press Send.';
+      return;
+    }
+    const rows = chosen.slice(0, MOST).map((file) => {
+      const row = doc.createElement('li');
+      const name = doc.createElement('strong');
+      const text = doc.createElement('span');
+      name.textContent = file.name;
+      row.append(name, text);
+      return { file, row, text };
+    });
+    list.hidden = false;
+    list.replaceChildren(...rows.map(({ row }) => row));
+    void start(rows).then(() => {
+      if (chosen.length > MOST) status.textContent += ` You chose ${chosen.length}. Choose the other ${chosen.length - MOST} now and press Send again.`;
+    });
+  });
+}
+
+if (typeof document !== 'undefined') wireAddPictures(document);

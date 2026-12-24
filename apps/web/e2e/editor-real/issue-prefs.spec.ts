@@ -19,6 +19,7 @@ import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_
 import { as, content, freezeChecked, tokenFor } from './api';
 import { UUID, marker, person } from './helpers';
 import { EDITOR_REAL } from './servers';
+import { largestText } from '../words';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -94,6 +95,7 @@ const piece = (page: Page, title: string) => page.getByRole('group', { name: tit
 /** The page at 375 px and 1280 px, light and dark: axe 0, 18 px body, 44 px targets, no sideways scroll, the same controls. */
 async function accessible(browser: Browser, where: string, shot: string): Promise<void> {
   const { context, page } = await person(browser, 'editor');
+  expect.soft(await largestText(page, where)).toEqual([]);
   await page.goto(where);
   const controls: string[][] = [];
   for (const width of [375, 1280]) {

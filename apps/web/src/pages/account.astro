@@ -32,6 +32,7 @@
 // origin check refuses a cross-site post first; the body is capped and must be a form
 // (src/lib/form.ts). The forms tell themselves apart by a hidden "form" field. A typed number is
 // never given back in the form after a problem, nor logged (D6).
+import LookFirst from '../components/LookFirst.astro';
 import PasswordNote from '../components/PasswordNote.astro';
 import SignInLinks from '../components/SignInLinks.astro';
 import Unavailable from '../components/Unavailable.astro';
@@ -40,6 +41,7 @@ import { MembershipSignInAgain, type MyAccount, type OfficerCheckState, type Off
 import { markUnavailable, signInFirst } from '../lib/api/page';
 import { runtimeDeps } from '../lib/auth/flow';
 import { readForm } from '../lib/form';
+import { unconfirmed } from '../lib/not-confirmed';
 import {
   ACCOUNT_PATH,
   FRESH_CHECK_ASKED,
@@ -57,10 +59,12 @@ import {
   REJECTED_CONTACT,
   RETRY_REFUSED,
   RETRY_UNKNOWN,
+  SIGNUP_NOT_SENT,
   SIGNUP_REFUSED,
   type SignupErrors,
   accountView,
   adminContactHref,
+  checksLeftText,
   errorSummary,
   formatDay,
   freshCheckErrorSummary,
@@ -73,6 +77,7 @@ import {
   prefillFirstName,
   profileErrorSummary,
   retryOfForm,
+  signUpAgainText,
   standingText,
   triesLeftText,
 } from '../lib/signup';
@@ -108,6 +113,9 @@ let profileRefused: keyof typeof PROFILE_REFUSED | undefined;
 let recheckInvalid: { errors: ProfileErrors; values: ProfileForm } | undefined;
 let recheckRefused: keyof typeof FRESH_CHECK_REFUSED | undefined;
 let problem: 'sign-in' | 'unavailable' | undefined;
+/** A change that may have been made: the page below is read after it. */
+let unsure: ReturnType<typeof unconfirmed>;
+const LOOK = { href: HERE, label: 'Open your account page again' };
 const posted = Astro.request.method === 'POST';
 /** OFFICER-VERIFY: the caller's officer tools, as the API says (asked only for a sign-up from one who is not an enrolee). */
 const toolsOf = async (): Promise<OfficerToolsState> =>
@@ -140,7 +148,8 @@ if (posted) {
           profileRefused = error.reason;
           Astro.response.status = error.reason === 'invalid' ? 400 : 409;
         } else {
-          problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
+          unsure = unconfirmed(error, LOOK);
+        if (unsure === undefined) problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
         }
       }
     }
@@ -160,11 +169,16 @@ if (posted) {
         await api.submitSignup(reader, { ...names.value, membershipNumber: '' });
         return Astro.redirect(`${HERE}?asked=1`, 303);
       } catch (error) {
-        if (error instanceof SignupRefused) {
+        if (error instanceof ProfileRefused) {
+          // NAME-HISTORY: the names are another name, and today's changes are used.
+          recheckRefused = 'too_many';
+          Astro.response.status = 409;
+        } else if (error instanceof SignupRefused) {
           recheckRefused = error.reason;
           Astro.response.status = error.reason === 'invalid' ? 400 : 409;
         } else {
-          problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
+          unsure = unconfirmed(error, LOOK);
+        if (unsure === undefined) problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
         }
       }
     }
@@ -197,7 +211,8 @@ if (posted) {
         sentFor = formFor;
         Astro.response.status = error.reason === 'invalid' ? 400 : 409;
       } else {
-        problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
+        unsure = unconfirmed(error, LOOK);
+        if (unsure === undefined) problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
         unknown = retrying && problem === 'unavailable';
       }
     }
@@ -208,10 +223,12 @@ let account: MyAccount | undefined;
 let officerTools: OfficerToolsState = 'none';
 let officerCheck: OfficerCheckState | undefined;
 let signupTry: SignupTryInfo | undefined;
+let checksLeft: number | undefined;
+let maySignUpAgain: true | undefined;
 let loaded = false;
 if (api !== undefined && reader !== undefined) {
   try {
-    ({ account, officerTools, officerCheck, signupTry } = await api.getMyStanding(reader));
+    ({ account, officerTools, officerCheck, signupTry, checksLeft, maySignUpAgain } = await api.getMyStanding(reader));
     loaded = true;
   } catch (error) {
     problem ??= error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
@@ -219,9 +236,9 @@ if (api !== undefined && reader !== undefined) {
 } else {
   problem ??= api === undefined ? 'unavailable' : 'sign-in';
 }
-if (problem === 'unavailable') markUnavailable(Astro.response);
+if (problem === 'unavailable' || unsure !== undefined) markUnavailable(Astro.response);
 
-const view = loaded ? accountView(session, account, officerTools) : undefined;
+const view = loaded ? accountView(session, account, officerTools, maySignUpAgain) : undefined;
 const sent = !posted && Astro.url.searchParams.get('sent') === '1' && view === 'waiting' && signupTry === undefined;
 // SIGNUP-RETRY: the details may be sent again.
 const again = view === 'waiting' && signupTry?.state === 'not_confirmed' ? signupTry : undefined;
@@ -230,7 +247,8 @@ const showForm = view === 'form' || again !== undefined;
 const shownFor = again?.requestId ?? (view === 'form' ? 'first' : undefined);
 const outdated = view !== undefined && invalid !== undefined && sentFor !== shownFor;
 // One message that agrees with the page: wherever tries are spoken of, an old sign-up form is refused in the same words.
-const refusal = outdated ? RETRY_REFUSED.on_file : refused && (sentFor !== 'first' || signupTry !== undefined ? RETRY_REFUSED : SIGNUP_REFUSED)[refused];
+// "an officer will look at it" only while one will.
+const refusal = outdated ? RETRY_REFUSED.on_file : refused === 'on_file' && sentFor === 'first' && view !== undefined && view !== 'waiting' && view !== 'form' ? SIGNUP_NOT_SENT : refused && (sentFor !== 'first' || signupTry !== undefined ? RETRY_REFUSED : SIGNUP_REFUSED)[refused];
 const checked = account?.verifiedOn !== undefined && (view === 'member' || view === 'affiliate' || view === 'lapsed') ? formatDay(account.verifiedOn) : undefined;
 const errors = invalid?.errors ?? {};
 const problems = errorSummary(errors);
@@ -261,6 +279,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
   )}
   {problem === 'sign-in' && <PasswordNote />}
   {unknown && <p class="notice" role="alert">{RETRY_UNKNOWN} Before you send them again, <a href={HERE}>open this page again</a> to see where your sign-up stands.</p>}
+  {unsure && <p class="notice" role="alert">{unsure.notice} <LookFirst look={unsure.look} /></p>}
   {problem === 'unavailable' && !unknown && <Unavailable what="Your account" />}
   {refusal && <p class="notice" role="alert">{refusal}</p>}
   {profileRefused && <p class="notice" role="alert">{profileRefused === 'invalid' && nameLock ? nameKept(nameLock) : PROFILE_REFUSED[profileRefused]}</p>}
@@ -284,12 +303,13 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
 
   {showForm && (
     <>
-      {view === 'form' && <p class="lead">Welcome, {session.name}. To read the members' pages, tell us your name and your Mensa membership number. An external membership verification service confirms them, then an officer approves your account.</p>}
+      {view === 'form' && signUpAgainText(account) && <p class="lead">{signUpAgainText(account)}</p>}
+      {view === 'form' && !signUpAgainText(account) && <p class="lead">Welcome, {session.name}. To read the members' pages, tell us your name and your Mensa membership number. An external membership verification service confirms them, then an officer approves your account.</p>}
       {again && view === 'waiting' && (
         <>
           <p class="lead">{standingText(view, account, again)}</p>
           <p class="notice" role="note" data-tries-left><strong>{triesLeftText(again.triesLeft)}</strong> Check your names and your number against your Mensa membership card or renewal email, then send them again below.</p>
-          <p>If they are all correct, do not send them again. Please contact the club's <a href="/officers">Membership Officer</a>.</p>
+          <p>The email address you sign in with must also be the one Mensa has for you. If they are all correct, do not send them again. Please contact the club's <a href="/officers">Membership Officer</a>.</p>
         </>
       )}
       <p><a href="/privacy">What we keep about you, and who can see it</a></p>
@@ -412,6 +432,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
       {askAgain && profile && (
         <section aria-labelledby="recheck-title" data-fresh-check>
           <h2 id="recheck-title">Check my membership again</h2>
+          {checksLeft !== undefined && <p data-checks-left><strong>{checksLeftText(checksLeft)}</strong> After that, an officer has to help.</p>}
           {recheckProblems.length > 0 && (
             <>
               <section class="error-summary" aria-labelledby="recheck-error-title" tabindex="-1" data-error-summary>
@@ -475,7 +496,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
       {view === 'rejected' && <p>{contactBefore}<a href="/officers">Membership Officer</a>{contactAfter}</p>}
       {view === 'officer' && <p><a href="/officer-area">Go to the officer area</a></p>}
       <p><a href="/privacy">What we keep about you, and who can see it</a></p>
-      {(view === 'lapsed' || view === 'removed' || view === 'not-club') && <p>If you think this is a mistake, please <a href="/officers">contact an officer</a>.</p>}
+      {(view === 'removed' || view === 'lapsed' || view === 'not-club') && <p>If you think this is a mistake, please <a href="/officers">contact an officer</a>.</p>}
     </>
   )}
   <SignInLinks links={signInLinks} />

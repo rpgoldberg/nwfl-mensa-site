@@ -1,10 +1,12 @@
 // R15: request logging never logs request bodies. Officer-report text arrives
 // in request messages, so the access log records the method, the outcome and
 // the duration, and nothing the caller sent.
-import { Code, ConnectError, createClient } from '@connectrpc/connect';
+import { Code, ConnectError, type UnaryRequest, type UnaryResponse, createClient, createContextValues } from '@connectrpc/connect';
 import { createGrpcTransport } from '@connectrpc/connect-node';
 import type http2 from 'node:http2';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ConnectionLost } from '../../src/db/checkout.js';
+import { UNAVAILABLE } from '../../src/db/errors.js';
 import { Health } from '../../src/gen/grpc/health/v1/health_pb.js';
 import { healthRoutes } from '../../src/grpc/health.js';
 import { accessLogInterceptor, codeName, headersGetter, traceServerInterceptor } from '../../src/grpc/interceptors.js';
@@ -16,6 +18,34 @@ import { captureLogs, closeHard, listen } from '../helpers/servers.js';
 
 const CANARY = 'CANARY-officer-report-7f3a9c';
 const CALLER_TRACE = '4bf92f3577b34da6a3ce929d0e0e4736';
+
+describe('a database connection lost on the way through a stream', () => {
+  it('ends the stream as it ends a call with one answer; any other failure is left as it is', async () => {
+    const { lines, sink } = captureLogs();
+    const through = accessLogInterceptor(createStructuredLogger({ sink }));
+    const streamed = async (failure: Error): Promise<unknown> => {
+      // eslint-disable-next-line @typescript-eslint/require-await -- a stream that fails after its first message
+      const message = (async function* () {
+        yield 'first';
+        throw failure;
+      })();
+      const request = { service: { typeName: 'S' }, method: { name: 'M' }, contextValues: createContextValues() } as unknown as UnaryRequest;
+      const response = (await through(() => Promise.resolve({ stream: true, message } as unknown as UnaryResponse))(request)) as unknown as { message: AsyncIterable<string> };
+      const heard: string[] = [];
+      try {
+        for await (const one of response.message) heard.push(one);
+      } catch (error) {
+        expect(heard).toEqual(['first']);
+        return error;
+      }
+      return undefined;
+    };
+    expect(await streamed(new ConnectionLost('57P01'))).toMatchObject({ code: Code.Unavailable, rawMessage: UNAVAILABLE });
+    const other = new Error('something else');
+    expect(await streamed(other)).toBe(other);
+    expect(lines).toHaveLength(2);
+  });
+});
 
 describe('gRPC interceptors', () => {
   let telemetry: Telemetry;

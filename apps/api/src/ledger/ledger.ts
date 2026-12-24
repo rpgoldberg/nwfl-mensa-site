@@ -34,7 +34,7 @@ import pg from 'pg';
 import type { Audience } from '../auth/caller.js';
 import { onceReadable } from '../content/readable.js';
 import { setAside } from '../content/replaced.js';
-import { type ItemRow, itemQuery, publishedItem } from '../content/service.js';
+import { type ItemRow, itemQuery, publishedItems } from '../content/service.js';
 import type { Db } from '../db/pool.js';
 import { inTransaction } from '../db/tx.js';
 import { type ContentItem, ContentItemSchema } from '../gen/nwfl/mensa/v1/content_pb.js';
@@ -124,50 +124,78 @@ export interface ItemAsOf {
   withdrawnAt: string | null;
 }
 
-/** The slug the item had in that state: the loader changes it as it withdraws an issue it replaces, in one transaction. A live item's is as it stands. */
-const slugThen = async (db: Query, item: ItemRow, state: string): Promise<string> => (state === 'published' && item.state === 'withdrawn' ? (await setAside(db, item.id))?.slug : undefined) ?? item.slug;
+/**
+ * The slug the item had in that state: the loader changes it as it sets aside an issue it replaces, in one transaction,
+ * and the item's withdrawal is of that moment from then on. So any other state of a set-aside item, live or taken down
+ * by an officer before, is of the time before the change. A live item's slug is as it stands.
+ */
+const slugThen = async (db: Query, item: ItemRow, then: ItemAsOf): Promise<string> => {
+  const asItStands = item.state !== 'withdrawn' || (then.itemState === 'withdrawn' && then.withdrawnAt === item.withdrawn_at?.toISOString());
+  return (asItStands ? undefined : (await setAside(db, item.id))?.slug) ?? item.slug;
+};
 
 /** The published item this audience is given for the version: now, or as of a row's time. */
 export async function renderVersion(db: Query, versionId: string, audience: Audience, asOf?: ItemAsOf): Promise<Rendering> {
+  return (await renderVersions(db, [versionId], audience, asOf)).get(versionId) as Rendering;
+}
+
+/** renderVersion, for several versions at once, in the statements one takes (ARCH-SCALE): every version asked for is in the map. */
+export async function renderVersions(db: Query, versionIds: readonly string[], audience: Audience, asOf?: ItemAsOf): Promise<Map<string, Rendering>> {
   const query = itemQuery(audience, 'any');
   const current = asOf === undefined ? `AND i.live_version_id = v.id AND i.state IN ('published', 'withdrawn')` : '';
-  const { rows } = await db.query<ItemRow>(`${query.select} WHERE v.id = $1 AND ${asOf === undefined ? query.visible : onceReadable(audience)} ${current}`, [versionId]);
-  const found = rows[0];
-  const row: ItemRow | undefined =
-    found === undefined || asOf === undefined
+  const found = (
+    await db.query<ItemRow>(`${query.select} WHERE v.id = ANY($1::uuid[]) AND ${asOf === undefined ? query.visible : onceReadable(audience)} ${current}`, [[...new Set(versionIds)]])
+  ).rows;
+  const rows =
+    asOf === undefined
       ? found
       : asOf.itemState === null
-        ? undefined
-        : { ...found, slug: await slugThen(db, found, asOf.itemState), state: asOf.itemState, withdrawn_at: asOf.withdrawnAt === null ? null : new Date(asOf.withdrawnAt) };
-  const base = { v: 1, engine: TEXT_ENGINE, version_id: versionId };
-  if (row === undefined) return { output: null, withheld: 0, inputs: { ...base, item_state: null } };
+        ? []
+        : await Promise.all(
+            found.map(
+              async (row): Promise<ItemRow> => ({
+                ...row,
+                slug: await slugThen(db, row, asOf),
+                state: asOf.itemState as string,
+                withdrawn_at: asOf.withdrawnAt === null ? null : new Date(asOf.withdrawnAt),
+              }),
+            ),
+          );
+  const base = (versionId: string) => ({ v: 1, engine: TEXT_ENGINE, version_id: versionId });
+  const out = new Map<string, Rendering>(versionIds.map((id) => [id, { output: null, withheld: 0, inputs: { ...base(id), item_state: null } }]));
+  if (rows.length === 0) return out;
   const at = asOf?.at;
+  const items = rows.map((row) => row.id);
   const [lens, policy, marks] = await Promise.all([
-    loadLens(db, audience, { items: [row.id], versions: [row.version_id] }, { uniform: true, ...(at === undefined ? {} : { asOf: at }) }),
+    loadLens(db, audience, { items, versions: rows.map((row) => row.version_id) }, { uniform: true, ...(at === undefined ? {} : { asOf: at }) }),
     policySnapshot(db, audience, at),
-    db.query<{ id: string }>(`SELECT id FROM redaction_mark WHERE tenant_id = $1 AND content_item_id = $2 AND ${markActive(at, 3)} ORDER BY id`, [
-      TENANT,
-      row.id,
-      ...asOfArgs(at),
-    ]),
+    db.query<{ id: string; content_item_id: string }>(
+      `SELECT id, content_item_id FROM redaction_mark WHERE tenant_id = $1 AND content_item_id = ANY($2::uuid[]) AND ${markActive(at, 3)} ORDER BY id`,
+      [TENANT, items, ...asOfArgs(at)],
+    ),
   ]);
-  const item = await publishedItem(db, audience, row, lens);
-  const byline = row.state !== 'withdrawn' && row.on_behalf_of !== null && lens.action('member_name') !== 'show' ? 1 : 0;
-  return {
-    output: item === null ? null : sha256(toBinary(ContentItemSchema, item)),
-    item,
-    withheld: lens.withheld([subjectKey('content_item', row.id)]) + byline,
-    inputs: {
-      ...base,
-      item_id: row.id,
-      original_sha256: row.content_hash?.toString('hex') ?? null,
-      item_state: row.state,
-      withdrawn_at: row.withdrawn_at?.toISOString() ?? null,
-      marks: marks.rows.map((mark) => mark.id),
-      policy,
-      image: policy['image'],
-    },
-  };
+  const given = await publishedItems(db, audience, rows, lens);
+  const marksOf = Map.groupBy(marks.rows, (mark) => mark.content_item_id);
+  for (const row of rows) {
+    const item = given.get(row.version_id) ?? null;
+    const byline = row.state !== 'withdrawn' && row.on_behalf_of !== null && lens.action('member_name') !== 'show' ? 1 : 0;
+    out.set(row.version_id, {
+      output: item === null ? null : sha256(toBinary(ContentItemSchema, item)),
+      item,
+      withheld: lens.withheld([subjectKey('content_item', row.id)]) + byline,
+      inputs: {
+        ...base(row.version_id),
+        item_id: row.id,
+        original_sha256: row.content_hash?.toString('hex') ?? null,
+        item_state: row.state,
+        withdrawn_at: row.withdrawn_at?.toISOString() ?? null,
+        marks: (marksOf.get(row.id) ?? []).map((mark) => mark.id),
+        policy,
+        image: policy['image'],
+      },
+    });
+  }
+  return out;
 }
 
 /** What a file's copies are made with: the links' origin (LINK_ORIGIN's when absent) and the engine (this one's when absent). */

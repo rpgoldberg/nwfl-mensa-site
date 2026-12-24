@@ -7,17 +7,21 @@
 //
 // Not signed in: sign in first. Not an officer, the Admin or the Webmaster: the plain not-found page.
 // Holding no office: a plain line, 403. Astro's origin check refuses a cross-site post first.
+import LookFirst from '../../../components/LookFirst.astro';
 import PasswordNote from '../../../components/PasswordNote.astro';
 import Unavailable from '../../../components/Unavailable.astro';
 import Base from '../../../layouts/Base.astro';
-import { EditorRefused, NotAllowed, SignInAgain, editorAdmits, editorApi, editorReader } from '../../../lib/api/editor';
+import { AlreadyMade, EditorRefused, FormUsed, type EditorItem, NotAllowed, SignInAgain, editorAdmits, editorApi, editorReader } from '../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
+import { todayCentral } from '../../../lib/calendar';
 import { DAY_ONE_KINDS, TITLE_MAX, parseNewItem } from '../../../lib/editor/form';
 import { createWithSlug } from '../../../lib/editor/slug';
 import { KIND_WORDS } from '../../../lib/editor/status';
 import { EDIT_LINKS, type PostingOffice, officeName, postingOffices } from '../../../lib/editor/writer';
 import { readForm } from '../../../lib/form';
+import { USED_BEFORE, formAt, freshId, idIn, madeBefore, nextId, openForm, sameTexts } from '../../../lib/new-id';
+import { type Look, unconfirmed } from '../../../lib/not-confirmed';
 import { page } from '../../../lib/site';
 
 export const prerender = false;
@@ -31,6 +35,7 @@ const FIELD_ORDER = ['kind', 'office', 'title'] as const;
 const session = Astro.locals.session;
 if (!session) return signInFirst(SIGN_IN);
 if (!editorAdmits(session)) return Astro.rewrite('/404');
+if (Astro.request.method !== 'POST' && idIn(Astro.url) === undefined) return openForm(HERE);
 const p = page(HERE);
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
@@ -38,6 +43,10 @@ const api = editorApi();
 const { reader } = editorReader(session, runtimeDeps());
 let problem: 'sign-in' | 'unavailable' | 'not-allowed' | undefined;
 let refused: string | undefined;
+let notice: string | undefined;
+let look: Look | undefined;
+/** The new item's id, in the form's address, so a form sent twice makes one draft. */
+let newId = idIn(Astro.url) ?? freshId();
 let offices: PostingOffice[] = [];
 if (api === undefined) problem = 'unavailable';
 else {
@@ -64,11 +73,26 @@ if (Astro.request.method === 'POST' && problem === undefined && offices.length >
   } else {
     const { kind, officeId, title } = parsed.value;
     try {
-      const item = await createWithSlug(title, (slug) => api.createItem(reader, { kind, officeId, slug, title }));
+      const item = await createWithSlug(title, (slug) => api.createItem(reader, { kind, officeId, slug, title, newId }));
       return Astro.redirect(EDIT_LINKS.edit(item.id), 303);
     } catch (error) {
       values = { kind, office: officeId, title };
+      const unsure = unconfirmed(error, { href: EDIT_LINKS.list, label: 'Look at Our news', note: 'If it is not there, press the button again: it will not be made twice.' });
       if (error instanceof SignInAgain) problem = 'sign-in';
+      else if (error instanceof AlreadyMade) {
+        const made = error.made as EditorItem;
+        const madeTitle = (made.working ?? made.live)?.title ?? '';
+        // The form holds only these three: a draft anyone has worked on since, or one sent on, is not this one sent twice.
+        const { state, working } = made;
+        const untouched = state === 'draft' && working?.status === 'draft' && working.number === 1 && working.markup === '' && !working.markupWithheld && working.summary === '';
+        if (untouched && made.kind === kind && made.officeId === officeId && sameTexts([[title, madeTitle]])) return Astro.redirect(`${EDIT_LINKS.edit(made.id)}?made=already`, 303);
+        notice = madeBefore(madeTitle, 'item');
+        look = { href: EDIT_LINKS.edit(made.id), label: 'Open that item' };
+        newId = nextId(newId, session.sub, todayCentral(new Date()), values);
+      } else if (error instanceof FormUsed) {
+        notice = USED_BEFORE;
+        newId = nextId(newId, session.sub, todayCentral(new Date()), values);
+      } else if (unsure !== undefined) ({ notice, look } = unsure);
       else if (error instanceof NotAllowed) problem = 'not-allowed';
       else if (error instanceof EditorRefused) refused = error.reason;
       else problem = 'unavailable';
@@ -79,6 +103,10 @@ if (problem === 'unavailable') markUnavailable(Astro.response);
 else if (problem === undefined && offices.length === 0) Astro.response.status = 403;
 else if (problem === 'not-allowed') Astro.response.status = 403;
 else if (refused !== undefined) Astro.response.status = 400;
+else if (notice !== undefined) {
+  if (Astro.request.method === 'POST' && look?.href === EDIT_LINKS.list) markUnavailable(Astro.response);
+  else Astro.response.status = 409;
+}
 
 const listed = FIELD_ORDER.filter((field) => errors[field] !== undefined).map((field) => ({ field: field === 'kind' ? `kind-${DAY_ONE_KINDS[0]}` : field === 'office' ? `office-${offices[0]?.id}` : field, text: errors[field] as string }));
 const chosenOffice = offices.length === 1 ? offices[0] : offices.find((o) => o.id === values.office);
@@ -90,6 +118,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
   {problem === 'sign-in' && <PasswordNote />}
   {problem === 'unavailable' && <Unavailable what="Writing news" />}
   {problem === 'not-allowed' && <p class="notice" role="alert">You cannot post as that office. Choose one of yours.</p>}
+  {notice && <p class="notice" role="alert">{notice} <LookFirst look={look} /></p>}
   {refused !== undefined && <p class="notice" role="alert">It was not made: {refused}</p>}
   {problem !== 'unavailable' && offices.length === 0 && (
     <p class="lead">You hold no office that writes news, so there is nothing here for you to write. If you think you should, ask the Webmaster.</p>
@@ -106,7 +135,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
     </>
   )}
   {offices.length > 0 && (
-    <form method="post" action={HERE} class="rule-form editor-form" novalidate>
+    <form method="post" action={formAt(HERE, newId)} class="rule-form editor-form" novalidate>
       <fieldset aria-describedby={describedBy(errors['kind'] && 'kind-error')}>
         <legend>What is it?</legend>
         {errors['kind'] && <p class="error" id="kind-error">Problem: {errors['kind']}</p>}

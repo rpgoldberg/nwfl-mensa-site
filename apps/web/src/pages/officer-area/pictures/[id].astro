@@ -1,0 +1,148 @@
+---
+// One picture set: its pictures, large, in their order, with what each still lacks in the API's own sentences, each a link to
+// its question. Move a picture earlier or later, take it out of the draft (asked once more first): plain buttons, no script.
+// Every change sends the whole draft with the version this page showed (src/lib/editor/picture-set.ts).
+// Not signed in: sign in first. Not an officer, no such set, or a set of an office the person does not hold: not found.
+import NotSavedNote from '../../../components/NotSavedNote.astro';
+import PasswordNote from '../../../components/PasswordNote.astro';
+import Unavailable from '../../../components/Unavailable.astro';
+import Base from '../../../layouts/Base.astro';
+import { editorAdmits, editorApi, editorReader } from '../../../lib/api/editor';
+import { officerPicturesApi } from '../../../lib/api/officer-pictures';
+import { markUnavailable, signInFirst } from '../../../lib/api/page';
+import { runtimeDeps } from '../../../lib/auth/flow';
+import { SET_MAX } from '../../../lib/editor/add-picture-limits';
+import { questionId, questionOf } from '../../../lib/editor/picture-facts';
+import { PICTURE_LINKS, SETS_CLOSED } from '../../../lib/editor/picture-links';
+import { type NotSaved, changedSince, hadRunOut, nothingDone, notSaved, openSet } from '../../../lib/editor/picture-page';
+import { goneText } from '../../../lib/editor/picture-removal';
+import { moved, without } from '../../../lib/editor/picture-set';
+import { statusOf } from '../../../lib/editor/status';
+import { readForm } from '../../../lib/form';
+
+export const prerender = false;
+
+const id = Astro.params.id ?? '';
+const HERE = PICTURE_LINKS.set(id);
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+const session = Astro.locals.session;
+// A button pressed after the session ended: the page says on the way back that nothing came of it.
+if (!session) return signInFirst(Astro.request.method === 'POST' ? `/sign-in?return=${encodeURIComponent(`${HERE}?done=not`)}` : SIGN_IN);
+if (!editorAdmits(session)) return Astro.rewrite('/404');
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+const post = Astro.request.method === 'POST';
+const pictures = officerPicturesApi();
+const { reader } = editorReader(session, runtimeDeps());
+const opened = await openSet({ editor: editorApi(), pictures, reader }, session, id);
+if (opened.view === 'not_found') return Astro.rewrite('/404');
+let failed: NotSaved | undefined;
+if (post) {
+  const read = await readForm(Astro.request, 2 * 1024);
+  if (!read.ok) return new Response(read.status === 413 ? 'Too large.' : 'Send the form.', { status: read.status, headers: read.status === 413 ? { Connection: 'close' } : {} });
+  if (opened.view === 'set') {
+    const [action, picture] = [read.field('do'), read.field('picture') ?? ''];
+    const entries = action === 'earlier' ? moved(opened.version, picture, -1) : action === 'later' ? moved(opened.version, picture, 1) : action === 'out' ? without(opened.version, picture) : undefined;
+    if (read.field('base') !== opened.base || entries === undefined) failed = changedSince(id);
+    else {
+      try {
+        await pictures!.save(reader!, id, opened.base, entries);
+        return Astro.redirect(action === 'out' ? `${HERE}?done=out` : `${HERE}?done=moved#picture-${picture}`, 303);
+      } catch (error) {
+        failed = notSaved(error, id);
+      }
+    }
+    Astro.response.status = failed.status;
+  } else {
+    failed = nothingDone(opened.view, 'changed');
+    Astro.response.status = failed.status;
+  }
+}
+if (opened.view === 'unavailable') markUnavailable(Astro.response);
+const done = post ? undefined : Astro.url.searchParams.get('done');
+/** The picture the officer is asked about once more before it leaves the draft. */
+const asked = post ? undefined : Astro.url.searchParams.get('out');
+const title = opened.view === 'set' ? opened.title : 'Event pictures';
+const all = opened.view === 'set' ? opened.version.pictures : [];
+const status = opened.view === 'set' ? statusOf(opened.item) : undefined;
+const nameOf = (n: number, caption: string | undefined) => `Picture ${n + 1}${caption ? `: ${caption}` : ''}`;
+const leaving = all.findIndex((p) => p.pictureId === asked);
+---
+<Base path={HERE} title={title} description="One set of event pictures, and what is still missing.">
+  <h1 class="set-title">{title}</h1>
+  {opened.view !== 'set' && <NotSavedNote what={failed} here={HERE} />}
+  {opened.view === 'sign_in' && !failed && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>}
+  {opened.view === 'sign_in' && !failed && <PasswordNote />}
+  {opened.view === 'unavailable' && <Unavailable what="This set of pictures" />}
+  {opened.view === 'set' && status && (
+    <>
+      <p class="set-status"><span class={`chip ${status.tone}`}>{status.label}</span></p>
+      {opened.item.working?.sendBackNote && <p class="notice words" role="note"><b>Sent back with a note:</b> {opened.item.working.sendBackNote}</p>}
+      {!opened.open && <p class="notice" role="note">{SETS_CLOSED}</p>}
+      <NotSavedNote what={failed} here={HERE} />
+      {done === 'not' && <p class="notice" role="status">{hadRunOut('nothing was changed')}</p>}
+      {done === 'sent' && <p class="notice" role="status">Sent for approval. Another officer looks at it now. You will find it here.</p>}
+      {done === 'moved' && <p class="notice" role="status">Moved.</p>}
+      {done === 'out' && <p class="notice" role="status">Taken out of this set.</p>}
+      {done === 'saved' && <p class="notice" role="status">Your answers are saved.</p>}
+      {opened.item.working?.status === 'ready' && <p class="notice" role="note">It is waiting for approval. If you change something, it goes back to being a draft: send it again after.</p>}
+      {opened.item.working?.status === 'cleared' && <p class="notice" role="note">It is approved. If you change something, it needs approving again.</p>}
+      {leaving >= 0 && (
+        <section class="notice" aria-labelledby="out-title">
+          <h2 id="out-title">Take {nameOf(leaving, undefined).toLowerCase()} out of this set?</h2>
+          <p>It leaves only this draft. What visitors see now does not change. To bring it back later, you may have to send it again.</p>
+          <form method="post" action={HERE}>
+          <input type="hidden" name="base" value={opened.base} />
+          <input type="hidden" name="picture" value={asked} />
+          <div class="btns">
+            <button class="button" type="submit" name="do" value="out">Yes, take it out of this draft</button>
+            <a class="button button--secondary" href={HERE}>No, keep it</a>
+          </div>
+          </form>
+        </section>
+      )}
+      {all.length < SET_MAX && <p class="writer-start"><a class="button button--wide" href={PICTURE_LINKS.add(id)}>{all.length === 0 ? 'Add the first pictures' : 'Add pictures'}</a></p>}
+      {all.length > 0 && (
+        <ol class="set-pictures">
+          {all.map((p, n) => {
+            const name = nameOf(n, undefined);
+            const questions = PICTURE_LINKS.picture(id, p.pictureId);
+            return (
+              <li class="card" id={`picture-${p.pictureId}`}>
+                <h2>{name}<span class="muted"> of {all.length}</span></h2>
+                {p.removed
+                  ? <p class="notice" role="note">{goneText(p, opened.roster)}</p>
+                  : <img class="set-pictures__shot" src={PICTURE_LINKS.copy(id, p.pictureId, '512')} srcset={`${PICTURE_LINKS.copy(id, p.pictureId, '512')} 512w, ${PICTURE_LINKS.copy(id, p.pictureId, '1024')} 1024w`} sizes="(min-width: 48rem) 40rem, 92vw" width={p.width || 4} height={p.height || 3} alt={p.facts?.altText || `${name}, not described yet`} loading={n === 0 ? undefined : 'lazy'} decoding="async" />}
+                {p.facts?.caption && <p class="words"><b>{p.facts.caption}</b></p>}
+                {!p.removed && (p.problems.length === 0
+                  ? <p class="set-pictures__done">Nothing is missing.</p>
+                  : (
+                    <>
+                      <p><b>Still missing:</b></p>
+                      <ul>
+                        {p.problems.map((text) => <li>{questionOf(text) ? <a href={`${questions}#${questionId(questionOf(text)!)}`}>{text}</a> : text}</li>)}
+                      </ul>
+                    </>
+                  ))}
+                {!p.removed && <p><a class="button" href={questions}>Answer the questions<span class="visually-hidden"> about {name.toLowerCase()}</span></a></p>}
+                {!p.removed && all.length > 1 && (
+                  <form method="post" action={HERE} class="btns">
+                    <input type="hidden" name="base" value={opened.base} />
+                    <input type="hidden" name="picture" value={p.pictureId} />
+                    {n > 0 && <button class="button button--secondary" type="submit" name="do" value="earlier">Move up<span class="visually-hidden"> {name.toLowerCase()}</span></button>}
+                    {n < all.length - 1 && <button class="button button--secondary" type="submit" name="do" value="later">Move down<span class="visually-hidden"> {name.toLowerCase()}</span></button>}
+                  </form>
+                )}
+                <p class="set-pictures__out"><a href={`${HERE}?out=${p.pictureId}#out-title`}>Take {name.toLowerCase()} out of this set</a> <span class="hint">Only from this draft.</span></p>
+                {!p.removed && <p class="set-pictures__down"><a href={PICTURE_LINKS.takeDown(p.pictureId, id)}>Take {name.toLowerCase()} down</a> <span class="hint">From the site, for good.</span></p>}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      {opened.version.problems.length > 0 && <ul>{opened.version.problems.map((text) => <li>{text}</li>)}</ul>}
+      {all.length > 0 && <p class="writer-start"><a class="button button--wide" href={PICTURE_LINKS.preview(id)}>See it as visitors will, and send it</a></p>}
+    </>
+  )}
+  <p><a href={PICTURE_LINKS.list}>Back to Event pictures</a></p>
+</Base>

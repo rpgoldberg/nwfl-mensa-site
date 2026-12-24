@@ -16,6 +16,7 @@
 // and nothing is saved. An event the person's sign-in reads held back does not open (a save would write
 // the gaps over the text). Astro's origin check refuses a cross-site post first.
 import EventForm from '../../../components/EventForm.astro';
+import LookFirst from '../../../components/LookFirst.astro';
 import PasswordNote from '../../../components/PasswordNote.astro';
 import StatusChip from '../../../components/StatusChip.astro';
 import Unavailable from '../../../components/Unavailable.astro';
@@ -50,6 +51,8 @@ import {
   venueChoices,
 } from '../../../lib/editor/events';
 import { readForm } from '../../../lib/form';
+import { MADE_ONCE } from '../../../lib/new-id';
+import { type Look, unconfirmed } from '../../../lib/not-confirmed';
 
 export const prerender = false;
 
@@ -69,6 +72,7 @@ let seriesTitle: string | undefined;
 let values: EventValues | undefined;
 let errors: FieldErrors = {};
 let notice: string | undefined;
+let look: Look | undefined;
 let venues: VenueChoice[] = [];
 const deps = runtimeDeps();
 const today = todayCentral(new Date());
@@ -128,7 +132,11 @@ if (Astro.request.method === 'POST' && view === 'sign-in') {
       const review = urlReview(before, saved);
       return Astro.redirect(`${editPathOf(saved.id)}?saved=1${review.held.length > 0 ? '&held=1' : ''}`, 303);
     } catch (error) {
-      if (error instanceof ApiNotFound) {
+      const unsure = unconfirmed(error, { href: HERE, label: 'Look at this event' });
+      if (unsure !== undefined) {
+        ({ notice, look } = unsure);
+        markUnavailable(Astro.response);
+      } else if (error instanceof ApiNotFound) {
         view = 'gone';
         Astro.response.status = 404;
       } else if (error instanceof SignInAgain) {
@@ -155,6 +163,7 @@ if (view === 'unavailable') markUnavailable(Astro.response);
 if (values === undefined && event !== undefined) values = valuesOf(event);
 
 const saved = view === 'edit' && Astro.request.method === 'GET' && Astro.url.searchParams.get('saved') === '1';
+const already = view === 'edit' && Astro.request.method === 'GET' && Astro.url.searchParams.get('saved') === 'already';
 const held = saved && Astro.url.searchParams.get('held') === '1';
 const problems = problemSummary(errors);
 const title = event?.title || 'An event';
@@ -197,7 +206,8 @@ const pageTitle = view === 'edit' && event !== undefined ? `Change: ${event.titl
       </div>
       {saved && <p class="notice" role="status">Saved. The public calendar shows the change now. <a href={eventPath(event.id)}>See it on the calendar</a>.</p>}
       {held && <p class="notice" role="status">A new web address shows as "details to follow" until a reviewer checks it.</p>}
-      {notice && <p class="notice" role="alert">{notice}</p>}
+      {notice && <p class="notice" role="alert">{notice} <LookFirst look={look} /></p>}
+      {already && <p class="notice" role="status">{MADE_ONCE}</p>}
       {problems.length > 0 && (
         <>
           <section class="error-summary" aria-labelledby="error-summary-title" tabindex="-1" data-error-summary>

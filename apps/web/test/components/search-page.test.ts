@@ -10,11 +10,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ContentKind, ContentService, ItemVisibility } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { SearchService } from '../../src/gen/nwfl/mensa/v1/search_pb.js';
 import { PASSWORD_NOTE } from '../../src/lib/auth/password-note';
-import { LAPSED_NOTE } from '../../src/lib/search';
 import News from '../../src/pages/news.astro';
 import Search from '../../src/pages/search.astro';
 
 const FILE = 'f0000000-0000-4000-8000-000000000010';
+const RUN_OUT = 'Your sign-in has run out.';
 const START = '';
 const STOP = '';
 const issue = (page: number, snippet = `the ${START}picnic${STOP} is on`) => ({ hit: { case: 'issuePage' as const, value: { fileId: FILE, issueLabel: 'Pensa Mensa, March 2019', page, snippet } } });
@@ -239,43 +239,42 @@ describe('/search', () => {
     }
   });
 
-  it('tells a reader whose sign-in has lapsed that only the public copies were searched, with Sign in again back to /search alone', async () => {
+  it('tells a reader whose sign-in has lapsed that it has run out, with Sign in again back to /search alone', async () => {
     auth.lapsed = true;
     try {
       const html = await (await get('?q=spring+picnic')).text();
-      const note = /<p class="notice" role="note">([^<]*)<a href="([^"]*)">Sign in again<\/a>([^<]*)<\/p>/.exec(html);
+      const note = /<p class="notice run-out" role="note">([^<]*)<a href="([^"]*)">Sign in again<\/a>([^<]*)<\/p>/.exec(html);
       expect(note?.[2]).toBe('/sign-in?return=%2Fsearch&amp;again=1');
-      expect(text(note?.[0] ?? '').replace(/&#39;/g, "'").trim()).toBe(`${LAPSED_NOTE.lead} Sign in again ${LAPSED_NOTE.rest}`);
+      expect(text(note?.[0] ?? '').replace(/&#39;/g, "'").trim()).toBe(`${RUN_OUT} Sign in again to see members' pages.`);
       expect(text(html)).toContain(PASSWORD_NOTE.lead);
       expect(auth.backs).toEqual(['/search']);
       // The way back holds no words. (The header's own Sign in returns to /search alone too: its own test, below.)
       expect(html.match(/href="\/sign-in[^"]*again=1"/g)).toEqual(['href="/sign-in?return=%2Fsearch&amp;again=1"']);
-      expect(await (await get('?q=zebra')).text()).toContain(LAPSED_NOTE.lead);
-      // Nothing was searched for the form alone or a refused query: no word about copies.
-      expect(await (await get('')).text()).not.toContain(LAPSED_NOTE.lead);
-      expect(await (await get('?q=a')).text()).not.toContain(LAPSED_NOTE.lead);
+      expect(await (await get('?q=zebra')).text()).toContain(RUN_OUT);
+      // Nothing was searched for the form alone or a refused query: no word about it.
+      expect(await (await get('')).text()).not.toContain(RUN_OUT);
+      expect(await (await get('?q=a')).text()).not.toContain(RUN_OUT);
     } finally {
       auth.lapsed = false;
     }
-    expect(await (await get('?q=spring+picnic')).text()).not.toContain(LAPSED_NOTE.lead);
+    expect(await (await get('?q=spring+picnic')).text()).not.toContain(RUN_OUT);
   });
 
-  it('tells a reader whose token the API refuses that members-only reading is not available, as /news does, on results and on none', async () => {
-    const REFUSED = 'Members-only reading is not available for this sign-in. <a href="/help">Ask for help</a>.';
+  it('tells a reader whose token the API refuses the same, on results and on none', async () => {
     auth.reader = { bearer: 'refused.token', enrolee: true };
     try {
       const found = await (await get('?q=spring+picnic')).text();
-      expect(found).toContain(`<p class="notice" role="note">${REFUSED}</p>`);
+      expect(found.split(RUN_OUT)).toHaveLength(2);
       // The public's answer is still shown.
       expect(found).toMatch(/<h2 id="results-title"[^>]*>2 results<\/h2>/);
       expect(asked.slice(-2).map((a) => a.authorization)).toEqual(['Bearer refused.token', null]);
-      expect(await (await get('?q=zebra')).text()).toContain(REFUSED);
+      expect(await (await get('?q=zebra')).text()).toContain(RUN_OUT);
       auth.reader = { bearer: 'member.token', enrolee: true };
-      expect(await (await get('?q=spring+picnic')).text()).not.toContain('Members-only reading is not available');
+      expect(await (await get('?q=spring+picnic')).text()).not.toContain(RUN_OUT);
     } finally {
       auth.reader = undefined;
     }
-    expect(await (await get('?q=spring+picnic')).text()).not.toContain('Members-only reading is not available');
+    expect(await (await get('?q=spring+picnic')).text()).not.toContain(RUN_OUT);
   });
 
   it("gives the header's Sign in and Aa controls /search alone to return to, never the words", async () => {

@@ -26,7 +26,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf';
 import type { ReadFileResponseSchema } from '../gen/nwfl/mensa/v1/content_pb.js';
 import { loadLens } from '../redaction/lens.js';
 import { subjectKey } from '../redaction/render.js';
-import { type ReadResult, inputsFor, readPdf } from '../pdf/store.js';
+import { type ReadResult, inputsFor, inputsForFiles, readPdf } from '../pdf/store.js';
 import { calendarSource } from '../events/service.js';
 import { type StructuredLogger, createStructuredLogger } from '../platform/logger.js';
 import { proofPdf } from '../render/proof-jobs.js';
@@ -59,22 +59,36 @@ export function fileName(title: string | null, id: string): string {
 
 /** The file's title as this audience sees it, or null when the audience may not have the file. */
 export async function servableFile(db: Query, fileId: string, audience: Audience): Promise<{ title: string | null } | null> {
-  const { rows } = await db.query<{ item_id: string | null; version_id: string | null; title: string | null; on_behalf_of: string | null; edition_title: string | null }>(
-    `SELECT i.id AS item_id, v.id AS version_id, v.title, v.on_behalf_of, e.title AS edition_title
+  const file = (await servableFiles(db, [fileId], audience)).get(fileId);
+  return file === undefined ? null : { title: file.title() };
+}
+
+/**
+ * servableFile, for several files at once, in the statements one file takes (ARCH-SCALE); a file the audience may not have
+ * is not in the map. A title is put through the lens only when it is asked for: a search checks some hundred files and
+ * names ten, and reading a title for every mark on an issue is most of the work.
+ */
+export async function servableFiles(db: Query, fileIds: readonly string[], audience: Audience): Promise<Map<string, { title: () => string | null }>> {
+  const { rows } = await db.query<{ file_id: string; item_id: string | null; version_id: string | null; title: string | null; on_behalf_of: string | null; edition_title: string | null }>(
+    `SELECT f.id AS file_id, i.id AS item_id, v.id AS version_id, v.title, v.on_behalf_of, e.title AS edition_title
      FROM stored_file f
      LEFT JOIN content_version v ON v.id = f.version_id
      LEFT JOIN content_item i ON i.live_version_id = v.id AND i.state = 'published' AND ${readable(audience)}
      LEFT JOIN edition e ON e.id = f.edition_id AND e.status = 'published'
-     WHERE f.id = $1 AND f.mime_type = 'application/pdf' AND (i.id IS NOT NULL OR e.id IS NOT NULL)`,
-    [fileId],
+     WHERE f.id = ANY($1::uuid[]) AND f.mime_type = 'application/pdf' AND (i.id IS NOT NULL OR e.id IS NOT NULL)`,
+    [[...new Set(fileIds)]],
   );
-  const row = rows[0];
-  const items = row?.item_id ? [row.item_id] : [];
-  const lens = await loadLens(db, audience, { items, versions: row?.version_id ? [row.version_id] : [] }, { uniform: true });
-  if (row === undefined) return null;
-  if (row.item_id === null) return { title: row.edition_title };
-  if (itemHidden({ id: row.item_id, on_behalf_of: row.on_behalf_of }, row.version_id as string, lens)) return null;
-  return { title: lens.text(row.title as string, [subjectKey('content_item', row.item_id)]) };
+  const named = (ids: ReadonlyArray<string | null>): string[] => [...new Set(ids.filter((id) => id !== null))];
+  const lens = await loadLens(db, audience, { items: named(rows.map((row) => row.item_id)), versions: named(rows.map((row) => row.version_id)) }, { uniform: true });
+  const out = new Map<string, { title: () => string | null }>();
+  for (const row of rows) {
+    if (row.item_id === null) out.set(row.file_id, { title: () => row.edition_title });
+    else if (!itemHidden({ id: row.item_id, on_behalf_of: row.on_behalf_of }, row.version_id as string, lens)) {
+      const subject = subjectKey('content_item', row.item_id);
+      out.set(row.file_id, { title: () => lens.text(row.title as string, [subject]) });
+    }
+  }
+  return out;
 }
 
 /**
@@ -89,6 +103,12 @@ export async function servedInputs(db: Query, fileId: string, audience: Audience
   if (inputs === null || inputs.kind === 'hidden') return { kind: 'none' };
   if (inputs.kind === 'original') return inputs;
   return { kind: 'copy', hash: inputs.hash, quotes: inputs.request.quotes };
+}
+
+/** The key of the copy this audience is served for each file now, for the files it is served a copy of (servedInputs, several at once). */
+export async function servedCopies(db: Query, fileIds: readonly string[], audience: Audience): Promise<Map<string, Buffer>> {
+  const inputs = await inputsForFiles(db, fileIds, audience);
+  return new Map([...inputs].flatMap(([id, given]) => (given.kind === 'copy' ? [[id, given.hash] as const] : [])));
 }
 
 export interface FileDeps {

@@ -60,7 +60,15 @@ describe.skipIf(!live)('schema after PROFILE-ERASE (0036)', () => {
   };
   const decide = (id: string, decision: 'approved' | 'rejected') =>
     app.query(`UPDATE signup_request SET decision = $2, decided_at = now(), decided_by_sub = 'officer-1' WHERE id = $1`, [id, decision]);
+  /** One number, one member (0050): whoever an earlier test approved on this number is given another. */
+  const free = async (number: string): Promise<void> => {
+    await owner.query(`ALTER TABLE signup_request DISABLE TRIGGER USER`);
+    await owner.query(`UPDATE signup_request SET membership_number = $2 WHERE decision = 'approved' AND membership_number = $1`, [number, String((spare += 1))]);
+    await owner.query(`ALTER TABLE signup_request ENABLE TRIGGER USER`);
+  };
+  let spare = 880_000_000;
   const approved = async (sub: string, number = '1234567'): Promise<string> => {
+    await free(number);
     const id = await signup(sub, number);
     await decide(id, 'approved');
     await app.query(`UPDATE member_account SET status = 'member', approved_by_sub = 'officer-1', approved_at = now(), verified_on = current_date WHERE sub = $1`, [sub]);
@@ -621,7 +629,7 @@ describe.skipIf(!live)('schema after PROFILE-ERASE (0036)', () => {
         (
           await one<{ rest: unknown }>(
             `SELECT to_jsonb(s) - ARRAY['first_name', 'last_name', 'membership_number', 'first_name_matched', 'local_group', 'recheck_requested_at',
-                                        'recheck_outcome', 'recheck_first_name_matched', 'recheck_local_group'] AS rest FROM signup_request s WHERE id = $1`,
+                                        'recheck_outcome', 'recheck_first_name_matched', 'recheck_local_group', 'names_confirmed'] AS rest FROM signup_request s WHERE id = $1`,
             [key],
           )
         ).rest;
@@ -631,6 +639,8 @@ describe.skipIf(!live)('schema after PROFILE-ERASE (0036)', () => {
       expect(await answers(earlier)).toEqual({ verification: 'verified_other_group', confirmed: true, ...NO_ANSWERS });
       expect([await typed(earlier), await typed(id)]).toEqual([NO_PROFILE, NO_PROFILE]);
       expect([await rest(earlier), await rest(id)]).toEqual(before);
+      // NAME-HISTORY (0047): with no name left, none is confirmed.
+      expect(await one(`SELECT names_confirmed AS c FROM signup_request WHERE id = $1`, [id])).toEqual({ c: false });
     });
 
     it('takes a fresh check held for an approver (an email mismatch) with its answers', async () => {

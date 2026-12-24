@@ -19,6 +19,7 @@ import { Area, EventCategory, type EventOccurrence, type EventSeries, type Event
 import { DETAIL_MAX, EVENTS_PATH, type EventOffices, TITLE_MAX, VISIBILITY_CHOICES, type EventVisibilityName, editPathOf, isoDate, readTime } from './events';
 import { RecurrenceError, expand, parseRule } from './recurrence';
 import { Duplicate } from '../api/editor';
+import { sameTexts } from '../new-id';
 import { slugFromTitle } from './slug';
 
 export const SERIES_PATH = `${EVENTS_PATH}/series`;
@@ -516,6 +517,23 @@ export async function saveWithSeriesSlug<T>(title: string, save: (slug: string) 
 }
 
 export type SeriesRequest = MessageInitShape<typeof EventSeriesSchema>;
+
+/** Whether a new series, as the form sends it, is the one stored: nothing was changed between two sends. */
+export function sameSeries(sent: SeriesRequest, stored: EventSeries): boolean {
+  const day = (d: SeriesRequest['startsOn']) => `${d?.year}-${d?.month}-${d?.day}`;
+  const time = (t: SeriesRequest['defaultStart']) => (t === undefined ? '' : `${t.hours ?? 0}:${t.minutes ?? 0}`);
+  return (
+    sameTexts([[sent.title, stored.title], [sent.description, stored.description], [sent.recurrence, stored.recurrence], [sent.cadenceLabel, stored.cadenceLabel]]) &&
+    day(sent.startsOn) === day(stored.startsOn) &&
+    time(sent.defaultStart) === time(stored.defaultStart) &&
+    (sent.defaultVenueId ?? '') === stored.defaultVenueId &&
+    (sent.defaultDurationMinutes ?? 0) === stored.defaultDurationMinutes &&
+    sent.area === stored.area &&
+    sent.category === stored.category &&
+    sent.visibility === stored.visibility &&
+    sent.hostOfficeId === stored.hostOfficeId
+  );
+}
 
 /** What SaveSeries is sent: the series by its id (empty for a new one), with its slug and host office. */
 export function seriesRequest(input: SeriesInput, keep: { id?: string; slug: string; hostOfficeId: string }): SeriesRequest {

@@ -4,14 +4,15 @@
 //   - every members-only answer is private, no-store, so no members' copy is ever in a cache to clear
 //     (the members copy in /read, its PDF bytes, /account, the Officer area and /news signed in);
 //   - the site keeps nothing in the browser's storage (no localStorage, sessionStorage, IndexedDB,
-//     Cache Storage or service worker), so "storage" had nothing to clear. A change that stores
-//     anything fails here, and must bring back the "storage" directive with it.
+//     Cache Storage or service worker) but an officer's unsent text and answers in the tab, which the
+//     page drops as Sign out is pressed (public/scripts/tab-copies.js). A change that stores anything
+//     else fails here, and must see to its own clearing.
 // With JavaScript on, as the installed app runs, and a tap on a phone.
 import { expect, test, type Page } from '@playwright/test';
 import { MEMBERS_COPY } from '../src/lib/reader';
 import { IDP_ORIGIN } from './servers';
-import { accountButton, banner, openAccount, signIn } from './signin';
-import { NEWSLETTER } from './stand-in';
+import { accountButton, banner, openAccount, signIn, signOutButton } from './signin';
+import { NEWSLETTER, REVIEW } from './stand-in';
 
 const MEMBERS_ID = NEWSLETTER.issues[0]!.membersPdf;
 
@@ -60,6 +61,59 @@ test('the site keeps nothing in the browser’s storage, even after a member rea
     serviceWorkers: 'serviceWorker' in navigator ? (await navigator.serviceWorker.getRegistrations()).length : 0,
   }));
   expect(kept).toEqual({ localStorage: 0, sessionStorage: 0, indexedDB: 0, cacheStorage: 0, serviceWorkers: 0 });
+});
+
+/** The names of what the tab keeps of an officer's typing. */
+const keptNames = (page: Page) => page.evaluate(() => Object.keys(sessionStorage).filter((name) => /^nwfl-(draft|review):/.test(name)));
+const noteField = (page: Page) => page.getByRole('textbox', { name: 'Note for the writer' });
+
+/** Signed in as `login`, with a note typed on the review page and a text typed in the editor, neither saved; the item's id. */
+async function typedBoth(page: Page, login: 'officer' | 'webmaster'): Promise<string> {
+  await page.goto('/');
+  await signIn(page, login);
+  await page.goto('/officer-area/news/new');
+  await page.getByRole('radio', { name: 'Announcement', exact: true }).check();
+  await page.getByRole('textbox', { name: 'Title', exact: true }).fill(`Unsent ${test.info().project.name} ${Date.now().toString(36)}`);
+  await page.getByRole('button', { name: 'Create draft' }).click();
+  await expect(page).toHaveURL(/\/officer-area\/news\/[0-9a-f-]{36}/);
+  const id = /[0-9a-f-]{36}/.exec(page.url())![0];
+  await page.goto(`/officer-area/approvals/${REVIEW.links.id}`);
+  await noteField(page).fill('A note nobody has sent');
+  await page.goto(`/officer-area/news/${id}`);
+  await page.getByRole('textbox', { name: 'The text', exact: true }).fill('A text nobody has saved');
+  expect(await keptNames(page)).toHaveLength(2);
+  return id;
+}
+
+test('an officer’s unsent text and answers go from the tab as they press Sign out', async ({ page }) => {
+  await typedBoth(page, 'officer');
+  // The editor asks before unsent text is left; the officer goes on.
+  page.on('dialog', (dialog) => void dialog.accept());
+  await (await signOutButton(page)).click();
+  await expect(page.locator('h1')).toHaveText('Sign out of the provider?');
+  await page.getByRole('button', { name: 'Yes, sign me out' }).click();
+  await expect(page).toHaveURL(/\/signed-out$/);
+  expect(await keptNames(page)).toEqual([]);
+});
+
+test('after a sign-in that ran out, the same officer finds the text again; another officer in the tab finds nothing', async ({ page, context }) => {
+  const id = await typedBoth(page, 'officer');
+  page.on('dialog', (dialog) => void dialog.accept());
+  await context.clearCookies();
+  await page.goto('/about');
+  expect(await keptNames(page)).toHaveLength(2);
+  await signIn(page, 'officer');
+  await page.goto(`/officer-area/approvals/${REVIEW.links.id}`);
+  await expect(noteField(page)).toHaveValue('A note nobody has sent');
+  await page.goto(`/officer-area/news/${id}`);
+  await expect(page.getByRole('region', { name: 'Text you had not saved' })).toBeVisible();
+
+  await context.clearCookies();
+  await page.goto('/about');
+  await signIn(page, 'webmaster');
+  await page.goto(`/officer-area/approvals/${REVIEW.links.id}`);
+  await expect(noteField(page)).toHaveValue('');
+  expect(await keptNames(page)).toEqual([]);
 });
 
 test('Sign out, tapped with JavaScript on, goes on at once: no Clear-Site-Data on the way, the provider’s session ended', async ({ page, isMobile, browserName }) => {

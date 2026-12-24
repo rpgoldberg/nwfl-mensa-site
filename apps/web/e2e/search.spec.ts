@@ -242,13 +242,13 @@ test.describe('a search', () => {
     expect(new Set(backs)).toEqual(new Set(['/search']));
   });
 
-  test('tells a reader whose sign-in has lapsed that only the public copies were searched, and how to sign in again', async ({ page }) => {
+  test('tells a reader whose sign-in has lapsed that it has run out, and how to sign in again', async ({ page }) => {
     await page.goto('/');
     await signIn(page, 'lapsed');
     await page.goto('/search?q=picnic');
     await expect(hits(page).first()).toContainText('From the public copy:');
-    const note = page.getByRole('main').getByRole('note').filter({ hasText: 'Your sign-in has expired' });
-    await expect(note).toHaveText("Your sign-in has expired, so only the public copies were searched. Sign in again to search the members' copies too.");
+    const note = page.getByRole('main').getByRole('note').filter({ hasText: 'Your sign-in has run out' });
+    await expect(note).toHaveText("Your sign-in has run out. Sign in again to see members' pages.");
     // Back to /search alone: the words never go to the sign-in, nor on to the identity provider.
     await expect(note.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', '/sign-in?return=%2Fsearch&again=1');
     // A member signed in and current is told nothing of the kind.
@@ -256,7 +256,7 @@ test.describe('a search', () => {
     await page.goto('/');
     await signIn(page, 'member');
     await page.goto('/search?q=picnic');
-    await expect(page.getByText('Your sign-in has expired')).toHaveCount(0);
+    await expect(page.getByText('Your sign-in has run out')).toHaveCount(0);
   });
 
   test('says what is true when no result on a page can be opened here, and Next still leads on', async ({ page }) => {
@@ -303,14 +303,14 @@ test.describe('a search', () => {
     await expect(hits(page).first().getByRole('link', { name: `${newest.title}, page 2`, exact: true })).toHaveAttribute('href', new RegExp(`^/read/${newest.membersPdf}#page=2`));
   });
 
-  test('a reader whose token the API refuses gets the public results, and is told members-only reading is not available, as on /news', async ({ page }) => {
+  test('a reader whose token the API refuses gets the public results, and the same line', async ({ page }) => {
     await page.goto('/');
     await signIn(page, 'refused');
     await page.goto('/search?q=picnic');
     await expect(hits(page).first()).toContainText('From the public copy:');
-    const note = page.getByRole('main').getByRole('note').filter({ hasText: 'Members-only reading is not available for this sign-in.' });
-    await expect(note).toHaveText('Members-only reading is not available for this sign-in. Ask for help.');
-    await expect(note.getByRole('link', { name: 'Ask for help' })).toHaveAttribute('href', '/help');
+    const note = page.getByRole('main').getByRole('note').filter({ hasText: 'Your sign-in has run out' });
+    await expect(note).toHaveText("Your sign-in has run out. Sign in again to see members' pages.");
+    await expect(note.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', '/sign-in?return=%2Fsearch&again=1');
   });
 
   test('the public search is asked with no token, signed in or not as someone with no member access', async ({ page }) => {

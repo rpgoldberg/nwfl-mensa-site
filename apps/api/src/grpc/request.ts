@@ -9,6 +9,7 @@ import { context, isSpanContextValid, propagation, trace } from '@opentelemetry/
 import { randomUUID } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http2';
 import type { FileCall } from './file-calls.js';
+import type { PicturePlace } from './picture-calls.js';
 
 export interface RequestInfo {
   readonly id: string;
@@ -16,6 +17,8 @@ export interface RequestInfo {
   reached: boolean;
   /** The place of a call that carries a file (grpc/file-calls.ts); absent for every other call. */
   file?: FileCall;
+  /** The place of a call that carries a picture (picture-calls.ts). */
+  picture?: PicturePlace | undefined;
 }
 
 export const REQUEST_INFO = createContextKey<RequestInfo | undefined>(undefined, { description: 'request id and progress' });

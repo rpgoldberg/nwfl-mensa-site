@@ -1,0 +1,9 @@
+---
+// The link after "We could not confirm that this was saved." (src/lib/not-confirmed.ts): in a new tab, so the typed text stays.
+import type { Look } from '../lib/not-confirmed';
+interface Props {
+  look: Look | undefined;
+}
+const { look } = Astro.props;
+---
+{look && <><a href={look.href} target="_blank" rel="noopener">{look.label} (opens a new tab)</a>{look.note && ` ${look.note}`}</>}

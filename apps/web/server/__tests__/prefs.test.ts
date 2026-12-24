@@ -239,6 +239,13 @@ describe('safeBack', () => {
     expect(safeBack('/')).toBe('/');
   });
 
+  it('goes to the clean address of a page, and Home from a path the site refuses', () => {
+    expect(safeBack('/%61bout')).toBe('/about');
+    expect(safeBack('/news.html?page=2#top')).toBe('/news?page=2');
+    expect(safeBack('/events/?month=2026-12')).toBe('/events/?month=2026-12');
+    for (const back of ['/%2561bout', '/x/../about', '/a//b', '/a%2Fb', '/a%', '/%2Fevil.example?x=1']) expect(safeBack(back), back).toBe('/');
+  });
+
   it('drops a fragment, since the redirect adds its own', () => {
     expect(safeBack('/about#reader-menu')).toBe('/about');
   });

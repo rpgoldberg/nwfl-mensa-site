@@ -10,7 +10,9 @@
 // starting on Monday. Every other part (BYSETPOS, BYMONTH, WKST, DAILY,
 // YEARLY, ...) is refused with RecurrenceError rather than approximated: a
 // calendar that silently shows the wrong Friday is worse than one that says
-// the rule is not supported. Written here instead of pulled in as a
+// the rule is not supported. A rule is at most MAX_RULE_LENGTH characters and
+// names each day once (at most 35 weekdays or 31 month days), so every read of
+// the calendar stays quick (calendar-time.test.ts). Written here instead of pulled in as a
 // dependency: the subset is small, and its tests pin every case the five
 // known series use.
 // ============================================================================
@@ -40,6 +42,10 @@ const WEEKDAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 const SUPPORTED = new Set(['FREQ', 'INTERVAL', 'BYDAY', 'BYMONTHDAY', 'COUNT', 'UNTIL']);
 // Weeks and months are bounded so a bad rule cannot spin.
 const MAX_PERIODS = 2_600;
+/** Room for the longest rule within the limits below, with an INTERVAL and an UNTIL. */
+export const MAX_RULE_LENGTH = 300;
+const MAX_BYDAY = 35;
+const MAX_BYMONTHDAY = 31;
 
 function fail(message: string): never {
   throw new RecurrenceError(message);
@@ -52,7 +58,14 @@ function integer(text: string, min: number, max: number, part: string): number {
   return value;
 }
 
+/** Refuses a list with more than `max` entries, or with the same day twice. */
+function eachOnce(keys: readonly (string | number)[], max: number, part: string): void {
+  if (keys.length > max) fail(`${part} has more than ${max} days`);
+  if (new Set(keys).size < keys.length) fail(`${part} has the same day twice`);
+}
+
 export function parseRule(text: string): Rule {
+  if (text.length > MAX_RULE_LENGTH) fail(`the rule is longer than ${MAX_RULE_LENGTH} characters`);
   const parts = new Map<string, string>();
   for (const piece of text.split(';')) {
     const match = /^([A-Z]+)=(.+)$/.exec(piece);
@@ -75,11 +88,13 @@ export function parseRule(text: string): Rule {
     if (ordinal === 0) fail('BYDAY ordinal cannot be 0');
     return { ordinal, weekday };
   });
+  eachOnce(byDay.map(({ ordinal, weekday }) => `${ordinal ?? ''}${WEEKDAYS[weekday]}`), MAX_BYDAY, 'BYDAY');
   const byMonthDay = (parts.get('BYMONTHDAY')?.split(',') ?? []).map((token) => {
     const day = integer(token, -31, 31, 'BYMONTHDAY');
     if (day === 0) fail('BYMONTHDAY cannot be 0');
     return day;
   });
+  eachOnce(byMonthDay, MAX_BYMONTHDAY, 'BYMONTHDAY');
   if (byMonthDay.length > 0 && freq === 'WEEKLY') fail('BYMONTHDAY needs FREQ=MONTHLY');
   if (byMonthDay.length > 0 && byDay.length > 0) fail('BYDAY with BYMONTHDAY is not supported');
 
@@ -107,28 +122,23 @@ function monthDays(year: number, month: number): { first: number; length: number
   return { first, length: Date.UTC(year, month + 1, 1) / 86_400_000 - first };
 }
 
-function datesInMonth(rule: Rule, year: number, month: number, anchorDay: number): number[] {
-  const { first, length } = monthDays(year, month);
-  const out: number[] = [];
+const ascending = (days: Iterable<number>): number[] => [...new Set(days)].sort((a, b) => a - b);
+
+/** The rule's days in a month of `length` days whose first is a `firstWeekday`: 0 for the first, each once, ascending. */
+function daysInMonth(rule: Rule, firstWeekday: number, length: number, anchorDay: number): number[] {
   if (rule.byMonthDay.length > 0) {
-    for (const day of rule.byMonthDay) {
-      const index = day > 0 ? day - 1 : length + day;
-      if (index >= 0 && index < length) out.push(first + index);
-    }
-  } else if (rule.byDay.length > 0) {
-    for (const { ordinal, weekday } of rule.byDay) {
-      const matching: number[] = [];
-      for (let d = first; d < first + length; d += 1) if (weekdayOf(d) === weekday) matching.push(d);
-      if (ordinal === null) out.push(...matching);
-      else {
-        const pick = ordinal > 0 ? matching[ordinal - 1] : matching[matching.length + ordinal];
-        if (pick !== undefined) out.push(pick);
-      }
-    }
-  } else if (anchorDay <= length) {
-    out.push(first + anchorDay - 1);
+    return ascending(rule.byMonthDay.map((day) => (day > 0 ? day - 1 : length + day)).filter((index) => index >= 0 && index < length));
   }
-  return out;
+  if (rule.byDay.length === 0) return anchorDay <= length ? [anchorDay - 1] : [];
+  return ascending(
+    rule.byDay.flatMap(({ ordinal, weekday }) => {
+      const matching: number[] = [];
+      for (let d = (weekday - firstWeekday + 7) % 7; d < length; d += 7) matching.push(d);
+      if (ordinal === null) return matching;
+      const pick = ordinal > 0 ? matching[ordinal - 1] : matching[matching.length + ordinal];
+      return pick === undefined ? [] : [pick];
+    }),
+  );
 }
 
 /** The dates of a rule anchored on `startsOn`, within [from, to], ascending. */
@@ -140,20 +150,26 @@ export function expand(rule: Rule, startsOn: string, from: string, to: string): 
   const out: string[] = [];
   let produced = 0;
   const anchorDate = new Date(anchor * 86_400_000);
+  // Worked out once: a week's days, and a month's for each of the 28 shapes a month can have (its first weekday, its length).
+  const inWeek = ascending((rule.byDay.length > 0 ? rule.byDay.map((d) => d.weekday) : [weekdayOf(anchor)]).map((weekday) => (weekday + 6) % 7));
+  const inMonth = new Map<number, number[]>();
   for (let period = 0; period < MAX_PERIODS; period += rule.interval) {
-    let candidates: number[];
+    let start: number;
+    let days = inWeek;
     if (rule.freq === 'WEEKLY') {
-      const monday = mondayOf(anchor) + period * 7;
-      if (monday > hi) break;
-      const days = rule.byDay.length > 0 ? rule.byDay.map((d) => d.weekday) : [weekdayOf(anchor)];
-      candidates = days.map((weekday) => monday + ((weekday + 6) % 7));
+      start = mondayOf(anchor) + period * 7;
+      if (start > hi) break;
     } else {
       const month = anchorDate.getUTCMonth() + period;
-      const year = anchorDate.getUTCFullYear() + Math.floor(month / 12);
-      if (monthDays(year, month % 12).first > hi) break;
-      candidates = datesInMonth(rule, year, month % 12, anchorDate.getUTCDate());
+      const { first, length } = monthDays(anchorDate.getUTCFullYear() + Math.floor(month / 12), month % 12);
+      if (first > hi) break;
+      start = first;
+      const shape = length * 7 + weekdayOf(first);
+      days = inMonth.get(shape) ?? daysInMonth(rule, weekdayOf(first), length, anchorDate.getUTCDate());
+      inMonth.set(shape, days);
     }
-    for (const day of [...new Set(candidates)].sort((a, b) => a - b)) {
+    for (const offset of days) {
+      const day = start + offset;
       if (day < anchor) continue;
       produced += 1;
       if (rule.count !== null && produced > rule.count) return out;

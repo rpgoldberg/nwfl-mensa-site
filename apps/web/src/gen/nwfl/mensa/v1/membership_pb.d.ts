@@ -195,6 +195,9 @@ export declare type SignupRequest = Message<"nwfl.mensa.v1.SignupRequest"> & {
    * approved member's fresh check that found an email mismatch. It never opens
    * officer tools by itself: ApproveSignup with confirmed_warning confirms the
    * check, RejectSignup declines it, and neither changes the account.
+   * With hand_approval NEEDS_CHECK: a member whose three fresh checks are used
+   * and did not open their officer tools, with what the last one said. There is
+   * nothing to approve; RejectSignup lets them ask three more times.
    *
    * @generated from field: bool fresh_check = 16;
    */
@@ -212,6 +215,51 @@ export declare type SignupRequest = Message<"nwfl.mensa.v1.SignupRequest"> & {
    * @generated from field: int32 tries_allowed = 18;
    */
   triesAllowed: number;
+
+  /**
+   * The membership check has not answered and the sign-up is less than 24
+   * hours old: ApproveSignup refuses it, whatever is sent. Later, still
+   * unanswered (verification UNCHECKED, OFFICER_VERIFY on), it is approved only
+   * with confirmed_warning. False while OFFICER_VERIFY is off.
+   *
+   * @generated from field: bool awaiting_check = 19;
+   */
+  awaitingCheck: boolean;
+
+  /**
+   * The sign-up as this answer shows it, as a short value: another one as soon
+   * as anything shown here, or that its decision rests on, has changed.
+   * ApproveSignup, RejectSignup and GrantAffiliate take it back.
+   *
+   * @generated from field: string seen = 20;
+   */
+  seen: string;
+
+  /**
+   * Every other person's sign-up on this membership number that waits or is
+   * approved, earlier or later, but for the one in earlier_claim. Only on a
+   * sign-up that waits.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.EarlierClaim other_claims = 21;
+   */
+  otherClaims: EarlierClaim[];
+
+  /**
+   * One of them is approved: at most one approved person holds a number, so
+   * this sign-up is neither approved nor granted until that account is removed
+   * or its number corrected.
+   *
+   * @generated from field: bool number_taken = 22;
+   */
+  numberTaken: boolean;
+
+  /**
+   * This sign-in had an account here, or a sign-up that was not approved,
+   * before. An approver always decides; the check alone never approves it.
+   *
+   * @generated from field: nwfl.mensa.v1.EarlierAccount earlier_account = 23;
+   */
+  earlierAccount?: EarlierAccount | undefined;
 };
 
 /**
@@ -219,6 +267,142 @@ export declare type SignupRequest = Message<"nwfl.mensa.v1.SignupRequest"> & {
  * Use `create(SignupRequestSchema)` to create a new message.
  */
 export declare const SignupRequestSchema: GenMessage<SignupRequest>;
+
+/**
+ * An answer of the membership check that came after an approver had approved
+ * the sign-up without it. It changed nothing: not the sign-up's check, not the
+ * account. Shown to the approvers until one of them has seen it.
+ *
+ * @generated from message nwfl.mensa.v1.LateCheck
+ */
+export declare type LateCheck = Message<"nwfl.mensa.v1.LateCheck"> & {
+  /**
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+
+  /**
+   * @generated from field: string display_name = 2;
+   */
+  displayName: string;
+
+  /**
+   * @generated from field: string email = 3;
+   */
+  email: string;
+
+  /**
+   * The names and the number as the member's profile holds them now.
+   *
+   * @generated from field: string first_name = 4;
+   */
+  firstName: string;
+
+  /**
+   * @generated from field: string last_name = 5;
+   */
+  lastName: string;
+
+  /**
+   * @generated from field: string membership_number = 6;
+   */
+  membershipNumber: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp approved_at = 7;
+   */
+  approvedAt?: Timestamp | undefined;
+
+  /**
+   * What the check answered, and the day: as SignupRequest has them.
+   *
+   * @generated from field: nwfl.mensa.v1.Verification verification = 8;
+   */
+  verification: Verification;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.Date reported_on = 9;
+   */
+  reportedOn?: Date | undefined;
+
+  /**
+   * @generated from field: optional bool first_name_matched = 10;
+   */
+  firstNameMatched?: boolean | undefined;
+
+  /**
+   * @generated from field: string local_group = 11;
+   */
+  localGroup: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.LocalGroupStanding local_group_standing = 12;
+   */
+  localGroupStanding: LocalGroupStanding;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.EarlierClaim earlier_claim = 13;
+   */
+  earlierClaim?: EarlierClaim | undefined;
+
+  /**
+   * The names above are not the ones the check was asked about: they were
+   * changed after the approval. first_name_matched is then left out.
+   *
+   * @generated from field: bool name_changed = 14;
+   */
+  nameChanged: boolean;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.LateCheck.
+ * Use `create(LateCheckSchema)` to create a new message.
+ */
+export declare const LateCheckSchema: GenMessage<LateCheck>;
+
+/**
+ * What is still known of what a sign-in had here before it signed up again:
+ * dates and decisions. Never a name, a number, an email or a check's answer,
+ * and nobody is asked why an account ended, so there is no reason either.
+ *
+ * @generated from message nwfl.mensa.v1.EarlierAccount
+ */
+export declare type EarlierAccount = Message<"nwfl.mensa.v1.EarlierAccount"> & {
+  /**
+   * It had an account that ended: the last one. False: only a sign-up that was
+   * not approved.
+   *
+   * @generated from field: bool approved = 1;
+   */
+  approved: boolean;
+
+  /**
+   * The day that account was approved; unset for one opened by a grant alone.
+   *
+   * @generated from field: google.protobuf.Timestamp decided_at = 2;
+   */
+  decidedAt?: Timestamp | undefined;
+
+  /**
+   * When it was removed, or its record erased.
+   *
+   * @generated from field: google.protobuf.Timestamp ended_at = 3;
+   */
+  endedAt?: Timestamp | undefined;
+
+  /**
+   * The day a sign-up was not approved, when none was approved since.
+   *
+   * @generated from field: google.protobuf.Timestamp not_approved_at = 4;
+   */
+  notApprovedAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.EarlierAccount.
+ * Use `create(EarlierAccountSchema)` to create a new message.
+ */
+export declare const EarlierAccountSchema: GenMessage<EarlierAccount>;
 
 /**
  * VET: the earlier sign-up that claimed the same number, as the site already
@@ -266,6 +450,54 @@ export declare type EarlierClaim = Message<"nwfl.mensa.v1.EarlierClaim"> & {
    * @generated from field: string membership_number = 6;
    */
   membershipNumber: string;
+
+  /**
+   * NAME-HISTORY: the names above were changed after the membership check
+   * confirmed others. The confirmed names are for the Admin and the Membership
+   * Officer alone; empty for every other approver.
+   *
+   * @generated from field: bool name_changed_after_check = 7;
+   */
+  nameChangedAfterCheck: boolean;
+
+  /**
+   * @generated from field: string confirmed_first_name = 8;
+   */
+  confirmedFirstName: string;
+
+  /**
+   * @generated from field: string confirmed_last_name = 9;
+   */
+  confirmedLastName: string;
+
+  /**
+   * The email of the earlier sign-up's sign-in, as SignupRequest email: a
+   * person chooses their display name, so it never tells two people apart by
+   * itself. Empty when closed, as the display name is.
+   *
+   * @generated from field: string email = 10;
+   */
+  email: string;
+
+  /**
+   * What the membership check answered on that sign-up, and the day: as
+   * SignupRequest has them. Unspecified when closed.
+   *
+   * @generated from field: nwfl.mensa.v1.Verification verification = 11;
+   */
+  verification: Verification;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.Date verified_on = 12;
+   */
+  verifiedOn?: Date | undefined;
+
+  /**
+   * That sign-up is approved: its person holds the number.
+   *
+   * @generated from field: bool approved = 13;
+   */
+  approved: boolean;
 };
 
 /**
@@ -273,6 +505,46 @@ export declare type EarlierClaim = Message<"nwfl.mensa.v1.EarlierClaim"> & {
  * Use `create(EarlierClaimSchema)` to create a new message.
  */
 export declare const EarlierClaimSchema: GenMessage<EarlierClaim>;
+
+/**
+ * NAME-HISTORY: a name a member's profile held before it was changed. For the
+ * Admin and the Membership Officer alone; erased with the person's record.
+ *
+ * @generated from message nwfl.mensa.v1.EarlierName
+ */
+export declare type EarlierName = Message<"nwfl.mensa.v1.EarlierName"> & {
+  /**
+   * Empty for a sign-up sent before the first name was asked for.
+   *
+   * @generated from field: string first_name = 1;
+   */
+  firstName: string;
+
+  /**
+   * @generated from field: string last_name = 2;
+   */
+  lastName: string;
+
+  /**
+   * The membership check had confirmed this very name.
+   *
+   * @generated from field: bool confirmed_by_check = 3;
+   */
+  confirmedByCheck: boolean;
+
+  /**
+   * When it was changed to the next one.
+   *
+   * @generated from field: google.protobuf.Timestamp changed_at = 4;
+   */
+  changedAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.EarlierName.
+ * Use `create(EarlierNameSchema)` to create a new message.
+ */
+export declare const EarlierNameSchema: GenMessage<EarlierName>;
 
 /**
  * A rejected sign-up that can still be reopened, as the Admin or the Membership Officer sees it,
@@ -526,6 +798,45 @@ export declare type SignupRecord = Message<"nwfl.mensa.v1.SignupRecord"> & {
    * @generated from field: nwfl.mensa.v1.MemberStatus account_status = 9;
    */
   accountStatus: MemberStatus;
+
+  /**
+   * NAME-HISTORY: an approved member's earlier names, newest first.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.EarlierName earlier_names = 10;
+   */
+  earlierNames: EarlierName[];
+
+  /**
+   * The account ended, and its person signed up again: this one is closed.
+   *
+   * @generated from field: bool came_back = 11;
+   */
+  cameBack: boolean;
+
+  /**
+   * For a closed record (came_back, or reopened): the standing its person has
+   * now, by a later sign-up, when erasing this record erases that one as well
+   * and ends their access. Unset otherwise.
+   *
+   * @generated from field: nwfl.mensa.v1.MemberStatus account_status_now = 12;
+   */
+  accountStatusNow: MemberStatus;
+
+  /**
+   * The person came back after an earlier account ended: their officer tools
+   * stay off until GiveOfficerToolsBack.
+   *
+   * @generated from field: bool officer_tools_held = 13;
+   */
+  officerToolsHeld: boolean;
+
+  /**
+   * The same person's other records in this answer, newest first: an erasure of
+   * any one erases them all.
+   *
+   * @generated from field: repeated string other_records = 14;
+   */
+  otherRecords: string[];
 };
 
 /**
@@ -644,6 +955,23 @@ export declare type GetMyAccountResponse = Message<"nwfl.mensa.v1.GetMyAccountRe
    * @generated from field: nwfl.mensa.v1.SignupTry signup_try = 5;
    */
   signupTry?: SignupTry | undefined;
+
+  /**
+   * With officer_check CONFIRM_DETAILS or NOT_CONFIRMED only: how many more
+   * times a fresh check may be asked for.
+   *
+   * @generated from field: int32 checks_left = 6;
+   */
+  checksLeft: number;
+
+  /**
+   * The account is removed, and SubmitSignup takes a new sign-up from this
+   * person: a member's account that ended, or a sign-up that was not approved
+   * and whose record was erased since.
+   *
+   * @generated from field: bool may_sign_up_again = 7;
+   */
+  maySignUpAgain: boolean;
 };
 
 /**
@@ -737,6 +1065,14 @@ export declare type ListSignupRequestsResponse = Message<"nwfl.mensa.v1.ListSign
    * @generated from field: repeated nwfl.mensa.v1.SignupRequest requests = 1;
    */
   requests: SignupRequest[];
+
+  /**
+   * The check's answers that came after an approval by hand, not yet seen by
+   * an approver, oldest first. OFFICER_VERIFY on only.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.LateCheck late_checks = 2;
+   */
+  lateChecks: LateCheck[];
 };
 
 /**
@@ -744,6 +1080,36 @@ export declare type ListSignupRequestsResponse = Message<"nwfl.mensa.v1.ListSign
  * Use `create(ListSignupRequestsResponseSchema)` to create a new message.
  */
 export declare const ListSignupRequestsResponseSchema: GenMessage<ListSignupRequestsResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.MarkLateCheckSeenRequest
+ */
+export declare type MarkLateCheckSeenRequest = Message<"nwfl.mensa.v1.MarkLateCheckSeenRequest"> & {
+  /**
+   * LateCheck request_id.
+   *
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.MarkLateCheckSeenRequest.
+ * Use `create(MarkLateCheckSeenRequestSchema)` to create a new message.
+ */
+export declare const MarkLateCheckSeenRequestSchema: GenMessage<MarkLateCheckSeenRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.MarkLateCheckSeenResponse
+ */
+export declare type MarkLateCheckSeenResponse = Message<"nwfl.mensa.v1.MarkLateCheckSeenResponse"> & {
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.MarkLateCheckSeenResponse.
+ * Use `create(MarkLateCheckSeenResponseSchema)` to create a new message.
+ */
+export declare const MarkLateCheckSeenResponseSchema: GenMessage<MarkLateCheckSeenResponse>;
 
 /**
  * @generated from message nwfl.mensa.v1.ApproveSignupRequest
@@ -757,13 +1123,31 @@ export declare type ApproveSignupRequest = Message<"nwfl.mensa.v1.ApproveSignupR
   /**
    * VET fix 1: the approver confirmed with the member (an email mismatch),
    * resolved the earlier claim (a duplicate claim) or confirmed the membership
-   * another way (a check that ended in an error or did not find the person).
+   * another way (a check that ended in an error, did not find the person or,
+   * OFFICER_VERIFY on, has not answered in 24 hours).
    * Needed to approve any of them; the audit records it. Ignored for every
    * other outcome.
    *
    * @generated from field: bool confirmed_warning = 2;
    */
   confirmedWarning: boolean;
+
+  /**
+   * SignupRequest seen, as it was shown to the approver.
+   *
+   * @generated from field: string seen = 3;
+   */
+  seen: string;
+
+  /**
+   * The number belongs to this person: every other waiting sign-up on it
+   * (other_claims, earlier_claim) is rejected in the same step. Needed when
+   * there is one, with seen; it then stands for confirmed_warning on a
+   * duplicate claim.
+   *
+   * @generated from field: bool reject_other_claims = 4;
+   */
+  rejectOtherClaims: boolean;
 };
 
 /**
@@ -796,6 +1180,13 @@ export declare type RejectSignupRequest = Message<"nwfl.mensa.v1.RejectSignupReq
    * @generated from field: string request_id = 1;
    */
   requestId: string;
+
+  /**
+   * SignupRequest seen, as it was shown to the approver.
+   *
+   * @generated from field: string seen = 2;
+   */
+  seen: string;
 };
 
 /**
@@ -901,6 +1292,13 @@ export declare type GetMemberResponse = Message<"nwfl.mensa.v1.GetMemberResponse
    * @generated from field: nwfl.mensa.v1.MemberProfile profile = 2;
    */
   profile?: MemberProfile | undefined;
+
+  /**
+   * NAME-HISTORY: with the profile only, the names it held before, newest first.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.EarlierName earlier_names = 3;
+   */
+  earlierNames: EarlierName[];
 };
 
 /**
@@ -978,11 +1376,20 @@ export declare const ConfirmMemberResponseSchema: GenMessage<ConfirmMemberRespon
  */
 export declare type GrantAffiliateRequest = Message<"nwfl.mensa.v1.GrantAffiliateRequest"> & {
   /**
-   * The Authentik subject of the account.
+   * The Authentik subject of the account: a lowercase UUID, else
+   * INVALID_ARGUMENT, so nothing else is ever kept as an account's id.
    *
    * @generated from field: string subject = 1;
    */
   subject: string;
+
+  /**
+   * SignupRequest seen of the person's waiting sign-up, as it was shown to the
+   * Admin; empty for a person with none.
+   *
+   * @generated from field: string seen = 2;
+   */
+  seen: string;
 };
 
 /**
@@ -1165,6 +1572,34 @@ export declare type EraseSignupResponse = Message<"nwfl.mensa.v1.EraseSignupResp
  * Use `create(EraseSignupResponseSchema)` to create a new message.
  */
 export declare const EraseSignupResponseSchema: GenMessage<EraseSignupResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GiveOfficerToolsBackRequest
+ */
+export declare type GiveOfficerToolsBackRequest = Message<"nwfl.mensa.v1.GiveOfficerToolsBackRequest"> & {
+  /**
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GiveOfficerToolsBackRequest.
+ * Use `create(GiveOfficerToolsBackRequestSchema)` to create a new message.
+ */
+export declare const GiveOfficerToolsBackRequestSchema: GenMessage<GiveOfficerToolsBackRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GiveOfficerToolsBackResponse
+ */
+export declare type GiveOfficerToolsBackResponse = Message<"nwfl.mensa.v1.GiveOfficerToolsBackResponse"> & {
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GiveOfficerToolsBackResponse.
+ * Use `create(GiveOfficerToolsBackResponseSchema)` to create a new message.
+ */
+export declare const GiveOfficerToolsBackResponseSchema: GenMessage<GiveOfficerToolsBackResponse>;
 
 /**
  * @generated from message nwfl.mensa.v1.CorrectMembershipNumberRequest
@@ -1474,6 +1909,23 @@ export enum OfficerCheck {
    * @generated from enum value: OFFICER_CHECK_AWAITING_APPROVER = 5;
    */
   AWAITING_APPROVER = 5,
+
+  /**
+   * Three fresh checks were asked for and none opened the tools: an approver
+   * has it now (ListSignupRequests fresh_check), and may give three more.
+   *
+   * @generated from enum value: OFFICER_CHECK_NO_CHECKS_LEFT = 6;
+   */
+  NO_CHECKS_LEFT = 6,
+
+  /**
+   * They came back after their account ended, and are a member again: the tools
+   * stay off until the Admin gives them back (GiveOfficerToolsBack). With
+   * OFFICER_VERIFY off too. No fresh check is taken meanwhile.
+   *
+   * @generated from enum value: OFFICER_CHECK_HELD = 7;
+   */
+  HELD = 7,
 }
 
 /**
@@ -1489,7 +1941,7 @@ export declare const OfficerCheckSchema: GenEnum<OfficerCheck>;
 export enum SignupTryState {
   /**
    * Nothing to say: the check has not answered, or an approver has the
-   * sign-up (an email mismatch and another local group among them).
+   * sign-up (another local group among them).
    *
    * @generated from enum value: SIGNUP_TRY_STATE_UNSPECIFIED = 0;
    */
@@ -1497,7 +1949,8 @@ export enum SignupTryState {
 
   /**
    * The check did not confirm the details; the owner may send them again
-   * (SubmitSignup retry_of). Never which detail, nor why.
+   * (SubmitSignup retry_of). Never which detail, nor why: an email that
+   * differs reads as a person not found does.
    *
    * @generated from enum value: SIGNUP_TRY_STATE_NOT_CONFIRMED = 1;
    */
@@ -1737,9 +2190,12 @@ export declare const MembershipService: GenService<{
    * name as sent replace the profile's; the membership number never changes
    * (sent, it must be the one on file, else INVALID_ARGUMENT). The account
    * keeps its standing meanwhile, and the answer carries the same request_id.
-   * While a fresh check runs, and for everyone else with a sign-up on file:
+   * Three fresh checks, then an approver has it (officer_check
+   * NO_CHECKS_LEFT). While a fresh check runs, with none left, and for everyone else with a sign-up on file:
    * ALREADY_EXISTS, as before. NAME-FREE: names the check confirmed before may
-   * change here too.
+   * change here too. For a sign-up approved before its first check answered,
+   * whose answer may still come, only the names of the sign-up are asked about:
+   * any others are FAILED_PRECONDITION until a check has answered.
    *
    * SIGNUP-RETRY: with retry_of naming the caller's own waiting sign-up, which
    * the check did not confirm (GetMyAccount signup_try NOT_CONFIRMED), that
@@ -1771,6 +2227,9 @@ export declare const MembershipService: GenService<{
    * names a check is still checking are INVALID_ARGUMENT too, which a site from
    * before the lock already says as "not saved". NAME-FREE: names the check
    * confirmed may change, and the change touches nothing the check said.
+   * NAME-HISTORY: the names before the change are kept (EarlierName). The same
+   * names again change nothing. At most five changes a day for each person, a
+   * fresh check with other names (SubmitSignup) among them: RESOURCE_EXHAUSTED.
    *
    * @generated from rpc nwfl.mensa.v1.MembershipService.UpdateMyProfile
    */
@@ -1810,7 +2269,15 @@ export declare const MembershipService: GenService<{
    * mismatch; anything else is FAILED_PRECONDITION: reject or reopen it. VET
    * fix 1: an email mismatch, a duplicate claim, or a check that ended in an
    * error or did not find the person, is approved only with confirmed_warning
-   * set; without it, FAILED_PRECONDITION, and nothing changes.
+   * set; without it, FAILED_PRECONDITION, and nothing changes. OFFICER_VERIFY
+   * on: so is one the check has not answered, and not in its first 24 hours
+   * (SignupRequest awaiting_check), and only with seen.
+   * At most one approved person holds a membership number: with number_taken,
+   * FAILED_PRECONDITION whatever is sent, and with other waiting claims on it
+   * only with reject_other_claims. No one decides a claim on their own number.
+   * seen (SignupRequest) names the state the approver decided on: when the
+   * sign-up has changed since, either call is ABORTED and nothing changes.
+   * Without it, as before it was asked for, but for the unanswered one above.
    *
    * @generated from rpc nwfl.mensa.v1.MembershipService.ApproveSignup
    */
@@ -1826,6 +2293,18 @@ export declare const MembershipService: GenService<{
     methodKind: "unary";
     input: typeof RejectSignupRequestSchema;
     output: typeof RejectSignupResponseSchema;
+  },
+  /**
+   * Approvers only (and the Admin), never about themselves: takes a LateCheck
+   * off the approvers' list. It changes nothing else, and the answer stays on
+   * file with who saw it. None waiting to be seen: NOT_FOUND.
+   *
+   * @generated from rpc nwfl.mensa.v1.MembershipService.MarkLateCheckSeen
+   */
+  markLateCheckSeen: {
+    methodKind: "unary";
+    input: typeof MarkLateCheckSeenRequestSchema;
+    output: typeof MarkLateCheckSeenResponseSchema;
   },
   /**
    * Accounts with member-level standing or past it: for removal and the yearly re-check.
@@ -1875,6 +2354,10 @@ export declare const MembershipService: GenService<{
     output: typeof ConfirmMemberResponseSchema;
   },
   /**
+   * Not a sign-up the check has not answered in its first 24 hours, nor later
+   * without seen (FAILED_PRECONDITION), and not one that has changed since it
+   * was seen (ABORTED), as ApproveSignup. Nor one whose number another
+   * sign-up holds or claims (FAILED_PRECONDITION): that is settled first.
    * Admin or Webmaster only. Member-level reading for an invited affiliate,
    * with the verifier's other-group result as its verification when there is
    * one, and the grantor's attestation otherwise. OFFICER-VERIFY (switched
@@ -1954,6 +2437,21 @@ export declare const MembershipService: GenService<{
     methodKind: "unary";
     input: typeof EraseSignupRequestSchema;
     output: typeof EraseSignupResponseSchema;
+  },
+  /**
+   * The Admin only, never for themselves. Whoever signs up again after their
+   * account ended is a member only, once approved; their officer tools stay off.
+   * This gives the officer tools back, for this return alone: after another end
+   * and return they are held again.
+   * request_id names the person's approved sign-up. Not held, or no member now:
+   * FAILED_PRECONDITION.
+   *
+   * @generated from rpc nwfl.mensa.v1.MembershipService.GiveOfficerToolsBack
+   */
+  giveOfficerToolsBack: {
+    methodKind: "unary";
+    input: typeof GiveOfficerToolsBackRequestSchema;
+    output: typeof GiveOfficerToolsBackResponseSchema;
   },
   /**
    * PROFILE-ERASE: the Admin only, never on their own sign-up. Corrects a

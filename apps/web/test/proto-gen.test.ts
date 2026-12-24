@@ -37,6 +37,8 @@ describe('src/gen', () => {
       'nwfl/mensa/v1/link_check_pb.js',
       'nwfl/mensa/v1/membership_pb.js',
       'nwfl/mensa/v1/newsletter_pb.js',
+      // PictureService: the site reads the picture at a place, and its bytes.
+      'nwfl/mensa/v1/pictures_pb.js',
       'nwfl/mensa/v1/roster_pb.js',
       // ARCHIVE-SEARCH S3: SearchService, for the search page (S4).
       'nwfl/mensa/v1/search_pb.js',
