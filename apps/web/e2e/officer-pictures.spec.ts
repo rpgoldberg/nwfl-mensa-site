@@ -31,6 +31,25 @@ async function post(page: Page, to: string, file: ReturnType<typeof photo>): Pro
     .not.toBe(503);
   return status;
 }
+/**
+ * The ordinary words of the page that are spread over two lines: letters alone, at most 16 of them, which fit on a narrow
+ * phone at the largest text. A web address or a longer word may be broken there, and is then no page too wide.
+ */
+const brokenWords = (page: Page) =>
+  page.locator('main').evaluate((main) => {
+    const broken: string[] = [];
+    const texts = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+      if (!node.parentElement?.checkVisibility() || node.parentElement.closest('.visually-hidden, script, option')) continue;
+      for (const { 0: word, index } of (node.textContent ?? '').matchAll(/(?<![^\s“(])\p{L}{2,16}(?![^\s”).,:;?!])/gu)) {
+        const range = document.createRange();
+        range.setStart(node, index);
+        range.setEnd(node, index + word.length);
+        if (new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size > 1) broken.push(word);
+      }
+    }
+    return broken;
+  });
 const heading = (page: Page) => page.getByRole('heading', { level: 1 });
 
 /** A new set; on its page for adding pictures after. */
@@ -316,6 +335,7 @@ test.describe('for every reader', () => {
       const wide = await page.locator('main *:visible').evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().right > document.documentElement.clientWidth + 1).map((el) => `${el.tagName}.${el.className}`));
       expect.soft(wide, path).toEqual([]);
       expect.soft(await sideways(page), path).toBeLessThanOrEqual(0);
+      expect.soft(await brokenWords(page), path).toEqual([]);
       const short = await page.locator('main button:visible, main .button:visible, main .choice:visible, main .crops__one:visible').evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().height < 48).map((el) => el.textContent?.trim()));
       expect.soft(short, path).toEqual([]);
     }
@@ -341,12 +361,18 @@ test.describe('for every reader', () => {
     await page.goto(at);
     await expect(page.getByText('Sent back with a note:')).toBeVisible();
     expect(await sideways(page), 'the note of a set sent back').toBeLessThanOrEqual(0);
+    expect.soft(await brokenWords(page), 'the note of a set sent back').toEqual([]);
     // The sign-in run out as a picture is sent: a notice of its own on the page.
     await page.goto(`${at}/add`);
     await context.clearCookies({ name: /session/ });
     await page.getByLabel('Choose your pictures').setInputFiles([photo('late.png', 90_000)]);
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'Your sign-in has run out.' })).toBeVisible();
-    expect(await sideways(page), 'the sign-in run out').toBeLessThanOrEqual(0);
+    // Both at once, so that a cure for the one does not undo the other.
+    expect.soft(await sideways(page), 'the sign-in run out').toBeLessThanOrEqual(0);
+    expect.soft(await brokenWords(page), 'the sign-in run out').toEqual([]);
+    // And that the check sees a broken word where there is one.
+    await page.getByRole('heading', { level: 1 }).evaluate((h1) => ((h1.style.width = '2ch'), (h1.style.overflowWrap = 'anywhere')));
+    expect(await brokenWords(page)).toContain('pictures');
   });
 });
