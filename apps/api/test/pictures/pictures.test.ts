@@ -977,7 +977,7 @@ describe.skipIf(!live)('PictureService: pictures', () => {
       const logged = () => api.logs.slice(from);
       await vi.waitFor(() => expect(logged().some((line) => line['msg'] === 'a removed picture is still in the store')).toBe(true));
       expect(logged().filter((line) => String(line['rpc']).endsWith('/TakeDownPicture'))).toHaveLength(7);
-      for (const word of [...Object.values(words), 'sub-pub', 'sub-treasurer']) expect(said.join('\n') + dump(logged())).not.toContain(word);
+      for (const word of [...Object.values(words), 'sub-pub', 'sub-treasurer', 'sub-admin']) expect(said.join('\n') + dump(logged())).not.toContain(word);
     });
 
     it('does not keep the officer waiting for the store', async () => {
