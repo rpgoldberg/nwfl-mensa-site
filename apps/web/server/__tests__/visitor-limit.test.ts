@@ -140,18 +140,21 @@ describe('requests in progress', () => {
   });
 
   it('changes to the small share with the first named visitor, and starts afresh after a restart', async () => {
-    const fill = async (port: number) => {
-      const seen: number[] = [];
-      for (let i = 0; i < UNNAMED_SHARE.requests + 5; i++) seen.push(await status(port, '/about', undefined));
-      return seen.filter((s) => s === 429).length;
+    /** What one more unnamed request gets while as many as their share are in progress. */
+    const oneMore = async ({ port, held }: Awaited<ReturnType<typeof serve>>) => {
+      for (let i = 0; i < UNNAMED_SHARE.active; i++) await send(port, '/hold', undefined);
+      await until(() => held.length === UNNAMED_SHARE.active);
+      const got = await status(port, '/about', undefined);
+      for (const res of held.splice(0)) res.end();
+      return got;
     };
-    const { port } = await serve();
-    expect(await fill(port)).toBe(0);
-    expect(await status(port, '/about', A)).toBe(200);
-    expect(await fill(port)).toBeGreaterThan(0);
+    const first = await serve();
+    expect(await oneMore(first)).toBe(200);
+    expect(await status(first.port, '/about', A)).toBe(200);
+    expect(await oneMore(first)).toBe(429);
     server!.closeAllConnections();
     await new Promise((r) => server!.close(r));
-    expect(await fill((await serve()).port)).toBe(0);
+    expect(await oneMore(await serve())).toBe(200);
   }, 30_000);
 
   it('the health check names nobody and warns of nothing', async () => {
