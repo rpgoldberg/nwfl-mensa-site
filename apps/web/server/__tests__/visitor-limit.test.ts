@@ -76,7 +76,7 @@ const A = '192.0.2.1';
 const B = '192.0.2.2';
 
 describe('requests in progress', () => {
-  it('one address fills its own share, not the site; the others and the health check go on; the page says what to do', async () => {
+  it('each address has a share of its own; the others and the health check go on; the page says what to do', async () => {
     const { port, held, lines } = await serve();
     for (let i = 0; i < NAMED_SHARE.active; i++) await send(port, '/hold', A);
     await until(() => held.length === NAMED_SHARE.active);
@@ -206,7 +206,7 @@ describe('start', () => {
 
 describe('forms being sent', () => {
   const form = (port: number, ip: string) => send(port, '/hold', ip, { method: 'POST' });
-  it('have a small share of each address, and a cap for all: pages go on however many addresses hold one open', async () => {
+  it('have a small share of each address, and a cap for all; pages go on beside them', async () => {
     const { port, held } = await serve();
     for (let i = 0; i < NAMED_SHARE.forms; i++) await form(port, A);
     await until(() => held.length === NAMED_SHARE.forms);
@@ -243,7 +243,7 @@ describe('large answers', () => {
     expect(r.bytes()).toBeGreaterThan(10 * MB);
   });
 
-  it('that nobody takes fill an address’s share, then the whole budget; small pages go on; a taken one frees its bytes', async () => {
+  it('count in an address’s share and in the whole budget until they are taken; small pages go on', async () => {
     const { port } = await serve();
     const each = 4 * MB;
     const perAddress = Math.floor(NAMED_SHARE.files / each);
@@ -299,7 +299,7 @@ describe('large answers', () => {
     expect(r.bytes()).toBeGreaterThan(40 * MB);
   });
 
-  it('are given up when their reader takes nothing for a while, long before the whole time is over', async () => {
+  it('end when their reader takes nothing for a while', async () => {
     const { port } = await serve({ budget: 3 * MB, stallMs: 200, slowest: 20 * MB });
     await send(port, `/big/${2 * MB}`, A, { read: false });
     await new Promise((x) => setTimeout(x, 100));
@@ -316,7 +316,7 @@ describe('large answers', () => {
     expect(await status(port, `/big/${10 * MB}`, B)).toBe(200);
   });
 
-  it('asked for ten times at once on one connection, count once: only the first can be answered there', async () => {
+  it('asked for several times on one connection, count once: only the first can be answered there', async () => {
     // Each waits for something (the API, say) before its header: by then all ten have been let in.
     server = createSiteServer(
       async (req, res) => {
@@ -402,6 +402,23 @@ describe('a file whose page counts its bytes itself (a PDF, src/lib/pdf-answer.t
     first.socket.resume();
     await until(() => first.ended() === 'end');
     await until(async () => (await status(port, `/pdf/${10 * MB}`, A)) === 200);
+  });
+
+  it('is one visitor in the log, however often its page asks for the same answer', async () => {
+    const lines: string[] = [];
+    server = createSiteServer(
+      (_req, res) => {
+        for (let i = 0; i < 40; i++) takeBytes(res, 100 * MB);
+        res.end('sorry');
+      },
+      { connections: { shares: true, everyMs: 50, log: (l: string) => lines.push(l) } },
+    );
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
+    const { port } = server.address() as AddressInfo;
+    for (const ip of [A, B]) expect(await status(port, '/x', ip)).toBe(200);
+    await until(() => lines.reduce((sum, l) => sum + ((JSON.parse(l) as { visitor?: number }).visitor ?? 0), 0) >= 2);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(lines.map((l) => (JSON.parse(l) as { visitor: number }).visitor).reduce((a, b) => a + b, 0)).toBe(2);
   });
 
   it('gives the share back when the page sends something else in the end', async () => {

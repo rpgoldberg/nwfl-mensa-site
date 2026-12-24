@@ -1,5 +1,4 @@
-// The web server's limit on open connections (connection-limit.mjs), over real sockets: a server with few
-// places, callers who hold them, and what everyone else gets meanwhile.
+// The web server's limit on open connections (connection-limit.mjs), over real sockets, on a server with few places.
 import http from 'node:http';
 import net from 'node:net';
 import type { AddressInfo } from 'node:net';
@@ -93,14 +92,14 @@ describe('maxConnections (MAX_CONNECTIONS)', () => {
   });
 });
 
-describe('every serving place taken', () => {
+describe('when the server is busy', () => {
   const fill = async (port: number, held: unknown[]) => {
     const all = await Promise.all(Array.from({ length: MAX - SPARE_CONNECTIONS }, () => raw(port, get('/hold'))));
     await until(() => held.length === all.length);
     return all;
   };
 
-  it('refuses the next page in plain words, at once, and closes; the health check still answers; a freed place serves again', async () => {
+  it('the next page is a short one in plain words, at once; the health check still answers; a freed place serves again', async () => {
     const { port, held, served } = await serve({ max: MAX });
     const holders = await fill(port, held);
     const before = served();
@@ -132,7 +131,7 @@ describe('every serving place taken', () => {
     expect(form.text()).toMatch(/^HTTP\/1\.1 503 /);
   });
 
-  it('never has more than the limit open, however many more come, and answers the health check among them', async () => {
+  it('has at most the limit open, and answers the health check', async () => {
     const { port, held } = await serve({ max: MAX });
     await fill(port, held);
     await Promise.all(Array.from({ length: 200 }, () => raw(port).catch(() => undefined)));
@@ -142,7 +141,7 @@ describe('every serving place taken', () => {
   });
 });
 
-describe('connections that wait: nothing sent, half a header, or kept open after an answer', () => {
+describe('connections without a request under way', () => {
   it.each([
     ['nothing sent', '', 'end'],
     ['half a header', 'GET /about HTTP/1.1\r\nHost: loc', 'end'],
@@ -163,16 +162,16 @@ describe('connections that wait: nothing sent, half a header, or kept open after
     expect(await ask(port, '/healthz')).toMatchObject({ status: 200 });
   });
 
-  it('serves every visitor while one address keeps opening connections and sending nothing', async () => {
+  it('make room for every visitor who sends one', async () => {
     const { port } = await serve({ max: MAX });
     let stop = false;
-    const flood = (async () => {
+    const others = (async () => {
       while (!stop) await Promise.all(Array.from({ length: 5 }, () => raw(port).catch(() => undefined)));
     })();
     const seen: number[] = [];
     for (let i = 0; i < 20; i++) seen.push((await ask(port, i % 2 ? '/about' : '/healthz')).status);
     stop = true;
-    await flood;
+    await others;
     expect(seen).toEqual(Array<number>(20).fill(200));
     expect(await open()).toBeLessThanOrEqual(MAX);
   });
@@ -206,7 +205,7 @@ describe('several requests sent at once on one connection', () => {
   });
 });
 
-describe('the time limits: no place is held for long', () => {
+describe('the time limits', () => {
   it('are ten seconds for the header, thirty for a body (150 at the most for a page that asks), two minutes of silence, checked every five seconds', async () => {
     await serve();
     expect([BODY_MS, LONGEST_BODY_MS]).toEqual([30_000, 150_000]);
@@ -220,7 +219,7 @@ describe('the time limits: no place is held for long', () => {
     expect(slow.text()).toMatch(/^HTTP\/1\.1 408 /);
   });
 
-  it('free every place held by forms that never finish, all from one address: refused meanwhile, served after', async () => {
+  it('end a form that does not arrive in time with a 408, and its place is free again', async () => {
     const { port } = await serve({ max: MAX, headersMs: 1500, requestMs: 1500, checkMs: 50 });
     const slow = await Promise.all(Array.from({ length: MAX - SPARE_CONNECTIONS }, () => raw(port, 'POST /prefs HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Length: 60000\r\n\r\nx')));
     await until(async () => (await ask(port, '/about')).status === 503);
@@ -250,7 +249,7 @@ describe('the time limits: no place is held for long', () => {
     expect(performance.now() - from).toBeGreaterThan(1400);
   });
 
-  it('close a reader who stops reading a long answer', async () => {
+  it('end a long answer that is not taken', async () => {
     const { port } = await serve({ stallMs: 300, slowest: 1024 * 1024 * 1024 });
     const r = await raw(port, get('/big'));
     r.socket.pause();

@@ -86,8 +86,16 @@ export async function servePicture({ live, room, answer, waitMs = WAIT_MS }: Pic
   // The token goes only for an account in the group, as with every read (src/data/live.ts); without it, a visitor.
   let as = reader?.enrolee === true ? reader : undefined;
   let bytes = 0;
-  let counted = false;
+  // The visitor's own share, where the server counts one: one address leaves the pictures of the others room.
+  let counted = answer === undefined;
+  const share = (wanted: number) => (counted ||= takeBytes(answer as ServerResponse, wanted, 'pictures'));
+  const moment = () => pause(100 + Math.random() * 300, undefined, { signal }).catch(() => undefined);
   for (;;) {
+    // Its size is known by now: the API is asked again once the share has room for it.
+    while (bytes > 0 && !share(bytes)) {
+      await moment();
+      if (signal.aborted || performance.now() >= until) return later();
+    }
     const who: Who = as === undefined ? undefined : person;
     const place = await room.enter(who, { until, bytes, signal });
     if (place === undefined) return later();
@@ -103,8 +111,7 @@ export async function servePicture({ live, room, answer, waitMs = WAIT_MS }: Pic
             held?.();
             held = place.hold(wanted);
           }
-          // The visitor's own share, where the server counts one: one address leaves the pictures of the others room.
-          return held !== undefined && (counted ||= answer === undefined || takeBytes(answer, wanted, 'pictures'));
+          return held !== undefined && share(wanted);
         },
       });
     } catch (error) {
@@ -122,7 +129,6 @@ export async function servePicture({ live, room, answer, waitMs = WAIT_MS }: Pic
       untilTaken(answer, got.bytes.length, held);
       return new Response(got.bytes as Uint8Array<ArrayBuffer>, { headers: { ...headersOf(got.info), 'Content-Type': got.info.type, 'Content-Length': String(got.info.size) } });
     }
-    const full = held === undefined;
     held?.();
     switch (got.kind) {
       case 'not_found':
@@ -132,15 +138,14 @@ export async function servePicture({ live, room, answer, waitMs = WAIT_MS }: Pic
       case 'no_room':
         if (headOnly) return new Response(null, { headers: { ...headersOf(got.info), 'Content-Type': got.info.type, 'Content-Length': String(got.info.size) } });
         bytes = got.info.size;
-        // Full here: the room says when. Past the visitor's own share: nobody says, so ask again in a moment.
-        if (full) continue;
-        break;
+        // Full here: the room says when. Past the visitor's own share: asked for above.
+        continue;
       case 'busy':
         break;
       default:
         return later();
     }
-    await pause(100 + Math.random() * 300, undefined, { signal }).catch(() => undefined);
+    await moment();
     if (performance.now() >= until) return later();
   }
 }

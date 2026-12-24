@@ -1,5 +1,5 @@
 // @ts-check
-// What the web server holds at once, so its memory stays bounded and no one visitor can take all of it.
+// What the web server holds at once: its memory stays bounded, and each visitor has a share.
 //
 // CONNECTIONS. Of the limit (MAX_CONNECTIONS, 256 by default), all but SPARE_CONNECTIONS may be served at the
 // same time. The spare ones let the health check through, and a refusal out, while every serving place is taken:
@@ -8,8 +8,8 @@
 //   - a request that finds every serving place taken gets a short 503 page and its connection is closed.
 //     /healthz is always answered.
 //
-// FORMS. A request with a body holds its place until the body is there, which its sender decides. Only
-// FORMS_AT_ONCE of them are served at the same time, so that forms sent slowly never keep a page from anyone.
+// FORMS. A request with a body holds its place until the body is there, which its sender decides. At most
+// FORMS_AT_ONCE of them are served at the same time, and pages have the other places.
 //
 // VISITORS (in production, behind the tunnel). Each address has a share of the requests in progress, of the
 // forms, of the large answers and of new requests (visitor.mjs); past it, that visitor gets a short 429 page.
@@ -18,13 +18,11 @@
 // the site's totals alone, and the log warns.
 //
 // LARGE ANSWERS (over LARGE_BYTES: the viewer's files; a PDF's page counts its bytes itself, src/lib/pdf-answer.ts).
-// The kernel takes up to KERNEL_BYTES of an answer whose reader has stopped, and that memory is this pod's. So they
-// have a budget, and an answer leaves it only
-// when its reader has taken all of it: the server says Connection: close, ends its side, and waits for the
+// Up to KERNEL_BYTES of an answer wait in the kernel for its reader, in this pod's memory. So large answers
+// have a budget, and an answer counts in it until its reader has taken all of it: the server says Connection: close, ends its side, and waits for the
 // reader to end theirs, which comes after the last byte.
 //
-// CLOSING. Every connection is ended that way. A plain close would leave what the reader has not taken in the
-// kernel for as long as they like; one that is not finished in time is reset, which lets go of it.
+// CLOSING. Every connection is ended that way; one that is not finished in time is reset, which gives its memory back.
 import http from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { setBodyTime, setShare } from './answer.mjs';
@@ -382,9 +380,12 @@ export function connectionLimit(limits = {}) {
         timeBody(req, res);
       }
       if (place) res.once('close', () => taken || place.done());
+      let said = false;
       const share = setShare(res, (bytes, part) => {
         if (!place || place.bytes(bytes, part)) return true;
-        count('visitor');
+        // One reader, however often the page asks for them.
+        if (!said) count('visitor');
+        said = true;
         return false;
       });
       watch(req, res, place, share, () => {
@@ -414,10 +415,8 @@ const TURN_MS = 20;
 const ARRIVALS_MS = 40;
 
 /**
- * Starts pages in order, a little at a time, and only when nobody new is at the door. Node takes in about one
- * new connection for each round of its loop, so a page started in every round would keep everyone else outside:
- * a hundred pages of 10 ms, the health check among the last, for a second. While callers keep coming, the pages
- * that wait still get their turn every ARRIVALS_MS.
+ * Starts pages in order, a little at a time, and only when nobody new is at the door. So newcomers, the health check
+ * among them, are let in between pages, and the pages that wait still get their turn every ARRIVALS_MS.
  */
 function inTurns() {
   /** @type {(() => void)[]} */
