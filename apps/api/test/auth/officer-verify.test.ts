@@ -4,8 +4,8 @@
 // WITH standing get something else, so each row proves the power is real and is withheld. Switched off
 // (the default), the unverified holder keeps every power, as before. Every name is made up.
 //
-// Every call the API serves is placed in one of two lists, once: ROWS, tested here, or NO_POWER, where an officer is
-// given nothing that another caller is not, each with the reason.
+// Every call the API serves is placed in one of two lists, once: ROWS, tested here, or NO_POWER, where an office gives
+// no power, each with the reason.
 import { Code, ConnectError } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
@@ -15,6 +15,7 @@ import { Audience } from '../../src/gen/nwfl/mensa/v1/common_pb.js';
 import { ContentKind, ContentService, SignoffHow } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EditionKind } from '../../src/gen/nwfl/mensa/v1/edition_pb.js';
 import { Area, EventCategory, EventService, EventVisibility, OccurrenceStatus, VenueKind } from '../../src/gen/nwfl/mensa/v1/event_pb.js';
+import { Health } from '../../src/gen/grpc/health/v1/health_pb.js';
 import { LinkCheckService } from '../../src/gen/nwfl/mensa/v1/link_check_pb.js';
 import { CorrectionReason, MembershipService } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MembershipVerifierService } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
@@ -128,7 +129,7 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     publications = await insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('publications', 'Publications Officer', 'appointed') RETURNING id`);
     await api.pool.query(`INSERT INTO office (slug, title, kind) VALUES ('editor', 'Newsletter Editor', 'appointed'), ('membership', 'Membership Officer', 'appointed')`);
     item = (await publishItem(api.pool, { slug: 'report', officeId: publications, title: 'Report', body: { blocks: [paragraph(text('Call 850-555-0143.'))] } })).itemId;
-    await publishItem(api.pool, { slug: 'board-only', officeId: publications, visibility: 'officers', title: 'Board only', body: { blocks: [paragraph(text('For the board.'))] } });
+    await publishItem(api.pool, { slug: 'board-only', officeId: publications, visibility: 'officers', title: 'Board only', body: { blocks: [paragraph(text('For the board, line by line.'))] } });
     await publishItem(api.pool, { slug: 'members-note', officeId: publications, visibility: 'members', title: 'Members note', body: { blocks: [paragraph(membersSpan('Members only line.'))] } });
     await openSets(api.db);
     pictureSet = (await api.client(ContentService).createItem({ kind: ContentKind.PICTURE_SET, officeId: publications, slug: 'ov-pictures', title: 'Pictures' }, as('verified'))).item!.id;
@@ -240,6 +241,7 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     ['EventService.GetOccurrence', (who) => events().getOccurrence({ id: there.event }, as(who))],
     ['EventService.ListSeries', (who) => events().listSeries({}, as(who))],
     ['EventService.ListVenues', (who) => events().listVenues({}, as(who))],
+    // The board-only item holds the word too: an officer who found it would get more than a member.
     ['SearchService.Search', (who) => api.client(SearchService).search({ query: 'line' }, as(who))],
     ['PictureService.GetPlacedPicture', (who) => pictures().getPlacedPicture({ place: PicturePlace.HOME }, as(who))],
     ['PictureService.ReadPicture', (who) => parts(pictures().readPicture({ pictureId: there.picture, size: PictureSize.WEBP_512 }, as(who)))],
@@ -364,21 +366,21 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     'PictureService.GetPlacedPicture',
     'PictureService.ReadPicture',
   ]);
-  // The calls where an officer is given nothing that another caller is not: why, and the call itself, unless its answer
-  // is about the one who asks.
+  // The calls where an office gives no power: why, and the call itself, unless its answer is about the one who asks or
+  // there is none.
   const newsletter = () => api.client(NewsletterService);
   const checks = () => api.client(MembershipVerifierService);
   const links = () => api.client(LinkCheckService);
   const [EVERYONE, OWN, AGENT, VERIFIER, LINKCHECK] = ['public reading, the same for everyone', "the caller's own account", 'the newsletter agent only, by its own token', 'the membership check only, by its own token', 'the link checker only, by its own token'];
   const NO_POWER: Array<[string, string, ((who: Who) => Promise<unknown>)?]> = [
-    ['Health.Check', 'whether the API is up; no caller is looked at'],
-    ['Health.List', 'whether the API is up; no caller is looked at'],
-    ['Health.Watch', 'whether the API is up; no caller is looked at'],
+    ['Health.Check', 'says only whether the API is ready, the same to everyone', (who) => api.client(Health).check({}, as(who))],
+    ['Health.List', 'the same one answer as Check, as a list', (who) => api.client(Health).list({}, as(who))],
+    ['Health.Watch', 'not built: it answers nobody'],
     ['ContentService.GetRoster', EVERYONE, (who) => content().getRoster({}, as(who))],
     ['ContentService.ListPublishedEditions', EVERYONE, (who) => content().listPublishedEditions({}, as(who))],
     ['ContentService.SaveOfficeTerm', 'not built: it answers nobody', (who) => content().saveOfficeTerm({}, as(who))],
     ['MembershipService.GetMyAccount', OWN],
-    ['MembershipService.SubmitSignup', OWN],
+    ['MembershipService.SubmitSignup', "the caller's own sign-up. An office does change two things in it, and neither gives a power: the invite route (test/membership/officer-verify.test.ts) and a fresh check of the caller's own details while the officer tools wait (officer-verify-recheck.test.ts)"],
     ['MembershipService.UpdateMyProfile', OWN],
     ['NewsletterService.ListEditions', AGENT, (who) => newsletter().listEditions({}, as(who))],
     ['NewsletterService.ListEditionItems', AGENT, (who) => newsletter().listEditionItems({ editionId: OTHER }, as(who))],
