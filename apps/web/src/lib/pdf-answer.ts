@@ -15,7 +15,7 @@ export const IDLE_MS = 30_000;
  * A reader has at least this long for the whole file (wholeTime). A small one is with the connection at once, and what
  * a reader takes of it from there does not show here: so they have this long for its end too.
  */
-export const LEAST_MS = 60_000;
+export const LEAST_MS = 3 * 60_000;
 /** The slowest steady reader who gets the whole of any file, in bytes a second. */
 export const SLOWEST = 50_000;
 /** What a reader takes shows here in steps: a steady one has the time for a step, or at the end for what the connection holds, on top of IDLE_MS. */
@@ -84,9 +84,11 @@ export function pdfAnswer(file: OpenFile, headers: Record<string, string>): Resp
     else done();
   };
   const whole = setTimeout(drop, wholeTime(size), 'too long');
+  const began = performance.now();
   const waitForReader = (last = false) => {
     clearTimeout(idle);
-    idle = setTimeout(drop, patience(size, last), 'idle');
+    const least = last ? LEAST_MS - (performance.now() - began) : 0;
+    idle = setTimeout(drop, Math.max(patience(size, last), least), 'idle');
   };
   /** All is written; the place is held until the reader has taken the last of it. (Cut short, the connection closes too.) */
   const written = () => {
