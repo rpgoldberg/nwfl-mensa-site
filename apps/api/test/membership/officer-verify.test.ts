@@ -27,6 +27,8 @@ import { seedAccount } from '../helpers/standing.js';
 const CHAPTER = 'Northwest Florida Mensa';
 const person = (subject: string, groups: string[]): VerifiedToken => ({ client: 'site', subject, groups, scopes: [], name: `Sam ${subject}`, email: `${subject}@example.org` });
 const OFFICER = ['nwfl-members', 'nwfl-officers'];
+/** Groups that look like an office or an invitation, and are none. */
+const NO_OFFICE = ['nwfl-members', 'nwfl-users', 'nwfl-pending', 'nwfl-affiliates', 'nwfl-role-rvc', 'nwfl-office-', 'nwfl-officers-old', 'NWFL-OFFICERS', 'xnwfl-officers', 'otherchapter-officers', 'otherchapter-office-president', 'officers', 'invited'];
 const PEOPLE: Record<string, VerifiedToken> = {
   verifier: { client: 'verifier', subject: 'svc-nwfl-verifier', groups: [], scopes: ['membership.verify'] },
   // The approver, a verified chapter member (seeded below).
@@ -41,6 +43,7 @@ const verifier: TokenVerifier = {
     const [kind, n] = token.split('.');
     if (kind === 'officer') return Promise.resolve(person(`sub-ovm-officer-${n}`, OFFICER));
     if (kind === 'invitee') return Promise.resolve(person(`sub-ovm-invitee-${n}`, ['nwfl-users', 'nwfl-invited']));
+    if (kind === 'lookalike') return Promise.resolve(person(`sub-ovm-lookalike-${n}`, NO_OFFICE));
     if (kind === 'joiner') return Promise.resolve(person(`sub-ovm-joiner-${n}`, ['nwfl-pending']));
     return Promise.reject(new Error('unknown token'));
   },
@@ -90,6 +93,18 @@ describe.skipIf(!live)('OFFICER-VERIFY: membership', () => {
     it('opens with the invite route for the invited group, and for an officer power (withheld until the check)', async () => {
       for (const token of [`invitee.${next()}`, `officer.${next()}`]) expect((await signupRow(on, await signUp(on, token)))?.route).toBe('invite');
       expect((await signupRow(on, await signUp(on, `joiner.${next()}`)))?.route).toBe('signup');
+    });
+
+    it('is for nobody whose token has no office and no invitation, whatever else it says; a full match then waits for an approver', async () => {
+      const token = `lookalike.${next()}`;
+      const id = await signUp(on, token);
+      expect((await signupRow(on, id))?.route).toBe('signup');
+      await report(on, id, VerificationOutcome.VERIFIED_LOCAL, { firstNameMatched: true, localGroup: CHAPTER });
+      expect(await signupRow(on, id)).toMatchObject({ decision: 'pending', status: 'pending', approved_by_sub: null });
+      // Nor does an office that comes later change the route of a sign-up that waits.
+      PEOPLE['later'] = person(await subOf(id), OFFICER);
+      expect(await code(on.client(MembershipService).submitSignup({ membershipNumber: String(4000000 + next()), lastName: 'Madeup', firstName: 'Sam' }, as('later')))).not.toBe('ok');
+      expect(await signupRow(on, id)).toMatchObject({ route: 'signup', decision: 'pending', status: 'pending' });
     });
 
     it('needs the first name on the invite route, and not on a plain sign-up', async () => {
@@ -184,7 +199,7 @@ describe.skipIf(!live)('OFFICER-VERIFY: membership', () => {
       expect(await code(report(on, id, VerificationOutcome.VERIFIED_LOCAL, { firstNameMatched: true, localGroup: CHAPTER }))).toBe('ok');
     });
 
-    it.each<[string, VerificationOutcome, { firstNameMatched?: boolean; localGroup?: string }, 'invitee' | 'joiner']>([
+    it.each<[string, VerificationOutcome, { firstNameMatched?: boolean; localGroup?: string }, 'invitee' | 'joiner' | 'officer']>([
       ['a plain sign-up', VerificationOutcome.VERIFIED_LOCAL, { firstNameMatched: true, localGroup: CHAPTER }, 'joiner'],
       ['a first-name mismatch', VerificationOutcome.VERIFIED_LOCAL, { firstNameMatched: false, localGroup: CHAPTER }, 'invitee'],
       ['no first-name answer', VerificationOutcome.VERIFIED_LOCAL, { localGroup: CHAPTER }, 'invitee'],
@@ -192,10 +207,20 @@ describe.skipIf(!live)('OFFICER-VERIFY: membership', () => {
       ['no local group reported', VerificationOutcome.VERIFIED_LOCAL, { firstNameMatched: true }, 'invitee'],
       ['an email mismatch', VerificationOutcome.EMAIL_MISMATCH, { firstNameMatched: true, localGroup: CHAPTER }, 'invitee'],
       ['an other-group match', VerificationOutcome.VERIFIED_OTHER_GROUP, { firstNameMatched: true, localGroup: CHAPTER }, 'invitee'],
+      // An officer's own check, by the same rule: the office alone approves nobody.
+      ["an officer's first-name mismatch", VerificationOutcome.VERIFIED_LOCAL, { firstNameMatched: false, localGroup: CHAPTER }, 'officer'],
+      ["an officer's check with no first-name answer", VerificationOutcome.VERIFIED_LOCAL, { localGroup: CHAPTER }, 'officer'],
+      ['an officer of another local group', VerificationOutcome.VERIFIED_LOCAL, { firstNameMatched: true, localGroup: 'Boston Mensa' }, 'officer'],
+      ["an officer's email mismatch", VerificationOutcome.EMAIL_MISMATCH, { firstNameMatched: true, localGroup: CHAPTER }, 'officer'],
+      ['an officer who was not found', VerificationOutcome.NOT_FOUND, {}, 'officer'],
     ])('leaves %s for an approver', async (_why, outcome, extra, kind) => {
-      const id = await signUp(on, `${kind}.${next()}`);
+      const token = `${kind}.${next()}`;
+      const id = await signUp(on, token);
+      // Before any answer, too.
+      expect(await signupRow(on, id)).toMatchObject({ decision: 'pending', status: 'pending', approved_by_sub: null });
       await report(on, id, outcome, extra);
-      expect(await signupRow(on, id)).toMatchObject({ decision: 'pending', status: 'pending' });
+      expect(await signupRow(on, id)).toMatchObject({ decision: 'pending', status: 'pending', approved_by_sub: null });
+      expect((await on.client(MembershipService).getMyAccount({}, as(token))).officerTools).toBe(kind === 'officer' ? OfficerTools.AWAITING_CHECK : OfficerTools.UNSPECIFIED);
     });
 
   });
