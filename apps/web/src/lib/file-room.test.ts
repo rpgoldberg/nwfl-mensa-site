@@ -1,7 +1,7 @@
 // Who may take how much of the memory that files being read may take, and who waits for whom.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PROOF_MAX_BYTES } from './api/editor';
-import { type Asker, FileRoom, REST_MS, ROOM, type Stay } from './file-room';
+import { type Asker, FileRoom, REST_MS, ROOM, type Stay, TOLD_MS } from './file-room';
 
 const MIB = 1024 * 1024;
 const LARGE = 9.5 * MIB;
@@ -194,6 +194,52 @@ describe('the parts', () => {
     const taken = room.held().bytes;
     const large = await crowd(many(100, (n) => person(`l${n}`)), () => 'large', LARGE);
     expect(taken + LARGE + large.length * ROOM.connection).toBeGreaterThan(ROOM.all - ROOM.small.each - ROOM.connection);
+  });
+});
+
+describe('whom a reader keeps waiting', () => {
+  const since = (asker: Asker) => room.waitedOn(asker);
+
+  it('is nobody while everybody has a place', async () => {
+    await now(person(1), 'a', LARGE);
+    expect(since(person(1))).toBeUndefined();
+  });
+
+  it('is somebody past their own share for their own readers only', async () => {
+    expect(await crowd(many(Math.floor(ROOM.address / ROOM.connection), () => address(1)), () => 'a', LARGE)).toHaveLength(5);
+    vi.advanceTimersByTime(1_000);
+    const from = performance.now();
+    later(address(1), 'a', LARGE);
+    expect(since(address(1))).toBe(from);
+    for (const other of [address(2), person(1)]) expect(since(other)).toBeUndefined();
+  });
+
+  it('is a visitor when visitors have all of their part, for visitors only', async () => {
+    await crowd(many(100, address), () => 'a', LARGE);
+    later(address('late'), 'a', LARGE);
+    expect(since(address(1))).toBeDefined();
+    expect(since(person(1))).toBeUndefined();
+  });
+
+  it('is everybody when all is taken, from the first who came', async () => {
+    room.fill();
+    const from = performance.now();
+    later(person('first'), 'a', LARGE);
+    vi.advanceTimersByTime(2_000);
+    later(address('second'), 'a', LARGE);
+    for (const asker of [person(1), address(1)]) expect(since(asker)).toBe(from);
+  });
+
+  it('is somebody told to come again too, for as long as they were told to wait', async () => {
+    const end = room.fill();
+    await now(person('told'), 'a', LARGE);
+    expect(since(address(1))).toBeDefined();
+    await vi.advanceTimersByTimeAsync(TOLD_MS);
+    expect(since(address(1))).toBeUndefined();
+    await now(person('told again'), 'a', LARGE);
+    // There is room for them by now.
+    end();
+    expect(since(address(1))).toBeUndefined();
   });
 });
 

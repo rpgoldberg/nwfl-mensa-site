@@ -288,8 +288,8 @@ export function connectionLimit(limits = {}) {
       const patience = stallMs + (bytes / slowest) * 1000;
       const whole = Math.max(largeMs, patience);
       // A page that counts its own bytes times its reader too.
-      socket.setTimeout(share.asked ? whole : patience);
-      const late = setTimeout(() => socket.resetAndDestroy(), whole).unref();
+      socket.setTimeout(share.asked ? 0 : patience);
+      const late = share.asked ? undefined : setTimeout(() => socket.resetAndDestroy(), whole).unref();
       socket.once('close', () => {
         clearTimeout(late);
         large -= held;
