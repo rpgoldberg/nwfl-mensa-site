@@ -93,7 +93,7 @@ const SAVES: Save[] = [
   { page: 'officer-area/member-records', what: 'the officer tools', form: { action: 'tools', request: ID, confirmed: 'yes' }, reads: { listSignupRecords: [] }, call: 'giveOfficerToolsBack', done: 'given back', href: `${AT}/member-records` },
   { page: 'officer-area/member-records', what: 'a number', form: { action: 'correct', step: 'apply', request: ID, membershipNumber: '000033009', reason: 'typed_wrong' }, reads: { listSignupRecords: [] }, call: 'correctMembershipNumber', done: 'corrected', href: `${AT}/member-records` },
   { page: 'officer-area/approval-rules', form: { step: 'apply', scope: 'content', rule: 'one_approver', reason: 'Vacation', revision: '' }, reads: { getApprovalRules: [] }, call: 'setApprovalRule', href: `${AT}/approval-rules` },
-  { page: 'officer-area/pictures/new', form: { title: 'Lunch in October' }, reads: { offices }, call: 'createItem', href: `${AT}/pictures`, kept: 'Lunch in October' },
+  { page: 'officer-area/pictures/new', form: { title: 'Lunch in October' }, reads: { offices, rule: { setsOpen: true } }, call: 'createItem', href: `${AT}/pictures`, kept: 'Lunch in October' },
   { page: 'officer-area/pictures/[id]', form: { do: 'later', picture: ID, base: BASE }, reads: PICTURES, call: 'save', href: `${AT}/pictures/${ID}` },
   { page: 'officer-area/pictures/[id]/[picture]', form: { base: BASE, caption: 'Typed just now' }, reads: PICTURES, call: 'save', href: `${AT}/pictures/${ID}`, kept: 'Typed just now' },
   { page: 'officer-area/pictures/[id]/preview', form: { base: BASE }, reads: PICTURES, call: 'markReady', done: 'sent', href: `${AT}/pictures/${ID}` },

@@ -6,11 +6,12 @@ import PasswordNote from '../../../components/PasswordNote.astro';
 import Unavailable from '../../../components/Unavailable.astro';
 import Base from '../../../layouts/Base.astro';
 import { AlreadyMade, type EditorItem, EditorRefused, FormUsed, NotAllowed, SignInAgain, editorAdmits, editorApi, editorReader } from '../../../lib/api/editor';
+import { officerPicturesApi } from '../../../lib/api/officer-pictures';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
 import { todayCentral } from '../../../lib/calendar';
 import { TITLE_MAX } from '../../../lib/editor/form';
-import { PICTURE_LINKS } from '../../../lib/editor/picture-links';
+import { PICTURE_LINKS, SETS_SOON } from '../../../lib/editor/picture-links';
 import { createWithSlug } from '../../../lib/editor/slug';
 import { type PostingOffice, officeName, postingOffices } from '../../../lib/editor/writer';
 import { readForm } from '../../../lib/form';
@@ -35,6 +36,8 @@ const api = editorApi();
 const { reader } = editorReader(session, runtimeDeps());
 let offices: PostingOffice[] | undefined;
 if (api) offices = await api.offices().then((roster) => postingOffices(session.groups, roster), () => undefined);
+/** The API refuses a new set too while they are closed; this page then offers none. */
+const open = api && reader ? await officerPicturesApi()?.rule(reader).then((rule) => rule.setsOpen, () => false) : undefined;
 let newId = idIn(Astro.url) ?? freshId();
 let title = '';
 let office = '';
@@ -49,7 +52,8 @@ if (post && api && offices && offices.length > 0) {
     ...(title === '' ? { title: 'Give the set a title, like “Lunch in October”.' } : [...title].length > TITLE_MAX ? { title: `Use at most ${TITLE_MAX} letters.` } : {}),
     ...(offices.some((o) => o.id === office) ? {} : { office: 'Choose the office.' }),
   };
-  if (errors.title === undefined && errors.office === undefined) {
+  if (open === false) notice = { status: 409, text: 'It was not made.' };
+  else if (errors.title === undefined && errors.office === undefined) {
     const again = () => (newId = nextId(newId, session.sub, todayCentral(new Date()), { office, title }));
     try {
       if (!reader) throw new SignInAgain('CreateItem');
@@ -85,7 +89,8 @@ else if (notice) Astro.response.status = notice.status;
   {notice && <p class="notice" role="alert">{notice.text} <LookFirst look={notice.look} />{notice.signIn && <a href={`${SIGN_IN}&again=1`} target="_blank" rel="noopener">Sign in again (opens a new tab)</a>}</p>}
   {notice?.signIn && <PasswordNote />}
   {offices?.length === 0 && <p class="lead">You hold no office that adds pictures. If you think you should, ask the Webmaster.</p>}
-  {offices && offices.length > 0 && (
+  {offices && offices.length > 0 && open === false && <p class="notice" role="note">{SETS_SOON}</p>}
+  {offices && offices.length > 0 && open !== false && (
     <form method="post" action={formAt(HERE, newId)} class="rule-form editor-form" novalidate>
       <div class="field">
         <label for="title">What are the pictures of?</label>

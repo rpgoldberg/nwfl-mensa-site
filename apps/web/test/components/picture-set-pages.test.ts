@@ -11,6 +11,8 @@ vi.mock('../../src/lib/api/editor', async (actual) => ({
   ...(await actual<object>()),
   editorApi: () => (site.off ? undefined : {
     offices: () => settle(site.offices ?? [{ id: '11111111-1111-4111-8111-111111111111', slug: 'secretary', title: 'Secretary' }, { id: '22222222-2222-4222-8222-222222222222', slug: 'president', title: 'President' }]),
+    listWorkingItems: () => Promise.resolve([]),
+    listSignoffWaiting: () => Promise.resolve(undefined),
     getWorkingItem: () => settle(site.get ?? site.item),
     officerList: (_as: unknown, list: string, page: number) => (site.asked.push([list, page]), Promise.resolve({ items: page === 1 ? site.lists : [], total: site.lists.length, pages: site.pages })),
     createItem: (_as: unknown, item: unknown) => (site.created.push(item), settle(site.made)),
@@ -25,6 +27,7 @@ import { ApiNotFound, ApiUnavailable } from '../../src/lib/api/client';
 import { AlreadyMade, DraftChanged, EditorRefused, FormUsed, NotAllowed, SignInAgain } from '../../src/lib/api/editor';
 import { NotConfirmed } from '../../src/lib/api/saving';
 import News from '../../src/pages/officer-area/news/[id].astro';
+import Area from '../../src/pages/officer-area/index.astro';
 import List from '../../src/pages/officer-area/pictures/index.astro';
 import New from '../../src/pages/officer-area/pictures/new.astro';
 import SetPage from '../../src/pages/officer-area/pictures/[id].astro';
@@ -266,7 +269,38 @@ describe('the questions', () => {
   });
 });
 
+describe('while picture sets are closed', () => {
+  const CLOSED = { people: PicturePeopleRule.AGREED_ONLY, names: PictureNamesRule.NONE, setsOpen: false };
+  const area = async (session: object) => (await ask(Area, '/officer-area', { session })).html.includes('href="/officer-area/pictures"');
+  const start = (form?: Record<string, string>) => ask(New, '/officer-area/pictures/new?form=9b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20', form ? { form } : {});
+  it.each([['closed', CLOSED], ['not known to be open', new ApiUnavailable('x')]])('(%s) nobody is sent to them, and none can be started: one line says why', async (_label, rule) => {
+    site.rule = rule;
+    expect(await area(SECRETARY)).toBe(false);
+    for (const page of [await ask(List, '/officer-area/pictures'), await start()]) {
+      expect(page.text).toContain('Event pictures come soon. No set can be started yet.');
+      expect(page.html).not.toContain('Start a new set</a>');
+      expect(page.html).not.toContain('name="title"');
+    }
+    const sent = await start({ title: 'Lunch in October' });
+    expect(sent.status).toBe(409);
+    expect(sent.text).toContain('Event pictures come soon.');
+    expect(site.created).toEqual([]);
+  });
+  it('and once they are open, all of it is there, for whom the pages admit', async () => {
+    site.rule = { ...CLOSED, setsOpen: true };
+    expect(await area(SECRETARY)).toBe(true);
+    expect((await ask(List, '/officer-area/pictures')).text).toContain('Start a new set');
+    expect((await start({ title: 'Lunch in October' })).status).toBe(303);
+  });
+  it('in the API alone (an older page, a second tab): its reason is said', async () => {
+    site.rule = { ...CLOSED, setsOpen: true };
+    site.made = new EditorRefused('CreateItem', 'Picture sets are not open yet.');
+    expect((await start({ title: 'Lunch in October' })).text).toContain('It was not made: Picture sets are not open yet.');
+  });
+});
+
 describe('the list and a new set', () => {
+  beforeEach(() => void (site.rule = { people: PicturePeopleRule.AGREED_ONLY, names: PictureNamesRule.NONE, setsOpen: true }));
   it('lists the sets of the person\'s offices, and nothing else', async () => {
     const piece = (more: object) => ({ id: SET, kind: 'picture_set', officeId: OFFICE, state: 'draft', working: { title: 'Lunch, October', status: 'draft', sendBackNote: '' }, ...more });
     site.lists = [piece({}), piece({ kind: 'article', working: { title: 'An article', status: 'draft', sendBackNote: '' } }), piece({ officeId: '22222222-2222-4222-8222-222222222222', working: { title: 'Theirs', status: 'draft', sendBackNote: '' } })];
@@ -286,7 +320,8 @@ describe('the list and a new set', () => {
   it('says when it cannot be read, and sends the signed-out to sign in', async () => {
     expect((await ask(List, '/officer-area/pictures', { session: null })).status).toBe(303);
     site.rule = new ApiUnavailable('x');
-    expect((await ask(List, '/officer-area/pictures')).text, 'the rule alone is no reason to show nothing').toContain('There is no set yet.');
+    site.lists = [{ id: SET, kind: 'picture_set', officeId: OFFICE, state: 'draft', working: { title: 'Lunch, October', status: 'draft', sendBackNote: '' } }];
+    expect((await ask(List, '/officer-area/pictures')).text, 'the rule alone is no reason to hide a set there is').toContain('Lunch, October');
     site.offices = new ApiUnavailable('x');
     expect((await ask(List, '/officer-area/pictures')).status).toBe(503);
     site.offices = new SignInAgain('x');

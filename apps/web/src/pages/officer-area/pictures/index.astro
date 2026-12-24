@@ -10,7 +10,7 @@ import { type EditorItem, SignInAgain, editorAdmits, editorApi, editorReader } f
 import { officerPicturesApi } from '../../../lib/api/officer-pictures';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
-import { PICTURE_LINKS, SETS_CLOSED } from '../../../lib/editor/picture-links';
+import { PICTURE_LINKS, SETS_SOON } from '../../../lib/editor/picture-links';
 import { statusOf } from '../../../lib/editor/status';
 import { type RosterOffice, lastChangeText, mayWriteFor, postingOffices } from '../../../lib/editor/writer';
 import { page } from '../../../lib/site';
@@ -33,14 +33,14 @@ let problem: 'sign-in' | 'unavailable' | undefined;
 let roster: RosterOffice[] = [];
 let sets: EditorItem[] = [];
 let more = false;
-let open = true;
+let open = false;
 if (api === undefined) problem = 'unavailable';
 else if (reader === undefined) problem = 'sign-in';
 else {
   try {
     const [offices, first, rule] = await Promise.all([api.offices(), api.officerList(reader, 'news', 1), officerPicturesApi()?.rule(reader).catch(() => undefined)]);
     roster = offices;
-    open = rule?.setsOpen ?? true;
+    open = rule?.setsOpen ?? false;
     more = first.pages > MOST_PAGES;
     const rest = await Promise.all(Array.from({ length: Math.min(first.pages, MOST_PAGES) - 1 }, (_unused, n) => api.officerList(reader, 'news', n + 2)));
     sets = [first, ...rest].flatMap((list) => list.items).filter((item) => item.kind === 'picture_set');
@@ -61,11 +61,11 @@ const ours = sets.filter((item) => mayWriteFor(offices, item));
   {problem === undefined && (
     <>
       <p class="lead">Pictures of our events, a set for each event. Another officer looks at a set before anybody else sees it.</p>
-      {!open && <p class="notice" role="note">{SETS_CLOSED}</p>}
+      {!open && <p class="notice" role="note">{SETS_SOON}</p>}
       {offices.length > 0
-        ? <p class="writer-start"><a class="button button--wide" href={PICTURE_LINKS.create}>Start a new set</a></p>
+        ? open && <p class="writer-start"><a class="button button--wide" href={PICTURE_LINKS.create}>Start a new set</a></p>
         : <p>You hold no office that adds pictures, so there is nothing here for you to add. If you think you should, ask the Webmaster.</p>}
-      {offices.length > 0 && ours.length === 0 && <p>There is no set yet.</p>}
+      {open && offices.length > 0 && ours.length === 0 && <p>There is no set yet.</p>}
       {ours.length > 0 && (
         <ul class="picture-sets">
           {ours.map((item) => {
