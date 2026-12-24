@@ -70,7 +70,8 @@ function page(answer: (name: string, nth: number) => [number, object], place: ()
   const doc = { querySelector: () => form, createElement: () => new El(), defaultView: view };
   wireAddPictures(doc as unknown as Document);
   const choose = async (...names: string[]) => {
-    input.files = names.map((name) => new File(['x'], name));
+    // The same file chosen twice has the same date.
+    input.files = names.map((name) => new File(['x'], name, { lastModified: 1 }));
     form.fire('submit');
     await vi.waitFor(() => expect(button.disabled).toBe(false));
   };
@@ -157,7 +158,7 @@ describe('the page for sending pictures', () => {
       await vi.waitFor(() => expect(shown(p)).toEqual(['next']));
       expect(p.again().hidden).toBe(true);
     });
-    it('is not there while chosen pictures are not sent, while they go, or while some of too many are left to choose', async () => {
+    it('is not there while chosen pictures are not sent, or while they go', async () => {
       const seen: unknown[] = [];
       const p: ReturnType<typeof page> = page(() => (seen.push(shown(p)), IN(true)));
       await p.choose('a.jpg');
@@ -169,10 +170,6 @@ describe('the page for sending pictures', () => {
       expect(shown(p)).toEqual(['next']);
       await p.choose('b.jpg');
       expect(seen).toEqual([[], []]);
-      await p.choose(...Array.from({ length: MOST + 1 }, (_unused, n) => `${n}.jpg`));
-      expect(shown(p)).toEqual([]);
-      await p.choose('last.jpg');
-      expect(shown(p)).toEqual(['next']);
     });
     it('keeps an unsent picture in the list, and to be sent, when others are chosen; one chosen again stands there once', async () => {
       let off = true;
@@ -188,6 +185,80 @@ describe('the page for sending pictures', () => {
       p.again().fire('click');
       await vi.waitFor(() => expect(shown(p)).toEqual(['next']));
     });
+  });
+  // After every step the sentence, the field and the buttons say the same: what is sent, chosen, left, and where to go.
+  describe('tells one story, whatever is pressed', () => {
+    const TWELVE = Array.from({ length: MOST + 2 }, (_unused, n) => `${n}.jpg`);
+    const OTHERS = ' You chose 12. Choose the other 2 now and press Send again.';
+    /** The words of the page, how many files the field holds, what "again" offers, and the way on. */
+    type Story = [says: string, field: number, again: string, way: '' | 'next' | 'done'];
+    type Step = ['choose' | 'send' | 'again', string[], Story];
+    const steps: [string, string[], Step[]][] = [
+      ['others chosen, then the unsent one again: the others stay chosen', ['a.jpg'], [
+        ['choose', ['a.jpg'], ['1 picture chosen. Press Send.', 1, '', '']],
+        ['send', [], ['0 of 1 added. 1 needs another look: see the list below.', 0, 'Send a.jpg again', '']],
+        ['choose', ['b.jpg', 'c.jpg'], ['2 pictures chosen. Press Send.', 2, 'Send a.jpg again', '']],
+        ['again', [], ['1 of 1 added. 2 pictures chosen. Press Send.', 2, '', '']],
+        ['send', [], ['2 of 2 added.', 0, '', 'next']],
+      ]],
+      ['too many chosen, and one of them unsent', ['3.jpg'], [
+        ['choose', TWELVE, ['12 pictures chosen, but only 10 go at a time. Press Send for the first 10.', 12, '', '']],
+        ['send', [], [`9 of 10 added. 1 needs another look: see the list below.${OTHERS}`, 0, 'Send 3.jpg again', '']],
+        ['again', [], [`1 of 1 added.${OTHERS}`, 0, '', 'next']],
+        ['choose', TWELVE.slice(MOST), ['2 pictures chosen. Press Send.', 2, '', '']],
+        ['choose', [], [OTHERS.trim(), 0, '', 'next']],
+        ['choose', TWELVE.slice(MOST), ['2 pictures chosen. Press Send.', 2, '', '']],
+        ['send', [], ['2 of 2 added.', 0, '', 'next']],
+      ]],
+      ['too many chosen, and the others not wanted', [], [
+        ['choose', TWELVE, ['12 pictures chosen, but only 10 go at a time. Press Send for the first 10.', 12, '', '']],
+        ['send', [], [`10 of 10 added.${OTHERS}`, 0, '', 'next']],
+      ]],
+      ['the unsent one stays through a send of others, and Send with nothing chosen changes nothing', ['a.jpg'], [
+        ['choose', ['a.jpg'], ['1 picture chosen. Press Send.', 1, '', '']],
+        ['send', [], ['0 of 1 added. 1 needs another look: see the list below.', 0, 'Send a.jpg again', '']],
+        ['choose', ['b.jpg'], ['1 picture chosen. Press Send.', 1, 'Send a.jpg again', '']],
+        ['send', [], ['1 of 1 added.', 0, 'Send a.jpg again', '']],
+        ['send', [], ['Choose a picture first, then press Send.', 0, 'Send a.jpg again', '']],
+        ['again', [], ['1 of 1 added.', 0, '', 'next']],
+      ]],
+    ];
+    it.each(steps)('%s', async (_name, failsOnce, all) => {
+      const p = page((name, nth) => (failsOnce.includes(name) && nth === 1 ? [503, { state: 'again', text: 'Later.' }] : [200, { state: 'added', text: 'Added.', open: true }]));
+      const picked: string[] = [];
+      for (const [n, [what, names, story]] of all.entries()) {
+        if (what === 'choose') {
+          p.input.files = names.map((name) => new File(['x'], name));
+          p.input.fire('change');
+        } else {
+          if (what === 'send') picked.push(...p.input.files.slice(0, MOST).map((file) => file.name));
+          if (what === 'send') p.form.fire('submit');
+          else p.again().fire('click');
+          await vi.waitFor(() => expect(p.button.disabled).toBe(false));
+          await Promise.resolve();
+        }
+        const told: Story = [p.status.textContent, p.input.files.length, p.again().hidden ? '' : p.again().textContent, p.next.hidden ? (p.done.hidden ? '' : 'done') : 'next'];
+        expect(told, `step ${n + 1}, ${what}`).toEqual(story);
+      }
+      // Every picture sent for was sent, once, and once more where it had to be.
+      expect([...p.sent].sort()).toEqual([...picked, ...failsOnce].sort());
+    });
+  });
+  it.each([
+    ['the same one', { name: 'a.jpg', bytes: 'x', date: 1 }, ['a.jpg']],
+    ['another name', { name: 'b.jpg', bytes: 'x', date: 1 }, ['a.jpg', 'b.jpg']],
+    ['another size', { name: 'a.jpg', bytes: 'xy', date: 1 }, ['a.jpg', 'a.jpg']],
+    ['another date', { name: 'a.jpg', bytes: 'x', date: 2 }, ['a.jpg', 'a.jpg']],
+  ])('knows an unsent picture that is chosen again by name, size and date: %s', async (_label, { name, bytes, date }, rows) => {
+    const p = page(() => [503, { state: 'again', text: 'Later.' }]);
+    const send = async (file: File) => {
+      p.input.files = [file];
+      p.form.fire('submit');
+      await vi.waitFor(() => expect(p.button.disabled).toBe(false));
+    };
+    await send(new File(['x'], 'a.jpg', { lastModified: 1 }));
+    await send(new File([bytes], name, { lastModified: date }));
+    expect(p.list.children.map((row) => row.children[0]!.textContent)).toEqual(rows);
   });
   it('names the one that is left', async () => {
     const p = page((_name, nth) => (nth === 1 ? SIGN_IN : ADDED));

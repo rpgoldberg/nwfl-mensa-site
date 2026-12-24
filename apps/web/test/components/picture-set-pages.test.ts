@@ -264,8 +264,9 @@ describe('the questions', () => {
     expect(got.text).toContain(words);
     expect(got.html).toContain('value="Reading day"');
     expect(got.html).toMatch(/id="child-no"[^>]*checked/);
-    // Nothing was saved, and no count or "All answered." says otherwise.
-    expect(got.text).toContain('Not saved yet. Your answers stand below.');
+    // No count or "All answered." says that it was saved; and where that is not known, nothing says that it was not.
+    expect(got.text).toContain('Your answers stand below.');
+    expect(got.text.includes('Not saved yet.')).toBe(!(error instanceof NotConfirmed));
     expect(got.text).not.toMatch(/Still open when|Still to answer|All answered|You can save at any time/);
   });
   it('keeps them too when somebody changed the set, when the sign-in is gone, and when the form itself is wrong', async () => {

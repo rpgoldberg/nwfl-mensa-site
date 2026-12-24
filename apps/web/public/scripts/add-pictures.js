@@ -162,11 +162,24 @@ export function wireAddPictures(doc) {
   let left = [];
   /** Whether a question of the set is open; not known, and no way on, before a picture is in it. @type {boolean | undefined} */
   let open = !next.hidden ? true : !done.hidden ? false : undefined;
-  /** More were chosen at once than go at a time: some are still to be chosen. */
-  let more = false;
-  /** The way on stands there only while nothing is waiting to be sent: going on would lose it. */
-  const way = () => {
-    const waiting = sending || more || left.length > 0 || (input.files?.length ?? 0) > 0;
+  /** What became of the last pictures sent, in words. */
+  let result = '';
+  /** How many were chosen at the last Send: beyond the ten that went, the officer has to choose them again. */
+  let picked = 0;
+  const chosen = () => input.files?.length ?? 0;
+  /** The sentence and the way on, from where things stand: called after every step, so that they never tell two stories. */
+  const tell = () => {
+    const now = chosen();
+    const said = now > MOST
+      ? `${now} pictures chosen, but only ${MOST} go at a time. Press Send for the first ${MOST}.`
+      : now > 0
+        ? `${now} ${now === 1 ? 'picture' : 'pictures'} chosen. Press Send.`
+        : picked > MOST
+          ? `You chose ${picked}. Choose the other ${picked - MOST} now and press Send again.`
+          : '';
+    if (!sending) status.textContent = [result, said].filter(Boolean).join(' ');
+    // Going on would lose a picture this page can still send. One that has to be chosen again is lost already.
+    const waiting = sending || left.length > 0 || now > 0;
     next.hidden = waiting || open !== true;
     done.hidden = waiting || open !== false;
   };
@@ -178,7 +191,7 @@ export function wireAddPictures(doc) {
     input.disabled = true;
     again.hidden = true;
     signIn.hidden = true;
-    way();
+    tell();
     const states = await sendAll(rows.map(({ file }) => file), {
       send: async (file, progress) => {
         const line = await post(form.action, file, progress);
@@ -193,6 +206,7 @@ export function wireAddPictures(doc) {
         at.text.textContent = line.text;
       },
       say: (text) => {
+        result = text;
         status.textContent = text;
       },
       pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -204,25 +218,23 @@ export function wireAddPictures(doc) {
     sending = false;
     button.disabled = false;
     input.disabled = false;
-    input.value = '';
-    way();
   };
-  again.addEventListener('click', () => void start(left));
+  // What was chosen meanwhile stays chosen: only Send takes it out of the field.
+  again.addEventListener('click', () => void start(left).then(tell));
   // At large text on a phone the field has no room for a file's name beside its button.
   input.addEventListener('change', () => {
-    const chosen = input.files?.length ?? 0;
-    status.textContent = chosen === 0 ? '' : `${chosen} ${chosen === 1 ? 'picture' : 'pictures'} chosen${chosen > MOST ? `, but only ${MOST} go at a time. Press Send for the first ${MOST}.` : '. Press Send.'}`;
-    way();
+    result = '';
+    tell();
   });
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    const chosen = [...(input.files ?? [])];
-    if (chosen.length === 0) {
+    const files = [...(input.files ?? [])];
+    if (files.length === 0) {
       status.textContent = 'Choose a picture first, then press Send.';
       return;
     }
-    const rows = chosen.slice(0, MOST).map((file) => {
+    const rows = files.slice(0, MOST).map((file) => {
       const row = doc.createElement('li');
       const name = doc.createElement('strong');
       const text = doc.createElement('span');
@@ -232,11 +244,12 @@ export function wireAddPictures(doc) {
     });
     list.hidden = false;
     // One that is not sent yet stays, unless it was chosen again.
-    left = left.filter(({ file }) => !rows.some((row) => row.file.name === file.name && row.file.size === file.size));
+    left = left.filter(({ file }) => !rows.some((row) => row.file.name === file.name && row.file.size === file.size && row.file.lastModified === file.lastModified));
     list.replaceChildren(...[...left, ...rows].map(({ row }) => row));
-    more = chosen.length > MOST;
+    picked = files.length;
     void start(rows).then(() => {
-      if (chosen.length > MOST) status.textContent += ` You chose ${chosen.length}. Choose the other ${chosen.length - MOST} now and press Send again.`;
+      input.value = '';
+      tell();
     });
   });
 }

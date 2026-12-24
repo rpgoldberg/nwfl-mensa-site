@@ -123,7 +123,7 @@ const FIELD_OF: Record<string, string> = { consentOn: 'consentOn', month: 'month
       {picture && <img class="ask__shot" src={PICTURE_LINKS.copy(id, pictureId, '512')} srcset={`${PICTURE_LINKS.copy(id, pictureId, '512')} 512w, ${PICTURE_LINKS.copy(id, pictureId, '1024')} 1024w`} sizes="(min-width: 64rem) 28rem, 92vw" width={picture.width || 4} height={picture.height || 3} alt={picture.facts?.altText || 'The picture these questions are about'} />}
       <form method="post" action={HERE} class="rule-form editor-form ask__form" novalidate>
         <input type="hidden" name="base" value={base} />
-        <p>{post ? 'Not saved yet. Your answers stand below.' : 'You can save at any time and finish later.'}</p>
+        <p>{failed?.unsure ? 'Your answers stand below.' : post ? 'Not saved yet. Your answers stand below.' : 'You can save at any time and finish later.'}</p>
 
         <h2 id="part-what">{PARTS[0].title}</h2>
         {last && <p class="hint" data-open="what">{openText(openIn(PARTS[0], last), before)}</p>}
