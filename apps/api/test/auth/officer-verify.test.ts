@@ -232,7 +232,7 @@ describe.skipIf(!live)('OFFICER-VERIFY: every officer power needs member standin
     ['ApprovalRuleService.GetApprovalRules', (who) => approval().getApprovalRules({}, as(who))],
     ['ApprovalRuleService.ListApprovalRuleChanges', (who) => approval().listApprovalRuleChanges({}, as(who))],
     ['ApprovalRuleService.SetApprovalRule', (who) => approval().setApprovalRule({ scope: ApprovalScope.CONTENT, rule: ApprovalRule.ONE_APPROVER, reason: 'away' }, as(who))],
-    // The rest of the audience's reads: what is for members or officers, or given to an officer in full.
+    // The audience's other reads: what is for members or officers, or given to an officer in full.
     ['ContentService.GetPublishedItem', (who) => content().getPublishedItem({ slug: 'board-only' }, as(who))],
     ['ContentService.ReadFile', (who) => parts(content().readFile({ fileId: there.file }, as(who)))],
     ['ContentService.GetLinkTarget', (who) => content().getLinkTarget({ linkId: there.link }, as(who))],
