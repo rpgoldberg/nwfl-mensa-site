@@ -4,12 +4,15 @@ import { expect, test } from '@playwright/test';
 import { SIZES } from '../server/prefs.mjs';
 import { setPrefs } from './prefs';
 import { type Login, signIn } from './signin';
-import { BOARD_GAMES } from './stand-in';
+import { addDays, centralToday, LUNCH_SERIES } from './stand-in';
 import { brokenWords, tooNarrow } from './words';
 
 const SURNAME = 'Featherstonehaughwaytons';
 const TITLE = 'Sommerfestvorbereitungsausschusssitzung at https://club.example/how-to-find-the-picnic-by-the-water';
 const ORDINARY = 'Announcements: International events, Treasurer, Membership Verification';
+
+/** An event with a text about it: next week's or this week's lunch, on a Wednesday. */
+const LUNCH = `/events/${LUNCH_SERIES}_${addDays(centralToday(), (10 - new Date(`${centralToday()}T00:00:00Z`).getUTCDay()) % 7 || 7)}`;
 
 interface Place {
   at: string;
@@ -18,16 +21,22 @@ interface Place {
   long: string;
   /** The sentence it stands in. */
   says?: (words: string) => string;
+  /** Where the same title stands a second time. */
+  again?: { text: string; says: (words: string) => string };
 }
 const welcome = (name: string) => `Welcome, ${name}.`;
 const PLACES: { who?: Login; places: Place[] }[] = [
   {
     places: [
       { at: '/', text: '.ev .t :is(h2, h3) a', long: TITLE },
+      { at: '/', text: '.ev .t > :is(h2, h3) + p', long: TITLE },
       { at: '/events?view=list', text: '.ecard__t h3 a', long: TITLE },
       { at: '/events?view=month', text: '.ecard__t h3 a', long: TITLE },
       { at: '/events?view=week', text: '.ecard__t h3 a', long: TITLE },
-      { at: `/events/${BOARD_GAMES}`, text: 'main h1', long: TITLE },
+      { at: LUNCH, text: 'main h1', long: TITLE, again: { text: '#about-title', says: (title) => `About ${title}` } },
+      { at: LUNCH, text: 'dl.facts div:nth-child(1) dd', long: TITLE },
+      { at: LUNCH, text: 'dl.facts div:nth-child(2) dd', long: TITLE },
+      ...['/minutes', '/finances', '/news'].flatMap((at) => ['.item > :is(h2, h3)', '.item > .prose > p'].map((text) => ({ at, text, long: TITLE }))),
       { at: '/officers', text: '.offices .holder', long: SURNAME },
       { at: '/search?q=picnic', text: '.hit__link', long: TITLE },
     ],
@@ -56,14 +65,21 @@ for (const width of [320, 360, 375, 390]) {
         const finds: string[] = [];
         for (const size of SIZES.slice(3)) {
           await setPrefs(context, baseURL!, { size });
-          for (const { at, text, long, says = String } of places) {
+          for (const { at, text, long, says = String, again } of places) {
             await page.goto(at);
             const place = page.locator(text).filter({ visible: true }).first();
             await expect(place, at).toBeVisible();
             // The very sentence, not another at its place.
             if (says === welcome) await expect(place, at).toHaveText(/^Welcome, /);
             for (const words of [long, ORDINARY]) {
-              await place.evaluate((el, now) => (el.textContent = now), says(words));
+              // The words stand wherever the old ones stood: a title may be on its page more than once.
+              await place.evaluate((el, now) => {
+                const old = el.textContent!;
+                el.textContent = now;
+                const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                for (let node = texts.nextNode(); node; node = texts.nextNode()) if (!el.contains(node)) node.textContent = node.textContent!.replaceAll(old, now);
+              }, says(words));
+              if (again) await expect(page.locator(again.text), at).toHaveText(again.says(words));
               finds.push(...(await tooNarrow(page, `${at} ${text} at ${size} %, ${words.slice(0, 12)}`)));
             }
           }
@@ -73,6 +89,21 @@ for (const width of [320, 360, 375, 390]) {
     }
   });
 }
+
+test('on a card under 17.5 text sizes wide the date is above the words, and on a wider one beside them', async ({ page, context, baseURL }) => {
+  await setPrefs(context, baseURL!, { size: SIZES[4] });
+  for (const [width, above] of [[350, true], [360, false]] as const) {
+    await page.setViewportSize({ width, height: 740 });
+    await page.goto('/events?view=list');
+    const card = page.locator('.ecard').first();
+    const cards = await page.locator('.ecards').first().evaluate((el) => el.clientWidth / parseFloat(getComputedStyle(document.documentElement).fontSize));
+    expect(cards).toBeGreaterThan(above ? 17 : 17.5);
+    expect(cards).toBeLessThan(above ? 17.5 : 18);
+    const date = (await card.locator('.dt').boundingBox())!;
+    const words = (await card.locator('.ecard__t').boundingBox())!;
+    expect(date.y + date.height <= words.y, `${width} px`).toBe(above);
+  }
+});
 
 test('the ordinary words of this test are ones the check looks at', async ({ page }) => {
   await page.goto('/about');

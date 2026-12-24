@@ -59,7 +59,7 @@ const paragraphs = (text: string) => text.split(/\n\s*\n/).map((t) => t.trim()).
       </p>
       {(event.detail || details.about) && (
         <section aria-labelledby="about-title">
-          <h2 id="about-title">About {event.title}</h2>
+          <h2 id="about-title" class="words">About {event.title}</h2>
           {paragraphs(event.detail).map((t) => <p>{t}</p>)}
           {paragraphs(details.about).map((t) => <p>{t}</p>)}
         </section>

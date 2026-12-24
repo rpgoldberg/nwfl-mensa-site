@@ -171,6 +171,8 @@ button.hbtn { cursor: pointer; }
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 12px;
+  /* An entry reached by the keyboard is scrolled to with its focus ring. */
+  scroll-padding-block: 12px;
   background: var(--surface);
   color: var(--ink);
   border: var(--border) solid var(--line);
@@ -2121,7 +2123,7 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
 }
 
 /* Words an officer typed, or an address: one longer than a narrow phone is broken, never the page widened. */
-.words, .crumbs [aria-current="page"] { min-width: 0; overflow-wrap: anywhere; }
+.words, .crumbs [aria-current="page"], .item :is(h2, h3, p, li), .ev .t > p:not(.status), dl.facts dd { min-width: 0; overflow-wrap: anywhere; }
 /* The note on the password within the notice of the add page is no second box: on a narrow phone its words need the width. */
 [data-add-sign-in] .password-note { padding: 0; border: 0; margin-bottom: 0; font-size: inherit; }
 
@@ -2207,6 +2209,7 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
   .rule-form legend { padding-inline: var(--space-1); }
   /* The browser's own indent of a list is as wide at every size; as little as this keeps the dots off the bar at the side. */
   .notice ul { margin-right: calc(-1 * var(--space-1)); padding-left: 0.625rem; }
+  .item-files { padding-left: 0.625rem; }
   /* Beside a box to tick, the longest words need most of the page's own margin too. */
   main > .rule-form > fieldset, main > :is(.signup-card, .rejected-card, .record-card, .late-card) { margin-inline: calc(-1 * var(--space-3)); }
 }
