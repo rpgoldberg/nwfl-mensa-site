@@ -5,6 +5,7 @@
 //   NOT SENT  as before it was asked for, but an unanswered sign-up is never approved, nor granted.
 //   AT ONCE   an approval and the check's answer together: one sees the other, whichever comes second.
 // Every person is made up.
+import { setTimeout } from 'node:timers/promises';
 import { create, ScalarType } from '@bufbuild/protobuf';
 import { type Client, Code, ConnectError } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -287,7 +288,8 @@ describe.skipIf(!live)('A decision on a sign-up holds for the sign-up as it was 
       const approve = () => code(m().approveSignup({ requestId: p.id, confirmedWarning: true, seen: value }, APPROVER));
       const answer = () => code(report(p, O.NOT_FOUND));
       // Who starts first alternates; which one the row's lock lets through first is the database's.
-      const [approved, answered] = i % 2 === 0 ? await Promise.all([approve(), answer()]) : (await Promise.all([answer(), approve()])).reverse();
+      // An approval reads more before it takes the lock, so in every other round it has a start of 0 to 18 ms.
+      const [approved, answered] = i % 2 === 0 ? await Promise.all([approve(), setTimeout(i % 20).then(answer)]) : (await Promise.all([answer(), approve()])).reverse();
       const { signup, account } = await state(p);
       const late = (await m().listSignupRequests({}, APPROVER)).lateChecks.find((r) => r.requestId === p.id);
       expect(answered).toBe('ok');
