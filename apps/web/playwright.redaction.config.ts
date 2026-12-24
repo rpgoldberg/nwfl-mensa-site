@@ -53,8 +53,7 @@ export default defineConfig({
         PENDING_SUBS: ACCOUNTS['enrolee-pending'],
         // W-SIGNUP fix 1: a sign-up an approver rejected (the account removed with it, never checked).
         REJECTED_SUBS: ACCOUNTS['turned-down'],
-        // A picture nobody published, whose address must be a 404. Not in the editor's tests, which use the same stack:
-        // the officers' pages do not read picture sets yet.
+        // A picture nobody published, whose address must be a 404.
         DRAFT_PICTURE: 'yes',
       },
       timeout: 180_000,

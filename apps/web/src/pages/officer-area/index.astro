@@ -48,7 +48,7 @@ const signUps = signUpsLink(session);
 let queue: EditorItem[] | undefined;
 const editor = editorAdmits(session) ? editorApi() : undefined;
 const reviewer = editor ? editorReader(session, runtimeDeps()).reader : undefined;
-if (editor && reviewer) queue = await editor.listWorkingItems(reviewer, { versionStatuses: ['ready', 'cleared'] }).catch(() => undefined);
+if (editor && reviewer) queue = await editor.listWorkingItems(reviewer, { versionStatuses: ['ready', 'cleared'] }).then(({ items }) => items).catch(() => undefined);
 const counts = queue === undefined ? undefined : homeCounts(queue);
 const signoff = editor && reviewer && signGate(session) === 'ok' ? await editor.listSignoffWaiting(reviewer).catch(() => undefined) : undefined;
 const waiting = signoff === undefined ? [] : waitingLines(signoff);
