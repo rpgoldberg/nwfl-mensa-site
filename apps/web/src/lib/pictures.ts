@@ -9,12 +9,12 @@
 //             picture taken down since is a 404.
 //   Waiting   for a place and for memory (picture-room.ts), and a moment when the API has no place: a wait is no
 //             error, up to WAIT_MS. After each wait the API is asked anew.
-//   Memory    the copy counts until the answer has closed, as Astro's adapter writes it without waiting for its
-//             reader. Each reader has a set time for it (PATIENCE_MS, SLOWEST).
+//   Memory    the copy counts until its reader has it (whenTaken, server/answer.mjs), as Astro's adapter writes it
+//             without waiting for them. Each reader has a set time for it (PATIENCE_MS, SLOWEST).
 //   Names     the address has no file ending, on purpose: a cache at the edge keeps files by their ending.
 import type { ServerResponse } from 'node:http';
 import { setTimeout as pause } from 'node:timers/promises';
-import { takeBytes } from '../../server/answer.mjs';
+import { readersConnection, takeBytes, whenTaken } from '../../server/answer.mjs';
 import { PRIVATE_CACHE } from '../../server/policy.mjs';
 import { ApiTokenRefused, ApiUnavailable, PICTURE_SIZES, type PictureInfo, type PictureOptions, type PictureRead, type PictureSizeName, type Reader } from './api/client';
 import { type PictureRoom, type Who } from './picture-room';
@@ -67,11 +67,11 @@ function headersOf(info: PictureInfo): Record<string, string> {
   };
 }
 
-/** Calls `giveBack` once the answer has closed; ends it for a reader who takes too long. */
-function untilClosed(answer: ServerResponse | undefined, size: number, giveBack: () => void): void {
-  if (answer === undefined || answer.destroyed || answer.closed) return giveBack();
-  const slow = setTimeout(() => answer.destroy(), PATIENCE_MS + (size / SLOWEST) * 1000);
-  answer.once('close', () => {
+/** Calls `giveBack` once the reader has the answer; ends it for one who takes too long. */
+function untilTaken(answer: ServerResponse | undefined, size: number, giveBack: () => void): void {
+  if (answer === undefined) return giveBack();
+  const slow = setTimeout(() => (readersConnection(answer) ?? answer).destroy(), PATIENCE_MS + (size / SLOWEST) * 1000);
+  whenTaken(answer, () => {
     clearTimeout(slow);
     giveBack();
   });
@@ -86,8 +86,16 @@ export async function servePicture({ live, room, answer, waitMs = WAIT_MS }: Pic
   // The token goes only for an account in the group, as with every read (src/data/live.ts); without it, a visitor.
   let as = reader?.enrolee === true ? reader : undefined;
   let bytes = 0;
-  let counted = false;
+  // The visitor's own share, where the server counts one: one address leaves the pictures of the others room.
+  let counted = answer === undefined;
+  const share = (wanted: number) => (counted ||= takeBytes(answer as ServerResponse, wanted, 'pictures'));
+  const moment = () => pause(100 + Math.random() * 300, undefined, { signal }).catch(() => undefined);
   for (;;) {
+    // Its size is known by now: the API is asked again once the share has room for it.
+    while (bytes > 0 && !share(bytes)) {
+      await moment();
+      if (signal.aborted || performance.now() >= until) return later();
+    }
     const who: Who = as === undefined ? undefined : person;
     const place = await room.enter(who, { until, bytes, signal });
     if (place === undefined) return later();
@@ -103,8 +111,7 @@ export async function servePicture({ live, room, answer, waitMs = WAIT_MS }: Pic
             held?.();
             held = place.hold(wanted);
           }
-          // The visitor's own share of large answers, where the server counts one.
-          return held !== undefined && (counted ||= answer === undefined || takeBytes(answer, wanted));
+          return held !== undefined && share(wanted);
         },
       });
     } catch (error) {
@@ -119,10 +126,9 @@ export async function servePicture({ live, room, answer, waitMs = WAIT_MS }: Pic
       place.leave();
     }
     if (got.kind === 'picture' && held !== undefined) {
-      untilClosed(answer, got.bytes.length, held);
+      untilTaken(answer, got.bytes.length, held);
       return new Response(got.bytes as Uint8Array<ArrayBuffer>, { headers: { ...headersOf(got.info), 'Content-Type': got.info.type, 'Content-Length': String(got.info.size) } });
     }
-    const full = held === undefined;
     held?.();
     switch (got.kind) {
       case 'not_found':
@@ -132,15 +138,14 @@ export async function servePicture({ live, room, answer, waitMs = WAIT_MS }: Pic
       case 'no_room':
         if (headOnly) return new Response(null, { headers: { ...headersOf(got.info), 'Content-Type': got.info.type, 'Content-Length': String(got.info.size) } });
         bytes = got.info.size;
-        // Full here: the room says when. Past the visitor's own share: nobody says, so ask again in a moment.
-        if (full) continue;
-        break;
+        // Full here: the room says when. Past the visitor's own share: asked for above.
+        continue;
       case 'busy':
         break;
       default:
         return later();
     }
-    await pause(100 + Math.random() * 300, undefined, { signal }).catch(() => undefined);
+    await moment();
     if (performance.now() >= until) return later();
   }
 }

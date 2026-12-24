@@ -9,6 +9,7 @@
 // A refused upload is read away and kept nowhere, so that the browser gets to the words. An answer that is lost is looked
 // for here: a picture that was not in the set before is the one.
 import type { ServerResponse } from 'node:http';
+import { bodyMayTake } from '../../../server/answer.mjs';
 import { ApiNotFound, type Reader } from '../api/client';
 import { EditorRefused, NotAllowed, SignInAgain } from '../api/editor';
 import { AlreadyInSet, NOT_STORED, type OfficerPicturesApi, type PictureSet, PicturesBusy } from '../api/officer-pictures';
@@ -100,5 +101,7 @@ export const placeTaken = (): boolean => uploadPlace.taken;
 /** The upload of the request being served (server/answer.mjs has Node's own answer to it, and that its request). */
 export function addTo(answer: ServerResponse | undefined, given: Pick<AddDeps, 'api' | 'reader' | 'setId'>): Promise<AddOutcome> {
   if (answer === undefined) return Promise.resolve(again(503, 'It was not added: the site could not read the picture just now. Try again in a few minutes.'));
+  // A little more than the page's own time, so that a late picture gets the page's words.
+  bodyMayTake(answer, UPLOAD_TIMES.wholeMs + 30_000);
   return addPicture({ ...given, req: requestOf(answer), place: uploadPlace });
 }

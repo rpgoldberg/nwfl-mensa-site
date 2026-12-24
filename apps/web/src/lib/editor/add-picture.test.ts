@@ -2,11 +2,12 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createSiteServer } from '../../../server/siteServer.mjs';
 import { ApiNotFound, ApiUnavailable } from '../api/client';
 import { EditorRefused, NotAllowed, SignInAgain } from '../api/editor';
 import { AlreadyInSet, NOT_STORED, PicturesBusy } from '../api/officer-pictures';
 import { NotConfirmed } from '../api/saving';
-import { type AddOutcome, addPicture } from './add-picture';
+import { type AddOutcome, addPicture, addTo } from './add-picture';
 import { MAX_PICTURE_BYTES, UploadPlace } from './picture-upload';
 
 const SET = '0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20';
@@ -56,6 +57,28 @@ describe('a picture that is taken', () => {
     expect(add.mock.calls[0]!.slice(0, 2)).toEqual([OFFICER, SET]);
     expect((add.mock.calls[0]![2] as Buffer).equals(FILE)).toBe(true);
     expect(place.take()).toBeDefined();
+  });
+});
+
+describe('a picture on a slow line', () => {
+  it('has more time than any other form: the site waits for the rest of it', async () => {
+    server = createSiteServer(
+      async (_req, res) => {
+        outcome = await addTo(res, { api, reader: OFFICER, setId: SET });
+        res.end('words');
+      },
+      { connections: { log: () => undefined, headersMs: 200, requestMs: 200, checkMs: 50 } },
+    );
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const body = formOf(FILE);
+    const status = await new Promise<number | string>((resolve) => {
+      const req = http.request({ port, method: 'POST', path: '/officer-area/pictures/x/add', headers: { Origin: `http://localhost:${port}`, Host: `localhost:${port}`, 'Content-Type': `multipart/form-data; boundary=${B}`, 'Content-Length': body.length } }, (res) => resolve(res.resume().statusCode!));
+      req.on('error', (e: NodeJS.ErrnoException) => resolve(String(e.code)));
+      req.write(body.subarray(0, 1000));
+      setTimeout(() => req.end(body.subarray(1000)), 700);
+    });
+    expect([status, outcome]).toEqual([200, { kind: 'added' }]);
   });
 });
 

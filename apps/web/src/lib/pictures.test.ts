@@ -3,10 +3,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import http from 'node:http';
+import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setShare } from '../../server/answer.mjs';
-import { withSitePolicy } from '../../server/siteServer.mjs';
+import { createSiteServer, withSitePolicy } from '../../server/siteServer.mjs';
 import { SESSION_COOKIE } from '../../server/policy.mjs';
 import { ApiTokenRefused, ApiUnavailable, type PictureOptions, type PictureRead, type Reader } from './api/client';
 import { PICTURE_LIMITS, PictureRoom, type RoomLimits } from './picture-room';
@@ -32,6 +33,8 @@ const all = async (response: Response) => ({ status: response.status, headers: [
 class Answer extends EventEmitter {
   destroyed = false;
   closed = false;
+  req = {};
+  getHeader = () => undefined;
   destroy = vi.fn(() => {
     this.destroyed = true;
     this.emit('close');
@@ -169,11 +172,30 @@ describe('when there is no room', () => {
     setShare(answer, may);
     const d = deps(whole, { answer, waitMs: 5_000 });
     const response = get(d);
-    await vi.waitFor(() => expect(may).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(may).toHaveBeenCalled());
     free = true;
     expect((await response).status).toBe(200);
-    expect(may.mock.calls).toEqual([[BYTES.length], [BYTES.length]]);
+    expect(new Set(may.mock.calls.map(String))).toEqual(new Set([`${BYTES.length},pictures`]));
+    expect(may.mock.results.filter((r) => r.value === true)).toHaveLength(1);
     expect(d.room.held).toEqual({ reads: 0, bytes: BYTES.length });
+  });
+
+  it("asks the api no more while the visitor's own share is taken: once for the size, and once when there is room", async () => {
+    const answer = Object.assign(new EventEmitter(), { destroyed: false, closed: false, req: {}, getHeader: () => undefined, destroy: () => undefined }) as never;
+    let tries = 0;
+    setShare(answer, () => ++tries > 4);
+    const d = deps(whole, { answer, waitMs: 5000 });
+    expect((await get(d)).status).toBe(200);
+    expect([tries, d.asked.mock.calls.length]).toEqual([5, 2]);
+  });
+
+  it("waits for the visitor's own share for its waiting time only, then says try again", async () => {
+    const answer = new Answer() as unknown as NonNullable<PictureDeps['answer']>;
+    setShare(answer, () => false);
+    const d = deps(whole, { answer, waitMs: 600 });
+    const response = await get(d);
+    expect([response.status, response.headers.get('retry-after')]).toEqual([503, '30']);
+    expect(d.room.held).toEqual({ reads: 0, bytes: 0 });
   });
 
   it('waits a moment when the api has no place, and asks again', async () => {
@@ -236,6 +258,71 @@ describe('the bytes of an answer', () => {
     expect(e.room.held.bytes).toBe(0);
   });
 
+  it('of a large one count until its reader has taken them, not only until all is written', async () => {
+    const size = 2 * 1024 * 1024;
+    const large: Api = (_i, _s, _a, { room }) => Promise.resolve(room(size) ? { kind: 'picture', info: { ...info, size }, bytes: Buffer.alloc(size) } : { kind: 'no_room', info: { ...info, size } });
+    const room = new PictureRoom(PICTURE_LIMITS);
+    let written = false;
+    const server = createSiteServer(
+      async (_req, res) => {
+        res.once('close', () => (written = true));
+        const response = await get(deps(large, { room, answer: res }));
+        res.writeHead(response.status, Object.fromEntries(response.headers));
+        res.end(Buffer.from(await response.arrayBuffer()));
+      },
+      { connections: { log: () => undefined } },
+    );
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const socket = net.connect((server.address() as AddressInfo).port, '127.0.0.1');
+    socket.pause();
+    socket.write('GET /pictures/x HTTP/1.1\r\nHost: localhost\r\n\r\n');
+    try {
+      await vi.waitFor(() => expect(written).toBe(true), { timeout: 5000 });
+      expect(room.held).toEqual({ reads: 0, bytes: size });
+      socket.on('data', () => undefined).on('end', () => socket.end()).resume();
+      await vi.waitFor(() => expect(room.held.bytes).toBe(0), { timeout: 5000 });
+    } finally {
+      socket.destroy();
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  it('of one address have a part of their own, and leave everybody else room', async () => {
+    const room = new PictureRoom(PICTURE_LIMITS);
+    const size = 500_000;
+    const half: Api = (_i, _s, _a, { room: has }) => Promise.resolve(has(size) ? { kind: 'picture', info: { ...info, size }, bytes: Buffer.alloc(size) } : { kind: 'no_room', info: { ...info, size } });
+    const server = createSiteServer(
+      async (_req, res) => {
+        const response = await get(deps(half, { room, answer: res }));
+        res.writeHead(response.status, Object.fromEntries(response.headers));
+        res.end(Buffer.from(await response.arrayBuffer()));
+      },
+      { connections: { shares: true, log: () => undefined } },
+    );
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+    const from = (ip: string) => ({ 'l5d-client-id': 'cloudflared.nwfl-edge.serviceaccount.identity.linkerd.mesh.example', 'cf-connecting-ip': ip });
+    const idle = Array.from({ length: 30 }, () => {
+      const socket = net.connect(port, '127.0.0.1').on('error', () => undefined);
+      socket.pause();
+      socket.write(`GET /pictures/x HTTP/1.1\r\nHost: localhost\r\n${Object.entries(from('192.0.2.1')).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`);
+      return socket;
+    });
+    try {
+      // One address has as much as one picture of the largest size.
+      await vi.waitFor(() => expect(room.held.bytes).toBe(8 * size), { timeout: 3000 });
+      const others = await Promise.all(Array.from({ length: 6 }, (_, n) => fetch(`http://127.0.0.1:${port}/pictures/x`, { headers: from(`198.51.100.${n}`) }).then(async (r) => [r.status, (await r.arrayBuffer()).byteLength])));
+      expect(others).toEqual(Array(6).fill([200, size]));
+    } finally {
+      for (const socket of idle) socket.destroy();
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
   it("are given back when a reader's time for a picture is over", async () => {
     vi.useFakeTimers();
     const answer = answered();
@@ -257,10 +344,14 @@ describe('the bytes of an answer', () => {
 });
 
 describe('a page of twelve pictures in two tabs', () => {
+  type Handler = Parameters<typeof withSitePolicy>[0];
   const servers: http.Server[] = [];
   afterEach(() => servers.splice(0).forEach((server) => (server.closeAllConnections(), server.close())));
 
-  it('shows all 24 to one signed-in reader, as each reader has a number of places and the others wait', async () => {
+  it.each([
+    ['alone', (handler: Handler) => http.createServer(withSitePolicy(handler))],
+    ["within the server's limits", (handler: Handler) => createSiteServer(handler, { connections: { log: () => undefined } })],
+  ])('shows all 24 to one signed-in reader, as each reader has a number of places and the others wait: %s', async (_how, serverOf) => {
     let [now, most, refused] = [0, 0, 0];
     const strict: Api = async (...args) => {
       if (now >= 4) return (refused += 1), { kind: 'busy' };
@@ -277,7 +368,7 @@ describe('a page of twelve pictures in two tabs', () => {
       res.writeHead(response.status, Object.fromEntries(response.headers));
       res.end(Buffer.from(await response.arrayBuffer()));
     };
-    const server = http.createServer(withSitePolicy(handler));
+    const server = serverOf(handler);
     servers.push(server.listen(0, '127.0.0.1'));
     await once(server, 'listening');
     const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

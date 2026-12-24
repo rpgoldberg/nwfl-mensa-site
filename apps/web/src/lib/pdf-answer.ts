@@ -7,7 +7,7 @@
 // gives its bytes back at once. The connection closes with the answer: its closing says that the reader has
 // taken the end of the file. Each answer has its own bytes, read for that reader: nothing is shared or kept.
 import type { ServerResponse } from 'node:http';
-import { currentAnswer, headersOnly, readersConnection } from '../../server/answer.mjs';
+import { currentAnswer, headersOnly, readersConnection, takeBytes } from '../../server/answer.mjs';
 import { logEntry } from '../../server/log.mjs';
 
 const MIB = 1024 * 1024;
@@ -74,7 +74,8 @@ export async function pdfAnswer(file: { size: number; body: ReadableStream<Uint8
     await letGo();
     return ok(null);
   }
-  const giveBack = reserve(size, signedIn);
+  // The visitor's own share first, then the total.
+  const giveBack = answer && !takeBytes(answer, size) ? undefined : reserve(size, signedIn);
   if (giveBack === undefined) {
     await letGo();
     return undefined;
