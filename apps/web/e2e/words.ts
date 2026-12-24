@@ -3,6 +3,7 @@
 // web address or a longer word may be broken there.
 import type { Page } from '@playwright/test';
 import { SIZE_COOKIE, SIZES } from '../server/prefs.mjs';
+import { axe } from './axe';
 import { setPrefs } from './prefs';
 
 /** The narrowest phone we promise, and a common one. A page is loaded at its width, as on a phone, never resized to it. */
@@ -44,7 +45,7 @@ export async function tooNarrow(page: Page, name: string): Promise<string[]> {
   return over > 0 ? [...finds, `${name}: ${over} px too wide, by ${(await pastTheEdge(page)).join(', ')}`] : finds;
 }
 
-/** What is wrong with this page at the largest text on each phone width; the reader's own size is back after it. */
+/** What is wrong with this page at the largest text on each phone width, axe's finds with it; the reader's own size is back after it. */
 export async function largestText(page: Page, at: string): Promise<string[]> {
   const finds: string[] = [];
   const { origin } = new URL(at, page.url());
@@ -52,7 +53,7 @@ export async function largestText(page: Page, at: string): Promise<string[]> {
   for (const width of PHONE_WIDTHS) {
     await page.setViewportSize({ width, height: 740 });
     await page.goto(new URL(at, origin).href);
-    finds.push(...(await tooNarrow(page, `${at} at ${width}`)));
+    finds.push(...(await tooNarrow(page, `${at} at ${width}`)), ...(await axe(page, `${at} at ${width}`)));
   }
   await page.context().clearCookies({ name: SIZE_COOKIE });
   return finds;

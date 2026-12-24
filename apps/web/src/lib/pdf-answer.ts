@@ -17,11 +17,7 @@ export const PDF_MEMORY = { all: 64 * MIB, signedOut: 44 * MIB };
 export const IDLE_MS = 30_000;
 /** Every reader has this long for the whole file, and longer for a big one (wholeTime). */
 export const WHOLE_MS = 5 * 60_000;
-/**
- * What a reader takes shows here only in large steps, and at the end of a file not at all. So a slow but
- * steady reader, at SLOWEST bytes a second, is given the time for one step, or for the whole file at its
- * end, on top of IDLE_MS.
- */
+/** A steady reader, at SLOWEST bytes a second, has the time for one step, or for the whole file at its end, on top of IDLE_MS. */
 const SLOWEST = 20 * 1024;
 const STEP = 1.5 * MIB;
 /** How long a reader of `size` bytes may seem to take nothing. */

@@ -45,22 +45,22 @@ describe('the word count', () => {
   const SIZE = 56 * 1024;
   const fill = (piece: string) => piece.repeat(Math.ceil(SIZE / piece.length)).slice(0, SIZE);
   it.each([
-    ['line feeds', '\n'],
-    ['tabs', '\t'],
-    ['spaces', ' '],
-    ['tabs on lines of their own', '\n\t'],
-    ['CRLF', '\r\n'],
-    ['line separators', '\u2028'],
-    ['link openings', ']('],
-    ['members openings', ':members['],
-    ['numbered items', '1.'],
-    ['numbered lines', '\n1.'],
-    ['digits', '0'],
-    ['fences', '\n:::'],
-    ['colons', ':'],
-    ['marks', '#'],
-    ['list marks and spaces', '- '],
-  ])('takes under 50 ms for 56 KB of %s', (_name, piece) => {
+    '\n',
+    '\t',
+    ' ',
+    '\n\t',
+    '\r\n',
+    '\u2028',
+    '](',
+    ':members[',
+    '1.',
+    '\n1.',
+    '0',
+    '\n:::',
+    ':',
+    '#',
+    '- ',
+  ])('counts a long text quickly, whatever is in it (%#)', (piece) => {
     const text = fill(piece);
     for (const count of [wordCount, countWords]) {
       // The best of many runs, for two seconds at most: another program busy on the same computer is not the count's time.

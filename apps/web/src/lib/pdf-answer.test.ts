@@ -312,7 +312,7 @@ describe('pdfAnswer', () => {
     await closed;
   });
 
-  it('gives a steady reader at 20 KB a second the whole of the biggest files there are', async () => {
+  it('gives a slow but steady reader the whole of the biggest files there are', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     for (const size of [FILE_MAX_BYTES, PROOF_MAX_BYTES]) {
       const reader = (await pdfAnswer(file(size), {}, true))!.body!.getReader();
