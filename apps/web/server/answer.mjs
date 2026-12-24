@@ -32,6 +32,16 @@ export function currentAnswer() {
   return store().getStore();
 }
 
+/** Whether the reader asked for the headers alone. For a page, which never holds the request itself. @param {Answer} answer */
+export function headersOnly(answer) {
+  return answer.req.method === 'HEAD';
+}
+
+/** The connection the reader asked on; known from the start, also while the answer waits its turn there. @param {Answer} answer */
+export function readersConnection(answer) {
+  return answer.req.socket;
+}
+
 /** The visitor's share, and whether the page has asked for it. @typedef {{ may(bytes: number): boolean, asked: boolean }} Share */
 const SHARE = Symbol.for('nwfl-mensa.answer-share');
 

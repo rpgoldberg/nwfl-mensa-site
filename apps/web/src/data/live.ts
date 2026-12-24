@@ -119,6 +119,11 @@ export interface Refusable {
   onTokenRefused?: (() => void) | undefined;
 }
 
+/** How file() reads: for someone signed in or not, and what to call when their token was refused. */
+export interface FileOptions extends Refusable {
+  signedIn?: boolean | undefined;
+}
+
 export interface LiveData {
   /** `categories` (EVENTS2): give each event its series' category too, for /events' type icons. */
   events(from: string, to: string, options?: { categories?: boolean }): Promise<CalendarEvent[]>;
@@ -142,8 +147,11 @@ export interface LiveData {
   issuesOf(years: Years, as?: Reader): Promise<IssueList>;
   /** /news: the issues and the articles, as the reader may have them, or as the public with no reader. `signIn`: where Sign in is, for the public box. */
   news(as?: Reader, options?: { signIn?: string | undefined }): Promise<News>;
-  /** A PDF as the public, or the reader, may have it; not found for anything that is not a file id. */
-  file(id: string, as?: Reader, options?: Refusable): Promise<FileRead>;
+  /**
+   * A PDF as the public, or the reader, may have it; not found for anything that is not a file id. `signedIn`: for
+   * someone signed in, whether or not their token goes, so that they never wait behind signed-out readers.
+   */
+  file(id: string, as?: Reader, options?: FileOptions): Promise<FileRead>;
   /** LINKS L4: where a link in a PDF leads, as for file(); not found for anything that is not a link id. */
   link(id: string, as?: Reader, options?: Refusable): Promise<LinkRead>;
   /**
@@ -537,16 +545,16 @@ export function liveData(reads: ApiReads, { membersTeasers = false, log = () => 
       };
     },
 
-    file: async (id, given, { onTokenRefused } = {}) => {
+    file: async (id, given, { signedIn = false, onTokenRefused } = {}) => {
       if (!UUID.test(id)) return { kind: 'not_found' };
       const as = withEnroleeClaim(sendable(given));
-      if (as === undefined) return reads.readFile(id);
+      if (as === undefined) return signedIn ? reads.readFile(id, undefined, 'signed-in-public') : reads.readFile(id);
       try {
         return await reads.readFile(id, as);
       } catch (error) {
         if (!(error instanceof ApiTokenRefused)) throw error;
         onTokenRefused?.();
-        return reads.readFile(id);
+        return reads.readFile(id, undefined, 'signed-in-public');
       }
     },
 

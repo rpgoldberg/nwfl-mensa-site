@@ -31,7 +31,7 @@ let refused = false;
 const onTokenRefused = () => {
   refused = true;
 };
-const loaded = await attempt(() => readView(liveData(), Astro.params['id'], reader, { onTokenRefused }));
+const loaded = await attempt(() => readView(liveData(), Astro.params['id'], reader, { signedIn: Astro.locals.session !== undefined, onTokenRefused }));
 const view = loaded.ok ? loaded.value : undefined;
 if (!loaded.ok) markUnavailable(Astro.response);
 else if (view?.kind === 'not_found') Astro.response.status = 404;

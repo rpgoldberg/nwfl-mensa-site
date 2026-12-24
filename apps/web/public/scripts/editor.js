@@ -79,13 +79,13 @@ export function applyMark(value, start, end, mark) {
   }
 }
 
-/** The words a reader reads: as wordCount in src/lib/editor/writer.ts. @param {string} markup */
+/** The words a reader reads: as wordCount in src/lib/editor/writer.ts, in one pass. @param {string} markup */
 export function countWords(markup) {
   return markup
-    .replace(/\]\([^)\s]*\)/g, ' ')
+    .replace(/\]\([^)\s]*(\)?)/g, (all, end) => (end ? ' ' : all))
     .replace(/:members\[/g, ' ')
-    .replace(/^\s*:::.*$/gm, ' ')
-    .replace(/^\s*(?:#{1,6}|[-*]|\d+\.|>)\s+/gm, ' ')
+    .replace(/^\s*(:::.*)?/gm, (all, fence) => (fence ? ' ' : all))
+    .replace(/^\s*((?:#{1,6}|[-*]|\d+\.|>)\s+)?/gm, (all, mark) => (mark ? ' ' : all))
     .split(/\s+/)
     .filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
 }

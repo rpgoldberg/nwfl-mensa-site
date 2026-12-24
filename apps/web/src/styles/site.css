@@ -3,7 +3,7 @@
  * (design/mensa-design.html). Every colour comes from tokens.css except --sand,
  * which the draft defines beside it for the header stripe. The content is in
  * rem, so the reader's text size grows it, targets included; the chrome is in
- * px and does not grow (W-LOOK).
+ * px and does not grow (W-LOOK); what opens from it does.
  */
 
 /* The stripe's second colour, per theme, in the same cascade order as tokens.css. */
@@ -64,9 +64,10 @@ h3 { font-size: min(var(--fs-h3), 9vw); }
 }
 .skip-link:focus { transform: none; }
 
-/* The chrome (W-LOOK): the header, the breadcrumbs, the Aa panel and the
-   bottom bar are in px and stay one row, so they never grow with
-   the reader's size; only the content does. Every target is 48 px at least. */
+/* The chrome (W-LOOK): the header, the breadcrumbs and the bottom bar are in
+   px and stay one row, so they never grow with the reader's size. The content
+   does, and so does what opens from the header, never smaller than at 100 %:
+   the Account menu and the Aa panel. Every target is 48 px at least. */
 
 /* Header: the NWFL monogram and the site name as text, the wide-screen nav,
    then Aa and Sign in; the teal-and-sand stripe below. */
@@ -153,7 +154,8 @@ button.hbtn { cursor: pointer; }
 .account__menu > summary { list-style: none; cursor: pointer; }
 .account__menu > summary::-webkit-details-marker { display: none; }
 .account__menu[open] > summary { background: var(--accent-soft); border-color: var(--accent); }
-/* Over the page, under its button, right-aligned so it never leaves the screen. */
+/* Over the page, under its button, right-aligned so it never leaves the screen. It ends at the foot of the
+   screen, or above the phone's bottom bar (.dock, below), and scrolls inside itself when it is taller. */
 .account__panel {
   position: absolute;
   top: calc(100% + 8px);
@@ -163,21 +165,28 @@ button.hbtn { cursor: pointer; }
   gap: 12px;
   width: max-content;
   min-width: 240px;
-  max-width: min(320px, calc(100vw - 24px));
+  max-width: min(max(320px, 20rem), calc(100vw - 24px));
+  max-height: calc(100vh - 92px);
+  max-height: calc(100dvh - 92px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 12px;
   background: var(--surface);
   color: var(--ink);
   border: var(--border) solid var(--line);
   border-radius: 8px;
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
-  font-size: 16px;
+  font-size: max(16px, 1rem);
   line-height: 1.3;
 }
+@media (max-width: 899.98px) and (min-height: 480px) {
+  .account__panel { max-height: calc(100vh - 164px); max-height: calc(100dvh - 164px); }
+}
 .account__who { display: grid; gap: 2px; margin: 0; overflow-wrap: anywhere; }
-.account__who b { font-size: 18px; }
+.account__who b { font-size: 1.125em; }
 .account__role { color: var(--muted); }
 .account__items { list-style: none; display: grid; gap: 8px; margin: 0; padding: 0; }
-.account__items .hbtn { width: 100%; justify-content: flex-start; }
+.site-header .account__items .hbtn { width: 100%; justify-content: flex-start; padding: 8px 12px; font-size: inherit; text-align: left; white-space: normal; }
 .account .who {
   display: inline-flex;
   align-items: center;
@@ -211,15 +220,15 @@ button.hbtn { cursor: pointer; }
 .button[hidden], .hbtn[hidden] { display: none; }
 
 /* The Aa panel: shown while it is the link target, so it opens with no script.
-   Fixed in px, but for the size row, the note and the notch numbers, which
-   grow with the size chosen, a live preview of it. */
+   Its text grows with the size chosen, a live preview of it. What stands above
+   the slider is fixed in px, so A+ and the slider stay under the finger. */
 .reader-panel {
   display: none;
   width: 100%;
   max-width: 1152px;
   margin: 0 auto;
   padding: 16px;
-  font-size: 16px;
+  font-size: max(16px, 1rem);
   line-height: 1.5;
   /* Arriving at the panel keeps the header in view. */
   scroll-margin-top: 100vh;
@@ -232,8 +241,9 @@ button.hbtn { cursor: pointer; }
   border-bottom: var(--border) solid var(--line);
 }
 .reader-panel h2 { margin: 0; font-size: 22px; }
+.reader-panel .size-max-note { font-size: 16px; }
 .reader-panel p { margin: 0; max-width: 40em; }
-.reader-panel button, .reader-panel .button { font-size: 16px; min-height: 48px; }
+.reader-panel button, .reader-panel .button { font-size: inherit; min-height: 48px; }
 
 /* The controls in the panel. Which size and theme are current comes from the
    <html> attributes, so the same markup is right on a prerendered page. */
@@ -251,7 +261,7 @@ button.hbtn { cursor: pointer; }
 }
 /* The size group's label sits on its border, as the theme fieldset's legend does. */
 .reader-group legend, .reader-panel .group-label { padding: 0 6px; font-weight: 700; }
-.reader-panel .group-label { justify-self: start; margin: -24px 0 0; background: var(--surface); line-height: 1.5; }
+.reader-panel .group-label { justify-self: start; margin: -24px 0 0; background: var(--surface); font-size: 16px; line-height: 1.5; }
 .reader-group.sz { margin-top: 12px; }
 
 /* Text size: A−, the size in percent and A+ on one row, capped by the panel's
@@ -430,7 +440,7 @@ html[data-size="175"] .tick[data-for-size="175"] { color: var(--accent); font-we
   border-radius: 999px;
   background: var(--accent);
   color: var(--on-accent);
-  font-size: 16px;
+  font-size: inherit;
 }
 html:not([data-theme]) .theme-btn[value="system"],
 html[data-theme="light"] .theme-btn[value="light"],
