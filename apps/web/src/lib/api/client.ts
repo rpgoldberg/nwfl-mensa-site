@@ -33,7 +33,7 @@ import { traceInterceptor } from '../../../server/trace.mjs';
 import { timestampDate } from '@bufbuild/protobuf/wkt';
 import { type ContentItem, ContentKind, ContentService, LinkTargetKind, LinkTargetStatus, PublishedItemOrder, type ReadFileResponse } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { type EventOccurrence, type EventSeries, EventService } from '../../gen/nwfl/mensa/v1/event_pb.js';
-import { PicturePlace, PictureService, PictureSize, type PlacedPicture } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
+import { PicturePlace, PictureService, PictureSize, type PlacedPicture, type PreviewPictureResponse, type ReadPictureResponse } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
 import type { Office } from '../../gen/nwfl/mensa/v1/roster_pb.js';
 import { type SearchHit, SearchService } from '../../gen/nwfl/mensa/v1/search_pb.js';
 
@@ -124,7 +124,7 @@ export class ApiNotFound extends Error {
 /** The sizes of an event picture, by their name in its address (src/pages/pictures). */
 export const PICTURE_SIZES = ['512', '1024', '1600', '1024-jpeg'] as const;
 export type PictureSizeName = (typeof PICTURE_SIZES)[number];
-const PICTURE_SIZE: Record<PictureSizeName, PictureSize> = { 512: PictureSize.WEBP_512, 1024: PictureSize.WEBP_1024, 1600: PictureSize.WEBP_1600, '1024-jpeg': PictureSize.JPEG_1024 };
+export const PICTURE_SIZE: Record<PictureSizeName, PictureSize> = { 512: PictureSize.WEBP_512, 1024: PictureSize.WEBP_1024, 1600: PictureSize.WEBP_1600, '1024-jpeg': PictureSize.JPEG_1024 };
 /** The places on the pages that show a picture (src/lib/page-pictures.ts). */
 export type PlaceName = 'home' | 'about-first' | 'about-second' | 'join' | 'event';
 const PLACE: Record<PlaceName, PicturePlace> = { home: PicturePlace.HOME, 'about-first': PicturePlace.ABOUT_FIRST, 'about-second': PicturePlace.ABOUT_SECOND, join: PicturePlace.JOIN, event: PicturePlace.EVENT };
@@ -198,6 +198,32 @@ export interface ApiReads {
 const codeName = (code: Code) => Code[code].replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
 
 const protoDate = (iso: string) => ({ year: Number(iso.slice(0, 4)), month: Number(iso.slice(5, 7)), day: Number(iso.slice(8, 10)) });
+
+/** A picture's copy from the API's messages, for a page's reader and for an officer (officer-pictures.ts) alike. */
+export async function copyIn(messages: AsyncIterable<ReadPictureResponse | PreviewPictureResponse>, { known, room }: Pick<PictureOptions, 'known' | 'room'>): Promise<PictureRead> {
+  const wrong = (why: string) => new ConnectError(why, Code.DataLoss);
+  let info: PictureInfo | undefined;
+  let bytes = Buffer.alloc(0);
+  let at = 0;
+  // Returning before its end lets the call go.
+  for await (const { part } of messages) {
+    if (info === undefined) {
+      if (part.case !== 'info') throw wrong('the answer did not start with its info');
+      const { mimeType, sizeBytes, sha256, membersOnly, unchanged } = part.value;
+      if (!/^image\/(?:webp|jpeg)$/.test(mimeType) || sizeBytes < 1n || sizeBytes > BigInt(PICTURE_MAX_BYTES) || sha256.length !== 32 || (unchanged && known === undefined)) throw wrong('the info is no picture’s');
+      info = { type: mimeType, size: Number(sizeBytes), sha256: Buffer.from(sha256).toString('hex'), membersOnly };
+      if (unchanged) return { kind: 'unchanged', info };
+      if (!room(info.size)) return { kind: 'no_room', info };
+      bytes = Buffer.alloc(info.size);
+      continue;
+    }
+    if (part.case !== 'chunk' || at + part.value.length > info.size) throw wrong('not the bytes the info said');
+    bytes.set(part.value, at);
+    at += part.value.length;
+  }
+  if (info === undefined || at !== info.size) throw wrong('the answer ended early');
+  return { kind: 'picture', info, bytes };
+}
 
 /** The reads over one HTTP/2 connection to the API, and pictures over another. `log` takes one JSON line. */
 export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiReads {
@@ -293,7 +319,6 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
 
   const readPicture = async (id: string, size: PictureSizeName, as: Reader | undefined, { known, signal, room }: PictureOptions): Promise<PictureRead> => {
     const headers = authorization(as);
-    const wrong = (why: string) => new ConnectError(why, Code.DataLoss);
     try {
       return await call(
         'ReadPicture',
@@ -303,27 +328,7 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
               { pictureId: id, size: PICTURE_SIZE[size], knownSha256: Buffer.from(known ?? '', 'hex') },
               { ...(signal ? { signal } : {}), timeoutMs: PICTURE_TIMEOUT_MS, ...(headers ? { headers } : {}) },
             );
-            let info: PictureInfo | undefined;
-            let bytes = Buffer.alloc(0);
-            let at = 0;
-            // Returning before its end lets the call go.
-            for await (const { part } of messages) {
-              if (info === undefined) {
-                if (part.case !== 'info') throw wrong('the answer did not start with its info');
-                const { mimeType, sizeBytes, sha256, membersOnly, unchanged } = part.value;
-                if (!/^image\/(?:webp|jpeg)$/.test(mimeType) || sizeBytes < 1n || sizeBytes > BigInt(PICTURE_MAX_BYTES) || sha256.length !== 32 || (unchanged && known === undefined)) throw wrong('the info is no picture’s');
-                info = { type: mimeType, size: Number(sizeBytes), sha256: Buffer.from(sha256).toString('hex'), membersOnly };
-                if (unchanged) return { kind: 'unchanged', info };
-                if (!room(info.size)) return { kind: 'no_room', info };
-                bytes = Buffer.alloc(info.size);
-                continue;
-              }
-              if (part.case !== 'chunk' || at + part.value.length > info.size) throw wrong('not the bytes the info said');
-              bytes.set(part.value, at);
-              at += part.value.length;
-            }
-            if (info === undefined || at !== info.size) throw wrong('the answer ended early');
-            return { kind: 'picture', info, bytes };
+            return await copyIn(messages, { known, room });
           } catch (error) {
             // Neither is a failure: the reader went away, or waits their turn.
             if (signal?.aborted === true) return { kind: 'left' };

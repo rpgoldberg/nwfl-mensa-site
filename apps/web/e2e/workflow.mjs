@@ -72,6 +72,8 @@ const KINDS = new Map([
   [ContentKind.MINUTES, 'minutes'],
   [ContentKind.TREASURER_SUMMARY, 'treasurer_summary'],
   [ContentKind.DOCUMENT, 'document'],
+  // Its pictures are e2e/picture-sets.mjs's, on the version.
+  [ContentKind.PICTURE_SET, 'picture_set'],
 ]);
 /** @type {Record<string, ContentKind>} */
 const KIND_OUT = Object.fromEntries([...KINDS].map(([k, v]) => [v, k]));
@@ -373,9 +375,10 @@ function rolesOf(/** @type {Caller} */ caller) {
 
 /**
  * The publishing workflow, with state. `frozenEditions` (E4): editions already frozen for print, by id and title.
- * @param {{ offices: Office[], now?: () => Date, ruleFor?: (sub: string) => 'two_person' | 'one_approver', frozenEditions?: { id: string, title: string }[] }} options
+ * `picturesOpenFor`: for whom picture sets are open.
+ * @param {{ offices: Office[], now?: () => Date, ruleFor?: (sub: string) => 'two_person' | 'one_approver', frozenEditions?: { id: string, title: string }[], picturesOpenFor?: (sub: string) => boolean }} options
  */
-export function createWorkflow({ offices, now = () => new Date(), ruleFor = () => 'two_person', frozenEditions = [] }) {
+export function createWorkflow({ offices, now = () => new Date(), ruleFor = () => 'two_person', frozenEditions = [], picturesOpenFor = () => true }) {
   /** @type {Map<string, Item>} */
   const items = new Map();
   const officeById = (/** @type {string} */ id) => offices.find((o) => o.id === id);
@@ -514,7 +517,7 @@ export function createWorkflow({ offices, now = () => new Date(), ruleFor = () =
   };
 
   /** @param {Version} v @param {Targets} targets @param {string} editionId */
-  const hashOf = (v, targets, editionId) => new Uint8Array(createHash('sha256').update(JSON.stringify([v.title, v.summary, v.visibility, v.markup, targets, editionId])).digest());
+  const hashOf = (v, targets, editionId) => new Uint8Array(createHash('sha256').update(JSON.stringify([v.title, v.summary, v.visibility, v.markup, targets, editionId, ...(/** @type {any} */ (v).pictures ?? [])], (_key, value) => (typeof value === 'bigint' ? String(value) : value))).digest());
 
   /** A version as an officer reads it: with anything withheld, no markup and no hash. @param {Version} v @param {Caller} caller @param {boolean} withheld */
   const versionMessage = (v, caller, withheld) =>
@@ -648,6 +651,8 @@ export function createWorkflow({ offices, now = () => new Date(), ruleFor = () =
       if (kind === undefined) throw invalid('kind is required');
       const title = publicLine(req.title.trim());
       if (title === '') throw invalid('title is required');
+      // While picture sets are closed, nobody makes one.
+      if (kind === 'picture_set' && !picturesOpenFor(caller.sub)) throw precondition('Picture sets are not open yet.');
       const office = officeById(req.officeId);
       if (office === undefined) throw invalid('unknown office');
       const roles = rolesOf(caller);

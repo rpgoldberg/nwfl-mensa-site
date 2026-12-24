@@ -111,6 +111,11 @@ const LOGINS = {
   'officer-confirmed': { id: '00000000-0000-4000-8000-000000000105', name: 'Toni Madeup', groups: ['nwfl-members', 'nwfl-officers'] },
   // PR2a: the Newsletter Editor alone (no Admin), who puts an issue together and freezes it.
   editor: { id: '00000000-0000-4000-8000-0000000000fd', name: 'Ellery Placeholder', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-editor'] },
+  // Event pictures: the three for whom the stand-in has picture sets open (picture-sets.mjs OPEN_FOR): one who makes a
+  // set, one who approves it, and the Admin. For everybody else they are closed.
+  'pictures-officer': { id: '00000000-0000-4000-8000-000000000201', name: 'Perry Madeup', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-president'] },
+  'pictures-approver': { id: '00000000-0000-4000-8000-000000000202', name: 'Pip Madeup', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-treasurer'] },
+  'pictures-admin': { id: '00000000-0000-4000-8000-000000000203', name: 'Paz Madeup', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-admin'] },
 };
 const BY_ID = new Map(Object.values(LOGINS).map((a) => [a.id, a]));
 

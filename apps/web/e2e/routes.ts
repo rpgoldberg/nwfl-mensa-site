@@ -72,6 +72,16 @@ export const OFFICER: Readonly<Record<string, readonly string[]>> = {
   // PROFILE-ERASE: the Admin's member records, read with their own token (src/lib/api/membership.ts).
   '/officer-area/member-records': ['/officer-area/member-records'],
   // EDITOR E3: the writer screens, read with the officer's own token (src/lib/api/editor.ts), at a seeded item's id.
+  // The officers' event picture sets.
+  '/officer-area/pictures': ['/officer-area/pictures'],
+  '/officer-area/pictures/new': ['/officer-area/pictures/new'],
+  '/officer-area/pictures/rule': ['/officer-area/pictures/rule'],
+  '/officer-area/pictures/take-down/[picture]': ['/officer-area/pictures/take-down/c0e20000-0000-4000-8000-000000000004'],
+  '/officer-area/pictures/[id]': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003'],
+  '/officer-area/pictures/[id]/[picture]': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003/c0e20000-0000-4000-8000-000000000004'],
+  '/officer-area/pictures/[id]/[picture]/[size]': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003/c0e20000-0000-4000-8000-000000000004/512'],
+  '/officer-area/pictures/[id]/preview': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003/preview'],
+  '/officer-area/pictures/[id]/add': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003/add'],
   '/officer-area/news': ['/officer-area/news'],
   '/officer-area/news/new': ['/officer-area/news/new'],
   '/officer-area/news/[id]': ['/officer-area/news/c0e20000-0000-4000-8000-000000000003'],
@@ -158,10 +168,11 @@ export function patternOf(pathname: string): string | undefined {
   const all = [...Object.keys(LIVE), ...Object.keys(STATIC), ...Object.keys(OFFICER), ...Object.keys(SIGNED_IN)];
   const exact = all.find((p) => p === pathname);
   if (exact) return exact;
-  // The longest pattern first: /events/x.ics is /events/[id].ics, not /events/[id].
+  // As Astro has it, a fixed word before a placeholder: <set>/add is that page, not a picture called add. Then the
+  // longest pattern: /events/x.ics is /events/[id].ics, not /events/[id].
   return all
     .filter((p) => p.includes('[') && new RegExp(`^${p.split(/\[[^\]]+\]/).map((piece) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^/]+')}$`).test(pathname))
-    .sort((a, b) => b.length - a.length)[0];
+    .sort((a, b) => a.split('[').length - b.split('[').length || b.length - a.length)[0];
 }
 
 /** Every URL to start a crawl from. */

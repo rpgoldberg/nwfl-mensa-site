@@ -201,7 +201,7 @@ export class EditorRefused extends Error {
   }
 }
 
-export type KindName = 'article' | 'president_report' | 'announcement' | 'minutes' | 'treasurer_summary' | 'document' | 'page';
+export type KindName = 'article' | 'president_report' | 'announcement' | 'minutes' | 'treasurer_summary' | 'document' | 'page' | 'picture_set';
 export type StateName = 'draft' | 'ready' | 'published' | 'withdrawn';
 /** cleared (EDITOR A1): approved by a reviewer, waiting to be published; approved: published (live). */
 export type VersionStatusName = 'draft' | 'ready' | 'cleared' | 'approved' | 'superseded' | 'discarded';
@@ -813,6 +813,7 @@ const KINDS: Record<KindName, ContentKind> = {
   treasurer_summary: ContentKind.TREASURER_SUMMARY,
   document: ContentKind.DOCUMENT,
   page: ContentKind.PAGE,
+  picture_set: ContentKind.PICTURE_SET,
 };
 const STATES: Record<StateName, ItemState> = { draft: ItemState.DRAFT, ready: ItemState.READY, published: ItemState.PUBLISHED, withdrawn: ItemState.WITHDRAWN };
 const STATUSES: Record<VersionStatusName, VersionStatus> = {
@@ -1056,7 +1057,7 @@ function present<T>(value: T | undefined, what: string): T {
 }
 
 /** The API's words as a page may show them: one line of plain text, capped. */
-function plainReason(message: string): string {
+export function plainReason(message: string): string {
   // By code points, so a cut never splits a character written as two UTF-16 units.
   const line = [...message.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim()];
   return line.length > REASON_MAX ? `${line.slice(0, REASON_MAX - 1).join('').trimEnd()}…` : line.join('');

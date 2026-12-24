@@ -1,0 +1,134 @@
+---
+// Add pictures to a set, one request for each. Without script: one file, Send, and back here with "Added." With it
+// (public/scripts/add-pictures.js): up to ten files, sent one after the other, each with a line of its own; the script asks
+// for JSON and shows the very words this page would.
+//
+// The body is this one page's own matter (src/lib/editor/add-picture.ts): everybody who may not add a picture is answered
+// with it unread. Not signed in: sign in first. Not an officer, the Admin or the Webmaster, no such set, or a set of an
+// office the person does not hold: the plain not-found page. Astro's origin check refuses a cross-site post first.
+import { currentAnswer } from '../../../../../server/answer.mjs';
+import PasswordNote from '../../../../components/PasswordNote.astro';
+import Unavailable from '../../../../components/Unavailable.astro';
+import Base from '../../../../layouts/Base.astro';
+import { ApiNotFound } from '../../../../lib/api/client';
+import { SignInAgain, editorAdmits, editorApi, editorReader } from '../../../../lib/api/editor';
+import { officerPicturesApi } from '../../../../lib/api/officer-pictures';
+import { markUnavailable, signInFirst } from '../../../../lib/api/page';
+import { runtimeDeps } from '../../../../lib/auth/flow';
+import { type AddOutcome, NOT_REACHED, addTo, placeTaken } from '../../../../lib/editor/add-picture';
+import { KEEP_COPY, PICTURE_LINKS } from '../../../../lib/editor/picture-links';
+import { mayWriteFor, postingOffices } from '../../../../lib/editor/writer';
+
+export const prerender = false;
+
+const RUN_OUT = 'Your sign-in has run out, so it was not added. Sign in again, then send it again.';
+
+const id = Astro.params.id ?? '';
+const HERE = PICTURE_LINKS.add(id);
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+const post = Astro.request.method === 'POST';
+/** A post answered with its body unread: the connection ends with the answer, and nothing else sees the request. */
+const unread = (response: Response): Response => {
+  if (post) response.headers.set('Connection', 'close');
+  return response;
+};
+const notFound = async (): Promise<Response> => (post ? unread(new Response('Not found', { status: 404, headers: { 'Cache-Control': 'private, no-store' } })) : Astro.rewrite('/404'));
+// What the script asks for, before it sends a picture (is the place free?) and with each. It is told in words of its own that
+// the sign-in has run out: a way to the sign-in page would tell it nothing.
+const json = Astro.request.headers.get('accept') === 'application/json';
+const inJson = (state: AddOutcome['kind'] | 'free', status: number, text?: string): Response => Response.json({ state, ...(text === undefined ? {} : { text }) }, { status, headers: { 'Cache-Control': 'private, no-store' } });
+const session = Astro.locals.session;
+if (!session && json) return unread(inJson('sign_in', 401, RUN_OUT));
+if (!session && post) return unread(signInFirst(SIGN_IN));
+if (!session) return signInFirst(SIGN_IN);
+if (!editorAdmits(session)) return notFound();
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+const editor = editorApi();
+const pictures = officerPicturesApi();
+const { reader } = editorReader(session, runtimeDeps());
+let title = 'Add pictures';
+let view: 'form' | 'sign-in' | 'unavailable' = 'form';
+let outcome: AddOutcome | undefined;
+if (editor === undefined || pictures === undefined) view = 'unavailable';
+else if (reader === undefined) view = 'sign-in';
+else {
+  try {
+    const [roster, item] = await Promise.all([editor.offices(), editor.getWorkingItem(reader, id)]);
+    if (item.kind !== 'picture_set' || !mayWriteFor(postingOffices(session.groups, roster), item)) return notFound();
+    title = (item.working ?? item.live)?.title ?? title;
+  } catch (error) {
+    if (error instanceof ApiNotFound) return notFound();
+    view = error instanceof SignInAgain ? 'sign-in' : 'unavailable';
+  }
+}
+if (post) {
+  if (view === 'form') outcome = await addTo(currentAnswer(), { api: pictures!, reader, setId: id });
+  else outcome = view === 'sign-in' ? { kind: 'sign_in', close: true } : { ...NOT_REACHED, close: true };
+}
+if (!post && json) return view === 'form' ? inJson(placeTaken() ? 'busy' : 'free', 200) : view === 'sign-in' ? inJson('sign_in', 401, RUN_OUT) : inJson('again', NOT_REACHED.status, NOT_REACHED.text);
+const said = outcome && wordsOf(outcome);
+if (outcome?.close) Astro.response.headers.set('Connection', 'close');
+if (outcome && said && json) {
+  const answer = inJson(outcome.kind, said.status, said.text);
+  if (outcome.close) answer.headers.set('Connection', 'close');
+  return answer;
+}
+if (outcome?.kind === 'added') return Astro.redirect(`${HERE}?added=1`, 303);
+if (said) Astro.response.status = said.status;
+if (view === 'unavailable') markUnavailable(Astro.response);
+
+/** The words for an outcome, on the page and in the script's line alike. */
+function wordsOf(o: AddOutcome): { status: number; text: string } {
+  switch (o.kind) {
+    case 'added':
+      return { status: 200, text: 'Added.' };
+    case 'already':
+      return { status: 200, text: 'This picture is in the set already. It is there once.' };
+    case 'busy':
+      return { status: 503, text: o.text };
+    case 'sign_in':
+      return { status: 401, text: RUN_OUT };
+    case 'unknown':
+      return { status: 503, text: 'We could not confirm that this picture was added. Look at the set first. Sending it again never adds it twice.' };
+    default:
+      return { status: o.status, text: o.text };
+  }
+}
+const added = !post && Astro.url.searchParams.get('added') === '1';
+const signInAgain = view === 'sign-in' || outcome?.kind === 'sign_in';
+---
+<Base path={HERE} title={`Add pictures: ${title}`} description="Add pictures of an event to a set.">
+  <h1>Add pictures</h1>
+  <p class="lead words">To the set “{title}”.</p>
+  {added && <p class="notice" role="status">Added. You can add another one, or <a href={PICTURE_LINKS.set(id)}>go to the set and answer the questions about it</a>.</p>}
+  {said && !signInAgain && <p class="notice" role="alert">{said.text}{outcome?.kind === 'unknown' && <> <a href={PICTURE_LINKS.set(id)} target="_blank" rel="noopener">Look at the set (opens a new tab)</a></>}</p>}
+  {signInAgain && (
+    <>
+      <p class="notice" role="alert">{said ? said.text : 'Your sign-in has run out for this page.'} <a href={`${SIGN_IN}&again=1`} target="_blank" rel="noopener">Sign in again (opens a new tab)</a></p>
+      <PasswordNote />
+    </>
+  )}
+  {view === 'unavailable' && <Unavailable what="Adding pictures" />}
+  {view === 'form' && (
+    <form method="post" action={HERE} enctype="multipart/form-data" class="rule-form editor-form" data-add-pictures>
+      <p class="notice" role="note"><strong>{KEEP_COPY}</strong></p>
+      <div class="field">
+        <label for="picture" data-many="Choose your pictures">Choose a picture</label>
+        <p class="hint" id="picture-hint">From your phone or your computer, up to 20 MB. <span data-one>One at a time.</span><span data-more hidden>Up to 10 at a time. They are sent one after the other.</span></p>
+        <input type="file" id="picture" name="picture" accept="image/jpeg,image/png" required aria-describedby="picture-hint" />
+      </div>
+      <div class="btns"><button class="button button--wide" type="submit">Send</button></div>
+      <p class="hint">Sending can take a minute or two. Leave this page open until it says “Added”.</p>
+      <p role="status" data-add-status></p>
+      <div class="notice words" role="alert" data-add-sign-in hidden>
+        <p>Your sign-in has run out. A picture below that does not say “Added” was not added. <a href={`${SIGN_IN}&again=1`} target="_blank" rel="noopener">Sign in again (opens a new tab)</a>, then come back to this tab and press Send again. Your pictures stay chosen here.</p>
+        <PasswordNote />
+      </div>
+      <ol class="sending" data-add-list hidden></ol>
+      <p><button class="button button--secondary" type="button" data-add-again hidden>Send again</button></p>
+      <script is:inline type="module" src="/scripts/add-pictures.js"></script>
+    </form>
+  )}
+  <p><a href={PICTURE_LINKS.set(id)}>Back to the set</a></p>
+</Base>

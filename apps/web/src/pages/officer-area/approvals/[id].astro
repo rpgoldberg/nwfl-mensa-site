@@ -34,11 +34,15 @@ import ItemHeader from '../../../components/ItemHeader.astro';
 import LookFirst from '../../../components/LookFirst.astro';
 import PasswordNote from '../../../components/PasswordNote.astro';
 import Previews from '../../../components/Previews.astro';
+import SetReview from '../../../components/SetReview.astro';
 import Unavailable from '../../../components/Unavailable.astro';
 import Base from '../../../layouts/Base.astro';
 import { type EditionSummary, type EditorItem, type HistoryStep, type PieceLinks, type Preview, editorAdmits, editorApi, editorReader } from '../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
+import { officerEventsApi } from '../../../lib/api/officer-events';
+import { type PictureSet, officerPicturesApi } from '../../../lib/api/officer-pictures';
 import { runtimeDeps } from '../../../lib/auth/flow';
+import { versionIn } from '../../../lib/editor/picture-set';
 import { documentHtml } from '../../../lib/document';
 import { NOTE_MAX, hashHex } from '../../../lib/editor/form';
 import { pickerOptions } from '../../../lib/editor/issue';
@@ -76,6 +80,8 @@ let item: EditorItem | undefined;
 let preview: Preview | undefined;
 let links: PieceLinks | undefined;
 let history: HistoryStep[] = [];
+let pictures: PictureSet | undefined;
+let events: { id: string; title: string }[] = [];
 /** PR2a: the issues still open, for the picker; undefined when the list could not be read. */
 let open: EditionSummary[] | undefined;
 
@@ -104,6 +110,9 @@ else {
     try {
       [item, preview, history] = await Promise.all([api.getWorkingItem(reader, id), api.previewWorkingItem(reader, id), api.listItemHistory(reader, id)]);
       if (item.working?.status === 'ready' || item.working?.status === 'cleared') links = await api.getItemLinks(reader, id);
+      // A set's pictures are read only now, after the piece. The approval names the piece's hash, which covers every
+      // picture and what is said of it: pictures changed in between carry another, and the API refuses the older one.
+      if (item.kind === 'picture_set') [pictures, events] = await Promise.all([officerPicturesApi()?.set(reader, id), officerEventsApi()?.series(reader).catch(() => []) ?? []]);
     } catch (error) {
       // Missing, or not this person's (A3b: either may come as "not permitted"): the same plain page. A post's
       // body is read: Astro.rewrite cannot follow it, so it is the gone view then.
@@ -144,7 +153,9 @@ const title = working?.title ?? item?.live?.title ?? 'Review';
 const live = item?.live && working ? item.live : undefined;
 /** The choice shown: the one posted (the page again), else the latest answer. */
 const answerOf = (row: { key: string; answer: 'yes' | 'no' | 'none' }) => kept?.answers[row.key] ?? (row.answer === 'none' ? undefined : row.answer);
-const formShown = item !== undefined && (ready || cleared);
+/** A set whose pictures could not be read has nothing on the page to approve. */
+const unseen = item?.kind === 'picture_set' && pictures === undefined;
+const formShown = item !== undefined && !unseen && (ready || cleared);
 // N2: the problems at the top link only to the fields this page shows.
 // PR2a: the issue picker, for a piece ticked for the newsletter that waits for approval, when the open issues were read.
 const picker = ready && !offers.partial && working?.targets.newsletter === true && open !== undefined && open.length > 0 ? pickerOptions(open, working.editionId, working.editionId === '') : [];
@@ -207,10 +218,12 @@ const keptRows = kept ? Object.entries(kept.places).sort(([, a], [, b]) => a - b
     </section>
   )}
 
-  {item && preview && (
+  {item && preview && !unseen && (
     <section aria-labelledby="proposed-title">
       <h2 id="proposed-title">{working ? 'Proposed' : 'On the website'}</h2>
-      <Previews preview={preview} kind={item.kind} visibility={(working ?? item.live)?.visibility ?? 'public'} idPrefix="proposed" headingLevel={3} />
+      {pictures
+        ? <SetReview id={id} version={versionIn(pictures)!} events={events} offices={roster ?? []} />
+        : <Previews preview={preview} kind={item.kind} visibility={(working ?? item.live)?.visibility ?? 'public'} idPrefix="proposed" headingLevel={3} />}
     </section>
   )}
   {live && (

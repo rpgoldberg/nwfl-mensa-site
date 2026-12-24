@@ -492,7 +492,7 @@ test.describe('OFFICER-VERIFY: an officer whose check waits confirms their membe
   test('the officer area sends an officer whose check waits to /account, from every page in it', async ({ page }) => {
     await page.goto('/');
     await signIn(page, 'officer-unverified');
-    for (const path of ['/officer-area', QUEUE, '/officer-area/news', '/officer-area/events']) {
+    for (const path of ['/officer-area', QUEUE, '/officer-area/news', '/officer-area/pictures', '/officer-area/events']) {
       const res = await page.request.get(`${SITE_URL}${path}`, { maxRedirects: 0 });
       expect(res.status(), path).toBe(303);
       expect(res.headers()['location']).toBe(ACCOUNT);
@@ -519,7 +519,8 @@ test.describe('OFFICER-VERIFY: an officer whose check waits confirms their membe
 
 test.describe('fix 1: the officer area admits each role, with only its own links', () => {
   const links = (page: Page) => page.locator('main .link-list a');
-  // EDITOR E3: "Write news" for everyone the editor admits (an officer, the Admin, the Webmaster).
+  // EDITOR E3: "Write news" for everyone the editor admits (an officer, the Admin, the Webmaster). No "Event pictures" for
+  // anybody while picture sets are closed, as they are here for each of these (e2e/officer-pictures.spec.ts has them open).
   // EDITOR E6: "Our events" for whom the events pages admit (an officer or the Admin): not a lone Webmaster.
   // EDITOR E4: "Approve news (N waiting)" for every reviewer; N is whatever other tests left waiting.
   const queue = /^Approve news \(\d+ waiting\)$/;

@@ -78,6 +78,7 @@ import { OfficeKind, TermStatus } from '../src/gen/nwfl/mensa/v1/roster_pb.js';
 import { PictureService } from '../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { SearchService } from '../src/gen/nwfl/mensa/v1/search_pb.js';
 import { createEventModel } from './events-model.mjs';
+import { OPEN_FOR, pictureSets } from './picture-sets.mjs';
 import { createWorkflow } from './workflow.mjs';
 
 const port = Number(process.env['API_PORT'] ?? 9091);
@@ -651,6 +652,7 @@ const WORKFLOW = createWorkflow({
   offices: ROSTER.map((o) => ({ id: o.id, slug: o.slug, title: o.title })),
   // EDITOR E4: an edition frozen for print, as e2e/stand-in.ts REVIEW.frozen names it.
   frozenEditions: [{ id: 'e0000000-0000-4000-8000-0000000000f0', title: 'October–November 2026' }],
+  picturesOpenFor: (sub) => OPEN_FOR.includes(sub),
   ruleFor: (sub) => (/** @type {{ rule: number }} */ (rulesFor(sub).get(ApprovalScope.CONTENT)).rule === ApprovalRule.ONE_APPROVER ? 'one_approver' : 'two_person'),
 });
 WORKFLOW.seed({ id: 'c0e20000-0000-4000-8000-000000000001', slug: 'seeded-withheld', kind: 'article', officeId: OFFICE.president, state: 'draft', title: 'Seeded: part held back', markup: 'Open words and :members[HELD BACK CANARY]', withheld: true });
@@ -983,6 +985,8 @@ function decide(person, id, approve, confirmedWarning = false, seen = '', reject
 /** The ids of the drawings a member can read, and one drawing for all of them. */
 const DRAWN = /^f7000000-0000-4000-8000-0000000001[0-2]\d$/;
 const DRAWING = drawing(512, 341, [40, 110, 120]);
+/** The officers' event picture sets, on the workflow's pieces. */
+const PICTURE_SETS = pictureSets(WORKFLOW.items, verifiedCaller);
 /** How many reads each person has under way. @type {Map<string, number>} */
 const READING = new Map();
 
@@ -1052,6 +1056,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
   // Event pictures: none at any place, so that every page is as it is without them (e2e/event-pictures.spec.ts has an API
   // of its own for the pages). For a member 24 drawings can be read; each reader has a number of places, as from the real one.
   router.service(PictureService, {
+    ...PICTURE_SETS,
     getPlacedPicture: () => ({}),
     readPicture: async function* (req, ctx) {
       if (!['members', 'officers'].includes(await audienceOf(ctx)) || !DRAWN.test(req.pictureId)) throw new ConnectError('picture not found', Code.NotFound);

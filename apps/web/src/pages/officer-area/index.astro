@@ -34,6 +34,9 @@ import { FIGURES_LINK_TEXT, FIGURE_LINKS, figuresGate } from '../../lib/editor/f
 import { ISSUE_LINKS, ISSUE_LINK_TEXT, mayPutIssue } from '../../lib/editor/issue';
 import { REVIEW_LINKS, homeCounts, homeLines, isPublisher } from '../../lib/editor/review';
 import { signGate, waitingLines } from '../../lib/editor/signoff';
+import { officerPicturesApi } from '../../lib/api/officer-pictures';
+import { leftOutText } from '../../lib/editor/lists';
+import { PICTURE_LINKS } from '../../lib/editor/picture-links';
 import { EDIT_LINKS, OUR_EVENTS } from '../../lib/editor/writer';
 import { RECORDS_LINK, RECORDS_PATH } from '../../lib/member-records';
 import { signUpsLink } from '../../lib/signup';
@@ -46,14 +49,20 @@ const admin = isAdmin(session);
 const signUps = signUpsLink(session);
 // E4: what waits for this reviewer, read with their own token; unread (no token, or the API down), no counts.
 let queue: EditorItem[] | undefined;
+/** Waiting pieces of a kind the site does not know, which the counts leave out. */
+let leftOut = 0;
 const editor = editorAdmits(session) ? editorApi() : undefined;
 const reviewer = editor ? editorReader(session, runtimeDeps()).reader : undefined;
-if (editor && reviewer) queue = await editor.listWorkingItems(reviewer, { versionStatuses: ['ready', 'cleared'] }).then(({ items }) => items).catch(() => undefined);
+const asked = editor && reviewer ? await editor.listWorkingItems(reviewer, { versionStatuses: ['ready', 'cleared'] }).catch(() => undefined) : undefined;
+if (asked) ({ items: queue, leftOut } = asked);
+// Only while picture sets are known to be open: closed, the link leads nowhere yet.
+const pictures = editor && reviewer ? await officerPicturesApi()?.rule(reviewer).then((rule) => rule.setsOpen, () => false) : false;
 const counts = queue === undefined ? undefined : homeCounts(queue);
 const signoff = editor && reviewer && signGate(session) === 'ok' ? await editor.listSignoffWaiting(reviewer).catch(() => undefined) : undefined;
 const waiting = signoff === undefined ? [] : waitingLines(signoff);
 const links = [
   ...(editorAdmits(session) ? [{ href: EDIT_LINKS.list, text: 'Write news' }] : []),
+  ...(pictures === true ? [{ href: PICTURE_LINKS.list, text: 'Event pictures' }] : []),
   ...(editorAdmits(session) ? [{ href: REVIEW_LINKS.queue, text: counts === undefined ? 'Approve news' : `Approve news (${counts.toApprove} waiting)` }] : []),
   // PR2a: the issue pages, for the Newsletter Editor and the Admin only (as the API's GetEditionIssue).
   ...(mayPutIssue(session.groups) ? [{ href: ISSUE_LINKS.list, text: ISSUE_LINK_TEXT }] : []),
@@ -112,6 +121,7 @@ const lead = session.officer
         {counts && (
           <ul class="review-counts" aria-label="Waiting for you">
             {homeLines(counts, isPublisher(session.groups)).map((text) => <li>{text}</li>)}
+            {leftOut > 0 && <li>{leftOutText(leftOut)}</li>}
           </ul>
         )}
         {links.length > 0 && (

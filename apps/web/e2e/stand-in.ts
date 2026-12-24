@@ -118,6 +118,9 @@ export const ACCOUNTS = {
   'name-confirmed': '00000000-0000-4000-8000-000000000103',
   'name-checking': '00000000-0000-4000-8000-000000000104',
   'officer-confirmed': '00000000-0000-4000-8000-000000000105',
+  'pictures-officer': '00000000-0000-4000-8000-000000000201',
+  'pictures-approver': '00000000-0000-4000-8000-000000000202',
+  'pictures-admin': '00000000-0000-4000-8000-000000000203',
 };
 
 /** SIGNUP-RETRY: numbers the stand-in's check answers at once, not confirmed; any other stays being checked. */

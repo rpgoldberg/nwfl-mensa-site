@@ -11,7 +11,7 @@ export const ROUTE_CLASSES = Object.freeze([
   'old-site', 'out', 'picture', 'prefs', 'privacy', 'read', 'renamed', 'robots', 'search', 'sign-in', 'sign-out', 'signed-out',
   'sitemap',
   'officer-area', 'officer-approval-rules', 'officer-approvals', 'officer-events', 'officer-figures', 'officer-issues',
-  'officer-member-records', 'officer-news', 'officer-sign-ups',
+  'officer-member-records', 'officer-news', 'officer-pictures', 'officer-sign-ups',
   'other',
 ]);
 
@@ -63,7 +63,7 @@ const SHAPED = /** @type {const} */ ([
 ]);
 
 /** The officer area's sections (src/pages/officer-area/<section>), each its own class, whatever lies below it. */
-const OFFICER_SECTIONS = new Set(['approval-rules', 'approvals', 'events', 'figures', 'issues', 'member-records', 'news', 'sign-ups']);
+const OFFICER_SECTIONS = new Set(['approval-rules', 'approvals', 'events', 'figures', 'issues', 'member-records', 'news', 'pictures', 'sign-ups']);
 
 /**
  * The route class of a decoded, normalised path (path.mjs readPath): `other` for none.
