@@ -38,9 +38,18 @@ describe('every page has its checks (e2e/page-checks.ts)', () => {
       expect(existsSync(file), file).toBe(true);
       const source = readFileSync(file, 'utf8');
       expect(source, `${route} in ${file}`).toContain(opens);
+      // At its usual size, and at the largest text on a phone (e2e/words.ts), axe with both.
       expect(source, file).toMatch(/new AxeBuilder\(/);
-      expect(source, file).toMatch(/scrollWidth/);
+      expect(source, file).toMatch(/expect\.soft\(await largestText\(/);
     }
+  });
+
+  it('has the one spec that opens every page of OPENED, whatever is in it', () => {
+    const source = readFileSync('e2e/every-page.spec.ts', 'utf8');
+    expect(source).toMatch(/Object\.entries\(OPENED\)/);
+    expect(source).not.toMatch(/\.skip\(|\.only\(|\.fixme\(/);
+    // Nobody is left out for want of a person: each one named in the list has a test.
+    expect(source).toMatch(/new Set\(Object\.values\(OPENED\)\.map\(\(\{ as \}\) => as\)\)/);
   });
 
   it('takes for no page only what sends a reader who opens it on to another', () => {
