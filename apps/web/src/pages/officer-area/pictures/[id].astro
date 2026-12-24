@@ -15,6 +15,7 @@ import { SET_MAX } from '../../../lib/editor/add-picture-limits';
 import { questionId, questionOf } from '../../../lib/editor/picture-facts';
 import { PICTURE_LINKS, SETS_CLOSED } from '../../../lib/editor/picture-links';
 import { type NotSaved, changedSince, hadRunOut, nothingDone, notSaved, openSet } from '../../../lib/editor/picture-page';
+import { goneText } from '../../../lib/editor/picture-removal';
 import { moved, without } from '../../../lib/editor/picture-set';
 import { statusOf } from '../../../lib/editor/status';
 import { readForm } from '../../../lib/form';
@@ -110,7 +111,7 @@ const leaving = all.findIndex((p) => p.pictureId === asked);
               <li class="card" id={`picture-${p.pictureId}`}>
                 <h2>{name}<span class="muted"> of {all.length}</span></h2>
                 {p.removed
-                  ? <p class="notice" role="note">This picture was taken down. Nobody sees it any more.</p>
+                  ? <p class="notice" role="note">{goneText(p, opened.roster)}</p>
                   : <img class="set-pictures__shot" src={PICTURE_LINKS.copy(id, p.pictureId, '512')} srcset={`${PICTURE_LINKS.copy(id, p.pictureId, '512')} 512w, ${PICTURE_LINKS.copy(id, p.pictureId, '1024')} 1024w`} sizes="(min-width: 48rem) 40rem, 92vw" width={p.width || 4} height={p.height || 3} alt={p.facts?.altText || `${name}, not described yet`} loading={n === 0 ? undefined : 'lazy'} decoding="async" />}
                 {p.facts?.caption && <p class="words"><b>{p.facts.caption}</b></p>}
                 {!p.removed && (p.problems.length === 0
@@ -133,7 +134,7 @@ const leaving = all.findIndex((p) => p.pictureId === asked);
                   </form>
                 )}
                 <p class="set-pictures__out"><a href={`${HERE}?out=${p.pictureId}#out-title`}>Take {name.toLowerCase()} out of this set</a> <span class="hint">Only from this draft.</span></p>
-                {!p.removed && pictures?.takesDown && <p class="set-pictures__down"><a href={PICTURE_LINKS.takeDown(p.pictureId, id)}>Take {name.toLowerCase()} down</a> <span class="hint">From the site, for good.</span></p>}
+                {!p.removed && <p class="set-pictures__down"><a href={PICTURE_LINKS.takeDown(p.pictureId, id)}>Take {name.toLowerCase()} down</a> <span class="hint">From the site, for good.</span></p>}
               </li>
             );
           })}

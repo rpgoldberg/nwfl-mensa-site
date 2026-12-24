@@ -19,7 +19,7 @@ const reader = { reader: { bearer: 'x' }, lapsed: false };
 vi.mock('../../src/lib/auth/flow', async (actual) => ({ ...(await actual<object>()), runtimeDeps: () => ({ tokens: { get: () => undefined }, now: () => 1_798_000_000 }) }));
 vi.mock('../../src/lib/api/editor', async (actual) => ({ ...(await actual<object>()), editorApi: api, editorReader: () => reader }));
 vi.mock('../../src/lib/api/officer-events', async (actual) => ({ ...(await actual<object>()), officerEventsApi: api }));
-vi.mock('../../src/lib/api/officer-pictures', async (actual) => ({ ...(await actual<object>()), officerPicturesApi: () => new Proxy(api(), { get: (calls, name) => (name === 'takesDown' ? true : Reflect.get(calls, name)) }) }));
+vi.mock('../../src/lib/api/officer-pictures', async (actual) => ({ ...(await actual<object>()), officerPicturesApi: api }));
 vi.mock('../../src/lib/api/membership', async (actual) => ({ ...(await actual<object>()), membershipApi: api, sessionReader: () => reader }));
 vi.mock('../../src/lib/api/officer', async (actual) => ({ ...(await actual<object>()), officerApi: api, officerReader: () => reader }));
 

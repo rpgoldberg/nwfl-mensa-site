@@ -129,7 +129,7 @@ describe('the preview', () => {
     site.set = { live: create(PictureSetVersionSchema, { versionId: 'v', pictures: [{ pictureId: A, removed: true }], problems: ['Add at least one picture.'] }) };
     const { text, html } = await ask(PreviewPage, HERE);
     expect(text).toContain('This is what is on the site now.');
-    expect(text).toContain('This picture was taken down. Nobody sees it any more.');
+    expect(text).toContain('This picture is no longer there. Nobody sees it any more.');
     expect(text).toContain('Add at least one picture.');
     expect(html).not.toContain(`${A}/512`);
   });
@@ -180,7 +180,7 @@ describe('the approver\'s page for a set', () => {
     set.pictures[0]!.facts!.altText = '';
     site.set = { working: set };
     const { html, text } = await ask(Review, REVIEW, undefined, president);
-    expect(text).toContain('This picture was taken down. Nobody sees it any more.');
+    expect(text).toContain('This picture is no longer there. Nobody sees it any more.');
     expect(html).not.toContain(`/${B}/1024-jpeg`);
     expect(text).toContain('Not described yet.');
     expect(text).toContain('Write a caption.');

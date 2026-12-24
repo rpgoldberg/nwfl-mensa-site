@@ -14,7 +14,7 @@ import { traceInterceptor } from '../../../server/trace.mjs';
 import { type PictureNamesRule, type PicturePeopleRule, type PictureRule, PictureService, type PictureSetVersion, type SavePictureSetRequest_EntrySchema } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
 import { type ApiConfig, ApiNotFound, ApiUnavailable, PICTURE_SIZE, PICTURE_TIMEOUT_MS, type PictureOptions, type PictureRead, type PictureSizeName, READ_MAX_BYTES, type Reader, apiSetup, copyIn, sendable } from './client';
 import { DraftChanged, EditorRefused, NotAllowed, STALE_BASE, SignInAgain, baseTimestamp, plainReason } from './editor';
-import type { RemovalReason } from '../editor/picture-removal';
+import { REMOVAL, type RemovalReason } from '../editor/picture-removal';
 import { failureOf } from './saving';
 
 /** A picture's whole time in the API: longer than the API's own limit, so that its answer comes. */
@@ -46,17 +46,11 @@ export interface OfficerPicturesApi {
   add(as: Reader, setId: string, file: Buffer): Promise<{ pictureId: string }>;
   /** A picture's copy for the officers' pages, published or not. */
   copy(as: Reader, pictureId: string, size: PictureSizeName, options: PictureOptions): Promise<PictureRead>;
-  /** Whether the API has TakeDownPicture yet; without it no page offers it. */
-  takesDown: boolean;
   /** One picture, at once and for good. */
   takeDown(as: Reader, pictureId: string, reason: RemovalReason): Promise<void>;
   rule(as: Reader): Promise<PictureRule>;
   setRule(as: Reader, rule: { people: PicturePeopleRule; names: PictureNamesRule }): Promise<PictureRule>;
 }
-
-/** TakeDownPicture is not in the generated client yet: called when it is, by the names and numbers of its proto. */
-type TakeDownCall = (request: { pictureId: string; reason: number }, options: object) => Promise<unknown>;
-const REMOVAL: Record<RemovalReason, number> = { asked: 1, no_yes: 2, private_detail: 3, rights: 4, wrong_picture: 5, other: 6 };
 
 const codeName = (code: Code) => Code[code].replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -67,7 +61,6 @@ export function grpcOfficerPictures(config: ApiConfig, log: (line: string) => vo
   const pictures = createClient(PictureService, connection());
   // The pictures themselves, in and out, use a connection of their own, as in client.ts.
   const files = createClient(PictureService, connection());
-  const { takeDownPicture } = pictures as unknown as { takeDownPicture?: TakeDownCall };
 
   const failed = (rpc: string, error: unknown): Error => {
     const { code, rawMessage } = ConnectError.from(error);
@@ -138,10 +131,8 @@ export function grpcOfficerPictures(config: ApiConfig, log: (line: string) => vo
         throw error;
       }
     },
-    takesDown: takeDownPicture !== undefined,
     takeDown: async (as, pictureId, reason) => {
-      if (takeDownPicture === undefined) throw new ApiUnavailable('TakeDownPicture');
-      await call('TakeDownPicture', as, (o) => takeDownPicture({ pictureId, reason: REMOVAL[reason] }, o), pictureId);
+      await call('TakeDownPicture', as, (o) => pictures.takeDownPicture({ pictureId, reason: REMOVAL[reason] }, o), pictureId);
     },
     rule: (as) => call('GetPictureRule', as, async (o) => (await pictures.getPictureRule({}, o)).rule),
     setRule: (as, rule) => call('SetPictureRule', as, async (o) => (await pictures.setPictureRule(rule, o)).rule),
@@ -156,7 +147,7 @@ export function officerPicturesFromEnv(env: Record<string, string | undefined>, 
   if ('error' in setup) {
     log(JSON.stringify({ level: 'error', msg: setup.error }));
     const fail = (rpc: string) => () => Promise.reject(new ApiUnavailable(rpc));
-    return { set: fail('GetPictureSet'), save: fail('SavePictureSet'), add: fail('AddPicture'), copy: fail('PreviewPicture'), takesDown: false, takeDown: fail('TakeDownPicture'), rule: fail('GetPictureRule'), setRule: fail('SetPictureRule') };
+    return { set: fail('GetPictureSet'), save: fail('SavePictureSet'), add: fail('AddPicture'), copy: fail('PreviewPicture'), takeDown: fail('TakeDownPicture'), rule: fail('GetPictureRule'), setRule: fail('SetPictureRule') };
   }
   return grpcOfficerPictures(setup.config, log);
 }

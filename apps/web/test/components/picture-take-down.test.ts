@@ -4,7 +4,7 @@ import { create } from '@bufbuild/protobuf';
 import { experimental_AstroContainer as AstroContainer } from 'astro/container';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const site = vi.hoisted(() => ({ takesDown: true, down: undefined as unknown, asked: [] as unknown[][], rule: {} as unknown, set: undefined as unknown, setRule: undefined as unknown, rules: [] as unknown[], reader: { bearer: 'x' } as unknown }));
+const site = vi.hoisted(() => ({ down: undefined as unknown, asked: [] as unknown[][], rule: {} as unknown, set: undefined as unknown, setRule: undefined as unknown, rules: [] as unknown[], reader: { bearer: 'x' } as unknown }));
 const settle = (value: unknown) => (value instanceof Error ? Promise.reject(value) : Promise.resolve(value));
 vi.mock('../../src/lib/auth/flow', async (actual) => ({ ...(await actual<object>()), runtimeDeps: () => ({ tokens: { get: () => undefined }, now: () => 1_798_000_000 }) }));
 vi.mock('../../src/lib/api/editor', async (actual) => ({
@@ -14,11 +14,11 @@ vi.mock('../../src/lib/api/editor', async (actual) => ({
 }));
 vi.mock('../../src/lib/api/officer-pictures', async (actual) => ({
   ...(await actual<object>()),
-  officerPicturesApi: () => ({ takesDown: site.takesDown, takeDown: (...args: unknown[]) => (site.asked.push(args.slice(1)), settle(site.down)), set: () => settle(site.set), rule: () => settle(site.rule), setRule: (_as: unknown, rule: unknown) => (site.rules.push(rule), settle(site.setRule)) }),
+  officerPicturesApi: () => ({ takeDown: (...args: unknown[]) => (site.asked.push(args.slice(1)), settle(site.down)), set: () => settle(site.set), rule: () => settle(site.rule), setRule: (_as: unknown, rule: unknown) => (site.rules.push(rule), settle(site.setRule)) }),
 }));
 
 import EventPicture from '../../src/components/EventPicture.astro';
-import { PictureNamesRule, PicturePeopleRule, PictureSetVersionSchema } from '../../src/gen/nwfl/mensa/v1/pictures_pb.js';
+import { PictureNamesRule, PicturePeopleRule, PictureRemovalReason, PictureSetVersionSchema } from '../../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { ApiNotFound, ApiUnavailable } from '../../src/lib/api/client';
 import { EditorRefused, NotAllowed, SignInAgain } from '../../src/lib/api/editor';
 import { NotConfirmed } from '../../src/lib/api/saving';
@@ -37,7 +37,7 @@ beforeAll(async () => {
   container = await AstroContainer.create();
 });
 beforeEach(() => {
-  Object.assign(site, { takesDown: true, down: {}, asked: [], reader: { bearer: 'x' }, rule: { people: PicturePeopleRule.AGREED_ONLY, names: PictureNamesRule.NONE, setsOpen: true }, rules: [], setRule: {}, set: { live: create(PictureSetVersionSchema, { versionId: 'v', pictures: [{ pictureId: A, width: 800, height: 600, facts: { altText: 'Four people eat' } }] }) } });
+  Object.assign(site, { down: {}, asked: [], reader: { bearer: 'x' }, rule: { people: PicturePeopleRule.AGREED_ONLY, names: PictureNamesRule.NONE, setsOpen: true }, rules: [], setRule: {}, set: { live: create(PictureSetVersionSchema, { versionId: 'v', pictures: [{ pictureId: A, width: 800, height: 600, facts: { altText: 'Four people eat' } }] }) } });
 });
 async function ask(page: Parameters<AstroContainer['renderToResponse']>[0], path: string, params: Record<string, string>, { form, session = SECRETARY as object | null }: { form?: Record<string, string>; session?: object | null } = {}) {
   const request = new Request(`http://localhost${path}`, form ? { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form).toString() } : {});
@@ -110,23 +110,39 @@ describe('taking a picture down', () => {
     expect(back.text).toContain('Take this picture down?');
     expect(site.asked).toEqual([]);
   });
-  it('is for officers alone, signed in, and not there while the API has no such call', async () => {
+  it('is for officers alone, signed in', async () => {
     expect((await open({ session: null })).status).toBe(303);
     expect((await open({ session: officer('nwfl-members') })).status).toBe(404);
     expect((await ask(TakeDown, '/x', { picture: 'nonsense' })).status).toBe(404);
     expect((await open({ form: { reason: 'x'.repeat(3000) } })).status).toBe(413);
     site.reader = undefined;
     expect((await open({ form: { reason: 'asked' } })).status).toBe(401);
-    site.takesDown = false;
-    expect((await open()).status).toBe(404);
   });
   it('stands apart from "take out of this set" on the set\'s page, and says what each does', async () => {
     const page = await ask(SetPage, `/officer-area/pictures/${SET}`, { id: SET });
     expect(page.html).toContain(`href="${HERE}?set=${SET}"`);
     expect(page.text).toContain('From the site, for good.');
     expect(page.text).toContain('Only from this draft.');
-    site.takesDown = false;
-    expect((await ask(SetPage, `/officer-area/pictures/${SET}`, { id: SET })).html).not.toContain('take-down');
+  });
+});
+
+describe('a picture that was taken down, in its set', () => {
+  const shown = async (more: object) => {
+    site.set = { live: create(PictureSetVersionSchema, { versionId: 'v', pictures: [{ pictureId: A, removed: true, ...more }] }) };
+    return (await ask(SetPage, `/officer-area/pictures/${SET}`, { id: SET })).text;
+  };
+  const takenDownAt = { seconds: BigInt(Date.UTC(2026, 11, 24, 3) / 1000), nanos: 0 };
+  it('says when, by which office and why', async () => {
+    expect(await shown({ takenDownAt, takenDownByOfficeId: '11111111-1111-4111-8111-111111111111', takenDownReason: PictureRemovalReason.ASKED })).toContain('This picture was taken down on December 23, 2026 by the Secretary. The reason: somebody in it asked for it. Nobody sees it any more.');
+  });
+  it('says so for the Admin or the Webmaster, who hold no office, and for an office that is no longer listed', async () => {
+    expect(await shown({ takenDownAt, takenDownReason: PictureRemovalReason.RIGHTS })).toContain('by the Admin or the Webmaster. The reason: we have no right to show it.');
+    expect(await shown({ takenDownAt, takenDownByOfficeId: '99999999-9999-4999-8999-999999999999', takenDownReason: PictureRemovalReason.OTHER })).toContain('by an office that is no longer listed. The reason: another reason.');
+  });
+  it('claims no person did it when nobody did', async () => {
+    const text = await shown({});
+    expect(text).toContain('This picture is no longer there. Nobody sees it any more.');
+    expect(text).not.toContain('taken down on');
   });
 });
 
@@ -141,10 +157,8 @@ describe('the officers\' link under a picture on the site', () => {
     expect(theirs).toContain(`href="${HERE}"`);
     expect(theirs.replace(/<a class="shot__officers".*?<\/a>/, '')).toBe(visitor);
   });
-  it('is not under an officer\'s preview, nor while the API has no such call', async () => {
+  it('is not under an officer\'s preview', async () => {
     expect(await draw(PRESIDENT, { copies: '/officer-area/pictures/s/p' })).not.toContain('take-down');
-    site.takesDown = false;
-    expect(await draw(PRESIDENT)).toBe(await draw(undefined));
   });
 });
 

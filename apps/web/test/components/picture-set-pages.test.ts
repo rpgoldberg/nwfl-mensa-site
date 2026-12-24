@@ -109,7 +109,7 @@ describe('the set', () => {
     expect(html).toContain(`<a href="${HERE}/${B}#q-caption">Write a caption.</a>`);
     expect(html).toContain(`<a href="${HERE}/${B}#q-child">`);
     expect(text).toContain('Nothing is missing.');
-    expect(text).toContain('This picture was taken down. Nobody sees it any more.');
+    expect(text).toContain('This picture is no longer there. Nobody sees it any more.');
     expect(html).not.toContain(`${C}/512`);
     site.rule = { setsOpen: true };
     expect((await set()).text).not.toContain('cannot be sent for approval yet');

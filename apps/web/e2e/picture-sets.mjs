@@ -8,12 +8,13 @@ import { PictureAnswer, PictureNamesRule, PicturePeople, PicturePeopleRule, Pict
 import { drawing } from './drawings.mjs';
 
 /** @typedef {{ sub: string, groups: string[] }} Caller */
-/** @typedef {{ id: string, sha: string, facts: any, places: any[] }} Entry */
+/** @typedef {{ id: string, sha: string, facts: any, places: any[], down?: { at: Date, office: string, reason: number } }} Entry */
 /** @typedef {import('@connectrpc/connect').HandlerContext} Context */
 
 const EDGES = { [PictureSize.WEBP_512]: 512, [PictureSize.WEBP_1024]: 1024, [PictureSize.WEBP_1600]: 1600, [PictureSize.JPEG_1024]: 1024 };
 /** For whom the sets are open, by the people of e2e/idp.mjs: the tests share one stand-in, and the others see it closed. */
 export const OPEN_FOR = ['201', '202', '203'].map((n) => `00000000-0000-4000-8000-000000000${n}`);
+const PRESIDENT = '11111111-1111-4111-8111-111111111111';
 const refuse = (/** @type {string} */ message, code = Code.FailedPrecondition) => new ConnectError(message, code);
 
 /** What one lacks, in some of the API's sentences (apps/api/src/pictures/set.ts). @param {any} f */
@@ -63,7 +64,7 @@ export function pictureSets(items, callerOf) {
     return {
       versionId: version.id,
       stamp: stamp(version.updatedAt),
-      pictures: pictures.map((p) => ({ pictureId: p.id, facts: p.facts, places: p.places, width: 1600, height: 1067, removed: false, problems: lacks(p.facts) })),
+      pictures: pictures.map((p) => ({ pictureId: p.id, facts: p.facts, places: p.places, width: 1600, height: 1067, removed: p.down !== undefined, problems: p.down ? [] : lacks(p.facts), ...(p.down ? { takenDownAt: stamp(p.down.at).updatedAt, takenDownByOfficeId: p.down.office, takenDownReason: p.down.reason } : {}) })),
       problems: pictures.length === 0 ? ['Add at least one picture.'] : [],
     };
   };
@@ -131,11 +132,20 @@ export function pictureSets(items, callerOf) {
       change(item, [...now, { id, sha, facts: { shownTo: PictureShownTo.MEMBERS }, places: [] }]);
       return { pictureId: id };
     },
+    // Any officer; the office is the President's or none, as only the picture tests come here.
+    takeDownPicture: async (/** @type {any} */ req, /** @type {Context} */ ctx) => {
+      const caller = await officer(ctx);
+      const held = [...items.values()].flatMap((item) => [item.live, item.working]).flatMap((version) => version?.pictures ?? []).filter((p) => p.id === req.pictureId);
+      if (held.length === 0) throw new ConnectError('picture not found', Code.NotFound);
+      for (const p of held) p.down ??= { at: new Date(), office: caller.groups.includes('nwfl-office-president') ? PRESIDENT : '', reason: req.reason };
+      return {};
+    },
     previewPicture: async function* (/** @type {any} */ req, /** @type {Context} */ ctx) {
       await officer(ctx);
       const colour = colours.get(req.pictureId);
       const edge = EDGES[/** @type {keyof typeof EDGES} */ (req.size)];
-      if (colour === undefined || edge === undefined) throw new ConnectError('picture not found', Code.NotFound);
+      const down = [...items.values()].some((item) => [item.live, item.working].some((version) => version?.pictures?.some((/** @type {Entry} */ p) => p.id === req.pictureId && p.down)));
+      if (colour === undefined || edge === undefined || down) throw new ConnectError('picture not found', Code.NotFound);
       const key = `${colour.join()} ${edge}`;
       const bytes = made.get(key) ?? drawing(edge, Math.round(edge / 1.5), colour);
       made.set(key, bytes);

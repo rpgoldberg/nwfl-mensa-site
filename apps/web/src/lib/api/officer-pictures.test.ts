@@ -6,10 +6,11 @@ import { createHash } from 'node:crypto';
 import http2 from 'node:http2';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type AddPictureRequest, PictureNamesRule, PicturePeopleRule, PictureService } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
+import { type AddPictureRequest, PictureNamesRule, PicturePeopleRule, PictureRemovalReason, PictureService } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
 import { ApiNotFound, ApiUnavailable } from './client';
 import { DraftChanged, EditorRefused, NotAllowed, STALE_BASE, SignInAgain } from './editor';
 import { AlreadyInSet, PicturesBusy, grpcOfficerPictures, officerPicturesApi, officerPicturesFromEnv } from './officer-pictures';
+import { REASONS, REMOVAL } from '../editor/picture-removal';
 import { NotConfirmed } from './saving';
 
 const closers: (() => Promise<void>)[] = [];
@@ -182,11 +183,39 @@ describe('the connection of the pictures themselves', () => {
 });
 
 describe('taking a picture down', () => {
-  it('is said to be missing while the API has no such call, and then sends nothing', async () => {
-    const { api } = await pictures({});
-    // Until the call is in the generated client this is the stand-in; with it, the next two tests are to be real calls.
-    expect(api.takesDown).toBe('takeDownPicture' in PictureService.method);
-    if (!api.takesDown) await expect(api.takeDown(OFFICER, PICTURE, 'asked')).rejects.toBeInstanceOf(ApiUnavailable);
+  it.each([
+    ['asked', PictureRemovalReason.ASKED],
+    ['no_yes', PictureRemovalReason.NO_YES],
+    ['private_detail', PictureRemovalReason.PRIVATE_DETAIL],
+    ['rights', PictureRemovalReason.RIGHTS],
+    ['wrong_picture', PictureRemovalReason.WRONG_PICTURE],
+    ['other', PictureRemovalReason.OTHER],
+  ] as const)('goes over the wire as the officer, for this picture, with the reason: %s', async (reason, expected) => {
+    const got: unknown[] = [];
+    const { api, headers } = await pictures({ takeDownPicture: (req) => (got.push([req.pictureId, req.reason]), {}) });
+    expect(await api.takeDown(OFFICER, PICTURE, reason)).toBeUndefined();
+    expect(got).toEqual([[PICTURE, expected]]);
+    expect(headers[0]!['authorization']).toBe('Bearer officer.tok-en');
+  });
+  it('knows every reason the API has', () => {
+    const all = Object.values(PictureRemovalReason).filter((value) => typeof value === 'number' && value !== PictureRemovalReason.UNSPECIFIED);
+    expect(REASONS.map(({ value }) => REMOVAL[value]).sort()).toEqual(all.sort());
+  });
+  it.each([
+    ['no such picture for this officer', new ConnectError('x', Code.NotFound), ApiNotFound],
+    ['no reason', new ConnectError('Say why the picture is taken down.', Code.InvalidArgument), EditorRefused],
+    ['signed out', new ConnectError('x', Code.Unauthenticated), SignInAgain],
+    ['a commit without an answer', new ConnectError('the database did not say whether the change was saved', Code.Unknown), NotConfirmed],
+  ])('tells %s', async (_label, error, kind) => {
+    const { api } = await pictures({ takeDownPicture: () => Promise.reject(error) });
+    await expect(api.takeDown(OFFICER, PICTURE, 'asked')).rejects.toBeInstanceOf(kind);
+  });
+  it('is not confirmed when the answer never comes, and is not asked for by an id that is none', async () => {
+    const { api, over } = await pictures({ takeDownPicture: () => new Promise(() => {}) }, 100);
+    await expect(api.takeDown(OFFICER, PICTURE, 'asked')).rejects.toBeInstanceOf(NotConfirmed);
+    delete over['TakeDownPicture'];
+    await expect(api.takeDown(OFFICER, 'nonsense', 'asked')).rejects.toBeInstanceOf(ApiNotFound);
+    expect(over['TakeDownPicture']).toBeUndefined();
   });
 });
 
@@ -198,9 +227,7 @@ describe('the client of this environment', () => {
     expect(from({ API_URL: 'http://api' }, true)).toBeUndefined();
     expect(from({ API_URL: 'http://api' })).toBeDefined();
     const broken = from({ API_URL: 'nonsense' })!;
-    const { takesDown, ...calls } = broken;
-    expect(takesDown, 'offered by no page then').toBe(false);
-    for (const call of Object.values(calls) as ((...args: never[]) => Promise<unknown>)[]) await expect(call()).rejects.toBeInstanceOf(ApiUnavailable);
+    for (const call of Object.values(broken) as ((...args: never[]) => Promise<unknown>)[]) await expect(call()).rejects.toBeInstanceOf(ApiUnavailable);
     expect(log).toHaveLength(1);
     expect(officerPicturesApi()).toBe(officerPicturesApi());
   });

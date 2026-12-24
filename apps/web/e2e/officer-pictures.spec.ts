@@ -185,6 +185,28 @@ test('when the sign-in has ended, no picture goes out, the page says how to go o
   await expect(page.getByText('Made after the end')).toHaveCount(0);
 });
 
+test('one picture is taken down for good, with a reason, and its set says when, by whom and why', async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.goto('/');
+  await signIn(page, 'pictures-officer');
+  const { at } = await newSet(page);
+  for (const name of ['one.png', 'two.png']) expect(await post(page, `${at}/add`, photo(name, 90_000))).toBe(303);
+  await page.goto(at);
+  await page.getByRole('link', { name: 'Take picture 1 down' }).click();
+  await expect(heading(page)).toHaveText('Take this picture down?');
+  await expect(page.getByText('This cannot be undone. To put it back, upload it again.')).toBeVisible();
+  await expect.poll(() => page.getByRole('img', { name: 'The one you are about to take down' }).evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Take it down for good' }).click();
+  await expect(page.getByRole('alert')).toContainText('Say why it is taken down.');
+  expect(await axe(page)).toEqual([]);
+  await page.getByRole('radio', { name: 'It is the wrong picture' }).check();
+  await page.getByRole('button', { name: 'Take it down for good' }).click();
+  await expect(heading(page)).toHaveText('Taken down');
+  await page.getByRole('link', { name: 'Back to the set' }).click();
+  await expect(page.locator('.set-pictures > li').first()).toContainText(/taken down on [A-Z][a-z]+ \d{1,2}, \d{4} by the President\. The reason: it is the wrong picture\. Nobody sees it any more\./);
+  await expect(page.locator('.set-pictures img')).toHaveCount(1);
+});
+
 test.describe('with no script', () => {
   test.use({ javaScriptEnabled: false });
   test('one picture at a time is sent, moved to and taken out again', async ({ page }) => {
@@ -271,7 +293,7 @@ test.describe('for every reader', () => {
     expect(await post(page, `${at}/add`, photo('one.png', 90_000))).toBe(303);
     await page.goto(at);
     const questions = await page.getByRole('link', { name: /^Answer the questions/ }).getAttribute('href');
-    return [LIST, `${LIST}/new`, `${LIST}/rule`, `${at}/add`, at, `${at}?out=${questions!.split('/').at(-1)}`, questions!, `${at}/preview`];
+    return [LIST, `${LIST}/new`, `${LIST}/rule`, `${at}/add`, at, `${at}?out=${questions!.split('/').at(-1)}`, questions!, `${LIST}/take-down/${questions!.split('/').at(-1)}?set=${at.split('/').at(-1)}`, `${at}/preview`];
   }
   for (const theme of THEMES) {
     test(`axe finds nothing in the ${theme} theme`, async ({ page, context, baseURL }) => {

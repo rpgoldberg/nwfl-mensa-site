@@ -3,6 +3,7 @@
 // said of it in sentences. What is open or unusual says "Look at this" in words, not by colour alone.
 import type { PictureSetVersion } from '../gen/nwfl/mensa/v1/pictures_pb.js';
 import { PICTURE_LINKS } from '../lib/editor/picture-links';
+import { goneText } from '../lib/editor/picture-removal';
 import { type Named, asOnPage, saidOf, shownAt } from '../lib/editor/picture-view';
 import EventPicture from './EventPicture.astro';
 
@@ -22,7 +23,7 @@ const and = (words: string[]) => new Intl.ListFormat('en-US').format(words);
       <li class="card">
         <h3>Picture {n + 1} of {version.pictures.length}</h3>
         {picture.removed
-          ? <p>This picture was taken down. Nobody sees it any more.</p>
+          ? <p>{goneText(picture, offices)}</p>
           : (
             <>
               <EventPicture picture={asOnPage(picture)} copies={PICTURE_LINKS.copies(id, picture.pictureId)} sizes="(min-width: 56rem) 45rem, calc(100vw - 4rem)" />

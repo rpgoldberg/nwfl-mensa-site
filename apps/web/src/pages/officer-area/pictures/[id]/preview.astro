@@ -14,6 +14,7 @@ import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
 import { PICTURE_LINKS, SETS_CLOSED } from '../../../../lib/editor/picture-links';
 import { type NotSaved, changedSince, hadRunOut, nothingDone, notSaved, openSet } from '../../../../lib/editor/picture-page';
+import { goneText } from '../../../../lib/editor/picture-removal';
 import { asOnPage, shownAt } from '../../../../lib/editor/picture-view';
 import { KIND_CHOICES } from '../../../../lib/editor/series';
 import { readForm } from '../../../../lib/form';
@@ -79,7 +80,7 @@ const views = [{ label: 'On a phone', sizes: '20rem', class: 'seen__phone' }, { 
       <p class="lead">This is how visitors will see it.</p>
       <ol class="seen">
         {all.map((p, n) => {
-          if (p.removed) return <li><h2>Picture {n + 1}</h2><p>This picture was taken down. Nobody sees it any more.</p></li>;
+          if (p.removed) return <li><h2>Picture {n + 1}</h2><p>{goneText(p, set.roster)}</p></li>;
           const picture = asOnPage(p);
           const at = shownAt(p, series);
           return (

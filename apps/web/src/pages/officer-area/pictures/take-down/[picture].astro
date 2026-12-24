@@ -1,7 +1,7 @@
 ---
 // One picture taken down from the site, at once and for good: the one page that asks, with the reason. Any officer may, for
 // the three reasons about a person; the set's own office (?set=<id>, when they came from it), the Admin and the Webmaster for any.
-// The API decides. Not signed in: sign in first. Not an officer, or no such call in the API yet: not found.
+// The API decides. Not signed in: sign in first. Not an officer: not found.
 import NotSavedNote from '../../../../components/NotSavedNote.astro';
 import Base from '../../../../layouts/Base.astro';
 import { ApiNotFound } from '../../../../lib/api/client';
@@ -27,7 +27,7 @@ const session = Astro.locals.session;
 // A button pressed after the session ended: the page says on the way back that nothing came of it.
 if (!session) return signInFirst(Astro.request.method === 'POST' ? `/sign-in?return=${encodeURIComponent(`${HERE}${setId === undefined ? '?' : '&'}done=not`)}` : SIGN_IN);
 const pictures = officerPicturesApi();
-if (!editorAdmits(session) || !UUID.test(id) || pictures?.takesDown !== true) return Astro.rewrite('/404');
+if (!editorAdmits(session) || !UUID.test(id) || pictures === undefined) return Astro.rewrite('/404');
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
 const { reader } = editorReader(session, runtimeDeps());
