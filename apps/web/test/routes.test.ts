@@ -112,10 +112,12 @@ describe('the route registry (e2e/routes.ts)', () => {
       eventIds: ['3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7', '0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20:2026-11-04'],
       months: ['2026-11'],
       fileIds: ['9c51279e-6426-43e6-a52c-3fa78711e10b'],
+      pictureIds: ['5d0f7a3c-2b1e-4c6d-8f90-a1b2c3d4e5f6'],
     });
     expect(seeds).toContain('/documents/9c51279e-6426-43e6-a52c-3fa78711e10b.pdf');
     expect(seeds).toContain('/events/3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7.ics');
     expect(seeds).toContain('/events/0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20_2026-11-04');
+    expect(seeds).toContain('/pictures/5d0f7a3c-2b1e-4c6d-8f90-a1b2c3d4e5f6/1024');
     expect(seeds).toContain('/events?month=2026-11');
     const covered = new Set(seeds.map((url) => patternOf(new URL(url, 'https://x.invalid').pathname)));
     expect([...Object.keys(LIVE), ...Object.keys(STATIC), ...Object.keys(OFFICER), ...Object.keys(SIGNED_IN)].filter((r) => !covered.has(r))).toEqual([]);

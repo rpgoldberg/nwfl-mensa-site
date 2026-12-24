@@ -37,6 +37,7 @@ const UNDO: Readonly<Record<number, string>> = {
   50: `DROP TRIGGER signup_request_one_number ON signup_request; DROP FUNCTION signup_request_one_number(); DROP INDEX signup_request_one_number`,
   // The CHECK and the four functions 0051 wrote again apply as well over themselves.
   51: `DROP TRIGGER member_account_hold_officer_tools ON member_account; DROP FUNCTION member_account_hold_officer_tools(); DROP TABLE officer_tools_hold; DROP FUNCTION officer_tools_hold_guard()`,
+  52: `DROP TRIGGER signup_request_check_erased ON signup_request; DROP FUNCTION signup_request_check_erased(); DROP TABLE signup_check`,
 };
 
 /** Drops migration `from` and every later one listed. Refuses to run past one it does not know. */

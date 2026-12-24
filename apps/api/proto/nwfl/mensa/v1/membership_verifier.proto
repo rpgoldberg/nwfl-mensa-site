@@ -15,6 +15,11 @@ service MembershipVerifierService {
   // owner asked for a fresh check is listed again, under the same request id,
   // with the names as they are now; check it afresh (its own earlier claim on
   // its number is not a duplicate).
+  //
+  // Each item is a question with its own id (check_id). A question not
+  // answered yet is listed again under the same id. A fresh check, or details
+  // changed since they were listed, are a new question under a new id, also
+  // for the same request id: check it afresh.
   rpc ListPendingVerifications(ListPendingVerificationsRequest) returns (ListPendingVerificationsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
@@ -64,6 +69,23 @@ service MembershipVerifierService {
   //                        too, and its deletion appears in ListReleasedClaims
   //                        as DELETED.
   // An approval never releases a claim.
+  //
+  // With a check_id, the report answers the question of that id, whatever else
+  // was asked about the sign-up since:
+  //   the open question     recorded as said above.
+  //   an earlier question   kept as a late answer and answered OK: it confirms
+  //                         no name and changes neither the sign-up nor the
+  //                         account. Refused with FAILED_PRECONDITION once the
+  //                         sign-up is rejected or its record erased.
+  //   answered already      the same report again: OK, and nothing changes.
+  //                         Another one: FAILED_PRECONDITION.
+  //   not an id this service gave out for this sign-up
+  //                         INVALID_ARGUMENT, and nothing is recorded.
+  // Without a check_id the report is taken as the answer to the check that
+  // waits, until the service is set to require one (CHECK_ID_REQUIRED); then
+  // it is refused with INVALID_ARGUMENT, nothing is recorded, and the sign-up
+  // is still listed. After INVALID_ARGUMENT change no claim and do not send
+  // the same report again.
   rpc ReportVerification(ReportVerificationRequest) returns (ReportVerificationResponse);
   // VET: the sign-ups whose claim on a number is released, oldest first, after
   // a cursor: rejected, reopened, or whose member account was removed or
@@ -98,6 +120,9 @@ message PendingVerification {
   // OFFICER-VERIFY: the first name as typed, for the verifier to confirm
   // (first_name_matched); empty when the sign-up did not give one.
   string first_name = 5;
+  // The question's own id: send it back unchanged with the answer, and with
+  // every repeat of it. A UUID.
+  string check_id = 6;
 }
 
 enum VerificationOutcome {
@@ -134,6 +159,9 @@ message ReportVerificationRequest {
   // chapter member, anyone else a guest member. Not reported: unknown, and
   // never auto-approved. At most 120 characters, no control character.
   string local_group = 5;
+  // PendingVerification.check_id of the question this answers, unchanged.
+  // Empty when the list gave none.
+  string check_id = 6;
 }
 
 message ReportVerificationResponse {}

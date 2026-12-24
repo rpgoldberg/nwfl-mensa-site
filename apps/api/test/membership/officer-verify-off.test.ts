@@ -308,12 +308,13 @@ describe.skipIf(!live).each([
 
     // (V), fix round 2: what goes to the verifier is develop's payload, byte for byte (PROFILE-ID: never a first
     // name until the flip), and nothing it reports beyond develop's fields is stored or used.
-    it('sends the verifier develop\'s pending payload, byte for byte: id, number, last name and email, never a first name', async () => {
+    it('sends the verifier develop\'s pending payload and the question\'s id, byte for byte: id, number, last name and email, never a first name', async () => {
       const id = await signUp(`joiner.${next()}`, 'Robin');
       const { pending } = await api.client(MembershipVerifierService).listPendingVerifications({ pageSize: 100 }, as('verifier'));
       const item = pending.find((p) => p.requestId === id);
       expect(item?.firstName).toBe('');
-      const develop = create(PendingVerificationSchema, { requestId: id, membershipNumber: item?.membershipNumber ?? '', lastName: 'Madeup', email: item?.email ?? '' });
+      const develop = create(PendingVerificationSchema, { requestId: id, membershipNumber: item?.membershipNumber ?? '', lastName: 'Madeup', email: item?.email ?? '', checkId: item?.checkId ?? '' });
+      expect(item?.checkId).toMatch(/^[0-9a-f-]{36}$/);
       expect(Buffer.from(toBinary(PendingVerificationSchema, item!)).toString('hex')).toBe(Buffer.from(toBinary(PendingVerificationSchema, develop)).toString('hex'));
       expect(JSON.stringify(pending)).not.toContain('Robin');
       await report(id, VerificationOutcome.NOT_FOUND);
