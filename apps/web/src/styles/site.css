@@ -1387,11 +1387,14 @@ span.members-note { padding: 0 var(--space-1); border-left-width: 0.1875rem; }
 /* The Admin's approval switch: one plain form per scope, large and labelled. */
 .rule-form { display: grid; gap: var(--space-3); max-width: 40rem; margin: var(--space-4) 0; }
 .rule-form fieldset { display: grid; gap: var(--space-3); min-width: 0; margin: 0; padding: var(--space-3) var(--space-4) var(--space-4); border: var(--border) solid var(--line); border-radius: var(--radius); }
-/* On a narrow phone at the largest text the space at its sides would leave too little for a word. */
-@media (max-width: 24rem) { .rule-form fieldset { padding-inline: var(--space-2); } }
 .rule-form legend { padding: 0 var(--space-2); font-family: var(--font-head); font-weight: 600; font-size: 1.25rem; }
 .rule-form .choice { display: flex; align-items: center; gap: var(--space-3); min-height: var(--target); }
 .rule-form .choice input { width: 1.5rem; height: 1.5rem; flex: none; margin: 0; }
+/* On a narrow phone at the largest text the space beside and within it would leave too little for a word. */
+@media (max-width: 24rem) {
+  .rule-form fieldset { padding-inline: var(--space-1); }
+  .rule-form .choice { gap: var(--space-2); }
+}
 .rule-form label { font-weight: 700; }
 .rule-form textarea {
   width: 100%;
