@@ -94,7 +94,7 @@ const done = !post && Astro.url.searchParams.get('done') === '1' && rule !== und
   )}
   {!admin && <p>Only the Admin can change this.</p>}
   {admin && (rule || chosen) && (
-    <form method="post" action={HERE} class="rule-form" novalidate>
+    <form method="post" action={HERE} class="rule-form editor-form" novalidate>
       <h2>Change it</h2>
       {[{ key: 'people', legend: 'People who can be recognized', all: PEOPLE, now: people?.value }, { key: 'names', legend: 'Names under public pictures', all: NAMES, now: names?.value }].map(({ key, legend, all, now }) => (
         <fieldset>

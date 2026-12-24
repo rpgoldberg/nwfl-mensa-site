@@ -202,8 +202,10 @@ const FIELD_OF: Record<string, string> = { consentOn: 'consentOn', month: 'month
         <fieldset id={questionId('crop')} aria-describedby="crop-hint">
           <legend>Which part must stay in view?</legend>
           <p class="hint" id="crop-hint">Home cuts a picture to a wide shape. Choose where the most important part is; if you choose none, the middle stays.</p>
+          <div class="crops-room">
           <div class="crops">
             {CROPS.map(([value, label]) => <div class="crops__one"><input type="radio" id={`crop-${value}`} name="crop" value={value} checked={c.crop === value} /><label for={`crop-${value}`}>{label}</label></div>)}
+          </div>
           </div>
         </fieldset>
         <div class="btns">

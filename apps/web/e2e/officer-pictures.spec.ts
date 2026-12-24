@@ -79,7 +79,7 @@ test('an officer adds pictures, answers for each, sees them as visitors will and
   await expect(page.getByRole('group', { name: 'Can a child in it be recognized?' })).toBeInViewport();
   await answer(page, 'Lunch in October');
   await page.getByRole('checkbox', { name: 'Home' }).check();
-  await page.getByRole('group', { name: 'Which part must stay in view?' }).getByText('Bottom left').click();
+  await page.getByRole('group', { name: 'Which part must stay in view?' }).getByRole('radio', { name: 'Bottom left' }).check();
   await page.getByRole('button', { name: 'Save and go to the next picture' }).click();
   await expect(heading(page)).toHaveText('About picture 2 of 2');
   await answer(page, 'The window');
@@ -192,7 +192,7 @@ test.describe('for every reader', () => {
       for (const path of await pages(page)) {
         await page.goto(path);
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-        expect(await axe(page), path).toEqual([]);
+        expect.soft(await axe(page), path).toEqual([]);
       }
     });
   }
@@ -202,9 +202,12 @@ test.describe('for every reader', () => {
     await setPrefs(context, baseURL!, { size: SIZES[6] });
     for (const path of await pages(page)) {
       await page.goto(path);
-      expect(await sideways(page), path).toBeLessThanOrEqual(0);
+      // Every page, not the first alone; and what is too wide by its name.
+      const wide = await page.locator('main *:visible').evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().right > document.documentElement.clientWidth + 1).map((el) => `${el.tagName}.${el.className}`));
+      expect.soft(wide, path).toEqual([]);
+      expect.soft(await sideways(page), path).toBeLessThanOrEqual(0);
       const short = await page.locator('main button:visible, main .button:visible, main .choice:visible, main .crops__one:visible').evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().height < 48).map((el) => el.textContent?.trim()));
-      expect(short, path).toEqual([]);
+      expect.soft(short, path).toEqual([]);
     }
   });
 });

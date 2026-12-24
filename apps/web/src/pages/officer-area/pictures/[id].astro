@@ -64,13 +64,13 @@ const nameOf = (n: number, caption: string | undefined) => `Picture ${n + 1}${ca
 const leaving = all.findIndex((p) => p.pictureId === asked);
 ---
 <Base path={HERE} title={title} description="One set of event pictures, and what is still missing.">
-  <h1>{title}</h1>
+  <h1 class="set-title">{title}</h1>
   {opened.view === 'sign_in' && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>}
   {opened.view === 'sign_in' && <PasswordNote />}
   {opened.view === 'unavailable' && <Unavailable what="This set of pictures" />}
   {opened.view === 'set' && status && (
     <>
-      <p><span class={`chip ${status.tone}`}>{status.label}</span></p>
+      <p class="set-status"><span class={`chip ${status.tone}`}>{status.label}</span></p>
       {opened.item.working?.sendBackNote && <p class="notice" role="note"><b>Sent back with a note:</b> {opened.item.working.sendBackNote}</p>}
       {!opened.open && <p class="notice" role="note">{SETS_CLOSED}</p>}
       <NotSavedNote what={failed} here={HERE} />
@@ -81,16 +81,18 @@ const leaving = all.findIndex((p) => p.pictureId === asked);
       {opened.item.working?.status === 'ready' && <p class="notice" role="note">It is waiting for approval. If you change something, it goes back to being a draft: send it again after.</p>}
       {opened.item.working?.status === 'cleared' && <p class="notice" role="note">It is approved. If you change something, it needs approving again.</p>}
       {leaving >= 0 && (
-        <form method="post" action={HERE} class="notice" role="alertdialog" aria-labelledby="out-title" aria-describedby="out-text">
+        <section class="notice" aria-labelledby="out-title">
           <h2 id="out-title">Take {nameOf(leaving, undefined).toLowerCase()} out of this set?</h2>
-          <p id="out-text">It leaves only this draft. What visitors see now does not change. To bring it back later, you may have to send it again.</p>
+          <p>It leaves only this draft. What visitors see now does not change. To bring it back later, you may have to send it again.</p>
+          <form method="post" action={HERE}>
           <input type="hidden" name="base" value={opened.base} />
           <input type="hidden" name="picture" value={asked} />
           <div class="btns">
             <button class="button" type="submit" name="do" value="out">Yes, take it out of this draft</button>
             <a class="button button--secondary" href={HERE}>No, keep it</a>
           </div>
-        </form>
+          </form>
+        </section>
       )}
       {all.length < SET_MAX && <p class="writer-start"><a class="button button--wide" href={PICTURE_LINKS.add(id)}>{all.length === 0 ? 'Add the first pictures' : 'Add pictures'}</a></p>}
       {all.length > 0 && (

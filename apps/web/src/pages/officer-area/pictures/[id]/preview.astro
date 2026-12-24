@@ -66,7 +66,7 @@ const title = set ? set.title : 'Event pictures';
 const views = [{ label: 'On a phone', sizes: '20rem', class: 'seen__phone' }, { label: 'On a computer', sizes: '(min-width: 64rem) 45rem, calc(100vw - 2rem)', class: undefined }];
 ---
 <Base path={HERE} title={`${title}: as visitors will see it`} description="See a set of event pictures as visitors will, then send it for approval.">
-  <h1>{title}: as visitors will see it</h1>
+  <h1 class="set-title">{title}: as visitors will see it</h1>
   {opened.view === 'sign_in' && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>}
   {opened.view === 'sign_in' && <PasswordNote />}
   {opened.view === 'unavailable' && <Unavailable what="The preview" />}
