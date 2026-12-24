@@ -99,12 +99,25 @@ describe('visitorShares', () => {
     expect(NAMED_SHARE.files).toBeGreaterThan(6 * 1.85 * 1e6);
     const shares = visitorShares();
     const place = shares.take('192.0.2.1')!;
-    expect(place.bytes(NAMED_SHARE.files, true)).toBe(true);
-    expect(place.bytes(1, true)).toBe(false);
+    expect(place.bytes(NAMED_SHARE.files, 'files')).toBe(true);
+    expect(place.bytes(1, 'files')).toBe(false);
     expect(place.bytes(NAMED_SHARE.bytes - NAMED_SHARE.files)).toBe(true);
     expect(place.bytes(1)).toBe(false);
     place.done();
-    expect(shares.take('192.0.2.1')!.bytes(NAMED_SHARE.files, true)).toBe(true);
+    expect(shares.take('192.0.2.1')!.bytes(NAMED_SHARE.files, 'files')).toBe(true);
+  });
+
+  it('gives event pictures a part of their own, which other files leave alone, and it back', () => {
+    const shares = visitorShares();
+    const place = shares.take('192.0.2.1')!;
+    expect(place.bytes(NAMED_SHARE.pictures, 'pictures')).toBe(true);
+    expect(shares.take('192.0.2.1')!.bytes(1, 'pictures')).toBe(false);
+    expect(place.bytes(NAMED_SHARE.files, 'files')).toBe(true);
+    expect(shares.take('192.0.2.2')!.bytes(NAMED_SHARE.pictures, 'pictures')).toBe(true);
+    place.done();
+    expect(shares.take('192.0.2.1')!.bytes(NAMED_SHARE.pictures, 'pictures')).toBe(true);
+    // The largest picture there is goes out to anybody.
+    expect(Math.min(NAMED_SHARE.pictures, UNNAMED_SHARE.pictures)).toBe(4 * 1024 * 1024);
   });
 
   it('forgets an address within ten seconds of its last request ending, and holds few', () => {

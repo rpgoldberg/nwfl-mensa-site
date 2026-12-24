@@ -103,8 +103,8 @@ export async function servePicture({ live, room, answer, waitMs = WAIT_MS }: Pic
             held?.();
             held = place.hold(wanted);
           }
-          // The visitor's own share of large answers, where the server counts one.
-          return held !== undefined && (counted ||= answer === undefined || takeBytes(answer, wanted));
+          // The visitor's own share, where the server counts one: one address leaves the pictures of the others room.
+          return held !== undefined && (counted ||= answer === undefined || takeBytes(answer, wanted, 'pictures'));
         },
       });
     } catch (error) {

@@ -273,7 +273,7 @@ export function connectionLimit(limits = {}) {
       }
       // A PDF's page has counted its bytes already, against its own total and its visitor's share (takeBytes).
       const held = share.asked ? 0 : Math.min(bytes, KERNEL_BYTES);
-      const whose = large + held > budget ? BUSY : place && !share.asked && !place.bytes(bytes, true) ? YOURS : undefined;
+      const whose = large + held > budget ? BUSY : place && !share.asked && !place.bytes(bytes, 'files') ? YOURS : undefined;
       if (whose) {
         restore();
         count(whose === BUSY ? 'refused' : 'visitor');
@@ -382,8 +382,8 @@ export function connectionLimit(limits = {}) {
         timeBody(req, res);
       }
       if (place) res.once('close', () => taken || place.done());
-      const share = setShare(res, (bytes) => {
-        if (!place || place.bytes(bytes)) return true;
+      const share = setShare(res, (bytes, part) => {
+        if (!place || place.bytes(bytes, part)) return true;
         count('visitor');
         return false;
       });
