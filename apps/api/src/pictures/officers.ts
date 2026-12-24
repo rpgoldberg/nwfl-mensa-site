@@ -37,7 +37,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
 import { recordAudit, traceId } from '../audit/audit.js';
 import { type Caller, callerOf } from '../auth/caller.js';
-import { requireEditorReader, requireOffice, requireUser } from '../auth/roles.js';
+import { requireEditorReader, requireOffice, requireUser, rolesOf } from '../auth/roles.js';
 import { STALE_BASE, type ItemRow, type VersionRow, addEditor, loadItem, loadItemAs, loadVersion, microsOf, notFound, openDraft, requireWholeView, timestampOfMicros } from '../content/workflow.js';
 import { itemHidden } from '../content/redact.js';
 import { CommitUnanswered } from '../db/checkout.js';
@@ -127,8 +127,16 @@ const REASONS: ReadonlyMap<PictureRemovalReason, string> = new Map([
 ]);
 const REASON_SAID = new Map([...REASONS].map(([reason, word]) => [word, reason]));
 
+/** Whether the caller is told why a picture was taken down: the set's own office, the Admin and the Webmaster are. It is often about a person. */
+function toldWhy(caller: Caller, officeSlug: string): boolean {
+  const { admin, webmaster, offices } = rolesOf(caller);
+  return admin || webmaster || offices.includes(officeSlug);
+}
+
 /** A version's pictures as the caller reads them; undefined when their lens hides the set. `asked`: what is missing is said too. */
-async function versionOf(client: TxClient, caller: Caller, itemId: string, versionId: string, asked: boolean): Promise<PictureSetVersion | undefined> {
+async function versionOf(client: TxClient, caller: Caller, item: ItemRow, versionId: string, asked: boolean): Promise<PictureSetVersion | undefined> {
+  const itemId = item.id;
+  const why = toldWhy(caller, item.office_slug);
   const lens = await loadLens(client, caller.audience, { items: [itemId], versions: [versionId] });
   if (itemHidden({ id: itemId, on_behalf_of: null }, versionId, lens)) return undefined;
   const text = (value: string): string => lens.text(value, [subjectKey('content_item', itemId)]);
@@ -159,7 +167,7 @@ async function versionOf(client: TxClient, caller: Caller, itemId: string, versi
       height: row.height ?? 0,
       removed: row.removed,
       problems: lacks(row.picture_id),
-      ...(row.down ? { takenDownAt: timestampOfMicros(row.down.us), takenDownByOfficeId: row.down.office ?? '', takenDownReason: REASON_SAID.get(row.down.reason) ?? PictureRemovalReason.UNSPECIFIED } : {}),
+      ...(row.down ? { takenDownAt: timestampOfMicros(row.down.us), takenDownByOfficeId: row.down.office ?? '', takenDownReason: (why ? REASON_SAID.get(row.down.reason) : undefined) ?? PictureRemovalReason.UNSPECIFIED } : {}),
     })),
   });
 }
@@ -215,7 +223,7 @@ export function officerHandlers(deps: ReaderDeps) {
         await way.placesTo(id);
       }
       await touched(client, caller, item, version, { action: 'picture_added', subjectKind: 'picture', subjectId: id, from, payload: { ...(replaces === '' ? {} : { replaces }), ...(onBehalfOf ? { for_office: true } : {}) } });
-      return (await versionOf(client, caller, item.id, version.id, true))!;
+      return (await versionOf(client, caller, item, version.id, true))!;
     });
 
   /** An edit's marks: who edited the version, when, and the audit row. */
@@ -296,8 +304,8 @@ export function officerHandlers(deps: ReaderDeps) {
       return tx(async (client) => {
         const item = await loadItem(client, request.itemId);
         if (item.kind !== PICTURE_SET) throw notFound();
-        const live = item.live_version_id === null ? undefined : await versionOf(client, caller, item.id, item.live_version_id, false);
-        const working = item.working_version_id === null ? undefined : await versionOf(client, caller, item.id, item.working_version_id, true);
+        const live = item.live_version_id === null ? undefined : await versionOf(client, caller, item, item.live_version_id, false);
+        const working = item.working_version_id === null ? undefined : await versionOf(client, caller, item, item.working_version_id, true);
         if (live === undefined && working === undefined) throw notFound();
         return { ...(live === undefined ? {} : { live }), ...(working === undefined ? {} : { working }) };
       });
@@ -335,7 +343,7 @@ export function officerHandlers(deps: ReaderDeps) {
           for (const place of entry.places) await client.query(`INSERT INTO picture_place (version_id, picture_id, place, series_id) VALUES ($1, $2, $3, $4)`, [version.id, entry.id, place.place, place.series_id]);
         }
         await touched(client, caller, item, version, { action: 'save', subjectKind: 'content_version', subjectId: version.id, from, payload: { pictures: entries.length, ...(onBehalfOf ? { for_office: true } : {}) } });
-        return { working: (await versionOf(client, caller, item.id, version.id, true))! };
+        return { working: (await versionOf(client, caller, item, version.id, true))! };
       });
     },
   } satisfies Partial<ServiceImpl<typeof PictureService>>;

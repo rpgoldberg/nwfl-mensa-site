@@ -889,10 +889,43 @@ describe.skipIf(!live)('PictureService: pictures', () => {
       for (const who of [OFFICER, PUB, ADMIN]) expect((await refusal(preview(id, who))).code).toBe(Code.NotFound);
       await vi.waitFor(async () => expect(await count(`picture WHERE id = $1 AND store_erased_at IS NOT NULL`, id)).toBe(1));
       expect([...fake.objects.keys()].filter((name) => name.includes(id))).toEqual([]);
-      const { live } = await pictures.getPictureSet({ itemId: item }, OFFICER);
+      const { live } = await pictures.getPictureSet({ itemId: item }, PUB);
       expect(live!.pictures[0]).toMatchObject({ removed: true, takenDownByOfficeId: office, takenDownReason: REASON.ASKED, facts: { caption: '', altText: '', credit: '' } });
       expect(Number(live!.pictures[0]!.takenDownAt!.seconds)).toBeGreaterThan(Date.now() / 1000 - 60);
       expect(dump(live)).not.toContain('sub-pub');
+    });
+
+    it("gives the reason to the set's office, the Admin and the Webmaster only; every officer reads when, and by which office", async () => {
+      const { item, id } = await shown();
+      const { pictureId: other } = await add(item);
+      await down(id, TREASURER, REASON.PRIVATE_DETAIL);
+      const treasury = (await api.pool.query<{ id: string }>(`SELECT id FROM office WHERE slug = 'treasurer'`)).rows[0]!.id;
+      for (const [who, reason] of [
+        [PUB, REASON.PRIVATE_DETAIL],
+        [ADMIN, REASON.PRIVATE_DETAIL],
+        [as('lone-admin-token'), REASON.PRIVATE_DETAIL],
+        [as('lone-webmaster-token'), REASON.PRIVATE_DETAIL],
+        // Not of the set's office: the one who took it down, an approver, and an officer with no office.
+        [TREASURER, REASON.UNSPECIFIED],
+        [as('approver-token'), REASON.UNSPECIFIED],
+        [as('mal-editor-token'), REASON.UNSPECIFIED],
+        [OFFICER, REASON.UNSPECIFIED],
+      ] as const) {
+        const { live, working } = await pictures.getPictureSet({ itemId: item }, who);
+        for (const version of [live, working]) {
+          const one = version!.pictures.find((picture) => picture.pictureId === id)!;
+          expect(one).toMatchObject({ removed: true, takenDownByOfficeId: treasury, takenDownReason: reason });
+          expect(one.takenDownAt).toBeDefined();
+          // One that was not taken down has nothing to say.
+          expect(version!.pictures.find((picture) => picture.pictureId === other)?.takenDownReason ?? REASON.UNSPECIFIED).toBe(REASON.UNSPECIFIED);
+        }
+        expect(dump((await content.listItemHistory({ itemId: item }, who)).entries)).not.toContain('private_detail');
+      }
+      // Whoever may add a picture may read the reason too: the office, and the Admin for it.
+      for (const who of [PUB, ADMIN]) {
+        const { working } = await add(item, fresh(), who);
+        expect(working!.pictures.find((picture) => picture.pictureId === id)!.takenDownReason).toBe(REASON.PRIVATE_DETAIL);
+      }
     });
 
     it("does not come back with the set's next version, nor when the set is taken down and restored", async () => {
