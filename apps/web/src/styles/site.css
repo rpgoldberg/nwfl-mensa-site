@@ -1304,8 +1304,15 @@ a.tile:focus-visible { outline-offset: 2px; }
 .ecard--x .ecard__link { color: var(--muted); }
 /* The selected day's events: a bar at the edge, as well as its tile. */
 .ecard.is-sel { border-color: var(--accent); box-shadow: inset 0.3125rem 0 0 var(--accent); }
+/* A narrow phone: the arrow, a decoration (the whole card is the link), gives its room to the words, so that
+   "Announcements" stays whole; and the card is as narrow at its start as at its end. */
+@container ecards (width < 19.5rem) { .ecard { padding-inline: var(--space-2); } }
+@container ecards (17.5rem <= width < 19.5rem) {
+  .ecard { grid-template-columns: 3.5rem auto minmax(0, 1fr); }
+  .ecard__chev { display: none; }
+}
 /* Too narrow for the date beside the words: it goes above them, on one line. */
-@container ecards (width < 17rem) {
+@container ecards (width < 17.5rem) {
   .ecard { grid-template-columns: auto minmax(0, 1fr) auto; }
   .ecard .dt { grid-column: 1 / -1; justify-self: start; display: flex; align-items: baseline; gap: var(--space-2); padding: 0 var(--space-2); }
   .ecard .dt b { font-size: 1.25rem; }
@@ -2180,6 +2187,8 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
   .rule-form fieldset { padding-inline: var(--space-1); }
   .rule-form .choice, .confirm-warning { gap: var(--space-2); }
   .out-go .button { padding-inline: var(--space-2); }
+  /* A title as the page's heading: its longest ordinary word takes a little of the margin beside it. */
+  main > h1.words { margin-right: calc(-1 * var(--space-2)); }
   /* The title of a search result has its longest ordinary word on one line. */
   .hit { padding-inline: var(--space-1); }
   /* "Announcements" beside its button: the button is still larger than at the usual size. */

@@ -34,7 +34,7 @@ const paragraphs = (text: string) => text.split(/\n\s*\n/).map((t) => t.trim()).
   {details && event ? (
     <>
       {details.cadence && <p class="eyebrow">{details.cadence}</p>}
-      <h1>{event.title}</h1>
+      <h1 class="words">{event.title}</h1>
       <StatusChip status={chipStatus(event, new Date())} note={event.statusNote} />
       <dl class="facts card" data-source={event.source}>
         <div><dt>When</dt><dd>{whenText(event)}</dd></div>

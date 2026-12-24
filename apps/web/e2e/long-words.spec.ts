@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import { SIZES } from '../server/prefs.mjs';
 import { setPrefs } from './prefs';
 import { type Login, signIn } from './signin';
+import { BOARD_GAMES } from './stand-in';
 import { brokenWords, tooNarrow } from './words';
 
 const SURNAME = 'Featherstonehaughwaytons';
@@ -15,8 +16,6 @@ interface Place {
   /** The element whose own text it is. */
   text: string;
   long: string;
-  /** Where one of the ordinary words has too little room today: the others. */
-  ordinary?: string;
   /** The sentence it stands in. */
   says?: (words: string) => string;
 }
@@ -25,7 +24,10 @@ const PLACES: { who?: Login; places: Place[] }[] = [
   {
     places: [
       { at: '/', text: '.ev .t :is(h2, h3) a', long: TITLE },
-      { at: '/events?view=list', text: '.ecard__t h3 a', long: TITLE, ordinary: ORDINARY.replace('Announcements: ', '') },
+      { at: '/events?view=list', text: '.ecard__t h3 a', long: TITLE },
+      { at: '/events?view=month', text: '.ecard__t h3 a', long: TITLE },
+      { at: '/events?view=week', text: '.ecard__t h3 a', long: TITLE },
+      { at: `/events/${BOARD_GAMES}`, text: 'main h1', long: TITLE },
       { at: '/officers', text: '.offices .holder', long: SURNAME },
       { at: '/search?q=picnic', text: '.hit__link', long: TITLE },
     ],
@@ -52,15 +54,15 @@ for (const width of [320, 360, 375, 390]) {
         await page.goto('/');
         if (who) await signIn(page, who);
         const finds: string[] = [];
-        for (const size of [SIZES[3], SIZES[5], SIZES[6]]) {
+        for (const size of SIZES.slice(3)) {
           await setPrefs(context, baseURL!, { size });
-          for (const { at, text, long, ordinary = ORDINARY, says = String } of places) {
+          for (const { at, text, long, says = String } of places) {
             await page.goto(at);
-            const place = page.locator(text).first();
+            const place = page.locator(text).filter({ visible: true }).first();
             await expect(place, at).toBeVisible();
             // The very sentence, not another at its place.
             if (says === welcome) await expect(place, at).toHaveText(/^Welcome, /);
-            for (const words of [long, ordinary]) {
+            for (const words of [long, ORDINARY]) {
               await place.evaluate((el, now) => (el.textContent = now), says(words));
               finds.push(...(await tooNarrow(page, `${at} ${text} at ${size} %, ${words.slice(0, 12)}`)));
             }
