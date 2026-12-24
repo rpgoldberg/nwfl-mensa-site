@@ -1,7 +1,7 @@
 // The pictures of Home, an event's page, About us and Join: which one is shown at a place is the API's answer for
 // this reader, at each request. A page never waits long for them and never fails for them: with no answer it is
-// the page without a picture, and that kind of page then does not ask for PAUSE_MS, so that an API that does not
-// answer costs one reader a moment, not every reader. Whether a picture is missing for a reason is not said.
+// the page without a picture, and that kind of page then does not ask for PAUSE_MS, so that the next readers have
+// their page at once. Whether a picture is missing for a reason is not said.
 import { type Date as ProtoDate } from '../gen/nwfl/mensa/v1/common_pb.js';
 import { PictureCrop, PictureSize, type PlacedPicture } from '../gen/nwfl/mensa/v1/pictures_pb.js';
 import { ApiTokenRefused, ApiUnavailable, type PictureSizeName, type PlaceName, type Reader } from './api/client';

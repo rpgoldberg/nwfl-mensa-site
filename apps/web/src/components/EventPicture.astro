@@ -1,7 +1,9 @@
 ---
 // A published event picture on a page: the browser picks among its real widths, its space is kept from the start,
 // and the officer's words stand in for it when it cannot be shown (an empty drawing of the same shape keeps the space:
-// Safari lets go of a picture's own width and height once it has failed). The caption is under it, never on it. No script.
+// Safari lets go of a picture's own width and height once it has failed). They are text of their own behind it, as Safari
+// shows a picture's `alt` only where it fits on one line; a screen reader has them once, from the picture. No script is
+// needed; picture-words.js lets the space grow for long words. The caption is under it, never on it.
 import { takeDownLink } from '../lib/editor/picture-removal';
 import { type PagePicture, webpSources } from '../lib/page-pictures';
 
@@ -29,4 +31,4 @@ const jpeg = saveData ? undefined : picture.copies.find((copy) => copy.size === 
 const plain = jpeg ?? webp[0]!;
 const tall = plain.height > plain.width * 1.6 ? 'shot--tall shot--taller' : plain.height > plain.width ? 'shot--tall' : undefined;
 ---
-<figure class:list={['shot', crop ? ['shot--crop', `crop-${picture.crop}`] : tall]}><span class="shot__frame"><svg viewBox={crop ? '0 0 3 2' : `0 0 ${plain.width} ${plain.height}`} aria-hidden="true" focusable="false"></svg><picture><source type="image/webp" srcset={webp.map((copy) => `${address(copy.size)} ${copy.width}w`).join(', ')} sizes={sizes} /><img src={address(plain.size)} alt={picture.alt} width={plain.width} height={plain.height} loading={first ? undefined : 'lazy'} decoding="async" /></picture></span><figcaption>{when && <span class="shot__when">{when}</span>} {picture.caption}</figcaption>{remove && <a class="shot__officers" href={remove}>Officers: take this picture down</a>}</figure>
+<figure class:list={['shot', crop ? ['shot--crop', `crop-${picture.crop}`] : tall]}><span class="shot__frame"><svg viewBox={crop ? '0 0 3 2' : `0 0 ${plain.width} ${plain.height}`} aria-hidden="true" focusable="false"></svg><span class="shot__words" aria-hidden="true">{picture.alt}</span><picture><source type="image/webp" srcset={webp.map((copy) => `${address(copy.size)} ${copy.width}w`).join(', ')} sizes={sizes} /><img src={address(plain.size)} alt={picture.alt} width={plain.width} height={plain.height} loading={first ? undefined : 'lazy'} decoding="async" /></picture></span><script is:inline type="module" src="/scripts/picture-words.js"></script><figcaption>{when && <span class="shot__when">{when}</span>} {picture.caption}</figcaption>{remove && <a class="shot__officers" href={remove}>Officers: take this picture down</a>}</figure>

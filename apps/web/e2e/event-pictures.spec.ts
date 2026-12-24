@@ -30,7 +30,7 @@ const WIDTHS: Partial<Record<PictureSize, number>> = { [PictureSize.WEBP_512]: 5
 const PAGES = ['/', EVENT, '/about', '/join'];
 
 /** What the stand-in does now. gone: taken down; broken: the API has the picture and cannot give it; upright: it stands. */
-const api = { gone: new Set<number>(), broken: false, upright: false };
+const api = { gone: new Set<number>(), broken: false, upright: false, alt: ALT };
 /**
  * What the edge says of a picture's age, in seconds; the reader's settings, which it adds, as a browser keeps the
  * site's cookies over https alone; and the pictures the browser has asked for.
@@ -63,7 +63,7 @@ test.beforeAll(async () => {
           const n = PLACES[place];
           if (n === undefined || api.gone.has(n)) return {};
           const copies = [PictureSize.WEBP_512, PictureSize.WEBP_1024, PictureSize.WEBP_1600, PictureSize.JPEG_1024].map((size) => ({ size, width: shape(WIDTHS[size]!)[0], height: shape(WIDTHS[size]!)[1] }));
-          return { picture: { pictureId: id(n), caption: CAPTION, altText: ALT, takenMonth: { year: 2026, month: 10 }, crop: PictureCrop.BOTTOM, copies } };
+          return { picture: { pictureId: id(n), caption: CAPTION, altText: api.alt, takenMonth: { year: 2026, month: 10 }, crop: PictureCrop.BOTTOM, copies } };
         },
         async *readPicture(req) {
           const n = Number(req.pictureId.at(-1)) as N;
@@ -103,7 +103,7 @@ test.beforeAll(async () => {
 test.afterAll(() => ends.splice(0).forEach((end) => end()));
 test.beforeEach(() => {
   api.gone.clear();
-  Object.assign(api, { broken: false, upright: false });
+  Object.assign(api, { broken: false, upright: false, alt: ALT });
   Object.assign(edge, { age: 0, cookie: '', asked: [] });
 });
 
@@ -176,6 +176,70 @@ test('a picture that cannot be shown leaves its place and its words, and the pag
   const kept = await pictures(fresh).first().boundingBox();
   expect(Math.abs(kept!.height - whole!.height)).toBeLessThan(2);
   expect(Math.abs(kept!.width - whole!.width)).toBeLessThan(2);
+});
+
+/** The words behind the first picture: whether they are seen, whole, inside its frame; and how high the frame is and its picture would be. */
+const wordsOf = (page: Page) =>
+  page.locator('main .shot').first().evaluate((shot) => {
+    const [frame, words, img] = ['.shot__frame', '.shot__words', 'img'].map((name) => shot.querySelector(name) as HTMLElement) as [HTMLElement, HTMLElement, HTMLImageElement];
+    const [f, w] = [frame.getBoundingClientRect(), words.getBoundingClientRect()];
+    return {
+      seen: words.checkVisibility() && getComputedStyle(img).opacity === '0',
+      whole: words.scrollHeight <= words.clientHeight && words.scrollWidth <= words.clientWidth && w.height <= f.height + 1 && words.textContent === img.alt,
+      frame: f.height,
+      picture: (f.width * 2) / 3,
+      caption: shot.querySelector('figcaption')!.getBoundingClientRect().top - f.bottom,
+    };
+  });
+
+test('a picture that cannot be shown gives its whole description, on a narrow phone in the largest letters too', async ({ page }) => {
+  api.broken = true;
+  // As long as a description may be.
+  api.alt = 'Nine people around two long tables on a wooden deck above the water, with plates of fish, a cake with candles and a dog asleep under a chair, while behind them the sun goes down over the bay. '.padEnd(199, 'and a boat').concat('.');
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const size of [SIZES[3], SIZES[6]]) {
+    edge.cookie = `${SIZE_COOKIE}=${size}`;
+    for (const path of PAGES) {
+      await page.goto(`${site}${path}`);
+      await pictures(page).first().scrollIntoViewIfNeeded();
+      await expect(page.locator('main .shot').first()).toHaveClass(/shot--words/);
+      const words = await wordsOf(page);
+      expect(words, `${path} at ${size} %`).toMatchObject({ seen: true, whole: true });
+      expect(words.frame, `${path} at ${size} %: its space`).toBeGreaterThanOrEqual(words.picture - 2);
+      expect(words.caption, `${path} at ${size} %: the caption is under it`).toBeGreaterThanOrEqual(0);
+      expect(await sideways(page), path).toBeLessThanOrEqual(0);
+    }
+  }
+});
+
+test('a picture that is there has no words behind it', async ({ page }) => {
+  await page.goto(`${site}/about`);
+  await arrived(page);
+  await expect(page.locator('main .shot__words')).toHaveCount(2);
+  for (const words of await page.locator('main .shot__words').all()) await expect(words).toBeHidden();
+  await expect(page.locator('main .shot--words')).toHaveCount(0);
+});
+
+test('a picture further down that nobody has scrolled to does not count as failed', async ({ page }) => {
+  // The page as it is, with the second picture far below the screen, where no browser fetches it yet.
+  await page.route('**/about', async (route) => {
+    const body = await (await route.fetch()).text();
+    const at = body.lastIndexOf('<figure class="shot');
+    await route.fulfill({ contentType: 'text/html', body: `${body.slice(0, at)}<div style="height: 50000px"></div>${body.slice(at)}` });
+  });
+  await page.goto(`${site}/about`);
+  const [first, second] = [page.locator('main .shot').first(), page.locator('main .shot').last()];
+  // The first one has arrived, so the script has been at both.
+  await first.scrollIntoViewIfNeeded();
+  await expect(first.locator('.shot__words')).toBeHidden();
+  expect(edge.asked.filter((path) => path.includes(id(3)))).toEqual([]);
+  await expect(second).not.toHaveClass(/shot--words/);
+  const space = await second.locator('.shot__frame').evaluate((el) => el.getBoundingClientRect().height);
+  // Scrolled to, it comes, in the space it had.
+  await second.scrollIntoViewIfNeeded();
+  await expect(second.locator('.shot__words')).toBeHidden();
+  await expect(second).not.toHaveClass(/shot--words/);
+  expect(await second.locator('.shot__frame').evaluate((el) => el.getBoundingClientRect().height)).toBeCloseTo(space, 0);
 });
 
 test('a picture taken down is shown to nobody two minutes later, not even to who has it', async ({ page }) => {
@@ -268,6 +332,11 @@ test('works with no script', async ({ browser }: { browser: Browser }) => {
   await pictures(page).scrollIntoViewIfNeeded();
   await expect.poll(() => edge.asked.length).toBeGreaterThan(0);
   await expect(page.getByRole('img', { name: ALT })).toBeVisible();
+  // And where it cannot be loaded, its words are there to read.
+  api.broken = true;
+  await page.goto(`${site}/join`);
+  await expect(page.locator('main .shot__words')).toHaveText(ALT);
+  await expect(page.locator('main .shot__words')).toBeVisible();
   await context.close();
 });
 
@@ -284,8 +353,8 @@ test('screenshots', async ({ page }, info) => {
   }
 });
 
-test('one signed-in reader sees all 24 pictures of two tabs of twelve, though the API gives a person four at a time', async ({ page, context }) => {
-  // The main site and its stand-in API (e2e/api.mjs), which refuses a person's fifth read as the real one does.
+test('one signed-in reader sees all 24 pictures of two tabs of twelve, as each reader has a number of places', async ({ page, context }) => {
+  // The main site and its stand-in API (e2e/api.mjs), where each reader has a number of places, as from the real one.
   await page.goto('/about');
   await signIn(page, 'member');
   const other = await context.newPage();

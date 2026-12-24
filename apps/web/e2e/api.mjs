@@ -1053,12 +1053,12 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
     },
   });
   // Event pictures: none at any place, so that every page is as it is without them (e2e/event-pictures.spec.ts has an API
-  // of its own for the pages). For a member 24 drawings can be read, four at a time for each person, as from the real one.
+  // of its own for the pages). For a member 24 drawings can be read; each reader has a number of places, as from the real one.
   router.service(PictureService, {
     ...PICTURE_SETS,
     getPlacedPicture: () => ({}),
     readPicture: async function* (req, ctx) {
-      if ((await audienceOf(ctx)) === 'public' || !DRAWN.test(req.pictureId)) throw new ConnectError('picture not found', Code.NotFound);
+      if (!['members', 'officers'].includes(await audienceOf(ctx)) || !DRAWN.test(req.pictureId)) throw new ConnectError('picture not found', Code.NotFound);
       const who = String(ctx.requestHeader.get('authorization'));
       const now = READING.get(who) ?? 0;
       if (now >= 4) throw new ConnectError('too many at once', Code.ResourceExhausted);

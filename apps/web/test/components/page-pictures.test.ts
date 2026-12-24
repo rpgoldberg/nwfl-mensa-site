@@ -131,7 +131,11 @@ describe('a page with its picture', () => {
     expect(figure).toMatch(/<source type="image\/webp"[^>]* sizes="[^"]+"/);
     expect(figure).toMatch(/<img src="\/pictures\/a1\/1024-jpeg" alt="Six people (?:&#34;|&quot;)at(?:&#34;|&quot;) a table" width="1024" height="683" loading="lazy"/);
     expect(figure).toMatch(/<figcaption>\s*Lunch &amp; laughter\s*<\/figcaption>/);
-    expect(figure).not.toMatch(/style=|<script|onerror/);
+    // One script by its name, for the words behind the picture; no other, and no style or handler of its own.
+    const words = '<script type="module" src="/scripts/picture-words.js"></script>';
+    expect(figure!.split(words)).toHaveLength(2);
+    expect(figure!.replace(words, '')).not.toMatch(/<script|\sstyle=|\son[a-z]+=/i);
+    expect(figure).toMatch(/<span class="shot__words" aria-hidden="true"[^>]*>Six people (?:&#34;|&quot;)at(?:&#34;|&quot;) a table<\/span>/);
   });
 
   it("an event's page: under the facts, with the words that say when", async () => {
