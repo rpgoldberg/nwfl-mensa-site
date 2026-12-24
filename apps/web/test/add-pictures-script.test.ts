@@ -8,11 +8,11 @@ const answers = (...given: { state: string; text?: string }[]) => {
   const left = [...given];
   return vi.fn<(file: File, progress: (part: number) => void) => Promise<{ state: string; text: string }>>(() => Promise.resolve({ text: '', ...left.shift()! }));
 };
-async function run(files: File[], send: ReturnType<typeof answers>, free: () => Promise<boolean> = () => Promise.resolve(true)) {
+async function run(files: File[], send: ReturnType<typeof answers>, ask: () => Promise<{ state: string; text?: string }> = () => Promise.resolve({ state: 'free' })) {
   const shown: string[][] = files.map(() => []);
   const said: string[] = [];
   const pause = vi.fn(() => Promise.resolve());
-  const result = await sendAll(files, { send, show: (n: number, line: { text: string }) => shown[n]!.push(line.text), say: (text: string) => said.push(text), pause, free });
+  const result = await sendAll(files, { send, show: (n: number, line: { text: string }) => shown[n]!.push(line.text), say: (text: string) => said.push(text), pause, ask: () => ask().then((line) => ({ text: '', ...line })) });
   return { shown, said, pause, result };
 }
 
@@ -45,7 +45,7 @@ describe('several pictures', () => {
 
   it('wait for another officer\'s picture without sending: asked every few seconds, and sent as soon as the place is free', async () => {
     const send = answers({ state: 'added', text: 'Added.' });
-    const place = [false, false, true];
+    const place = [{ state: 'busy' }, { state: 'busy' }, { state: 'free' }];
     const { shown, pause, result } = await run([file('a')], send, () => Promise.resolve(place.shift()!));
     expect(send).toHaveBeenCalledOnce();
     expect(shown[0]).toContain('Another picture is being sent just now. Waiting for our turn.');
@@ -56,7 +56,7 @@ describe('several pictures', () => {
 
   it('give up after two minutes of that, still without sending, and say so', async () => {
     const send = answers();
-    const gaveUp = await run([file('a')], send, () => Promise.resolve(false));
+    const gaveUp = await run([file('a')], send, () => Promise.resolve({ state: 'busy' }));
     expect(send).not.toHaveBeenCalled();
     expect(gaveUp.pause).toHaveBeenCalledTimes(LOOKS);
     expect(LOOKS * LOOK_MS).toBe(120_000);
@@ -71,6 +71,28 @@ describe('several pictures', () => {
     const gaveUp = await run([file('a')], always);
     expect(always).toHaveBeenCalledTimes(TRIES);
     expect(gaveUp.shown[0]!.at(-1)).toBe(busy.text);
+  });
+
+  it.each([
+    ['the sign-in has run out', { state: 'sign_in', text: 'Your sign-in has run out.' }, ['sign_in', 'not_sent']],
+    ['the site cannot reach its records', { state: 'again', text: 'It was not added.' }, ['again', 'again']],
+  ])('do not go out when the question says that %s', async (_label, said, result) => {
+    const send = answers();
+    const got = await run([file('a'), file('b')], send, () => Promise.resolve(said));
+    expect(send).not.toHaveBeenCalled();
+    expect(got.shown[0]!.at(-1)).toBe(said.text);
+    expect(got.result).toEqual(result);
+  });
+
+  it('do not go out while the site gives the question no answer: asked three times, then to be sent again', async () => {
+    const send = answers({ state: 'added', text: 'Added.' });
+    const silent = await run([file('a')], send, () => Promise.resolve({ state: 'unclear' }));
+    expect(send).not.toHaveBeenCalled();
+    expect(silent.pause).toHaveBeenCalledTimes(2);
+    expect(silent.result).toEqual(['again']);
+    expect(silent.shown[0]!.at(-1)).toBe('The site did not answer, so this picture was not sent. Try again in a minute.');
+    const place = [{ state: 'unclear' }, { state: 'busy' }, { state: 'unclear' }, { state: 'unclear' }, { state: 'free' }];
+    expect((await run([file('a')], send, () => Promise.resolve(place.shift()!))).result, 'a gap in the network is no end').toEqual(['added']);
   });
 
   it('stop when the sign-in has run out: the rest is not sent, and says so', async () => {

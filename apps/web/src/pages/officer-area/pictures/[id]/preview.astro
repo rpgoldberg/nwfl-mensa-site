@@ -13,7 +13,7 @@ import { officerPicturesApi } from '../../../../lib/api/officer-pictures';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
 import { PICTURE_LINKS, SETS_CLOSED } from '../../../../lib/editor/picture-links';
-import { type NotSaved, changedSince, notSaved, openSet } from '../../../../lib/editor/picture-page';
+import { type NotSaved, changedSince, hadRunOut, nothingDone, notSaved, openSet } from '../../../../lib/editor/picture-page';
 import { asOnPage, shownAt } from '../../../../lib/editor/picture-view';
 import { KIND_CHOICES } from '../../../../lib/editor/series';
 import { readForm } from '../../../../lib/form';
@@ -26,7 +26,8 @@ const id = Astro.params.id ?? '';
 const HERE = PICTURE_LINKS.preview(id);
 const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
 const session = Astro.locals.session;
-if (!session) return signInFirst(SIGN_IN);
+// A button pressed after the session ended: the page says on the way back that nothing came of it.
+if (!session) return signInFirst(Astro.request.method === 'POST' ? `/sign-in?return=${encodeURIComponent(`${HERE}?done=not`)}` : SIGN_IN);
 if (!editorAdmits(session)) return Astro.rewrite('/404');
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
@@ -55,6 +56,7 @@ if (Astro.request.method === 'POST') {
       failed = lost ? { status: lost.status, text: lost.notice, look: lost.look } : notSaved(error, id);
     }
   }
+  if (opened.view !== 'set') failed = nothingDone(opened.view, 'sent');
   if (failed) Astro.response.status = failed.status;
 }
 if (opened.view === 'unavailable') markUnavailable(Astro.response);
@@ -67,10 +69,11 @@ const views = [{ label: 'On a phone', sizes: '20rem', class: 'seen__phone' }, { 
 ---
 <Base path={HERE} title={`${title}: as visitors will see it`} description="See a set of event pictures as visitors will, then send it for approval.">
   <h1 class="set-title">{title}: as visitors will see it</h1>
-  {opened.view === 'sign_in' && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>}
-  {opened.view === 'sign_in' && <PasswordNote />}
+  {opened.view === 'sign_in' && !failed && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>}
+  {opened.view === 'sign_in' && !failed && <PasswordNote />}
   {opened.view === 'unavailable' && <Unavailable what="The preview" />}
   <NotSavedNote what={failed} here={HERE} />
+  {set && !failed && Astro.url.searchParams.get('done') === 'not' && <p class="notice" role="status">{hadRunOut('nothing was sent')}</p>}
   {set && (
     <>
       <p class="lead">This is how visitors will see it.</p>

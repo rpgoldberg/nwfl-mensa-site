@@ -61,6 +61,7 @@ function page(answer: (name: string, nth: number) => [number, object], place: ()
     }
   });
   form.found['[data-add-again]'] = Object.assign(new El(), { hidden: true });
+  const signIn = (form.found['[data-add-sign-in]'] = Object.assign(new El(), { hidden: true }));
   const doc = { querySelector: () => form, createElement: () => new El(), defaultView: view };
   wireAddPictures(doc as unknown as Document);
   const choose = async (...names: string[]) => {
@@ -70,7 +71,7 @@ function page(answer: (name: string, nth: number) => [number, object], place: ()
   };
   const lines = () => list.children.map((row) => row.children.slice(0, 2).map((c) => c.textContent).join(': '));
   const again = () => form.found['[data-add-again]']!;
-  return { form, input, list, status, button, one, more, many, view, sent, seen, choose, lines, again, fetched };
+  return { form, input, list, status, button, one, more, many, view, sent, seen, choose, lines, again, fetched, signIn };
 }
 const ADDED: [number, object] = [201, { state: 'added', text: 'Added.' }];
 const SIGN_IN: [number, object] = [401, { state: 'sign_in', text: 'Your sign-in has run out.' }];
@@ -120,14 +121,36 @@ describe('the page for sending pictures', () => {
     await p.choose('b.jpg');
     expect(p.again().textContent).toBe('Send b.jpg again');
   });
-  it.each([
-    ['cannot be reached', () => Promise.reject(new TypeError('no network'))],
-    ['answers with another page, as to somebody signed out', () => Promise.resolve(new Response('<!doctype html>'))],
-  ])('sends the picture all the same when the question %s: its own answer says what is wrong', async (_label, place) => {
-    const p = page(() => ADDED, place);
+  it('asks the page itself, whose answer nothing keeps, and sends nothing when there is none', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    for (const place of [() => Promise.reject(new TypeError('no network')), () => Promise.resolve(new Response('<!doctype html>', { status: 404 }))]) {
+      const p = page(() => ADDED, place);
+      p.input.files = [new File(['x'], 'a.jpg')];
+      p.form.fire('submit');
+      await vi.runAllTimersAsync();
+      expect(p.fetched).toHaveBeenCalledWith('/officer-area/pictures/x/add', expect.objectContaining({ headers: { Accept: 'application/json' }, cache: 'no-store' }));
+      expect(p.sent).toEqual([]);
+      expect(p.again()).toMatchObject({ hidden: false, textContent: 'Send a.jpg again' });
+    }
+    vi.useRealTimers();
+  });
+  it('shows how to sign in and keep the chosen pictures when the sign-in has run out, sends none, and all once it is back', async () => {
+    let place: object = { state: 'sign_in', text: 'Your sign-in has run out.' };
+    const p = page(() => ADDED, () => Promise.resolve(Response.json(place, { status: 401 })));
+    expect(p.signIn.hidden).toBe(true);
+    await p.choose('a.jpg', 'b.jpg');
+    expect(p.sent).toEqual([]);
+    expect(p.signIn.hidden).toBe(false);
+    expect(p.status.textContent).toBe('0 of 2 added. 2 need another look: see the list below.');
+    place = { state: 'free' };
+    p.again().fire('click');
+    expect(p.signIn.hidden).toBe(true);
+    await vi.waitFor(() => expect(p.lines()).toEqual(['a.jpg: Added.', 'b.jpg: Added.']));
+  });
+  it('offers again what only the moment refused', async () => {
+    const p = page((_name, nth) => (nth === 1 ? [503, { state: 'again', text: 'It was not added: try again in a minute.' }] : ADDED));
     await p.choose('a.jpg');
-    expect(p.fetched).toHaveBeenCalledWith('/officer-area/pictures/x/add', expect.objectContaining({ headers: { Accept: 'application/json' }, cache: 'no-store' }));
-    expect(p.lines()).toEqual(['a.jpg: Added.']);
+    expect(p.again()).toMatchObject({ hidden: false, textContent: 'Send a.jpg again' });
   });
   it('takes ten at a time, and says how many are left to choose', async () => {
     const p = page(() => ADDED);

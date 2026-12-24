@@ -10,7 +10,7 @@ import { officerPicturesApi } from '../../../../lib/api/officer-pictures';
 import { signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
 import { PICTURE_LINKS } from '../../../../lib/editor/picture-links';
-import { type NotSaved, openSet } from '../../../../lib/editor/picture-page';
+import { type NotSaved, hadRunOut, openSet } from '../../../../lib/editor/picture-page';
 import { reasonsFor, runsTheSite } from '../../../../lib/editor/picture-removal';
 import { readForm } from '../../../../lib/form';
 import { unconfirmed } from '../../../../lib/not-confirmed';
@@ -24,7 +24,8 @@ const setId = UUID.test(asked) ? asked : undefined;
 const HERE = PICTURE_LINKS.takeDown(id, setId);
 const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
 const session = Astro.locals.session;
-if (!session) return signInFirst(SIGN_IN);
+// A button pressed after the session ended: the page says on the way back that nothing came of it.
+if (!session) return signInFirst(Astro.request.method === 'POST' ? `/sign-in?return=${encodeURIComponent(`${HERE}${setId === undefined ? '?' : '&'}done=not`)}` : SIGN_IN);
 const pictures = officerPicturesApi();
 if (!editorAdmits(session) || !UUID.test(id) || pictures?.takesDown !== true) return Astro.rewrite('/404');
 Astro.response.headers.set('Cache-Control', 'private, no-store');
@@ -71,6 +72,7 @@ const done = Astro.request.method === 'GET' && Astro.url.searchParams.get('done'
   {!done && (
     <>
       <NotSavedNote what={failed} here={HERE} />
+      {!failed && Astro.url.searchParams.get('done') === 'not' && <p class="notice" role="status">{hadRunOut('it was not taken down')}</p>}
       <img class="ask__shot" src={inTheirs && setId ? PICTURE_LINKS.copy(setId, id, '512') : `/pictures/${id}/512`} alt="The one you are about to take down" />
       <p>It goes from the site at once, for everybody.</p>
       <p><b>This cannot be undone. To put it back, upload it again.</b></p>

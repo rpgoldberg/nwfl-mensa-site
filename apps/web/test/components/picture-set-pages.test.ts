@@ -158,6 +158,22 @@ describe('a change to the set that was not made', () => {
     expect(got.text).toContain(words);
     expect(got.html).toContain(`src="${HERE}/${A}/512"`);
   });
+  it('is said when the sign-in ran out: nothing was changed; and after a sign-in that ended whole, on the way back', async () => {
+    const form = { do: 'later', picture: A, base: BASE };
+    site.get = new SignInAgain('x');
+    const got = await set({ form });
+    expect(got.status).toBe(401);
+    expect(got.text).toContain('Your sign-in has run out. Nothing was changed. Sign in again');
+    site.get = new ApiUnavailable('x');
+    const away = await set({ form });
+    expect([away.status, away.text.includes('Nothing was changed: the site could not reach its records just now.')]).toEqual([503, true]);
+    site.get = undefined;
+    const back = new URL((await set({ form, session: null })).location, 'http://localhost').searchParams.get('return')!;
+    expect(back).toBe(`${HERE}?done=not`);
+    expect((await set({}, '?done=not')).text).toContain('Your sign-in had run out, so nothing was changed. If you still want it, press the button again.');
+    expect((await set({ session: null })).location).toBe(`/sign-in?return=${encodeURIComponent(HERE)}`);
+    expect(site.saved).toEqual([]);
+  });
   it('is refused for a form that is none', async () => {
     const request = { form: { do: 'x'.repeat(3000) } };
     expect((await set(request)).status).toBe(413);

@@ -55,8 +55,23 @@ describe('the question whether the place for a picture is free', () => {
     giveBack();
     expect(JSON.parse((await asked()).html)).toEqual({ state: 'free' });
   });
+  it('says that the sign-in has run out, whether its token or the whole session is gone, so that no picture goes out', async () => {
+    const RUN_OUT = { state: 'sign_in', text: 'Your sign-in has run out, so it was not added. Sign in again, then send it again.' };
+    site.reader = undefined;
+    for (const got of [await asked(), await asked(null)]) expect([got.status, got.cache, JSON.parse(got.html)]).toEqual([401, 'private, no-store', RUN_OUT]);
+    site.reader = { bearer: 'x' };
+    site.get = new SignInAgain('x');
+    expect(JSON.parse((await asked()).html)).toEqual(RUN_OUT);
+    // The picture too, with its body unread, should the session end between the two.
+    const sent = await ask('POST', null, { accept: 'application/json' });
+    expect([sent.status, sent.connection, read, JSON.parse(sent.html)]).toEqual([401, 'close', 0, RUN_OUT]);
+  });
+  it('says when the site cannot reach its records, for the same reason', async () => {
+    site.get = new ApiUnavailable('x');
+    const got = await asked();
+    expect([got.status, JSON.parse(got.html)]).toEqual([503, { state: 'again', text: 'It was not added: the site could not reach its records just now. Try again in a few minutes.' }]);
+  });
   it('tells nobody else anything', async () => {
-    expect((await asked(null)).status).toBe(303);
     for (const session of [officer('nwfl-members'), officer('nwfl-officers', 'nwfl-office-president')]) await expect(asked(session)).rejects.toThrow(/404/);
   });
 });
@@ -97,6 +112,9 @@ describe('what the officer is told', () => {
       expect(got).toMatchObject({ status: 200, cache: 'private, no-store', connection: null });
       expect(got.html).toMatch(/<form method="post" action="[^"]*\/add" enctype="multipart\/form-data"/);
       expect(got.html).toContain('accept="image/jpeg,image/png"');
+      // For the script, hidden until it is needed: how to sign in and keep what was chosen.
+      expect(got.html).toMatch(/<div class="notice" role="alert" data-add-sign-in hidden>/);
+      expect(got.html).toMatch(new RegExp(`href="/sign-in\\?return=${encodeURIComponent(PATH)}(&|&amp;|&#38;)again=1" target="_blank"`));
       expect(got.text).toContain('Keep your own copy. We do not keep the original.');
       expect(got.text).toContain('To the set “Lunch, October”.');
     }
@@ -108,6 +126,7 @@ describe('what the officer is told', () => {
   });
   it.each([
     [new EditorRefused('x', 'Moving pictures cannot be used.'), 400, 'problem', 'It was not added: Moving pictures cannot be used.'],
+    [new ApiUnavailable('x'), 503, 'again', 'It was not added: the site could not reach its records just now. Try again in a few minutes.'],
     [new AlreadyInSet('x'), 200, 'already', 'This picture is in the set already. It is there once.'],
     [new PicturesBusy('x'), 503, 'busy', 'Another picture is being sent just now. Try again in a minute.'],
     [new SignInAgain('x'), 401, 'sign_in', 'Your sign-in has run out, so it was not added. Sign in again, then send it again.'],

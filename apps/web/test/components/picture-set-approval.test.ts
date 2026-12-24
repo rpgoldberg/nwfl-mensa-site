@@ -140,6 +140,20 @@ describe('the preview', () => {
     expect((await ask(PreviewPage, HERE)).text).toContain('Your sign-in has run out');
     expect((await ask(PreviewPage, HERE, { base: 'x'.repeat(3000) })).status).toBe(413);
   });
+  it('says that nothing was sent when the sign-in ran out as the button was pressed, or the records were away', async () => {
+    site.set = new SignInAgain('x');
+    const got = await ask(PreviewPage, HERE, { base: BASE });
+    expect(got.status).toBe(401);
+    expect(got.text).toContain('Your sign-in has run out. Nothing was sent. Sign in again');
+    site.set = new ApiUnavailable('x');
+    const away = await ask(PreviewPage, HERE, { base: BASE });
+    expect([away.status, away.text.includes('Nothing was sent: the site could not reach its records just now.')]).toEqual([503, true]);
+    site.set = { working: version() };
+    const over = await ask(PreviewPage, HERE, { base: BASE }, null as unknown as object);
+    expect(over.location).toBe(`/sign-in?return=${encodeURIComponent(`${HERE}?done=not`)}`);
+    expect((await ask(PreviewPage, `${HERE}?done=not`)).text).toContain('Your sign-in had run out, so nothing was sent. If you still want it, press the button again.');
+    expect(site.sent).toEqual([]);
+  });
   it('is where the editor\'s own preview of a set leads', async () => {
     expect(await ask(NewsPreview, `/officer-area/news/${SET}/preview`)).toMatchObject({ status: 303, location: HERE });
   });

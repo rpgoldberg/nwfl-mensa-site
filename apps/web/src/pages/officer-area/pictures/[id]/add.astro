@@ -15,11 +15,13 @@ import { SignInAgain, editorAdmits, editorApi, editorReader } from '../../../../
 import { officerPicturesApi } from '../../../../lib/api/officer-pictures';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
-import { type AddOutcome, addTo, placeTaken } from '../../../../lib/editor/add-picture';
+import { type AddOutcome, NOT_REACHED, addTo, placeTaken } from '../../../../lib/editor/add-picture';
 import { KEEP_COPY, PICTURE_LINKS } from '../../../../lib/editor/picture-links';
 import { mayWriteFor, postingOffices } from '../../../../lib/editor/writer';
 
 export const prerender = false;
+
+const RUN_OUT = 'Your sign-in has run out, so it was not added. Sign in again, then send it again.';
 
 const id = Astro.params.id ?? '';
 const HERE = PICTURE_LINKS.add(id);
@@ -31,7 +33,12 @@ const unread = (response: Response): Response => {
   return response;
 };
 const notFound = async (): Promise<Response> => (post ? unread(new Response('Not found', { status: 404, headers: { 'Cache-Control': 'private, no-store' } })) : Astro.rewrite('/404'));
+// What the script asks for, before it sends a picture (is the place free?) and with each. It is told in words of its own that
+// the sign-in has run out: a way to the sign-in page would tell it nothing.
+const json = Astro.request.headers.get('accept') === 'application/json';
+const inJson = (state: AddOutcome['kind'] | 'free', status: number, text?: string): Response => Response.json({ state, ...(text === undefined ? {} : { text }) }, { status, headers: { 'Cache-Control': 'private, no-store' } });
 const session = Astro.locals.session;
+if (!session && json) return unread(inJson('sign_in', 401, RUN_OUT));
 if (!session && post) return unread(signInFirst(SIGN_IN));
 if (!session) return signInFirst(SIGN_IN);
 if (!editorAdmits(session)) return notFound();
@@ -57,15 +64,15 @@ else {
 }
 if (post) {
   if (view === 'form') outcome = await addTo(currentAnswer(), { api: pictures!, reader, setId: id });
-  else outcome = view === 'sign-in' ? { kind: 'sign_in', close: true } : { kind: 'problem', status: 503, text: 'It was not added: the site could not reach its records just now. Try again in a few minutes.', close: true };
+  else outcome = view === 'sign-in' ? { kind: 'sign_in', close: true } : { ...NOT_REACHED, close: true };
 }
-// The script's question whether the place is free, before it sends a picture.
-const json = Astro.request.headers.get('accept') === 'application/json';
-if (!post && json && view === 'form') return Response.json({ state: placeTaken() ? 'busy' : 'free' }, { headers: { 'Cache-Control': 'private, no-store' } });
+if (!post && json) return view === 'form' ? inJson(placeTaken() ? 'busy' : 'free', 200) : view === 'sign-in' ? inJson('sign_in', 401, RUN_OUT) : inJson('again', NOT_REACHED.status, NOT_REACHED.text);
 const said = outcome && wordsOf(outcome);
 if (outcome?.close) Astro.response.headers.set('Connection', 'close');
 if (outcome && said && json) {
-  return new Response(JSON.stringify({ state: outcome.kind, text: said.text }), { status: said.status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...(outcome.close ? { Connection: 'close' } : {}) } });
+  const answer = inJson(outcome.kind, said.status, said.text);
+  if (outcome.close) answer.headers.set('Connection', 'close');
+  return answer;
 }
 if (outcome?.kind === 'added') return Astro.redirect(`${HERE}?added=1`, 303);
 if (said) Astro.response.status = said.status;
@@ -81,7 +88,7 @@ function wordsOf(o: AddOutcome): { status: number; text: string } {
     case 'busy':
       return { status: 503, text: o.text };
     case 'sign_in':
-      return { status: 401, text: 'Your sign-in has run out, so it was not added. Sign in again, then send it again.' };
+      return { status: 401, text: RUN_OUT };
     case 'unknown':
       return { status: 503, text: 'We could not confirm that this picture was added. Look at the set first. Sending it again never adds it twice.' };
     default:
@@ -114,6 +121,10 @@ const signInAgain = view === 'sign-in' || outcome?.kind === 'sign_in';
       <div class="btns"><button class="button button--wide" type="submit">Send</button></div>
       <p class="hint">Sending can take a minute or two. Leave this page open until it says “Added”.</p>
       <p role="status" data-add-status></p>
+      <div class="notice" role="alert" data-add-sign-in hidden>
+        <p>Your sign-in has run out. A picture below that does not say “Added” was not added. <a href={`${SIGN_IN}&again=1`} target="_blank" rel="noopener">Sign in again (opens a new tab)</a>, then come back to this tab and press Send again. Your pictures stay chosen here.</p>
+        <PasswordNote />
+      </div>
       <ol class="sending" data-add-list hidden></ol>
       <p><button class="button button--secondary" type="button" data-add-again hidden>Send again</button></p>
       <script is:inline type="module" src="/scripts/add-pictures.js"></script>

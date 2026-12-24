@@ -41,6 +41,12 @@ export async function openSet({ editor, pictures, reader }: Deps, session: Pick<
   }
 }
 
+/** For a button pressed as the set could not be opened: that nothing came of it. `done`: "changed" or "sent". */
+export const nothingDone = (view: 'sign_in' | 'unavailable', done: 'changed' | 'sent'): NotSaved =>
+  view === 'sign_in' ? { status: 401, text: `Your sign-in has run out. Nothing was ${done}.`, signIn: true } : { status: 503, text: `Nothing was ${done}: the site could not reach its records just now. Try again in a few minutes.` };
+/** On the way back from a sign-in for a button pressed with no session at all (?done=not). */
+export const hadRunOut = (nothing: string): string => `Your sign-in had run out, so ${nothing}. If you still want it, press the button again.`;
+
 export interface NotSaved {
   status: number;
   text: string;

@@ -5,12 +5,16 @@
 export const MOST = 10;
 /**
  * The site takes one picture at a time. While another is under way this asks every LOOK_MS whether the place is free, a
- * question of a few bytes, up to LOOKS times, and only then sends. When somebody was quicker all the same, the whole
+ * question of a few bytes, up to LOOKS times, and only then sends. Nothing is sent either while the sign-in has run out, the
+ * site cannot reach its records, or it gives the question no answer SILENT times in a row. When somebody was quicker all the same, the whole
  * picture was sent for nothing: that is tried TRIES times.
  */
 export const LOOK_MS = 3_000;
 export const LOOKS = 40;
 export const TRIES = 3;
+const SILENT = 3;
+const NO_ANSWER = { state: 'again', text: 'The site did not answer, so this picture was not sent. Try again in a minute.' };
+const ASKING = { state: 'waiting', text: 'The site does not answer just now. Asking again.' };
 const TURN = { state: 'waiting', text: 'Another picture is being sent just now. Waiting for our turn.' };
 const BUSY = { state: 'busy', text: 'Another picture is being sent just now. Try again in a minute.' };
 const LARGEST = 20 * 1024 * 1024;
@@ -37,10 +41,10 @@ export function wordsFor(status, body) {
 
 /**
  * @param {readonly File[]} files
- * @param {{ send(file: File, progress: (part: number) => void): Promise<Line>, free(): Promise<boolean>, show(n: number, line: Line): void, say(text: string): void, pause(ms: number): Promise<void> }} page
+ * @param {{ send(file: File, progress: (part: number) => void): Promise<Line>, ask(): Promise<Line>, show(n: number, line: Line): void, say(text: string): void, pause(ms: number): Promise<void> }} page
  * @returns {Promise<string[]>} what became of each
  */
-export async function sendAll(files, { send, free, show, say, pause }) {
+export async function sendAll(files, { send, ask, show, say, pause }) {
   /** @type {string[]} */
   const states = [];
   files.forEach((_file, n) => show(n, { state: 'waiting', text: 'Waiting' }));
@@ -52,19 +56,29 @@ export async function sendAll(files, { send, free, show, say, pause }) {
     else {
       if (files.length > 1) say(`Sending picture ${n + 1} of ${files.length}.`);
       let looks = 0;
-      const wait = async () => {
+      const wait = async (/** @type {Line} */ why) => {
         looks++;
-        show(n, TURN);
+        show(n, why);
         await pause(LOOK_MS);
       };
+      /** Asks until there is something to go by: `free`, or why this picture cannot go now. */
+      const turn = async () => {
+        for (let silent = 0; ; ) {
+          const said = await ask();
+          silent = said.state === 'unclear' ? silent + 1 : 0;
+          if (silent >= SILENT) return NO_ANSWER;
+          if (said.state !== 'busy' && said.state !== 'unclear') return said;
+          if (looks >= LOOKS) return BUSY;
+          await wait(said.state === 'busy' ? TURN : ASKING);
+        }
+      };
       for (let tries = 1; ; tries++) {
-        while (looks < LOOKS && !(await free())) await wait();
-        line = BUSY;
-        if (looks >= LOOKS) break;
+        line = await turn();
+        if (line.state !== 'free') break;
         show(n, { state: 'sending', text: 'Sending, 0 %' });
         line = await send(file, (part) => show(n, { state: 'sending', text: part < 1 ? `Sending, ${Math.floor(part * 100)} %` : 'Being prepared. This can take a minute.' }));
         if (line.state !== 'busy' || tries >= TRIES) break;
-        await wait();
+        await wait(TURN);
       }
     }
     show(n, line);
@@ -97,17 +111,20 @@ function post(action, file, progress) {
 }
 
 /**
- * Whether the place is free. Without a clear answer it counts as free: the picture's own answer then says what is wrong.
+ * The page's answer to whether a picture may come now: `free`, `busy`, or why not. `unclear` when it is not the page's own.
  *
  * @param {string} action
+ * @returns {Promise<Line>}
  */
-async function placeIsFree(action) {
+async function askPage(action) {
   try {
     const answer = await fetch(action, { headers: { Accept: 'application/json' }, cache: 'no-store' });
-    return (await answer.json()).state !== 'busy';
+    const { state, text } = await answer.json();
+    if (typeof state === 'string') return { state, text: typeof text === 'string' ? text : '' };
   } catch {
-    return true;
+    // No network, or another page.
   }
+  return { state: 'unclear', text: '' };
 }
 
 /** @param {Document} doc */
@@ -118,7 +135,8 @@ export function wireAddPictures(doc) {
   const status = form?.querySelector('[data-add-status]');
   const button = /** @type {HTMLButtonElement | null} */ (form?.querySelector('button[type="submit"]') ?? null);
   const again = /** @type {HTMLButtonElement | null} */ (form?.querySelector('[data-add-again]') ?? null);
-  if (!form || !input || !list || !status || !button || !again) return;
+  const signIn = /** @type {HTMLElement | null} */ (form?.querySelector('[data-add-sign-in]') ?? null);
+  if (!form || !input || !list || !status || !button || !again || !signIn) return;
   input.multiple = true;
   const label = form.querySelector('[data-many]');
   if (label) label.textContent = label.getAttribute('data-many');
@@ -140,9 +158,10 @@ export function wireAddPictures(doc) {
     button.disabled = true;
     input.disabled = true;
     again.hidden = true;
+    signIn.hidden = true;
     const states = await sendAll(rows.map(({ file }) => file), {
       send: (file, progress) => post(form.action, file, progress),
-      free: () => placeIsFree(form.action),
+      ask: () => askPage(form.action),
       show: (n, line) => {
         const at = rows[n];
         if (!at) return;
@@ -156,6 +175,7 @@ export function wireAddPictures(doc) {
     });
     left = rows.filter((_row, n) => !['added', 'already', 'problem'].includes(states[n] ?? ''));
     again.hidden = left.length === 0;
+    signIn.hidden = !states.includes('sign_in');
     again.textContent = left.length === 1 ? `Send ${left[0]?.file.name} again` : `Send the other ${left.length} again`;
     sending = false;
     button.disabled = false;

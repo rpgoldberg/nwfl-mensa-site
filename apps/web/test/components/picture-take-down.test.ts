@@ -103,6 +103,13 @@ describe('taking a picture down', () => {
     expect(got.text).toContain(words);
     expect(got.html).toMatch(/value="asked"[^>]*checked/);
   });
+  it('says so on the way back when the whole session was gone', async () => {
+    expect((await open({ form: { reason: 'asked' }, session: null })).location).toBe(`/sign-in?return=${encodeURIComponent(`${HERE}?done=not`)}`);
+    const back = await open({}, '?done=not');
+    expect(back.text).toContain('Your sign-in had run out, so it was not taken down.');
+    expect(back.text).toContain('Take this picture down?');
+    expect(site.asked).toEqual([]);
+  });
   it('is for officers alone, signed in, and not there while the API has no such call', async () => {
     expect((await open({ session: null })).status).toBe(303);
     expect((await open({ session: officer('nwfl-members') })).status).toBe(404);

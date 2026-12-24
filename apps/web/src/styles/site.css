@@ -2133,5 +2133,5 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
 .sending { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 .sending li { display: grid; gap: var(--space-1); padding: var(--space-3); overflow-wrap: anywhere; border: var(--border) solid var(--line); border-left-width: 0.375rem; border-radius: var(--radius); }
 .sending li[data-state="added"], .sending li[data-state="already"] { border-left-color: var(--accent); }
-.sending li[data-state="problem"], .sending li[data-state="unknown"], .sending li[data-state="sign_in"], .sending li[data-state="busy"] { border-left-color: var(--warn); }
+.sending li[data-state="problem"], .sending li[data-state="again"], .sending li[data-state="not_sent"], .sending li[data-state="unknown"], .sending li[data-state="sign_in"], .sending li[data-state="busy"] { border-left-color: var(--warn); }
 .sending .button { justify-self: start; }

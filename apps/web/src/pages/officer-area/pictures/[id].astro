@@ -14,7 +14,7 @@ import { runtimeDeps } from '../../../lib/auth/flow';
 import { SET_MAX } from '../../../lib/editor/add-picture-limits';
 import { questionId, questionOf } from '../../../lib/editor/picture-facts';
 import { PICTURE_LINKS, SETS_CLOSED } from '../../../lib/editor/picture-links';
-import { type NotSaved, changedSince, notSaved, openSet } from '../../../lib/editor/picture-page';
+import { type NotSaved, changedSince, hadRunOut, nothingDone, notSaved, openSet } from '../../../lib/editor/picture-page';
 import { moved, without } from '../../../lib/editor/picture-set';
 import { statusOf } from '../../../lib/editor/status';
 import { readForm } from '../../../lib/form';
@@ -25,7 +25,8 @@ const id = Astro.params.id ?? '';
 const HERE = PICTURE_LINKS.set(id);
 const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
 const session = Astro.locals.session;
-if (!session) return signInFirst(SIGN_IN);
+// A button pressed after the session ended: the page says on the way back that nothing came of it.
+if (!session) return signInFirst(Astro.request.method === 'POST' ? `/sign-in?return=${encodeURIComponent(`${HERE}?done=not`)}` : SIGN_IN);
 if (!editorAdmits(session)) return Astro.rewrite('/404');
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
@@ -51,6 +52,9 @@ if (post) {
       }
     }
     Astro.response.status = failed.status;
+  } else {
+    failed = nothingDone(opened.view, 'changed');
+    Astro.response.status = failed.status;
   }
 }
 if (opened.view === 'unavailable') markUnavailable(Astro.response);
@@ -65,8 +69,9 @@ const leaving = all.findIndex((p) => p.pictureId === asked);
 ---
 <Base path={HERE} title={title} description="One set of event pictures, and what is still missing.">
   <h1 class="set-title">{title}</h1>
-  {opened.view === 'sign_in' && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>}
-  {opened.view === 'sign_in' && <PasswordNote />}
+  {opened.view !== 'set' && <NotSavedNote what={failed} here={HERE} />}
+  {opened.view === 'sign_in' && !failed && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>}
+  {opened.view === 'sign_in' && !failed && <PasswordNote />}
   {opened.view === 'unavailable' && <Unavailable what="This set of pictures" />}
   {opened.view === 'set' && status && (
     <>
@@ -74,6 +79,7 @@ const leaving = all.findIndex((p) => p.pictureId === asked);
       {opened.item.working?.sendBackNote && <p class="notice" role="note"><b>Sent back with a note:</b> {opened.item.working.sendBackNote}</p>}
       {!opened.open && <p class="notice" role="note">{SETS_CLOSED}</p>}
       <NotSavedNote what={failed} here={HERE} />
+      {done === 'not' && <p class="notice" role="status">{hadRunOut('nothing was changed')}</p>}
       {done === 'sent' && <p class="notice" role="status">Sent for approval. Another officer looks at it now. You will find it here.</p>}
       {done === 'moved' && <p class="notice" role="status">Moved.</p>}
       {done === 'out' && <p class="notice" role="status">Taken out of this set.</p>}

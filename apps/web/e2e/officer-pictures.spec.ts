@@ -142,6 +142,38 @@ test('what one officer typed stays when another changed the set meanwhile', asyn
   await expect(page.getByRole('textbox', { name: 'The line under the picture' })).toHaveValue('Typed meanwhile');
 });
 
+test('when the sign-in has ended, no picture goes out, the page says how to go on, and the chosen ones stay', async ({ page, context }) => {
+  test.setTimeout(150_000);
+  await page.goto('/');
+  await signIn(page, 'pictures-officer');
+  const { at } = await newSet(page);
+  const sent: string[] = [];
+  page.on('request', (request) => void (request.method() === 'POST' && sent.push(request.url())));
+  await context.clearCookies();
+  await page.getByLabel('Choose your pictures').setInputFiles([photo('one.png'), photo('two.png')]);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const told = page.getByRole('alert').filter({ hasText: 'Your sign-in has run out.' });
+  await expect(told).toBeVisible();
+  await expect(told.getByRole('link', { name: 'Sign in again (opens a new tab)' })).toBeVisible();
+  await expect(page.getByText('could not confirm')).toHaveCount(0);
+  expect(sent).toEqual([]);
+  expect(await axe(page)).toEqual([]);
+  // In another tab, as the page says; then back here.
+  const other = await context.newPage();
+  await other.goto('/');
+  await signIn(other, 'pictures-officer');
+  await page.getByRole('button', { name: 'Send the other 2 again' }).click();
+  await expect(page.getByRole('status').filter({ hasText: '2 of 2 added.' })).toBeVisible({ timeout: 2 * TURN });
+  await expect(told).toBeHidden();
+  await page.goto(at);
+  await expect(page.locator('.set-pictures > li')).toHaveCount(2);
+  // A button pressed after the session ended: on the way back the page says that nothing came of it.
+  await context.clearCookies();
+  await page.getByRole('button', { name: /^Move down/ }).click();
+  await expect(page).toHaveURL(/\/sign-in\?return=/);
+  expect(decodeURIComponent(page.url())).toContain(`${at}?done=not`);
+});
+
 test.describe('with no script', () => {
   test.use({ javaScriptEnabled: false });
   test('one picture at a time is sent, moved to and taken out again', async ({ page }) => {

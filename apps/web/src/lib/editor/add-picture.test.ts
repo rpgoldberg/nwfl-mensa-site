@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiNotFound, ApiUnavailable } from '../api/client';
 import { EditorRefused, NotAllowed, SignInAgain } from '../api/editor';
-import { AlreadyInSet, PicturesBusy } from '../api/officer-pictures';
+import { AlreadyInSet, NOT_STORED, PicturesBusy } from '../api/officer-pictures';
 import { NotConfirmed } from '../api/saving';
 import { type AddOutcome, addPicture } from './add-picture';
 import { MAX_PICTURE_BYTES, UploadPlace } from './picture-upload';
@@ -80,7 +80,7 @@ describe('what is refused before its body is taken', () => {
       [() => set.mockResolvedValue(full), {}, { kind: 'problem', status: 409, text: 'A set holds at most 20 pictures. Start another set for more.' }],
       [() => set.mockRejectedValue(new ApiNotFound('x')), {}, { kind: 'problem', status: 404 }],
       [() => set.mockRejectedValue(new NotAllowed('x')), {}, { kind: 'problem', status: 403 }],
-      [() => set.mockRejectedValue(new ApiUnavailable('x')), {}, { kind: 'problem', status: 503, text: expect.stringContaining('was not added') as string }],
+      [() => set.mockRejectedValue(new ApiUnavailable('x')), {}, { kind: 'again', status: 503, text: expect.stringContaining('was not added') as string }],
     ];
     for (const [given, options, expected] of cases) {
       set.mockReset().mockResolvedValue(holding('one'));
@@ -127,7 +127,8 @@ describe('what is refused once it is there', () => {
     [new SignInAgain('x'), { kind: 'sign_in' }],
     [new NotAllowed('x'), { kind: 'problem', status: 403 }],
     [new ApiNotFound('x'), { kind: 'problem', status: 404 }],
-    [new ApiUnavailable('x'), { kind: 'problem', status: 503 }],
+    [new ApiUnavailable('x'), { kind: 'again', status: 503 }],
+    [new EditorRefused('x', NOT_STORED), { kind: 'again', status: 503, text: 'It was not added: The picture could not be stored just now. Try again in a minute.' }],
   ])('the API says %s', async (error, expected) => {
     add.mockRejectedValue(error);
     expect((await send(formOf(FILE))).outcome).toMatchObject(expected);
@@ -136,7 +137,7 @@ describe('what is refused once it is there', () => {
 
   it('a sender who stops or is too slow: the place is given back, and nothing is sent on', async () => {
     const { outcome } = await send(Buffer.from('--made'), { headers: { 'Content-Length': 5000 }, times: { idleMs: 60, wholeMs: 2000 } });
-    expect(outcome).toMatchObject({ kind: 'problem', status: 408 });
+    expect(outcome).toMatchObject({ kind: 'again', status: 408 });
     expect(add).not.toHaveBeenCalled();
     expect(place.take()).toBeDefined();
   });

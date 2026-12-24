@@ -11,7 +11,7 @@
 import type { ServerResponse } from 'node:http';
 import { ApiNotFound, type Reader } from '../api/client';
 import { EditorRefused, NotAllowed, SignInAgain } from '../api/editor';
-import { AlreadyInSet, type OfficerPicturesApi, type PictureSet, PicturesBusy } from '../api/officer-pictures';
+import { AlreadyInSet, NOT_STORED, type OfficerPicturesApi, type PictureSet, PicturesBusy } from '../api/officer-pictures';
 import { NotConfirmed } from '../api/saving';
 import { FULL, SET_MAX } from './add-picture-limits';
 import { type Incoming, UPLOAD_TIMES, type UploadPlace, type UploadRefusal, discard, isHeic, pictureIn, receive, requestOf, statedLength, uploadPlace } from './picture-upload';
@@ -22,9 +22,13 @@ const BUSY = 'Another picture is being sent just now. Try again in a minute.';
 export type AddOutcome =
   | { kind: 'added' | 'already' | 'sign_in' | 'unknown'; close?: true }
   | { kind: 'busy'; text: string; close?: true }
-  | { kind: 'problem'; status: number; text: string; close?: true };
+  /** `problem`: refused for what it is. `again`: only the moment refused it, and the same picture may be sent again. */
+  | { kind: 'problem' | 'again'; status: number; text: string; close?: true };
 
 const problem = (status: number, text: string): AddOutcome => ({ kind: 'problem', status, text });
+const again = (status: number, text: string): AddOutcome => ({ kind: 'again', status, text });
+/** The API could not be asked, so the picture was not sent on. */
+export const NOT_REACHED = { kind: 'again', status: 503, text: 'It was not added: the site could not reach its records just now. Try again in a few minutes.' } as const;
 const REFUSED: Record<UploadRefusal, AddOutcome> = {
   no_length: problem(411, 'The site could not tell how large the picture is, so it was not added. Try another browser.'),
   no_picture: problem(400, 'Choose a picture first, then press Send.'),
@@ -38,11 +42,11 @@ function refusalOf(error: unknown): AddOutcome | undefined {
   if (error instanceof SignInAgain) return { kind: 'sign_in' };
   if (error instanceof AlreadyInSet) return { kind: 'already' };
   if (error instanceof PicturesBusy) return { kind: 'busy', text: BUSY };
-  if (error instanceof EditorRefused) return problem(400, `It was not added: ${error.reason}`);
+  if (error instanceof EditorRefused) return (error.reason === NOT_STORED ? again : problem)(error.reason === NOT_STORED ? 503 : 400, `It was not added: ${error.reason}`);
   if (error instanceof NotAllowed) return problem(403, 'It was not added: only the office of this set, or the Admin, can add pictures to it.');
   if (error instanceof ApiNotFound) return problem(404, 'It was not added: this set is no longer there.');
   if (error instanceof NotConfirmed) return undefined;
-  return problem(503, 'It was not added: the site could not reach its records just now. Try again in a few minutes.');
+  return NOT_REACHED;
 }
 
 const idsOf = (set: PictureSet): Set<string> => new Set((set.working ?? set.live)?.pictures.map((p) => p.pictureId));
@@ -72,7 +76,7 @@ export async function addPicture({ req, api, reader, setId, place, times = UPLOA
   if (giveBack === undefined) return refuse({ kind: 'busy', text: BUSY });
   try {
     const body = await receive(req, length, times);
-    if (typeof body === 'string') return { ...problem(408, 'The picture did not arrive whole, so it was not added. Try again, nearer to your Wi-Fi if you can.'), close: true };
+    if (typeof body === 'string') return { ...again(408, 'The picture did not arrive whole, so it was not added. Try again, nearer to your Wi-Fi if you can.'), close: true };
     const file = pictureIn(body, req.headers['content-type']);
     if (typeof file === 'string') return REFUSED[file];
     if (isHeic(file)) return HEIC;
@@ -95,6 +99,6 @@ export const placeTaken = (): boolean => uploadPlace.taken;
 
 /** The upload of the request being served (server/answer.mjs has Node's own answer to it, and that its request). */
 export function addTo(answer: ServerResponse | undefined, given: Pick<AddDeps, 'api' | 'reader' | 'setId'>): Promise<AddOutcome> {
-  if (answer === undefined) return Promise.resolve(problem(503, 'It was not added: the site could not read the picture just now. Try again in a few minutes.'));
+  if (answer === undefined) return Promise.resolve(again(503, 'It was not added: the site could not read the picture just now. Try again in a few minutes.'));
   return addPicture({ ...given, req: requestOf(answer), place: uploadPlace });
 }
