@@ -114,6 +114,7 @@ describe.skipIf(!live)('the members-only canary', () => {
       // EDITOR A3b: the links of an item with a members passage, and of one whose link target is the secret.
       GetItemLinks: () => [{ itemId: ids['publicItem'] }, { itemId: ids['linkItem'] }],
       ReadFile: () => [{ fileId: ids['pdf'] }],
+      GetFileHead: () => [{ fileId: ids['pdf'] }],
       GetLinkTarget: () => [{ linkId: LINK_ID }],
     },
     'nwfl.mensa.v1.MembershipService': {

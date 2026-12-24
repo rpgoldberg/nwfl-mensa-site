@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { TokenVerifier } from '../../src/auth/caller.js';
 import { ContentService, ReadFileRequestSchema } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { PictureService } from '../../src/gen/nwfl/mensa/v1/pictures_pb.js';
-import { FILE_CALLS, FILE_IDLE_MS, MAX_ANONYMOUS_FILE_CALLS, MAX_FILE_CALLS } from '../../src/grpc/file-calls.js';
+import { FILE_CALLS, FILE_IDLE_MS, MAX_ANONYMOUS_FILE_CALLS, MAX_FILE_CALLS, MAX_PROOF_CALLS } from '../../src/grpc/file-calls.js';
 import { apiInterceptors } from '../../src/grpc/interceptors.js';
 import { pictureCallKind } from '../../src/grpc/picture-calls.js';
 import { type GrpcServerOptions, MAX_ACTIVE_STREAMS, createGrpcServer } from '../../src/grpc/server.js';
@@ -40,6 +40,9 @@ const codeOf = (promise: Promise<unknown>): Promise<string> =>
     () => 'ok',
     (error: unknown) => Code[ConnectError.from(error).code],
   );
+
+/** The answer to a call that is refused at once; or that it was let in, as it waits. */
+const atOnce = (promise: Promise<unknown>): Promise<string> => Promise.race([codeOf(promise), wait(2_000).then(() => 'let in')]);
 
 /** A stand-in store: the file id says how the file's bytes come. */
 interface Store {
@@ -112,8 +115,8 @@ describe('calls that carry a file', () => {
     const readProof = async (call: { headers?: Record<string, string> } = {}): Promise<void> => {
       for await (const message of client.readProof({ editionId: 'a', jobId: 'b' }, call)) void message;
     };
-    const readPicture = async (): Promise<void> => {
-      for await (const message of createClient(PictureService, createGrpcTransport({ baseUrl })).readPicture({})) void message;
+    const readPicture = async (call: { signal?: AbortSignal } = {}): Promise<void> => {
+      for await (const message of createClient(PictureService, createGrpcTransport({ baseUrl })).readPicture({}, call)) void message;
     };
     return { baseUrl, client, readFile, readProof, readPicture, store, shut, roster, pictures, lines };
   };
@@ -130,7 +133,7 @@ describe('calls that carry a file', () => {
     return { stream, closed };
   };
 
-  it('are, with the calls that carry a picture, every call that streams, eight at once and five without a token, inside the 24', async () => {
+  it('are, with the calls that carry a picture, every call that streams, and have places inside the site’s own', async () => {
     const streaming: string[] = [];
     const gen = new URL('../../src/gen/nwfl/mensa/v1/', import.meta.url);
     for (const name of readdirSync(gen)) {
@@ -145,10 +148,11 @@ describe('calls that carry a file', () => {
     expect(pictures.length).toBeGreaterThan(0);
     expect([...FILE_CALLS, ...pictures].sort()).toEqual(streaming.sort());
     expect([MAX_FILE_CALLS, MAX_ANONYMOUS_FILE_CALLS, FILE_IDLE_MS]).toEqual([8, 5, 10_000]);
+    expect(MAX_PROOF_CALLS).toBe(2);
     expect(MAX_ACTIVE_STREAMS - MAX_FILE_CALLS).toBe(16);
   });
 
-  it('refuses the sixth without a token and the ninth of all at once, and keeps sixteen places for other calls', async () => {
+  it('have a number of places, fewer without a token, and leave the others to other calls', async () => {
     const { client, readFile, readProof, store, shut, roster, lines } = await start();
     shut();
     const held = Array.from({ length: 5 }, () => codeOf(readFile()));
@@ -195,6 +199,64 @@ describe('calls that carry a file', () => {
     go();
     expect(await picture).toBe('ok');
     await wait(20);
+    expect(await codeOf(readPicture())).toBe('ok');
+  });
+
+  it('that carry a proof have fewer places, inside those of the files, which go on beside them', async () => {
+    const { readFile, readProof, store, shut } = await start();
+    shut();
+    const held = Array.from({ length: MAX_PROOF_CALLS }, () => codeOf(readProof(SIGNED_IN)));
+    await until(() => store.begun === MAX_PROOF_CALLS);
+    expect(await atOnce(readProof(SIGNED_IN))).toBe('ResourceExhausted');
+    // The other places are a file's, and no more of them for the proof that was refused.
+    held.push(...Array.from({ length: MAX_FILE_CALLS - MAX_PROOF_CALLS }, () => codeOf(readFile(SIGNED_IN))));
+    await until(() => store.begun === MAX_FILE_CALLS);
+    expect(await codeOf(readFile(SIGNED_IN))).toBe('ResourceExhausted');
+    store.open();
+    expect(new Set(await Promise.all(held))).toEqual(new Set(['ok']));
+    await wait(50);
+    expect(await Promise.all(Array.from({ length: MAX_PROOF_CALLS }, () => codeOf(readProof(SIGNED_IN))))).toEqual(Array(MAX_PROOF_CALLS).fill('ok'));
+  });
+
+  it('leave exactly the places there were, whatever way the calls before them ended', async () => {
+    const { readFile, readProof, store, shut } = await start({ maxFileCalls: 4, maxAnonymousFileCalls: 3, maxProofCalls: 2 });
+    for (let i = 0; i < 6; i += 1) {
+      const leave = new AbortController();
+      const ends = [codeOf(readFile()), codeOf(readProof(SIGNED_IN)), codeOf(readFile({ headers: { authorization: 'Bearer other' } })), codeOf(readFile({ signal: leave.signal }))];
+      leave.abort();
+      expect(await Promise.all(ends)).toEqual(['ok', 'ok', 'Unauthenticated', 'Canceled']);
+      await wait(30);
+    }
+    const before = store.begun;
+    shut();
+    const held: Promise<string>[] = [];
+    const refused: string[] = [];
+    // One after another, twice as many as there are places of each kind.
+    for (const [ask, places] of [[() => readProof(SIGNED_IN), 2], [() => readFile(), 2]] as const) {
+      const from = store.begun;
+      for (let i = 0; i < places; i += 1) held.push(codeOf(ask()));
+      await until(() => store.begun === from + places);
+      for (let i = 0; i < 2; i += 1) refused.push(await atOnce(ask()));
+    }
+    expect(refused).toEqual(Array(4).fill('ResourceExhausted'));
+    expect(store.begun - before).toBe(4);
+    store.open();
+    expect(await Promise.all(held)).toEqual(Array(4).fill('ok'));
+  });
+
+  it('that carry a picture hold their place too until the work begun for a reader who left has stopped', async () => {
+    const { readPicture, pictures } = await start({ pictures: { reads: 1, anonymousReads: 1 } });
+    let go = (): void => {};
+    pictures.gate = new Promise<void>((resolve) => (go = resolve));
+    const leave = new AbortController();
+    const left = codeOf(readPicture({ signal: leave.signal }));
+    await until(() => pictures.begun === 1);
+    leave.abort();
+    expect(await left).toBe('Canceled');
+    await wait(100);
+    expect(await atOnce(readPicture())).toBe('ResourceExhausted');
+    go();
+    await wait(50);
     expect(await codeOf(readPicture())).toBe('ok');
   });
 

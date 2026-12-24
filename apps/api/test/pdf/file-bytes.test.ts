@@ -8,7 +8,7 @@ import { hostedFinal, MAX_SERVED_BYTES } from '../../src/content/files.js';
 import { PIECE_BYTES } from '../../src/db/bytes.js';
 import type { Db } from '../../src/db/pool.js';
 import { ENGINE_VERSION, inputsFor, readPdf } from '../../src/pdf/store.js';
-import { proofPdf } from '../../src/render/proof-jobs.js';
+import { MAX_PROOF_BYTES, proofPdf } from '../../src/render/proof-jobs.js';
 import { APP, APP_PW, dropDatabase, freshDatabase, live, migrate, testPool, url, urlFor } from '../helpers/pg.js';
 
 const sha = (bytes: Uint8Array): Buffer => createHash('sha256').update(bytes).digest();
@@ -152,12 +152,12 @@ describe.skipIf(!live)('the bytes of a file read', () => {
   it('gives a proof in pieces, and nothing for a job that has none', async () => {
     const bytes = made(PIECE_BYTES + 9, 4);
     const id = await job('proof', bytes, null);
-    const read = await proofPdf(db, id);
+    const read = await proofPdf(db, id, MAX_PROOF_BYTES);
     expect(read !== undefined && Buffer.compare(read, bytes)).toBe(0);
     expect(longest).toBe(PIECE_BYTES);
     await owner.query(`UPDATE render_payload SET pdf = NULL WHERE job_id = $1`, [id]);
-    expect(await proofPdf(db, id)).toBeUndefined();
-    expect(await proofPdf(db, randomUUID())).toBeUndefined();
+    expect(await proofPdf(db, id, MAX_PROOF_BYTES)).toBeUndefined();
+    expect(await proofPdf(db, randomUUID(), MAX_PROOF_BYTES)).toBeUndefined();
   });
 
   it('reads no byte of a final its reader may not have, or of one over the cap', async () => {

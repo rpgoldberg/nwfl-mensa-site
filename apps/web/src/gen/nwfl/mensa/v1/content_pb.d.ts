@@ -3067,6 +3067,19 @@ export declare type FileHead = Message<"nwfl.mensa.v1.FileHead"> & {
    * @generated from field: int64 size_bytes = 3;
    */
   sizeBytes: bigint;
+
+  /**
+   * The sha256 of exactly the bytes served, and the audience they were chosen
+   * for (the caller's). Both or neither: a proof's head has neither.
+   *
+   * @generated from field: bytes sha256 = 4;
+   */
+  sha256: Uint8Array;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.FileAudience audience = 5;
+   */
+  audience: FileAudience;
 };
 
 /**
@@ -3122,6 +3135,50 @@ export declare type ReadFileResponse = Message<"nwfl.mensa.v1.ReadFileResponse">
  * Use `create(ReadFileResponseSchema)` to create a new message.
  */
 export declare const ReadFileResponseSchema: GenMessage<ReadFileResponse>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetFileHeadRequest
+ */
+export declare type GetFileHeadRequest = Message<"nwfl.mensa.v1.GetFileHeadRequest"> & {
+  /**
+   * @generated from field: string file_id = 1;
+   */
+  fileId: string;
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetFileHeadRequest.
+ * Use `create(GetFileHeadRequestSchema)` to create a new message.
+ */
+export declare const GetFileHeadRequestSchema: GenMessage<GetFileHeadRequest>;
+
+/**
+ * @generated from message nwfl.mensa.v1.GetFileHeadResponse
+ */
+export declare type GetFileHeadResponse = Message<"nwfl.mensa.v1.GetFileHeadResponse"> & {
+  /**
+   * @generated from oneof nwfl.mensa.v1.GetFileHeadResponse.answer
+   */
+  answer: {
+    /**
+     * @generated from field: nwfl.mensa.v1.FileHead head = 1;
+     */
+    value: FileHead;
+    case: "head";
+  } | {
+    /**
+     * @generated from field: nwfl.mensa.v1.FileNotReady not_ready = 2;
+     */
+    value: FileNotReady;
+    case: "notReady";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message nwfl.mensa.v1.GetFileHeadResponse.
+ * Use `create(GetFileHeadResponseSchema)` to create a new message.
+ */
+export declare const GetFileHeadResponseSchema: GenMessage<GetFileHeadResponse>;
 
 /**
  * @generated from message nwfl.mensa.v1.GetLinkTargetRequest
@@ -5719,6 +5776,20 @@ export declare const ContentService: GenService<{
     methodKind: "server_streaming";
     input: typeof ReadFileRequestSchema;
     output: typeof ReadFileResponseSchema;
+  },
+  /**
+   * What ReadFile would begin with for this caller now, decided the same way,
+   * with none of the file's bytes read: which copy, by its hash and the
+   * audience answered for. The site asks it for every request, and keeps one
+   * copy in memory for all the readers who are given that same copy. A
+   * withheld file is answered exactly as a missing one, as ReadFile does.
+   *
+   * @generated from rpc nwfl.mensa.v1.ContentService.GetFileHead
+   */
+  getFileHead: {
+    methodKind: "unary";
+    input: typeof GetFileHeadRequestSchema;
+    output: typeof GetFileHeadResponseSchema;
   },
   /**
    * NEWS-RENDER R5a: queues a proof of one copy (MEMBERS or PUBLIC) of the

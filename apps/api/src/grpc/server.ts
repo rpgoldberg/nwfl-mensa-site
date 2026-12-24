@@ -28,8 +28,8 @@
 //     slow calls cannot take the other's slots, and the site keeps its whole
 //     budget even on a connection the mesh proxy shares;
 //   - inside the site's budget, the calls that carry a file have places of
-//     their own, fewer still without a token, and end when their reader takes
-//     nothing (file-calls.ts);
+//     their own, fewer still without a token or for a proof, and end when
+//     their reader takes nothing (file-calls.ts);
 //   - the calls that carry a picture count against neither budget: they have
 //     places of their own (picture-calls.ts), so they never take a page's;
 //   - READ_MAX_BYTES per message, checked on the envelope before buffering;
@@ -50,7 +50,7 @@ import { connectNodeAdapter } from '@connectrpc/connect-node';
 import http2 from 'node:http2';
 import { DEFAULT_EDGE_CLIENT_IDS, MACHINE_SERVICES, type TokenVerifier, isEdgePeer, rejectAllTokens } from '../auth/caller.js';
 import type { StructuredLogger } from '../platform/logger.js';
-import { FILE_CALLS, FILE_IDLE_MS, FileCall, MAX_ANONYMOUS_FILE_CALLS, MAX_FILE_CALLS } from './file-calls.js';
+import { FILE_CALLS, FILE_IDLE_MS, FileCall, MAX_ANONYMOUS_FILE_CALLS, MAX_FILE_CALLS, MAX_PROOF_CALLS, PROOF_CALL } from './file-calls.js';
 import { codeName } from './interceptors.js';
 import { MAX_PICTURE_READS, MAX_UPLOADS, MAX_UPLOAD_LOOKS, PICTURE_CALL_LIMITS, type PictureCallLimits, PicturePlaces, pictureCallKind } from './picture-calls.js';
 import { SERVED_SERVICES } from './routes.js';
@@ -130,6 +130,8 @@ export interface GrpcServerOptions {
   /** The calls that carry a file: at once, at once without a token, and how long a reader may take nothing. */
   maxFileCalls?: number;
   maxAnonymousFileCalls?: number;
+  /** Of the first, those that carry a proof. */
+  maxProofCalls?: number;
   fileIdleMs?: number;
   /** The calls that carry a picture. */
   pictures?: Partial<PictureCallLimits>;
@@ -185,6 +187,7 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
   const maxEdgeStreamsPerClient = options.maxEdgeStreamsPerClient ?? MAX_EDGE_STREAMS_PER_CLIENT;
   const maxFileCalls = options.maxFileCalls ?? MAX_FILE_CALLS;
   const maxAnonymousFileCalls = options.maxAnonymousFileCalls ?? MAX_ANONYMOUS_FILE_CALLS;
+  const maxProofCalls = options.maxProofCalls ?? MAX_PROOF_CALLS;
   const fileIdleMs = options.fileIdleMs ?? FILE_IDLE_MS;
   const edgeIds = new Set(options.edgeClientIds ?? DEFAULT_EDGE_CLIENT_IDS);
   const verifier = options.verifier ?? rejectAllTokens;
@@ -199,8 +202,8 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
   });
   // Active streams per budget.
   const active: Record<Budget, number> = { site: 0, agent: 0, verifier: 0, linkcheck: 0 };
-  // File calls whose place is held: all of them, and those without a token.
-  const files = { all: 0, anonymous: 0 };
+  // File calls whose place is held: all of them, those without a token, and those that carry a proof.
+  const files = { all: 0, anonymous: 0, proofs: 0 };
 
   const handler: NodeHandler = (request, response) => {
     const info: RequestInfo = { id: requestId(request.headers), reached: false };
@@ -267,9 +270,11 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
     /** A place for a call that carries a file, or false when they are all held. */
     const admitFile = (): boolean => {
       const anonymous = request.headers['authorization'] === undefined ? 1 : 0;
-      if (files.all >= maxFileCalls || (anonymous === 1 && files.anonymous >= maxAnonymousFileCalls)) return false;
+      const proof = rpc === PROOF_CALL ? 1 : 0;
+      if (files.all >= maxFileCalls || (anonymous === 1 && files.anonymous >= maxAnonymousFileCalls) || (proof === 1 && files.proofs >= maxProofCalls)) return false;
       files.all += 1;
       files.anonymous += anonymous;
+      files.proofs += proof;
       info.file = new FileCall(
         fileIdleMs,
         () => {
@@ -279,6 +284,7 @@ export function createGrpcServer(options: GrpcServerOptions): http2.Http2Server 
         () => {
           files.all -= 1;
           files.anonymous -= anonymous;
+          files.proofs -= proof;
         },
       );
       return true;
