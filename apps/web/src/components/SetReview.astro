@@ -2,6 +2,7 @@
 // A picture set for the officer who approves it: every picture large, by the pages' own component, where it shows, and everything
 // said of it in sentences. What is open or unusual says "Look at this" in words, not by colour alone.
 import type { PictureSetVersion } from '../gen/nwfl/mensa/v1/pictures_pb.js';
+import { missingText } from '../lib/editor/picture-facts';
 import { PICTURE_LINKS } from '../lib/editor/picture-links';
 import { goneText } from '../lib/editor/picture-removal';
 import { type Named, asOnPage, saidOf, shownAt } from '../lib/editor/picture-view';
@@ -32,7 +33,7 @@ const and = (words: string[]) => new Intl.ListFormat('en-US').format(words);
               <dl class="facts facts--grid">
                 {saidOf(picture, { events, offices }).map(({ about, text, look }) => <div><dt>{about}</dt><dd>{look ? <b>Look at this: {text}</b> : text}</dd></div>)}
               </dl>
-              {picture.problems.length > 0 && <ul>{picture.problems.map((text) => <li>{text}</li>)}</ul>}
+              {picture.problems.length > 0 && <ul>{picture.problems.map((text) => <li>{missingText(text)}</li>)}</ul>}
             </>
           )}
       </li>
