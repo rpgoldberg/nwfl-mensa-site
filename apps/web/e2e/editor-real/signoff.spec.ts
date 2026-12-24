@@ -21,6 +21,7 @@ import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_
 import { answerEveryLink, as, content, tokenFor } from './api';
 import { marker, person } from './helpers';
 import { EDITOR_REAL } from './servers';
+import { largestText } from '../words';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -79,6 +80,7 @@ async function piece(title: string, body: string, editionId: string): Promise<vo
 }
 
 async function accessible(p: Page, url: string): Promise<void> {
+  expect.soft(await largestText(p, url)).toEqual([]);
   for (const width of [360, 1280]) {
     await p.setViewportSize({ width, height: 900 });
     await p.goto(url);

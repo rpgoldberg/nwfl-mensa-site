@@ -675,7 +675,8 @@ main:focus:not(:focus-visible) { outline: none; }
 .articles .item { scroll-margin-top: var(--space-4); }
 .articles .item:target { outline: 3px solid var(--focus); outline-offset: var(--space-2); }
 
-.link-list { list-style: none; padding: 0; }
+/* A piece's title can hold a word longer than a narrow phone: it is broken, never the page widened. */
+.link-list { list-style: none; padding: 0; overflow-wrap: anywhere; }
 .link-list li { margin: 0 0 var(--space-2); }
 .link-list a { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; }
 
@@ -1385,16 +1386,11 @@ span.members-note { padding: 0 var(--space-1); border-left-width: 0.1875rem; }
 .notice--rule { border: var(--border) solid var(--warn); border-left-width: 0.375rem; border-radius: var(--radius); font-weight: 700; }
 
 /* The Admin's approval switch: one plain form per scope, large and labelled. */
-.rule-form { display: grid; gap: var(--space-3); max-width: 40rem; margin: var(--space-4) 0; }
+.rule-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); max-width: 40rem; margin: var(--space-4) 0; }
 .rule-form fieldset { display: grid; gap: var(--space-3); min-width: 0; margin: 0; padding: var(--space-3) var(--space-4) var(--space-4); border: var(--border) solid var(--line); border-radius: var(--radius); }
-.rule-form legend { padding: 0 var(--space-2); font-family: var(--font-head); font-weight: 600; font-size: 1.25rem; }
+.rule-form legend { padding: 0 var(--space-2); font-family: var(--font-head); font-weight: 600; font-size: 1.25rem; overflow-wrap: anywhere; }
 .rule-form .choice { display: flex; align-items: center; gap: var(--space-3); min-height: var(--target); }
 .rule-form .choice input { width: 1.5rem; height: 1.5rem; flex: none; margin: 0; }
-/* On a narrow phone at the largest text the space beside and within it would leave too little for a word. */
-@media (max-width: 24rem) {
-  .rule-form fieldset { padding-inline: var(--space-1); }
-  .rule-form .choice { gap: var(--space-2); }
-}
 .rule-form label { font-weight: 700; }
 .rule-form textarea {
   width: 100%;
@@ -1448,6 +1444,8 @@ span.members-note { padding: 0 var(--space-1); border-left-width: 0.1875rem; }
 .event-form .choice > div { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
 /* SERIES-UI-2: a choice's own label too ("Wednesday" at 200 % browser text on a 320 px screen). */
 .event-form .choice > label { min-width: 0; overflow-wrap: anywhere; }
+/* An issue's layout: a page that can be added, by its title. */
+.layout-form .choice > label { min-width: 0; overflow-wrap: anywhere; }
 .event-form .field-text { margin: 0; }
 
 /* COMPOSE C2: the saved choices, one to a bordered row with its Remove; and what a choice does to an issue, each
@@ -1493,7 +1491,7 @@ dl.kept .kept__text { white-space: pre-wrap; }
    is never cut short. The membership check's sentence runs across the card. The cards are set closer
    than the site's other cards (the editor: less wasted height), their type at full size. */
 .signup-card, .rejected-card, .record-card, .late-card { gap: var(--space-2); margin: var(--space-3) 0; padding: var(--space-3); }
-/* PROFILE-ERASE: the steps that name a person: a long email or name wraps, even at 200 % text on a phone. */
+/* PROFILE-ERASE: the steps that name a person, and those of a sign-up: a long email or name wraps, even at 200 % text on a phone. */
 .record-step p, .record-step li, .record-step legend { overflow-wrap: anywhere; }
 /* PROFILE-ERASE: a correction's reason as typed, its line breaks kept. */
 dl.facts--grid .reason-text { white-space: pre-wrap; }
@@ -2082,6 +2080,14 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
 .passages { margin: 0; padding-left: 1.2em; }
 .passages li + li { margin-top: var(--space-1); }
 .passages mark { white-space: nowrap; }
+/* Too narrow for the two columns side by side (a phone at large text): each label above its amount, as on /finances. */
+@container page (width < 20rem) {
+  .figures, .figures tbody, .figures tr, .figures tbody :is(th, td) { display: block; }
+  .figures thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .figures.amounts th[scope='row'] { width: auto; }
+  .figures tbody th { padding-bottom: 0; border-bottom: 0; }
+  .figures tbody td { padding-top: var(--space-1); text-align: left; }
+}
 
 /* Words an officer typed, or an address: one longer than a narrow phone is broken, never the page widened. */
 .words, .crumbs [aria-current="page"] { min-width: 0; overflow-wrap: anywhere; }
@@ -2145,3 +2151,22 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
 .sending li[data-state="added"], .sending li[data-state="already"] { border-left-color: var(--accent); }
 .sending li[data-state="problem"], .sending li[data-state="again"], .sending li[data-state="not_sent"], .sending li[data-state="unknown"], .sending li[data-state="sign_in"], .sending li[data-state="busy"] { border-left-color: var(--warn); }
 .sending .button { justify-self: start; }
+
+/* A phone at the largest text: a box within a box leaves too little for a word like "Announcement", so the boxes give
+   up their side room and the words stay whole. In rem of the page, so it asks how large the text is for the screen:
+   at the usual size no phone is this narrow. Last in the file, to come after each box's own rule. */
+@container page (width < 16rem) {
+  .card, .signup-card, .rejected-card, .record-card, .late-card, .notice, .saved-choices li { padding-inline: var(--space-2); }
+  .earlier-claim { padding-left: var(--space-2); }
+  .rule-form fieldset { padding-inline: var(--space-1); }
+  .rule-form .choice, .confirm-warning { gap: var(--space-2); }
+  .out-go .button { padding-inline: var(--space-2); }
+  /* "Announcements" beside its button: the button is still larger than at the usual size. */
+  .layout-form .choice { gap: var(--space-1); }
+  .layout-form .choice input { width: 1.25rem; height: 1.25rem; }
+  .rule-form legend { padding-inline: var(--space-1); }
+  /* The browser's own indent of a list is as wide at every size; as little as this keeps the dots off the bar at the side. */
+  .notice ul { margin-right: calc(-1 * var(--space-1)); padding-left: 0.625rem; }
+  /* Beside a box to tick, the longest words need most of the page's own margin too. */
+  main > .rule-form > fieldset, main > :is(.signup-card, .rejected-card, .record-card, .late-card) { margin-inline: calc(-1 * var(--space-3)); }
+}

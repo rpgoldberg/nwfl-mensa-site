@@ -22,6 +22,7 @@ import { as, codeOf, content, freezeChecked, signOffNow, tokenFor } from './api'
 import { LIST, createItem, marker, person, saveTop, textBox } from './helpers';
 import { addDays, centralToday } from '../stand-in';
 import { EDITOR_REAL } from './servers';
+import { largestText } from '../words';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -96,6 +97,7 @@ async function axe(page: Page): Promise<string[]> {
 
 /** P8 on the page as it stands, at 360 px and at 1280 px: the same controls at both. */
 async function accessible(page: Page, path: string): Promise<void> {
+  expect.soft(await largestText(page, path)).toEqual([]);
   const controls: string[][] = [];
   for (const width of [360, 1280]) {
     await page.setViewportSize({ width, height: 900 });
@@ -247,7 +249,7 @@ test('the issue page and the freeze: opening the confirm page changes nothing; o
 
   // FIX-PR2A-1 (N2): a piece picked for X, approved but not published: the confirm page names it before the freeze.
   const treasurer = await person(browser, 'treasurer');
-  const left = `Left out ${marker('l')}`;
+  const left = `Announcement of the summer lunch ${marker('l')}`;
   const leftId = await draftAtSend(treasurer.page, left);
   await picker(treasurer.page).getByRole('radio', { name: 'Issue 2031-02 (Volume 41, Issue 1)' }).check();
   await treasurer.page.getByRole('button', { name: 'Send for approval' }).click();

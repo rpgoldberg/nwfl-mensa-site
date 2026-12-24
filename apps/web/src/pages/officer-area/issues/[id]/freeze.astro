@@ -20,6 +20,7 @@ import LookFirst from '../../../../components/LookFirst.astro';
 import PasswordNote from '../../../../components/PasswordNote.astro';
 import Unavailable from '../../../../components/Unavailable.astro';
 import Base from '../../../../layouts/Base.astro';
+import FigureTable from '../../../../components/FigureTable.astro';
 import { ApiNotFound } from '../../../../lib/api/client';
 import { EditorRefused, type EditionIssue, type FreezeCheck, type MinutesStateName, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
@@ -125,27 +126,19 @@ const membership = check?.membership;
         <h2 id="figures-title">The figures this issue prints</h2>
         <p>In the members' copy only. Check them before you freeze the issue: after it, they cannot be changed.</p>
         {treasurer ? (
-          <table class="figures">
-            <caption>Treasurer's report: {treasurer.periodLabel}</caption>
-            <thead><tr><th scope="col">Item</th><th scope="col">Amount</th></tr></thead>
-            <tbody>
-              <tr><th scope="row">Beginning balance</th><td>{dollars(treasurer.beginningCents)}</td></tr>
-              <tr><th scope="row">Deposits</th><td>{dollars(treasurer.depositsCents)}</td></tr>
-              <tr><th scope="row">Checks and deductions</th><td>{dollars(treasurer.checksCents)}</td></tr>
-              <tr><th scope="row">Ending balance</th><td>{dollars(treasurer.endingCents)}</td></tr>
-            </tbody>
-          </table>
+          <FigureTable caption={`Treasurer's report: ${treasurer.periodLabel}`} column="Amount" rows={[
+            ['Beginning balance', dollars(treasurer.beginningCents)],
+            ['Deposits', dollars(treasurer.depositsCents)],
+            ['Checks and deductions', dollars(treasurer.checksCents)],
+            ['Ending balance', dollars(treasurer.endingCents)],
+          ]} />
         ) : <p>No Treasurer's report is entered: the issue will print none. <a href={FIGURE_LINKS.treasurer(id)}>The Treasurer's report page</a>.</p>}
         {membership ? (
-          <table class="figures">
-            <caption>Membership figures: {membership.periodLabel}</caption>
-            <thead><tr><th scope="col">Item</th><th scope="col">Count</th></tr></thead>
-            <tbody>
-              <tr><th scope="row">New members</th><td>{countText(membership.entered)}</td></tr>
-              <tr><th scope="row">Members who left</th><td>{countText(membership.exited)}</td></tr>
-              <tr><th scope="row">Total members</th><td>{countText(membership.total)}</td></tr>
-            </tbody>
-          </table>
+          <FigureTable caption={`Membership figures: ${membership.periodLabel}`} column="Count" rows={[
+            ['New members', countText(membership.entered)],
+            ['Members who left', countText(membership.exited)],
+            ['Total members', countText(membership.total)],
+          ]} />
         ) : <p>No membership figures are entered: the issue will print none. <a href={FIGURE_LINKS.membership(id)}>The membership figures page</a>.</p>}
       </section>
       {newer !== undefined && (
@@ -179,7 +172,7 @@ const membership = check?.membership;
         <section class="notice" role="note" aria-labelledby="left-out-title">
           <h2 id="left-out-title">Left out of this issue</h2>
           <p>{stranded.lead}</p>
-          <ul>{stranded.pieces.map((p) => <li>{p.text}</li>)}</ul>
+          <ul class="words">{stranded.pieces.map((p) => <li>{p.text}</li>)}</ul>
           <p>To include them, publish them first, then come back to freeze it.</p>
         </section>
       )}
