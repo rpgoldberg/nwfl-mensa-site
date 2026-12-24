@@ -12,7 +12,13 @@ export interface OfficerList {
   /** On every page together. */
   total: number;
   pages: number;
+  /** Pieces on this page of a kind the site does not know, left out of `items`. */
+  leftOut: number;
 }
+
+/** What a list says of the pieces it leaves out. */
+export const leftOutText = (count: number): string | undefined =>
+  count === 0 ? undefined : count === 1 ? '1 piece of a kind this page cannot show yet.' : `${count} pieces of a kind this page cannot show yet.`;
 
 /** Items on one page of either list. */
 export const LIST_PAGE = 50;
@@ -37,7 +43,7 @@ const ISSUE_SLUG = /^pensa-mensa-[0-9]{4}-(?:0[1-9]|1[0-2])(?:-|$)/;
 export const isLoadedIssue = (item: Pick<EditorItem, 'kind' | 'slug'>): boolean => item.kind === 'document' && ISSUE_SLUG.test(item.slug);
 
 /** A list, whole and on one page, from the two reads the page made before the API had lists: the items being written, and the published and taken-down ones. */
-export function bothInOne(list: ListName, writing: readonly EditorItem[], published: readonly EditorItem[]): OfficerList {
+export function bothInOne(list: ListName, writing: readonly EditorItem[], published: readonly EditorItem[]): Omit<OfficerList, 'leftOut'> {
   const all = ourNews(writing, published);
   const items =
     list === 'news'
