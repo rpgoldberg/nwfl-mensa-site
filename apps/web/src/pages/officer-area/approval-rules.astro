@@ -123,7 +123,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
       <h2 id="review-title">Check this change</h2>
       <p>{SCOPE_LABEL[review.scope]}: {RULE_LABEL[review.scope][review.rule]}.</p>
       <p><b>{confirmText(review.scope, review.rule)}</b></p>
-      <p>Reason: {review.reason}</p>
+      <p class="words">Reason: {review.reason}</p>
       <form method="post" action={HERE} class="rule-form">
         <input type="hidden" name="step" value="apply" />
         <input type="hidden" name="scope" value={review.scope} />

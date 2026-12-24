@@ -108,7 +108,7 @@ const lead = session.officer
   <h1>{p.title}</h1>
   {admitted
     ? <>
-        <p class="lead">Welcome, {session.name}.{lead && ` ${lead}`}</p>
+        <p class="lead words">Welcome, {session.name}.{lead && ` ${lead}`}</p>
         {session.officer && <OneApproverNote notes={notes} signIn={signIn} />}
         {session.officer && signIn && <PasswordNote />}
         {(waiting.length > 0 || (signoff?.rosterNotes.length ?? 0) > 0) && (

@@ -26,6 +26,10 @@ import { setPrefs } from './prefs';
 import { crawlSeeds } from './routes';
 import { signIn, signOutButton } from './signin';
 import { ARTICLES, BOARD_GAMES, MEMBERS_PDF_MARK, MIXED, NEWSLETTER, SOURCE_PDFS, centralToday } from './stand-in';
+import { OWN_VISITOR } from './visitor';
+
+// It searches.
+test.use(OWN_VISITOR);
 
 // As in a11y.spec.ts: WCAG 2.2 A and AA, plus AAA and best practice.
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'wcag2aaa', 'best-practice'];

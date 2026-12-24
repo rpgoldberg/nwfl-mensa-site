@@ -7,6 +7,10 @@ import { crawlSeeds } from './routes';
 import { IDP_ORIGIN } from './servers';
 import { AT_PROVIDER, banner, openAccount, signIn, signOutButton } from './signin';
 import { BOARD_GAMES, centralToday } from './stand-in';
+import { OWN_VISITOR } from './visitor';
+
+// It searches.
+test.use(OWN_VISITOR);
 
 test.use({ javaScriptEnabled: false });
 

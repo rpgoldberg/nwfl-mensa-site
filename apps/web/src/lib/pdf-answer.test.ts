@@ -312,6 +312,35 @@ describe('pdfAnswer', () => {
     expect((await other.arrayBuffer()).byteLength).toBe(size);
   });
 
+  it('counts once: in its own total and its visitor’s share, never in the total of the other large answers', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const size = 10 * MIB;
+    const script = Buffer.alloc(MIB);
+    const server = createSiteServer(
+      async (req, res) => {
+        if (req.url === '/script') return void res.end(script);
+        const answered = await pdfAnswer(file(size), { 'Content-Type': 'application/pdf', 'Content-Length': String(size) }, false);
+        await writeResponse(answered ?? new Response('busy', { status: 503 }), res);
+      },
+      // Room for one other large answer, and none for a PDF.
+      { connections: { shares: true, budget: MIB } },
+    );
+    servers.push(server);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as net.AddressInfo;
+    const from = { 'l5d-client-id': 'cloudflared.nwfl-edge.serviceaccount.identity.linkerd.mesh.example', 'cf-connecting-ip': '192.0.2.1' };
+    const idle = net.connect(port, '127.0.0.1').on('error', () => undefined);
+    sockets.push(idle);
+    idle.pause();
+    idle.write(`GET / HTTP/1.1\r\nHost: x\r\n${Object.entries(from).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`);
+    await vi.waitFor(() => expect(pdfBytesHeld().all).toBe(size));
+    expect((await fetch(`http://127.0.0.1:${port}/script`, { headers: from })).status).toBe(200);
+    // A share of 24 MB: a second of 10 fits beside the first, as it would not if either counted twice.
+    const second = await fetch(`http://127.0.0.1:${port}/`, { headers: from });
+    expect([second.status, (await second.arrayBuffer()).byteLength]).toEqual([200, size]);
+  });
+
   it('fails, with nothing sent and nothing held, when the file breaks off or is not its size', async () => {
     await expect(pdfAnswer(file(MIB, { broken: true }), {}, false)).rejects.toThrow('the api broke off');
     await expect(pdfAnswer({ ...file(MIB), size: MIB + 1 }, {}, false)).rejects.toThrow('not the size');
@@ -350,7 +379,7 @@ describe('pdfAnswer', () => {
     await closed;
   });
 
-  it('gives a steady reader at 20 KB a second the whole of the biggest files there are', async () => {
+  it('gives a slow but steady reader the whole of the biggest files there are', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     for (const size of [FILE_MAX_BYTES, PROOF_MAX_BYTES]) {
       const reader = (await pdfAnswer(file(size), {}, true))!.body!.getReader();

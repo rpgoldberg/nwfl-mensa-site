@@ -13,6 +13,7 @@ import { SIGN_IN_OFF_URL } from './servers';
 import { signIn } from './signin';
 import { NEWSLETTER } from './stand-in';
 import { pageBox } from './viewer-bar';
+import { OWN_VISITOR, visitorFor } from './visitor';
 
 // As in a11y.spec.ts: WCAG 2.2 A and AA, plus AAA and best practice.
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'wcag2aaa', 'best-practice'];
@@ -39,16 +40,7 @@ const hits = (page: Page) => results(page).getByRole('listitem');
 const box = (page: Page) => page.getByRole('searchbox', { name: 'Search the newsletter archive' });
 const newest = NEWSLETTER.issues[0]!;
 
-// The site counts searches per visitor, by the edge's CF-Connecting-IP, and every request without one in a
-// single shared bucket. Each test here is a visitor of its own (an IPv6 /64 in the documentation range, from
-// the test's id, project and retry), so the tests never use up each other's searches or the shared bucket.
-function visitorFor(info: { testId: string; project: { name: string }; retry: number }): string {
-  let h = 0;
-  for (const c of `${info.testId} ${info.project.name} ${info.retry}`) h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0;
-  return `2001:db8:${(h >>> 16).toString(16)}:${(h & 0xffff).toString(16)}::1`;
-}
-// eslint-disable-next-line no-empty-pattern -- Playwright reads a fixture's needs from this destructuring; this one needs none.
-test.use({ extraHTTPHeaders: async ({}, use, testInfo) => use({ 'CF-Connecting-IP': visitorFor(testInfo) }) });
+test.use(OWN_VISITOR);
 
 /**
  * The words of each result's title that a line break splits in two (a title line ending mid-word). A break

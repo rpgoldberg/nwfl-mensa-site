@@ -1,5 +1,5 @@
-// The site's own places for calls to the API that carry a file (ReadFile, ReadProof). The API runs few of
-// them at once and refuses the rest outright, so the site asks for no more than it will take: a further
+// The site's own places for calls to the API that carry a file (ReadFile, ReadProof). The API runs a few of
+// them at once, and the site asks for no more than those: a further
 // reader waits here a few seconds for a place, in turn, and past that is told to try again. Some places
 // are never given to signed-out readers. A place is held only while the file crosses from the API.
 
@@ -28,8 +28,7 @@ export type Leave = () => void;
 export type PlaceFor = boolean | 'signed-in-public';
 
 /**
- * A call let go partway is over at the API only once it has heard so: its place is given back a moment later. With
- * every place in use, that is under 30 such calls a second.
+ * A call let go partway is over at the API only once it has heard so: its place is given back a moment later.
  */
 export const LET_GO_MS = 250;
 export const leaveSoon = (leave: Leave): void => void setTimeout(leave, LET_GO_MS).unref();

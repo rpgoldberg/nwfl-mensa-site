@@ -45,7 +45,7 @@ describe('visitorShares', () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
 
-  it('gives a visitor room for six pages with all their files at once, and the unnamed a small share', () => {
+  it('gives a visitor room for several pages with all their files at once, and the unnamed a small share', () => {
     expect(NAMED_SHARE.active).toBeGreaterThanOrEqual(6 * 16);
     expect(NAMED_SHARE.requests).toBeGreaterThanOrEqual(NAMED_SHARE.active * 2);
     expect(UNNAMED_SHARE.active).toBeLessThan(NAMED_SHARE.active / 4);
@@ -74,12 +74,25 @@ describe('visitorShares', () => {
     expect(shares.take('192.0.2.1', true)).toBeDefined();
   });
 
-  it('counts new requests for ten seconds, then afresh', () => {
+  it('counts new requests for a while, then afresh', () => {
     const shares = visitorShares();
     for (let i = 0; i < NAMED_SHARE.requests; i++) shares.take('192.0.2.1')!.done();
     expect(shares.take('192.0.2.1')).toBeUndefined();
     vi.advanceTimersByTime(10_001);
     expect(shares.take('192.0.2.1')).toBeDefined();
+  });
+
+  it('counts new requests afresh for an address that always has one in progress, too', () => {
+    const shares = visitorShares();
+    expect(shares.take('192.0.2.1')).toBeDefined();
+    for (let round = 0; round < 3; round++) {
+      for (let i = 0; i < NAMED_SHARE.requests; i++) shares.take('192.0.2.1')?.done();
+      expect(shares.take('192.0.2.1')).toBeUndefined();
+      vi.advanceTimersByTime(10_001);
+      const next = shares.take('192.0.2.1');
+      expect(next).toBeDefined();
+      next!.done();
+    }
   });
 
   it('counts the bytes of large answers until each is done', () => {
@@ -93,7 +106,7 @@ describe('visitorShares', () => {
     expect(shares.take('192.0.2.1')!.bytes(NAMED_SHARE.bytes - 5)).toBe(true);
   });
 
-  it('holds files that are no PDF to a part of those bytes, half of what the site has for them', () => {
+  it('holds files that are no PDF to a part of those bytes', () => {
     expect(NAMED_SHARE.files).toBe(LARGE_BUDGET / 2);
     // Six readers opening the viewer at once: its two files, 1.8 MB.
     expect(NAMED_SHARE.files).toBeGreaterThan(6 * 1.85 * 1e6);
@@ -120,7 +133,7 @@ describe('visitorShares', () => {
     expect(Math.min(NAMED_SHARE.pictures, UNNAMED_SHARE.pictures)).toBe(4 * 1024 * 1024);
   });
 
-  it('forgets an address within ten seconds of its last request ending, and holds few', () => {
+  it('forgets an address soon after its last request ends, and holds few', () => {
     const shares = visitorShares({ most: 3 });
     const kept = shares.take('192.0.2.1')!;
     shares.take('192.0.2.2')!.done();

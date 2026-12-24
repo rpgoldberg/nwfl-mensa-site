@@ -1,6 +1,6 @@
 // The places for reading files (src/lib/api/file-places.ts), asked for by the pages themselves: /read/<id> and
-// /documents/<id>.pdf, the session read from the cookie as on the site. While signed-out readers hold every place
-// of theirs, anyone signed in is answered at once; and no cookie or header makes a signed-out reader signed in.
+// /documents/<id>.pdf, the session read from the cookie as on the site. Anyone signed in is answered
+// at once, however many signed-out readers there are; and no cookie or header makes a signed-out reader signed in.
 import { randomBytes } from 'node:crypto';
 import http2 from 'node:http2';
 import type { AddressInfo } from 'node:net';
@@ -89,7 +89,7 @@ const pdf = (headers: Record<string, string> = {}, id = FILE) => new Request(`ht
 /** The status of an answer, or 'waiting' when none has come within a second. */
 const soon = (answer: Promise<Response>) => Promise.race([answer.then(async (res) => (await res.arrayBuffer(), res.status)), new Promise<'waiting'>((resolve) => setTimeout(resolve, 1000, 'waiting'))]);
 
-describe('while signed-out readers hold every place of theirs', () => {
+describe('someone signed in, however many signed-out readers there are', () => {
   const waiting: Promise<Response>[] = [];
   beforeAll(async () => {
     for (let i = 0; i < PLACES; i++) waiting.push(documents(pdf({}, HELD)));
