@@ -1,0 +1,14 @@
+---
+// The way on from the page that adds pictures: to the first picture with an open question, or back to a set with none.
+// Neither shows before a picture is in the set; public/scripts/add-pictures.js shows and hides them after that.
+import { PICTURE_LINKS } from '../lib/editor/picture-links';
+
+interface Props {
+  set: string;
+  /** Whether a question is open; undefined while there is no way on. */
+  open: boolean | undefined;
+}
+const { set, open } = Astro.props;
+---
+<div data-add-next hidden={open !== true}><a class="button button--wide" href={PICTURE_LINKS.next(set)}>Next: answer the questions</a></div>
+<div data-add-done hidden={open !== false}><p><b>All questions are answered.</b></p><a class="button button--wide" href={PICTURE_LINKS.set(set)}>Back to the set</a></div>

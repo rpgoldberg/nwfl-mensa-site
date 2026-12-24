@@ -10,6 +10,8 @@ export const PICTURE_LINKS = {
   set: (id: string) => `${HOME}/${id}`,
   add: (id: string) => `${HOME}/${id}/add`,
   preview: (id: string) => `${HOME}/${id}/preview`,
+  /** On to the first picture with an open question. */
+  next: (id: string) => `${HOME}/${id}?go=questions`,
   /** The questions about one picture. */
   picture: (id: string, picture: string) => `${HOME}/${id}/${picture}`,
   /** Taking one down for good; `set`: the set the officer came from. */

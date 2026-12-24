@@ -52,6 +52,8 @@ export interface NotSaved {
   text: string;
   look?: Look;
   signIn?: true;
+  /** It may have been saved: nothing on the page may say that it was not. */
+  unsure?: true;
 }
 const CHANGED = 'Nothing was saved: someone else changed this set since you opened it.';
 /** `kept`: what was typed is still on the page. */
@@ -64,7 +66,7 @@ export function notSaved(error: unknown, id: string, kept = false): NotSaved {
   if (error instanceof NotAllowed) return { status: 403, text: 'Nothing was saved: only the office of this set, or the Admin, can change it.' };
   if (error instanceof ApiNotFound) return { status: 404, text: 'Nothing was saved: this set is no longer there.' };
   const lost = unconfirmed(error, { href: PICTURE_LINKS.set(id), label: 'Look at the set' });
-  if (lost) return { status: lost.status, text: lost.notice, look: lost.look };
+  if (lost) return { status: lost.status, text: lost.notice, look: lost.look, unsure: true };
   return { status: 503, text: `Nothing was saved: the site could not reach its records just now.${still} Try again in a few minutes.` };
 }
 /** The page showed another version than there is now: nothing is sent. */

@@ -122,7 +122,50 @@ describe('what the officer is told', () => {
   it('a picture that is added: back to the page, which says so', async () => {
     expect(await ask('POST')).toMatchObject({ status: 303, location: `${PATH}?added=1` });
     expect(read).toBeGreaterThan(0);
-    expect((await ask('GET', SECRETARY, { query: '?added=1' })).text).toContain('Added. You can add another one');
+    const got = await ask('GET', SECRETARY, { query: '?added=1' });
+    expect(got.text).toContain('Added. You can add another one below.');
+  });
+  /** Which way on stands on the page, without a script: to the questions, or back to a set with none open. */
+  const ways = (html: string) => [...html.matchAll(/<div([^>]*) data-add-(next|done)([^>]*)>([\s\S]*?)<\/div>/g)].map((m) => ({ which: m[2], hidden: /\bhidden\b/.test(m[1]! + m[3]!), to: /href="([^"]+)"/.exec(m[4]!)?.[1], says: m[4]!.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() }));
+  const SET_PAGE = PATH.replace(/\/add$/, '');
+  const holding = (...problems: string[][]) => (site.set = { working: { pictures: problems.map((of, n) => ({ pictureId: `p${n}`, removed: false, problems: of })) } });
+  it('leads on to the questions after a picture is added; before that the way waits for the script', async () => {
+    holding([], ['Write a caption.']);
+    const NEXT = { which: 'next', to: `${SET_PAGE}?go=questions`, says: 'Next: answer the questions' };
+    const DONE = { which: 'done', to: SET_PAGE, says: 'All questions are answered. Back to the set' };
+    expect(ways((await ask('GET', SECRETARY, { query: '?added=1' })).html)).toEqual([{ ...NEXT, hidden: false }, { ...DONE, hidden: true }]);
+    expect(ways((await ask('GET')).html)).toEqual([{ ...NEXT, hidden: true }, { ...DONE, hidden: true }]);
+    // All of them answered, as with a picture that was in the set before; one that was taken down asks nothing.
+    site.add = new AlreadyInSet('x');
+    site.set = { working: { pictures: [{ pictureId: 'p', removed: false, problems: [] }, { pictureId: 'q', removed: true, problems: ['Write a caption.'] }] } };
+    expect(ways((await ask('POST')).html)).toEqual([{ ...NEXT, hidden: true }, { ...DONE, hidden: false }]);
+  });
+  it('leads nowhere on while the picture still has to be sent again', async () => {
+    holding(['Write a caption.']);
+    site.add = new PicturesBusy('x');
+    expect(ways((await ask('POST')).html).map((way) => way.hidden)).toEqual([true, true]);
+  });
+  it('leads nowhere on from a set with no picture in it: nothing is answered there', async () => {
+    holding();
+    expect(ways((await ask('GET', SECRETARY, { query: '?added=1' })).html).map((way) => way.hidden)).toEqual([true, true]);
+  });
+  it('leads to the questions when the set cannot be read: the set itself shows the rest', async () => {
+    site.set = new ApiUnavailable('x');
+    expect(ways((await ask('GET', SECRETARY, { query: '?added=1' })).html).map((way) => way.hidden)).toEqual([false, true]);
+  });
+  it('tells the script, with a picture that is in the set, whether a question is open', async () => {
+    const told = async () => {
+      site.answer = { req: Object.assign(Readable.from([BODY]), { headers: { 'content-type': 'multipart/form-data; boundary=b', 'content-length': String(BODY.length) } }) };
+      return (JSON.parse((await ask('POST', SECRETARY, { accept: 'application/json' })).html) as { state: string; open?: boolean }).open;
+    };
+    holding([], ['Write a caption.']);
+    expect(await told()).toBe(true);
+    site.add = new AlreadyInSet('x');
+    expect(await told()).toBe(true);
+    holding([]);
+    expect(await told()).toBe(false);
+    site.add = new PicturesBusy('x');
+    expect(await told()).toBeUndefined();
   });
   it.each([
     [new EditorRefused('x', 'Moving pictures cannot be used.'), 400, 'problem', 'It was not added: Moving pictures cannot be used.'],
