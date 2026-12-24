@@ -94,7 +94,7 @@ describe('requests in progress', () => {
     for (const word of [A, B, '192.0', 'cloudflared']) expect(lines.join()).not.toContain(word);
   });
 
-  it('serves six pages with all their files at once from one address', async () => {
+  it('serves several pages with all their files at once from one address', async () => {
     const { port } = await serve();
     const all = await Promise.all(Array.from({ length: 6 * 16 }, () => send(port, '/about', A)));
     await until(() => all.every((r) => r.status() > 0));
@@ -167,7 +167,7 @@ describe('requests in progress', () => {
     expect(await status(port, '/about', undefined)).toBe(200);
   });
 
-  it('refuses the request past the share of ten seconds', async () => {
+  it('refuses a new request past the share, for a while', async () => {
     const { port } = await serve();
     const seen: number[] = [];
     const agent = new http.Agent({ keepAlive: true, maxSockets: 20 });

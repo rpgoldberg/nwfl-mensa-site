@@ -1,7 +1,7 @@
 // @ts-check
 // What the web server holds at once: its memory stays bounded, and each visitor has a share.
 //
-// CONNECTIONS. Of the limit (MAX_CONNECTIONS, 256 by default), all but SPARE_CONNECTIONS may be served at the
+// CONNECTIONS. Of the limit (MAX_CONNECTIONS), all but SPARE_CONNECTIONS may be served at the
 // same time. The spare ones let the health check through, and a refusal out, while every serving place is taken:
 //   - a connection past the limit closes the one that has waited longest: nothing sent yet, half a header, or
 //     kept open after its answer. One that is being served is never closed for another;
@@ -81,7 +81,7 @@ const LIMITS = {
 };
 
 /**
- * MAX_CONNECTIONS, or 256 when unset. Anything but a whole number from 32 to 4096 refuses to start, as a
+ * MAX_CONNECTIONS, or DEFAULT_MAX_CONNECTIONS when unset. Anything but a whole number from LEAST to MOST refuses to start, as a
  * bad PORT does: a typo must not leave the server without its limit.
  *
  * @param {Record<string, string | undefined>} env
