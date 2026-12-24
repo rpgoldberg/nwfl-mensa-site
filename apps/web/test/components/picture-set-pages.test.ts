@@ -1,6 +1,6 @@
 // The officers' pages of one picture set, rendered by Astro's container against a stand-in API that keeps one set: what they
 // show, what they send, and what they say when a save is not made. Every person, office and picture is made up.
-import { create } from '@bufbuild/protobuf';
+import { type MessageInitShape, create } from '@bufbuild/protobuf';
 import { experimental_AstroContainer as AstroContainer } from 'astro/container';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -22,7 +22,7 @@ vi.mock('../../src/lib/api/editor', async (actual) => ({
 vi.mock('../../src/lib/api/officer-pictures', async (actual) => ({ ...(await actual<object>()), officerPicturesApi: () => ({ set: () => settle(site.set), rule: () => settle(site.rule), save: (...args: unknown[]) => (site.saved.push(args.slice(1)), settle(site.save)) }) }));
 vi.mock('../../src/lib/api/officer-events', async (actual) => ({ ...(await actual<object>()), officerEventsApi: () => ({ series: () => Promise.resolve([{ id: '33333333-3333-4333-8333-333333333333', title: 'Wednesday lunch' }]) }) }));
 
-import { PictureNamesRule, PicturePeople, PicturePeopleRule, PicturePlace, PictureSetVersionSchema, PictureShownTo } from '../../src/gen/nwfl/mensa/v1/pictures_pb.js';
+import { PictureNamesRule, PicturePeople, PicturePeopleRule, PicturePlace, PictureSetVersionSchema, PictureShownTo, SetPictureSchema } from '../../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { ApiNotFound, ApiUnavailable } from '../../src/lib/api/client';
 import { AlreadyMade, DraftChanged, EditorRefused, FormUsed, NotAllowed, SignInAgain } from '../../src/lib/api/editor';
 import { NotConfirmed } from '../../src/lib/api/saving';
@@ -203,14 +203,43 @@ describe('where a set stands', () => {
   });
 });
 
+describe('the way on to the questions', () => {
+  const holding = (...pictures: MessageInitShape<typeof SetPictureSchema>[]) => (site.set = { working: create(PictureSetVersionSchema, { versionId: 'v', stamp: { updatedAt: { seconds: 1798000000n, nanos: 7 } }, pictures }) });
+  const next = async (...more: Parameters<typeof holding>) => {
+    if (more.length > 0) holding(...more);
+    return set({}, '?go=questions');
+  };
+  it('goes to the first picture with an open question, past one that is complete and one that was taken down', async () => {
+    expect(await next()).toMatchObject({ status: 303, location: `${HERE}/${B}` });
+    expect((await next({ pictureId: C, removed: true, problems: ['Write a caption.'] }, { pictureId: A, problems: ['Write a caption.'] })).location).toBe(`${HERE}/${A}`);
+  });
+  it('is the set itself when nothing is open', async () => {
+    const got = await next({ pictureId: A, width: 8, height: 6, problems: [] });
+    expect([got.status, got.text.includes('Nothing is missing.')]).toEqual([200, true]);
+  });
+  it('says "Change the answers" where nothing is missing, and "Answer the questions" where something is', async () => {
+    const { text } = await set();
+    expect([...text.matchAll(/(Change the answers|Answer the questions) about (picture \d)/g)].map((m) => [m[1], m[2]])).toEqual([['Change the answers', 'picture 1'], ['Answer the questions', 'picture 2']]);
+  });
+  it('says in its own words who took it or gave it to us', async () => {
+    holding({ pictureId: A, problems: ['Say who took it.'] });
+    const { html } = await set();
+    expect(html).toMatch(/#q-rights"[^>]*>Say who took it or gave it to us\.</);
+  });
+});
+
 describe('the questions', () => {
+  it('asks who took it, or who gave it to us, and what to write when nobody knows', async () => {
+    const { text } = await picture(B);
+    for (const words of ['Yes, I took it myself', 'Yes, somebody else took it or gave it to us, and we may use it', 'Who took it, or who gave it to us?', 'Officers see this; it stands on no page. If you do not know who took it, write who gave it to us.']) expect(text).toContain(words);
+  });
   const said = { base: BASE, alt: 'Two people read', caption: 'Reading day', month: '10', year: '2026', rights: 'own', people: 'nobody', names: 'none', child: 'no', home: 'no', details: 'no', shown: 'members', place_event: 'on', placeSeries: '33333333-3333-4333-8333-333333333333' };
   it('has nothing ticked that nobody answered, says how many are open in each part, and what the group decided', async () => {
     const { html, text } = await picture(B);
     const ticked = [...html.matchAll(/<input type="(?:radio|checkbox)"[^>]*\bchecked[^>]*>/g)].map((m) => /id="([^"]+)"/.exec(m[0])![1]);
     expect(ticked).toEqual(['shown-members']);
     expect(text).toContain('About picture 2 of 2');
-    expect([...text.matchAll(/(\d questions? still open|All answered)\./g)].map((m) => m[1])).toEqual(['4 questions still open', '5 questions still open', 'All answered']);
+    expect([...text.matchAll(/(Still open when you last saved: \d|All answered)\./g)].map((m) => m[1])).toEqual(['Still open when you last saved: 4', 'Still open when you last saved: 5', 'All answered']);
     expect(text).toContain('A picture is used only when everybody who can be recognized said yes.');
     expect(text).toContain('No names stand under public pictures.');
     site.rule = { people: PicturePeopleRule.NOT_NEEDED, names: PictureNamesRule.FIRST_NAMES_AGREED };
@@ -233,6 +262,8 @@ describe('the questions', () => {
     expect(got.text).toContain(words);
     expect(got.html).toContain('value="Reading day"');
     expect(got.html).toMatch(/id="child-no"[^>]*checked/);
+    // What was typed is not saved: the counts are those of the last save still.
+    expect(got.text).toContain('Still open when you last saved: 4.');
   });
   it('keeps them too when somebody changed the set, when the sign-in is gone, and when the form itself is wrong', async () => {
     const stale = await picture(B, { form: { ...said, base: '1.000000000' } });
@@ -273,6 +304,7 @@ describe('the questions', () => {
     for (const theirs of ['Lunch, October', 'Four people eat', 'Secretary', `/${B}/512`]) expect(out.html, theirs).not.toContain(theirs);
     expect(site.saved).toEqual([]);
     expect((await picture(B, { form: { alt: 'x'.repeat(17 * 1024) }, session: null })).status).toBe(413);
+    expect(out.text, 'what was saved is not known then').not.toContain('Still open when');
   });
   it('gives answers back to the very request that sent them, and to nothing after it: not stored, in no cache, in no cookie', async () => {
     const typed = { ...said, caption: 'Typed after the session ended' };

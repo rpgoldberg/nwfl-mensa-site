@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { PictureAnswer, PictureConsentHow, PictureCrop, PictureNames, PicturePeople, PicturePlace, PictureRights, PictureShownTo } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
-import { type Answers, PARTS, answersIn, answersOf, factsFrom, mistakesIn, openIn, openText, questionOf } from './picture-facts';
+import { type Answers, PARTS, answersIn, answersOf, factsFrom, mistakesIn, missingText, openIn, openText, questionOf } from './picture-facts';
 
 const EVENT = '0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20';
 const OFFICE = '6a1f0c8e-1b2c-4d3e-8f40-5a6b7c8d9e0f';
@@ -60,7 +60,7 @@ describe('a picture with everything said', () => {
     for (const name of ['alt', 'caption', 'month', 'year', 'rights', 'credit']) expect(without(name), name).toEqual([1, 0, 0]);
     for (const name of ['people', 'how', 'consentOn', 'consentOffice', 'names', 'child', 'home', 'details']) expect(without(name), name).toEqual([0, 1, 0]);
     expect(without('shown')).toEqual([0, 0, 1]);
-    expect([0, 1, 3].map(openText)).toEqual(['All answered.', '1 question still open.', '3 questions still open.']);
+    expect([0, 1, 3].map(openText)).toEqual(['All answered.', 'Still open when you last saved: 1.', 'Still open when you last saved: 3.']);
   });
 });
 
@@ -93,4 +93,12 @@ describe('what the API says is missing', () => {
   };
   it('is every sentence the API has', () => expect(words.map(([key]) => key).sort()).toEqual(Object.keys(WHERE).sort()));
   it.each(words)('%s leads to its question', (key, sentence) => expect(questionOf(sentence), sentence).toBe(WHERE[key]));
+});
+
+it('says who took it or gave it to us, where the API speaks only of who took it; every other sentence as it is', () => {
+  const [both, name] = ['Say who took it and that they agree to its use.', 'Say who took it.'];
+  expect([both, name].map(missingText)).toEqual(['Say who took it or gave it to us, and that we may use it.', 'Say who took it or gave it to us.']);
+  // Its link goes to the same question.
+  expect([both, name].map((text) => [questionOf(text), questionOf(missingText(text))])).toEqual([['rights', 'rights'], ['rights', 'rights']]);
+  expect(missingText('Write a caption.')).toBe('Write a caption.');
 });

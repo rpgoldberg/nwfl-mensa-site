@@ -135,6 +135,7 @@ export function wireAddPictures(doc) {
   const button = /** @type {HTMLButtonElement | null} */ (form?.querySelector('button[type="submit"]') ?? null);
   const again = /** @type {HTMLButtonElement | null} */ (form?.querySelector('[data-add-again]') ?? null);
   const signIn = /** @type {HTMLElement | null} */ (form?.querySelector('[data-add-sign-in]') ?? null);
+  const next = /** @type {HTMLElement | null} */ (form?.querySelector('[data-add-next]') ?? null);
   if (!form || !input || !list || !status || !button || !again || !signIn) return;
   input.multiple = true;
   const label = form.querySelector('[data-many]');
@@ -174,6 +175,8 @@ export function wireAddPictures(doc) {
     });
     left = rows.filter((_row, n) => !['added', 'already', 'problem'].includes(states[n] ?? ''));
     again.hidden = left.length === 0;
+    // One in the set is enough to go on; the form stays for more.
+    if (next && states.some((state) => state === 'added' || state === 'already')) next.hidden = false;
     signIn.hidden = !states.includes('sign_in');
     again.textContent = left.length === 1 ? `Send ${left[0]?.file.name} again` : `Send the other ${left.length} again`;
     sending = false;
@@ -182,6 +185,11 @@ export function wireAddPictures(doc) {
     input.value = '';
   };
   again.addEventListener('click', () => void start(left));
+  // At large text on a phone the field has no room for a file's name beside its button.
+  input.addEventListener('change', () => {
+    const chosen = input.files?.length ?? 0;
+    status.textContent = chosen === 0 ? '' : `${chosen} ${chosen === 1 ? 'picture' : 'pictures'} chosen. Press Send.`;
+  });
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();

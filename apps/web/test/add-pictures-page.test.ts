@@ -62,6 +62,7 @@ function page(answer: (name: string, nth: number) => [number, object], place: ()
   });
   form.found['[data-add-again]'] = Object.assign(new El(), { hidden: true });
   const signIn = (form.found['[data-add-sign-in]'] = Object.assign(new El(), { hidden: true }));
+  const next = (form.found['[data-add-next]'] = Object.assign(new El(), { hidden: true }));
   const doc = { querySelector: () => form, createElement: () => new El(), defaultView: view };
   wireAddPictures(doc as unknown as Document);
   const choose = async (...names: string[]) => {
@@ -71,7 +72,7 @@ function page(answer: (name: string, nth: number) => [number, object], place: ()
   };
   const lines = () => list.children.map((row) => row.children.slice(0, 2).map((c) => c.textContent).join(': '));
   const again = () => form.found['[data-add-again]']!;
-  return { form, input, list, status, button, one, more, many, view, sent, seen, choose, lines, again, fetched, signIn };
+  return { form, input, list, status, button, one, more, many, view, sent, seen, choose, lines, again, fetched, signIn, next };
 }
 const ADDED: [number, object] = [201, { state: 'added', text: 'Added.' }];
 const SIGN_IN: [number, object] = [401, { state: 'sign_in', text: 'Your sign-in has run out.' }];
@@ -87,6 +88,15 @@ describe('the page for sending pictures', () => {
     p.form.fire('submit');
     expect(p.status.textContent).toBe('Choose a picture first, then press Send.');
     expect(p.sent).toEqual([]);
+  });
+  it('says how many are chosen, as the field has no room for a name at large text', () => {
+    const p = page(() => ADDED);
+    const said = [2, 1, 0].map((n) => {
+      p.input.files = Array.from({ length: n }, () => new File(['x'], 'a.jpg'));
+      p.input.fire('change');
+      return p.status.textContent;
+    });
+    expect(said).toEqual(['2 pictures chosen. Press Send.', '1 picture chosen. Press Send.', '']);
   });
   it('sends each, with a line of its own, and warns against leaving only while it sends', async () => {
     const p = page(() => ADDED);
@@ -115,6 +125,15 @@ describe('the page for sending pictures', () => {
     const p = page(() => [400, { state: 'problem', text: 'It was not added: damaged.' }]);
     await p.choose('a.jpg');
     expect(p.again().hidden).toBe(true);
+  });
+  it('shows the way on once a picture is in the set, now or before, and keeps it', async () => {
+    const p = page((name) => (name === 'a.jpg' ? ADDED : name === 'b.jpg' ? [200, { state: 'already', text: 'x' }] : [400, { state: 'problem', text: 'x' }]));
+    await p.choose('c.jpg');
+    expect(p.next.hidden).toBe(true);
+    await p.choose('b.jpg');
+    expect(p.next.hidden).toBe(false);
+    await p.choose('c.jpg');
+    expect(p.next.hidden).toBe(false);
   });
   it('names the one that is left', async () => {
     const p = page((_name, nth) => (nth === 1 ? SIGN_IN : ADDED));

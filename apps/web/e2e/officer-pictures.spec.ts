@@ -144,12 +144,14 @@ test('what one officer typed stays when another changed the set meanwhile', asyn
   test.setTimeout(150_000);
   await page.goto('/');
   await signIn(page, 'pictures-officer');
-  const { at } = await newSet(page);
+  await newSet(page);
   await page.getByLabel('Choose your pictures').setInputFiles([photo('one.png')]);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByRole('listitem').filter({ hasText: 'one.png' })).toContainText('Added', { timeout: TURN });
-  await page.goto(at);
-  await page.getByRole('link', { name: /^Answer the questions/ }).click();
+  // The way on is a button, to the first picture with an open question.
+  await page.getByRole('link', { name: 'Next: answer the questions' }).click();
+  await expect(heading(page)).toHaveText('About picture 1 of 1');
+  await expect(page.getByText('Still open when you last saved: 4.')).toBeVisible();
   const second = await page.context().newPage();
   await second.goto(page.url());
   await second.getByRole('textbox', { name: 'The line under the picture' }).fill('Saved first');
@@ -331,6 +333,8 @@ test.describe('for every reader', () => {
     await setPrefs(context, baseURL!, { size: SIZES[6] });
     for (const path of await pages(page)) {
       await page.goto(path);
+      // The file field holds a button of the site's own size, not the browser's small one.
+      for (const field of await page.locator('input[type="file"]').all()) expect.soft((await field.boundingBox())!.height, path).toBeGreaterThanOrEqual(60);
       // Every page, not the first alone; and what is too wide by its name.
       const wide = await page.locator('main *:visible').evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().right > document.documentElement.clientWidth + 1).map((el) => `${el.tagName}.${el.className}`));
       expect.soft(wide, path).toEqual([]);

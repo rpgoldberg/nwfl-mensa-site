@@ -122,7 +122,12 @@ describe('what the officer is told', () => {
   it('a picture that is added: back to the page, which says so', async () => {
     expect(await ask('POST')).toMatchObject({ status: 303, location: `${PATH}?added=1` });
     expect(read).toBeGreaterThan(0);
-    expect((await ask('GET', SECRETARY, { query: '?added=1' })).text).toContain('Added. You can add another one');
+    const got = await ask('GET', SECRETARY, { query: '?added=1' });
+    expect(got.text).toContain('Added. You can add another one below.');
+    // The way on, a button, without a script; before a picture is there it waits for the script, hidden.
+    const way = (html: string) => [...html.matchAll(/<p([^>]*)>\s*<a class="button[^"]*" href="([^"]+)"[^>]*>Next: answer the questions</g)].map((m) => [/\bhidden\b/.test(m[1]!), m[2]]);
+    expect(way(got.html)).toEqual([[false, `${PATH.replace(/\/add$/, '')}?go=questions`]]);
+    expect(way((await ask('GET')).html)).toEqual([[true, `${PATH.replace(/\/add$/, '')}?go=questions`]]);
   });
   it.each([
     [new EditorRefused('x', 'Moving pictures cannot be used.'), 400, 'problem', 'It was not added: Moving pictures cannot be used.'],

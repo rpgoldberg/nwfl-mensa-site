@@ -101,7 +101,8 @@ const signInAgain = view === 'sign-in' || outcome?.kind === 'sign_in';
 <Base path={HERE} title={`Add pictures: ${title}`} description="Add pictures of an event to a set.">
   <h1>Add pictures</h1>
   <p class="lead words">To the set “{title}”.</p>
-  {added && <p class="notice" role="status">Added. You can add another one, or <a href={PICTURE_LINKS.set(id)}>go to the set and answer the questions about it</a>.</p>}
+  {added && <p class="notice" role="status">Added. You can add another one below.</p>}
+  {added && <p><a class="button button--wide" href={PICTURE_LINKS.next(id)}>Next: answer the questions</a></p>}
   {said && !signInAgain && <p class="notice" role="alert">{said.text}{outcome?.kind === 'unknown' && <> <a href={PICTURE_LINKS.set(id)} target="_blank" rel="noopener">Look at the set (opens a new tab)</a></>}</p>}
   {signInAgain && (
     <>
@@ -127,6 +128,7 @@ const signInAgain = view === 'sign-in' || outcome?.kind === 'sign_in';
       </div>
       <ol class="sending" data-add-list hidden></ol>
       <p><button class="button button--secondary" type="button" data-add-again hidden>Send again</button></p>
+      {!added && <p data-add-next hidden><a class="button button--wide" href={PICTURE_LINKS.next(id)}>Next: answer the questions</a></p>}
       <script is:inline type="module" src="/scripts/add-pictures.js"></script>
     </form>
   )}
