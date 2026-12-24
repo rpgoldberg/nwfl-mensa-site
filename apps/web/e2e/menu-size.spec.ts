@@ -83,3 +83,46 @@ test.describe('on a short phone screen with its bottom bar', () => {
     await last.click({ trial: true });
   });
 });
+
+test.describe('on a phone turned sideways', () => {
+  test.use({ viewport: { width: 480, height: 320 } });
+
+  test('the Account menu ends inside the screen, and shows the whole focus ring of each entry', async ({ page, browserName }) => {
+    await page.goto('/');
+    await signIn(page, 'long-name');
+    await page.goto('/about');
+    const menu = await openAccount(page);
+    const panel = page.locator('.account__panel');
+    const box = (await panel.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(320);
+    // Otherwise nothing could be cut.
+    expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+    // WebKit's Tab skips links by default, as Safari does.
+    if (browserName === 'webkit') return;
+    const entries = await menu.locator('.account__items .hbtn').all();
+    expect(entries.length).toBeGreaterThan(1);
+    const whole = async (entry: (typeof entries)[number]) => {
+      await expect(entry).toBeFocused();
+      const cut = await entry.evaluate((el) => {
+        const view = el.closest('.account__panel')!;
+        const style = getComputedStyle(el);
+        if (style.outlineStyle === 'none') return ['no ring'];
+        const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+        const at = el.getBoundingClientRect();
+        const top = view.getBoundingClientRect().top + view.clientTop;
+        return [top - (at.top - ring), at.bottom + ring - (top + view.clientHeight)].filter((px) => px > 0.5).map((px) => `${el.textContent!.trim()}: ${px} px cut`);
+      });
+      expect(cut).toEqual([]);
+    };
+    // A press does not focus the button in every browser; the keyboard starts from it.
+    await menu.locator('summary').focus();
+    for (const entry of entries) {
+      await page.keyboard.press('Tab');
+      await whole(entry);
+    }
+    for (const entry of entries.reverse().slice(1)) {
+      await page.keyboard.press('Shift+Tab');
+      await whole(entry);
+    }
+  });
+});
