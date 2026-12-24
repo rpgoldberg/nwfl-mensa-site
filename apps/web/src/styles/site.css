@@ -2180,6 +2180,8 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
   .rule-form fieldset { padding-inline: var(--space-1); }
   .rule-form .choice, .confirm-warning { gap: var(--space-2); }
   .out-go .button { padding-inline: var(--space-2); }
+  /* The title of a search result has its longest ordinary word on one line. */
+  .hit { padding-inline: var(--space-1); }
   /* "Announcements" beside its button: the button is still larger than at the usual size. */
   .layout-form .choice { gap: var(--space-1); }
   .layout-form .choice input { width: 1.25rem; height: 1.25rem; }

@@ -30,7 +30,7 @@ const PLACES: { who?: Login; places: Place[] }[] = [
       { at: '/search?q=picnic', text: '.hit__link', long: TITLE },
     ],
   },
-  { who: 'enrolee', places: [{ at: '/account', text: 'main .lead', long: SURNAME, says: welcome }] },
+  { who: 'newcomer', places: [{ at: '/account', text: 'main .lead', long: SURNAME, says: welcome }] },
   {
     who: 'admin',
     places: [
@@ -58,6 +58,8 @@ for (const width of [320, 360, 375, 390]) {
             await page.goto(at);
             const place = page.locator(text).first();
             await expect(place, at).toBeVisible();
+            // The very sentence, not another at its place.
+            if (says === welcome) await expect(place, at).toHaveText(/^Welcome, /);
             for (const words of [long, ordinary]) {
               await place.evaluate((el, now) => (el.textContent = now), says(words));
               finds.push(...(await tooNarrow(page, `${at} ${text} at ${size} %, ${words.slice(0, 12)}`)));
