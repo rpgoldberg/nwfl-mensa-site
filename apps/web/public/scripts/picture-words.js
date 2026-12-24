@@ -15,8 +15,10 @@ export function wirePictureWords(doc) {
     };
     img.addEventListener('load', say);
     img.addEventListener('error', say);
-    // What happened before this file came.
-    if (img.complete) say();
+    // What happened before this file came. "Complete" with nothing in it is one that failed, or, in Chrome, one further
+    // down that was not fetched yet: it is started again and says itself which.
+    if (img.complete && img.naturalWidth > 0) say();
+    else if (img.complete) img.src = img.getAttribute('src') ?? '';
   }
 }
 
