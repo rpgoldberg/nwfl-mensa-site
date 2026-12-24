@@ -189,6 +189,15 @@ describe('when there is no room', () => {
     expect([tries, d.asked.mock.calls.length]).toEqual([5, 2]);
   });
 
+  it("waits for the visitor's own share for its waiting time only, then says try again", async () => {
+    const answer = new Answer() as unknown as NonNullable<PictureDeps['answer']>;
+    setShare(answer, () => false);
+    const d = deps(whole, { answer, waitMs: 600 });
+    const response = await get(d);
+    expect([response.status, response.headers.get('retry-after')]).toEqual([503, '30']);
+    expect(d.room.held).toEqual({ reads: 0, bytes: 0 });
+  });
+
   it('waits a moment when the api has no place, and asks again', async () => {
     let busy = 2;
     const d = deps((...args) => (busy-- > 0 ? Promise.resolve({ kind: 'busy' }) : whole(...args)), { waitMs: 5_000 });

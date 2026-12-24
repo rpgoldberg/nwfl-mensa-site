@@ -82,6 +82,19 @@ describe('visitorShares', () => {
     expect(shares.take('192.0.2.1')).toBeDefined();
   });
 
+  it('counts new requests afresh for an address that always has one in progress, too', () => {
+    const shares = visitorShares();
+    expect(shares.take('192.0.2.1')).toBeDefined();
+    for (let round = 0; round < 3; round++) {
+      for (let i = 0; i < NAMED_SHARE.requests; i++) shares.take('192.0.2.1')?.done();
+      expect(shares.take('192.0.2.1')).toBeUndefined();
+      vi.advanceTimersByTime(10_001);
+      const next = shares.take('192.0.2.1');
+      expect(next).toBeDefined();
+      next!.done();
+    }
+  });
+
   it('counts the bytes of large answers until each is done', () => {
     const shares = visitorShares();
     const a = shares.take('192.0.2.1')!;

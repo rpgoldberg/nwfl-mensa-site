@@ -249,6 +249,14 @@ describe('the time limits', () => {
     expect(performance.now() - from).toBeGreaterThan(1400);
   });
 
+  it('leave a form that came whole alone, however long its answer takes', async () => {
+    const handler: Handler = (req, res) => void req.on('end', () => setTimeout(() => res.end('read'), 900)).resume();
+    const { port } = await serve({ headersMs: 300, requestMs: 300, checkMs: 50, bodyMs: 300 }, handler);
+    const form = await raw(port, 'POST /form HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Length: 2\r\nConnection: close\r\n\r\nxy');
+    await form.ended;
+    expect(form.text()).toMatch(/^HTTP\/1\.1 200 [\s\S]*read$/);
+  });
+
   it('end a long answer that is not taken', async () => {
     const { port } = await serve({ stallMs: 300, slowest: 1024 * 1024 * 1024 });
     const r = await raw(port, get('/big'));
