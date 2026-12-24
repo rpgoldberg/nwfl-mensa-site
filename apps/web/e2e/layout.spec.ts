@@ -4,6 +4,10 @@ import { PRIMARY_NAV, SITE_NAME, currentNav, slimCrumbs, trailFor } from '../src
 import { ALL_PAGES, titleOf } from './pages';
 import { setPrefs } from './prefs';
 import { openAccount, signIn } from './signin';
+import { OWN_VISITOR } from './visitor';
+
+// It searches.
+test.use(OWN_VISITOR);
 
 const headingOf = (path: string): string => (path === '/' ? SITE_NAME : titleOf(path));
 

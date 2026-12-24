@@ -9,6 +9,10 @@ import { signInCookie } from './http-signin.mjs';
 import { crawlSeeds } from './routes';
 import { BACKEND_URL, SITE_URL, TLS_CERT_FILE } from './servers';
 import { BOARD_GAMES, LINKS, NEWSLETTER, centralToday } from './stand-in';
+import { OWN_VISITOR } from './visitor';
+
+// It searches.
+test.use(OWN_VISITOR);
 
 const issue = NEWSLETTER.issues[0]!;
 const targets = [
