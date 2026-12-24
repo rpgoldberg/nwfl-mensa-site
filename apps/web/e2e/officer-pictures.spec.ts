@@ -9,12 +9,12 @@ import { drawing } from './drawings.mjs';
 import { THEMES, setPrefs } from './prefs';
 import { SITE_URL } from './servers';
 import { atProvider, signIn } from './signin';
+import { brokenWords, sideways } from './words';
 
 const LIST = '/officer-area/pictures';
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'wcag2aaa', 'best-practice'];
 /** A drawing as a file, as large as a phone's; the site's usual limits stay for every other form. No two are alike. */
 const photo = (name: string, bytes = 3 * 1024 * 1024) => ({ name, mimeType: 'image/png', buffer: Buffer.concat([drawing(300, 200, [40, 110, 120]), randomBytes(bytes)]) });
-const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 /** From the end of the page, as a11y.spec.ts runs it: mid-page the phone's sticky bottom bar lies over controls, which axe counts as small targets. */
 async function axe(page: Page): Promise<string[]> {
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
@@ -31,25 +31,6 @@ async function post(page: Page, to: string, file: ReturnType<typeof photo>): Pro
     .not.toBe(503);
   return status;
 }
-/**
- * The ordinary words of the page that are spread over two lines: letters alone, at most 16 of them, which fit on a narrow
- * phone at the largest text. A web address or a longer word may be broken there, and is then no page too wide.
- */
-const brokenWords = (page: Page) =>
-  page.locator('main').evaluate((main) => {
-    const broken: string[] = [];
-    const texts = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
-    for (let node = texts.nextNode(); node; node = texts.nextNode()) {
-      if (!node.parentElement?.checkVisibility() || node.parentElement.closest('.visually-hidden, script, option')) continue;
-      for (const { 0: word, index } of (node.textContent ?? '').matchAll(/(?<![^\s“(])\p{L}{2,16}(?![^\s”).,:;?!])/gu)) {
-        const range = document.createRange();
-        range.setStart(node, index);
-        range.setEnd(node, index + word.length);
-        if (new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size > 1) broken.push(word);
-      }
-    }
-    return broken;
-  });
 const heading = (page: Page) => page.getByRole('heading', { level: 1 });
 
 /** A new set; on its page for adding pictures after. */

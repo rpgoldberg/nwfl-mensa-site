@@ -158,7 +158,7 @@ const canAskNow = view !== undefined && view.canAsk && view.hashes.members !== '
         {view.pieces.length > 0 && (
           <>
             <h3>The pieces in it</h3>
-            <ul>{view.pieces.map((p) => <li>{p.office === '' ? p.title : `${p.office}: ${p.title}`}</li>)}</ul>
+            <ul class="words">{view.pieces.map((p) => <li>{p.office === '' ? p.title : `${p.office}: ${p.title}`}</li>)}</ul>
           </>
         )}
       </section>
