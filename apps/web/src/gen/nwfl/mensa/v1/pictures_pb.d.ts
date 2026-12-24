@@ -292,7 +292,8 @@ export declare type SetPicture = Message<"nwfl.mensa.v1.SetPicture"> & {
   /**
    * When it was taken down, which office did, and why; unset for one that
    * was not, or that the nightly clearing removed. No office: the Admin or the
-   * Webmaster.
+   * Webmaster. The reason is given to the set's own office, the Admin and the
+   * Webmaster only; everybody else reads UNSPECIFIED.
    *
    * @generated from field: google.protobuf.Timestamp taken_down_at = 8;
    */
