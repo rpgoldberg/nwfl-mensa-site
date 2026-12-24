@@ -304,7 +304,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
   {showForm && (
     <>
       {view === 'form' && signUpAgainText(account) && <p class="lead">{signUpAgainText(account)}</p>}
-      {view === 'form' && !signUpAgainText(account) && <p class="lead">Welcome, {session.name}. To read the members' pages, tell us your name and your Mensa membership number. An external membership verification service confirms them, then an officer approves your account.</p>}
+      {view === 'form' && !signUpAgainText(account) && <p class="lead words">Welcome, {session.name}. To read the members' pages, tell us your name and your Mensa membership number. An external membership verification service confirms them, then an officer approves your account.</p>}
       {again && view === 'waiting' && (
         <>
           <p class="lead">{standingText(view, account, again)}</p>
