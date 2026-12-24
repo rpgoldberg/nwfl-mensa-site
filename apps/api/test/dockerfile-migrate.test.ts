@@ -30,9 +30,11 @@ function bases(): string[] {
 }
 
 describe('Dockerfile.migrate', () => {
-  it('builds on one official postgres 17 alpine base, pinned by tag and sha256 digest', () => {
+  it('builds on one official postgres alpine base of the live major (scripts/live-pg.sh), pinned by tag and sha256 digest', () => {
     expect(bases()).toHaveLength(1);
-    expect(bases()[0]).toMatch(/^postgres:17\.\d+-alpine\d+\.\d+@sha256:[0-9a-f]{64}$/);
+    const major = /^LIVE_PG_MAJOR=(\d+)$/m.exec(readFileSync(path.join(REPO, 'scripts', 'live-pg.sh'), 'utf8'))?.[1];
+    expect(major).toBeDefined();
+    expect(bases()[0]).toMatch(new RegExp(`^postgres:${major}\\.\\d+-alpine\\d+\\.\\d+@sha256:[0-9a-f]{64}$`));
   });
 
   it('pins the Dockerfile frontend by version and digest', () => {

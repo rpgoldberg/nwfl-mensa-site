@@ -4,8 +4,8 @@
 #
 #   sh scripts/smoke-migrate-image.sh <image>
 #
-# Starts postgres:17-alpine (the same digest as test-db.sh) with the two roles
-# 0000_grants.sql expects, then runs <image> the way the cluster's Job does:
+# Starts the site's PostgreSQL (scripts/live-pg.sh, as test-db.sh does) with the
+# two roles 0000_grants.sql expects, then runs <image> the way the cluster's Job does:
 # read-only root filesystem, /tmp as the only writable mount, no capabilities,
 # no privilege escalation. Run 1 must apply every migration; run 2 must apply
 # none. Exit 0 only if both hold. Everything it started is removed by recorded
@@ -18,8 +18,8 @@
 set -eu
 
 IMAGE_UNDER_TEST=${1:?usage: smoke-migrate-image.sh <image>}
-PG_IMAGE=postgres:17-alpine@sha256:eee6c6e1b0894fa4fe0075eb054af9fd1cf39a35321c2d4110626cfe506411fb
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+. "$ROOT/scripts/live-pg.sh"
 want=$(ls "$ROOT"/migrations/[0-9][0-9][0-9][0-9]_*.sql | wc -l | tr -d ' ')
 
 suffix=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
@@ -29,7 +29,7 @@ made_net=
 pg=
 
 cleanup() {
-  [ -z "$pg" ] || docker rm -f "$pg" >/dev/null 2>&1 || true
+  [ -z "$pg" ] || docker rm -f -v "$pg" >/dev/null 2>&1 || true
   [ -z "$made_net" ] || docker network rm "$made_net" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -42,7 +42,7 @@ else
   made_net=$net
 fi
 
-pg=$(docker run -d --network "$net" --name "$name" -e POSTGRES_PASSWORD="$pw" "$PG_IMAGE")
+pg=$(live_pg_run "$pw" --network "$net" --name "$name")
 tries=0
 until docker exec "$pg" pg_isready -q -h 127.0.0.1 -U postgres; do
   tries=$((tries + 1))

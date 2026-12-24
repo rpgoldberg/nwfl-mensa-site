@@ -7,7 +7,7 @@
 // gives its bytes back at once. The connection closes with the answer: its closing says that the reader has
 // taken the end of the file. Each answer has its own bytes, read for that reader: nothing is shared or kept.
 import type { ServerResponse } from 'node:http';
-import { currentAnswer } from '../../server/answer.mjs';
+import { currentAnswer, headersOnly, readersConnection } from '../../server/answer.mjs';
 import { logEntry } from '../../server/log.mjs';
 
 const MIB = 1024 * 1024;
@@ -74,7 +74,7 @@ export async function pdfAnswer(file: { size: number; body: ReadableStream<Uint8
   const answer = currentAnswer();
   const ok = (content: ReadableStream<Uint8Array> | null) => new Response(content, { status: 200, headers });
   const letGo = () => body.cancel().catch(() => undefined);
-  if (answer?.req.method === 'HEAD') {
+  if (answer && headersOnly(answer)) {
     await letGo();
     return ok(null);
   }
@@ -84,7 +84,7 @@ export async function pdfAnswer(file: { size: number; body: ReadableStream<Uint8
     return undefined;
   }
 
-  const socket = answer?.req.socket;
+  const socket = answer && readersConnection(answer);
   const source = body.getReader();
   let bytes: Buffer<ArrayBuffer> | undefined;
   let over = false;

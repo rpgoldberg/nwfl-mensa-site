@@ -1,6 +1,6 @@
 // ============================================================================
 // LINKS: an issue's approved links, as both loaders read and store them (the
-// issue loader's nwfl-issue/2, load.ts, and the links command's nwfl-links/1,
+// issue loader's bundle, load.ts, and the links command's nwfl-links/1,
 // attach.ts). The checker (apps/linkcheck) writes the list off-cluster and
 // The editor approves it by its hash; the server never reads a link from a PDF.
 //

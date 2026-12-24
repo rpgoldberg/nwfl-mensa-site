@@ -49,6 +49,8 @@ import { calendarSource } from '../events/service.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import { type PrintedBox, proofOrder } from '../render/proof.js';
 import { EDITION_SELECT, EDITOR_OFFICE, type EditionRow, editionMessages } from './editions.js';
+import { KIND_NAMES } from './enums.js';
+import { LISTED_KIND, LISTED_KINDS } from './readable.js';
 import { officerItem } from './workflow.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -86,8 +88,9 @@ const MAX_PLACES = 500;
 const PICKED = `SELECT i.id FROM content_item i
      LEFT JOIN content_version l ON l.id = i.live_version_id
      LEFT JOIN content_version w ON w.id = i.working_version_id
-   WHERE (i.state = 'published' AND l.target_newsletter AND l.edition_id = $1)
-      OR (w.status IN ('ready', 'cleared') AND w.edition_id = $1)`;
+   WHERE ${LISTED_KIND}
+     AND ((i.state = 'published' AND l.target_newsletter AND l.edition_id = $1)
+       OR (w.status IN ('ready', 'cleared') AND w.edition_id = $1))`;
 
 /** A place as stored. */
 interface PlaceRow {
@@ -166,6 +169,8 @@ export async function piecesOf(client: TxClient, caller: Caller, rows: readonly 
   let hidden = 0;
   for (const row of rows) {
     const item = await officerItem(client, row.item_id, caller);
+    // A kind no issue prints (readable.ts), whatever row names it.
+    if (item !== undefined && !(LISTED_KINDS as readonly string[]).includes(KIND_NAMES.get(item.kind) as string)) continue;
     if (item === undefined) {
       hidden += 1;
       continue;

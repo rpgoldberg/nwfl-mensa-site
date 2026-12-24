@@ -8,7 +8,7 @@ const ISS = 'https://login.nwflorida.us/application/o/nwfl-site/';
 
 describe('readAuthConfig', () => {
   it('accepts no client at all when nothing is set: every token is then refused', () => {
-    expect(readAuthConfig({})).toEqual({ clients: [], edgeClientIds: DEFAULT_EDGE_CLIENT_IDS, groupPrefix: 'nwfl-', officerVerify: null });
+    expect(readAuthConfig({})).toEqual({ clients: [], edgeClientIds: DEFAULT_EDGE_CLIENT_IDS, groupPrefix: 'nwfl-', officerVerify: null, checkIdRequired: false });
   });
 
   // OFFICER-VERIFY: the switch rolls dark. Unset, empty or off is off; on is on, with the chapter's own local
@@ -25,6 +25,14 @@ describe('readAuthConfig', () => {
 
   it.each(['ON', 'true', '1', ' on', 'yes'])('refuses to start on OFFICER_VERIFY=%j', (value) => {
     expect(() => readAuthConfig({ OFFICER_VERIFY: value, CHAPTER_GROUP_NAME: 'Northwest Florida Mensa' })).toThrow(/OFFICER_VERIFY must be on or off/);
+  });
+
+  it.each([[undefined, false], ['', false], ['off', false], ['on', true]])('reads CHECK_ID_REQUIRED=%j as %j', (value, on) => {
+    expect(readAuthConfig(value === undefined ? {} : { CHECK_ID_REQUIRED: value }).checkIdRequired).toBe(on);
+  });
+
+  it.each(['ON', 'true', '1', ' on', 'yes'])('refuses to start on CHECK_ID_REQUIRED=%j', (value) => {
+    expect(() => readAuthConfig({ CHECK_ID_REQUIRED: value })).toThrow(/CHECK_ID_REQUIRED must be on or off/);
   });
 
   // OFFICER-VERIFY: the chapter's own local group name, which tells a chapter member from a guest; switched on only.

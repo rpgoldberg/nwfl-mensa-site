@@ -118,11 +118,14 @@ describe.skipIf(!live)('PDF store and regeneration (0015)', () => {
       expect(await asApp('00000000-0000-0000-0000-000000000000', original)).toMatch(/^22023: no such file/);
     });
 
-    it('is stored by the item writer, once, audited, and queues the file', async () => {
-      await storeOriginal(pool, { fileId: file, bytes: original, ...AUTHOR, trace: 'a'.repeat(32) });
+    it('is stored by an officer, once, audited, and queues the file', async () => {
+      const put = `SELECT pdf_original_put($1, $2, $3, $4, NULL)`;
+      expect(await sqlstate(pool as unknown as pg.Client, put, [file, original, AUTHOR.sub, AUTHOR.groups])).toBe('42501');
+      expect(await sqlstate(pool as unknown as pg.Client, put, [file, original, 'system:issue-loader', []])).toBe('42501');
+      await storeOriginal(pool, { fileId: file, bytes: original, ...OFFICER, trace: 'a'.repeat(32) });
       await expect(storeOriginal(pool, { fileId: file, bytes: original, ...OFFICER })).rejects.toMatchObject({ code: '23505' });
       const audit = await q<{ actor_sub: string }>(`SELECT actor_sub FROM audit_event WHERE action = 'pdf_original_store' AND subject_id = $1`, [file]);
-      expect(audit.rows.map((row) => row.actor_sub)).toEqual([AUTHOR.sub]);
+      expect(audit.rows.map((row) => row.actor_sub)).toEqual([OFFICER.sub]);
       expect(await queued(file)).toBe(1);
     });
   });

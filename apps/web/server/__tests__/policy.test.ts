@@ -343,3 +343,35 @@ describe('PUBLISH-TRUTH P3 and B1: /minutes, /finances and Home differ by reader
     }
   });
 });
+
+// A public picture alone keeps its minute in a signed-in reader's own browser; everything near it stays unstored.
+describe('a picture for everyone, asked for by a signed-in reader', () => {
+  const PICTURE = '/pictures/0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20/1024';
+  const RULE = 'private, max-age=60, stale-while-revalidate=60';
+  const asked = { path: PICTURE, cookieHeader: `${SESSION_COOKIE}=abc`, status: 200, setsCookie: false, handler: RULE };
+
+  it('is kept a minute by their browser and by no one between, also as a 304 and without a session', () => {
+    for (const r of [asked, { ...asked, status: 304 }, { ...asked, path: PICTURE.replace('1024', '1024-jpeg') }, { ...asked, cookieHeader: undefined }]) expect(cacheControl(r)).toBe(RULE);
+    expect(cdnCacheControl(RULE)).toBe('no-store');
+  });
+
+  it.each([
+    ['any other rule of the handler', { handler: 'private, no-store' }],
+    ['a longer time', { handler: 'private, max-age=600' }],
+    ['no rule of the handler', { handler: undefined }],
+    ['another status', { status: 206 }],
+    ['an answer that sets a cookie', { setsCookie: true }],
+    ['another address', { path: '/account' }],
+    ['a longer address', { path: `${PICTURE}/x` }],
+    ['an address written another way', { path: PICTURE.replace('pictures', 'p%69ctures') }],
+    ['a name that is no id', { path: '/pictures/x/1024' }],
+    ['another size', { path: PICTURE.replace('1024', '2048') }],
+  ])('is not for %s', (_what, change) => {
+    expect(cacheControl({ ...asked, ...change })).toBe('private, no-store');
+  });
+
+  it('is not for an error', () => {
+    expect(cacheControl({ ...asked, status: 404 })).toBe('private, no-store');
+    expect(cacheControl({ ...asked, cookieHeader: undefined, status: 404, handler: undefined })).toBe('no-store');
+  });
+});

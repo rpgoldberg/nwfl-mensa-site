@@ -21,6 +21,7 @@ import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_
 import { as, content, freezeChecked, tokenFor } from './api';
 import { UUID, marker, person } from './helpers';
 import { EDITOR_REAL } from './servers';
+import { largestText } from '../words';
 
 type PdfJs = typeof import('pdfjs-dist/legacy/build/pdf.mjs');
 let pdfjs: Promise<PdfJs> | undefined;
@@ -184,6 +185,7 @@ test('the proof page is accessible: axe 0, 18 px text, 44 px targets, no sideway
   const editor = await person(browser, 'editor');
   const p = editor.page;
   const path = `${ISSUES}/${ids['e']}/proof/${ids['members']}`;
+  expect.soft(await largestText(p, path)).toEqual([]);
   const controls: string[][] = [];
   for (const width of [360, 1280]) {
     await p.setViewportSize({ width, height: 900 });

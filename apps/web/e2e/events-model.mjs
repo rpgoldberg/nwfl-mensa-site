@@ -16,6 +16,7 @@ import { timestampDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { randomUUID } from 'node:crypto';
 import { Area, EventOccurrenceSchema, EventSeriesSchema, EventVisibility, OccurrenceStatus } from '../src/gen/nwfl/mensa/v1/event_pb.js';
+import { once } from './new-id.mjs';
 
 /** @typedef {import('../src/gen/nwfl/mensa/v1/event_pb.js').EventOccurrence} EventOccurrence */
 /** @typedef {'public' | 'members' | 'officers'} Audience */
@@ -193,7 +194,7 @@ export function createEventModel({ offices, base, series, venues, now = () => ne
    * (or the Admin), a slug no other series has (db/errors.ts ALREADY_EXISTS); without `active` it keeps its own.
    * @param {Caller} caller @param {import('../src/gen/nwfl/mensa/v1/event_pb.js').EventSeries | undefined} s @param {boolean | undefined} active
    */
-  const saveSeries = (caller, s, active) => {
+  const saveSeries = (caller, s, active, newId = String(randomUUID())) => {
     if (s === undefined) throw invalid('series is required');
     if (!/^FREQ=(WEEKLY|MONTHLY)(;(INTERVAL|BYDAY|BYMONTHDAY|COUNT|UNTIL)=[A-Z0-9,+-]+)*$/.test(s.recurrence)) throw invalid('recurrence: unsupported');
     if (s.startsOn === undefined) throw invalid('starts_on is required');
@@ -203,14 +204,14 @@ export function createEventModel({ offices, base, series, venues, now = () => ne
     if (old !== undefined) requireOwner(caller, old.hostOfficeId);
     requireOwner(caller, s.hostOfficeId);
     if ([...seriesById.values()].some((o) => o.slug === s.slug && o.id !== s.id)) throw new ConnectError('already exists', Code.AlreadyExists);
-    const id = s.id === '' ? randomUUID() : s.id;
+    const id = s.id === '' ? newId : s.id;
     const row = { ...clone(EventSeriesSchema, s), id, active: active ?? (old === undefined ? true : old.active !== false) };
     seriesById.set(id, row);
     return create(EventSeriesSchema, row);
   };
 
-  /** SaveOccurrence, as events/writes.ts answers it. @param {Caller} caller @param {EventOccurrence} occurrence @param {boolean} decidedLater */
-  const save = (caller, occurrence, decidedLater) => {
+  /** SaveOccurrence, as events/writes.ts answers it. @param {Caller} caller @param {EventOccurrence} occurrence @param {boolean} decidedLater @param {string} [newId] */
+  const save = (caller, occurrence, decidedLater, newId = String(randomUUID())) => {
     const id = occurrence.id;
     const match = id === '' ? null : OCCURRENCE_ID.exec(id);
     if (id !== '' && match === null) throw invalid('malformed occurrence id');
@@ -246,7 +247,7 @@ export function createEventModel({ offices, base, series, venues, now = () => ne
     if (endsAt !== undefined && timestampDate(endsAt).getTime() <= timestampDate(startsAt).getTime()) throw notAllowedValue();
 
     const row = create(EventOccurrenceSchema, {
-      id: hit !== undefined ? hit.row.id : seriesId !== null || id === '' ? randomUUID() : id,
+      id: hit !== undefined ? hit.row.id : id === '' ? newId : seriesId !== null ? randomUUID() : id,
       seriesId: seriesId ?? '',
       title: title !== '' ? title : (own?.title ?? ''),
       startsAt,
@@ -297,13 +298,17 @@ export function createEventModel({ offices, base, series, venues, now = () => ne
       saveSeries: async (req, ctx) => {
         const caller = await callerOf(ctx);
         if (caller === undefined) throw new ConnectError('sign in first', Code.Unauthenticated);
-        return { series: saveSeries(caller, req.series, req.active) };
+        const { series, active } = req;
+        const { is, already } = once('series', req.newId, caller.sub, series?.title ?? '', (id) => saveSeries(caller, series, active, id), (id) => create(EventSeriesSchema, /** @type {any} */ (seriesById.get(id))));
+        return { series: is, already };
       },
       saveOccurrence: async (req, ctx) => {
         const caller = await callerOf(ctx);
         if (caller === undefined) throw new ConnectError('sign in first', Code.Unauthenticated);
         if (req.occurrence === undefined) throw invalid('occurrence is required');
-        return { occurrence: save(caller, req.occurrence, req.venueDecidedLater) };
+        const { occurrence } = req;
+        const { is, already } = once('event', req.newId, caller.sub, occurrence.title, (id) => save(caller, occurrence, req.venueDecidedLater, id), (id) => /** @type {EventOccurrence} */ (get(id, 'officers')));
+        return { occurrence: is, already };
       },
     }),
   };

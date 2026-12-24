@@ -11,10 +11,10 @@
  * public/ and Astro's build. Pinned to src/pages and public/ by log-path.test.ts.
  */
 export const ROUTE_WORDS = new Set([
-  '404', '500', '500.html', 'about', 'account', 'approval-rules', 'approvals', 'auth', 'autosave', 'calendar',
+  '404', '500', '500.html', 'about', 'account', 'add', 'approval-rules', 'approvals', 'auth', 'autosave', 'calendar',
   'calendar.ics', 'callback', 'choices', 'documents', 'download', 'event', 'events', 'events.ics', 'figures', 'finals', 'finances', 'freeze', 'gone', 'governance',
   'healthz', 'help', 'home-screen', 'issues', 'join', 'keep', 'layout', 'member-records', 'membership', 'minutes', 'more', 'new', 'news', 'newsletter',
-  'officer-area', 'officers', 'out', 'prefs', 'preview', 'privacy', 'proof', 'publish', 'read', 'robots.txt', 'search',
+  'officer-area', 'officers', 'out', 'pictures', 'prefs', 'preview', 'privacy', 'proof', 'publish', 'read', 'robots.txt', 'rule', 'search',
   'series', 'sign', 'sign-in', 'sign-out', 'sign-ups', 'signed-out', 'sitemap.xml', 'take-down', 'tick', 'treasurer',
   '_astro', 'fonts', 'icons', 'licences', 'manifest.webmanifest', 'scripts',
   'nwfl.mensa.v1.LinkCheckService', 'nwfl.mensa.v1.NewsletterService',
@@ -22,9 +22,9 @@ export const ROUTE_WORDS = new Set([
 
 /**
  * The id each [param] route of src/pages takes, pinned to src/pages by log-path.test.ts so a new one is
- * decided on: uuid, occurrence (a UUID or <uuid>_<date>) or link (a leaving link's opaque id). A UUID and
- * an occurrence are kept anywhere (never masked); a link id only on its own route, on an answer that
- * found it (2xx, 3xx).
+ * decided on: uuid, occurrence (a UUID or <uuid>_<date>), link (a leaving link's opaque id) or year
+ * (four digits, from 19 or 20). A UUID and an occurrence are kept anywhere (never masked); a link id and
+ * a year only on their own route, on an answer that found it (2xx, 3xx).
  */
 export const PARAM_ROUTES = Object.freeze({
   '/documents/[id].pdf': 'uuid',
@@ -55,9 +55,19 @@ export const PARAM_ROUTES = Object.freeze({
   '/officer-area/figures/[id]/treasurer': 'uuid',
   '/officer-area/figures/[id]/membership': 'uuid',
   '/officer-area/news/[id]': 'uuid',
+  '/officer-area/pictures/[id]': 'uuid',
+  '/officer-area/pictures/[id]/[picture]': 'uuid',
+  '/officer-area/pictures/[id]/[picture]/[size]': 'uuid',
+  '/officer-area/pictures/take-down/[picture]': 'uuid',
+  '/officer-area/pictures/[id]/add': 'uuid',
+  '/officer-area/pictures/[id]/preview': 'uuid',
   '/officer-area/news/[id]/autosave': 'uuid',
   '/officer-area/news/[id]/preview': 'uuid',
+  // The newsletter's issues of one year.
+  '/news/[year]': 'year',
   '/out/[id]': 'link',
+  // Its size is one of four words of the site's own (PICTURE_SIZE), kept there and nowhere else.
+  '/pictures/[id]/[size]': 'uuid',
   '/read/[id]': 'uuid',
 });
 
@@ -70,6 +80,8 @@ const ID = new RegExp(`^${UUID}(?:_(?:19|20)\\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[
 const UUIDS = new RegExp(`(${UUID})`, 'i');
 /** A leaving link's id (src/lib/out.ts LINK_ID). */
 const LINK_ID = /^[a-z2-7]{26}$/;
+/** A year on its own route: /news/2015. */
+const YEAR_PATH = /^\/news\/(?:19|20)[0-9]{2}$/;
 const LINK_ROUTES = Object.entries(PARAM_ROUTES)
   .filter(([, shape]) => shape === 'link')
   .map(([route]) => route.split('/'));
@@ -77,6 +89,9 @@ const LINK_ROUTES = Object.entries(PARAM_ROUTES)
 /** The folders of the site's own files, kept by name on an answer that served one. */
 const FILE_FOLDERS = new Set(['_astro', 'fonts', 'icons', 'licences', 'scripts']);
 const FILE_NAME = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:css|js|mjs|map|woff2?|png|svg|ico|webp|avif|jpe?g|txt)$/;
+
+/** A picture's size, after its id. */
+const PICTURE_SIZE = /^(?:512|1024|1600|1024-jpeg)$/;
 
 const MASK = '*';
 /** The longest path a line holds (SIGNIN-SLOW); a longer one is cut, and the line says so. */
@@ -103,12 +118,12 @@ function decoded(segment) {
 }
 
 /**
- * A segment that is no word of ours: its ids kept, the rest masked.
+ * A segment that is no word of ours: its ids kept, and a dot segment (sentPath), the rest masked.
  *
  * @param {string} segment decoded
  */
 function idsOnly(segment) {
-  if (ID.test(segment)) return segment;
+  if (ID.test(segment) || segment === '.' || segment === '..') return segment;
   return segment
     .split(UUIDS)
     .map((part, i) => (i % 2 === 1 ? part : part === '' ? '' : MASK))
@@ -154,6 +169,8 @@ export function accessPath(pathname, status, oldKey) {
         if (segment === undefined) return idsOnly(raw);
         if (ROUTE_WORDS.has(segment)) return segment;
         if (served && segments.length === 3 && i === 2 && FILE_FOLDERS.has(String(segments[1])) && FILE_NAME.test(segment) && !/\d{5}/.test(segment)) return segment;
+        if (segments.length === 4 && i === 3 && segments[1] === 'pictures' && PICTURE_SIZE.test(segment)) return segment;
+        if (found && i === 2 && YEAR_PATH.test(original)) return segment;
         if (found && LINK_ID.test(segment) && linkPosition(segments, i)) return segment;
         return idsOnly(segment);
       })
@@ -161,4 +178,20 @@ export function accessPath(pathname, status, oldKey) {
   const cut = masked.length > ACCESS_PATH_MAX;
   const path = cut ? masked.slice(0, ACCESS_PATH_MAX) : masked;
   return { path, ...(noRoute || path !== original ? { path_len: original.length } : {}), ...(cut ? { path_cut: true } : {}) };
+}
+
+/**
+ * What the line adds when the request's path, as it was sent, is not the one the URL resolved it to (a dot
+ * segment, "/x/../news"): `sent`, masked and cut as `path` is. Nothing when the two read the same, or for a
+ * target that is no path on this site.
+ *
+ * @param {string} target the request target as it came in
+ * @param {string} pathname the path the URL read from it
+ * @param {number | undefined} status
+ * @returns {{ sent?: string }}
+ */
+export function sentPath(target, pathname, status) {
+  if (!target.startsWith('/') || logPath(target) === logPath(pathname)) return {};
+  const sent = accessPath(target, status).path;
+  return sent === accessPath(pathname, status).path ? {} : { sent };
 }

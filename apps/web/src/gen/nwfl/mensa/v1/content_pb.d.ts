@@ -669,6 +669,23 @@ export declare type ContentItem = Message<"nwfl.mensa.v1.ContentItem"> & {
    * @generated from field: google.protobuf.Timestamp last_changed_at = 9;
    */
   lastChangedAt?: Timestamp | undefined;
+
+  /**
+   * Of a loaded newsletter issue, or an extra of one: the first month it covers,
+   * "2015-03", as the issue loader recorded it, whatever the title says since.
+   * Set only by ListPublishedItems in PUBLISHED_ITEM_ORDER_ISSUE_DATE; empty on
+   * any other item.
+   *
+   * @generated from field: string issue_month = 10;
+   */
+  issueMonth: string;
+
+  /**
+   * The item is an extra of that month, such as a flyer, not the issue itself.
+   *
+   * @generated from field: bool issue_extra = 11;
+   */
+  issueExtra: boolean;
 };
 
 /**
@@ -757,6 +774,25 @@ export declare type ListPublishedItemsRequest = Message<"nwfl.mensa.v1.ListPubli
    * @generated from field: string page_token = 4;
    */
   pageToken: string;
+
+  /**
+   * @generated from field: nwfl.mensa.v1.PublishedItemOrder order = 5;
+   */
+  order: PublishedItemOrder;
+
+  /**
+   * Only the newsletter's loaded issues, and their extras, whose first month is
+   * in these years, both included; 0 leaves that end open, and both 0 (the
+   * default) name no issue and leave nothing out. From 1 to 9999.
+   *
+   * @generated from field: int32 issue_year_from = 6;
+   */
+  issueYearFrom: number;
+
+  /**
+   * @generated from field: int32 issue_year_to = 7;
+   */
+  issueYearTo: number;
 };
 
 /**
@@ -917,6 +953,38 @@ export declare type ListWorkingItemsRequest = Message<"nwfl.mensa.v1.ListWorking
    * @generated from field: repeated nwfl.mensa.v1.VersionStatus version_statuses = 4;
    */
   versionStatuses: VersionStatus[];
+
+  /**
+   * One of the officers' two lists. With it, and neither states nor
+   * version_statuses, items of every state are listed: being written,
+   * published and taken down. An issue the loader replaced by a newer copy is
+   * in neither.
+   *
+   * @generated from field: nwfl.mensa.v1.WorkingItemList list = 5;
+   */
+  list: WorkingItemList;
+
+  /**
+   * Only the items of active offices the caller may write for: the ones they
+   * hold, or every one for the Admin.
+   *
+   * @generated from field: bool mine = 6;
+   */
+  mine: boolean;
+
+  /**
+   * 0 lists everything in one answer; at most 100.
+   *
+   * @generated from field: int32 page_size = 7;
+   */
+  pageSize: number;
+
+  /**
+   * 1-based; 0 is the first. Read only with a page_size.
+   *
+   * @generated from field: int32 page = 8;
+   */
+  page: number;
 };
 
 /**
@@ -933,6 +1001,21 @@ export declare type ListWorkingItemsResponse = Message<"nwfl.mensa.v1.ListWorkin
    * @generated from field: repeated nwfl.mensa.v1.ContentItem items = 1;
    */
   items: ContentItem[];
+
+  /**
+   * How many of the items the request names this caller is given, on every page together; set only with a list.
+   *
+   * @generated from field: int32 total = 2;
+   */
+  total: number;
+
+  /**
+   * The list answered. Unspecified from an API that does not know the lists:
+   * it read states and version_statuses alone.
+   *
+   * @generated from field: nwfl.mensa.v1.WorkingItemList list = 3;
+   */
+  list: WorkingItemList;
 };
 
 /**
@@ -1003,6 +1086,16 @@ export declare type CreateItemRequest = Message<"nwfl.mensa.v1.CreateItemRequest
    * @generated from field: string on_behalf_of = 5;
    */
   onBehalfOf: string;
+
+  /**
+   * The id the item gets, a version 4 UUID made by the page that
+   * holds the form. Sent again with the same id, nothing is written and the
+   * answer is what is stored (already). An id in use that is not the caller's
+   * own is FAILED_PRECONDITION. Empty: the database gives one.
+   *
+   * @generated from field: string new_id = 6;
+   */
+  newId: string;
 };
 
 /**
@@ -1019,6 +1112,13 @@ export declare type CreateItemResponse = Message<"nwfl.mensa.v1.CreateItemRespon
    * @generated from field: nwfl.mensa.v1.ContentItem item = 1;
    */
   item?: ContentItem | undefined;
+
+  /**
+   * The id of new_id was used by this caller before: nothing was written now.
+   *
+   * @generated from field: bool already = 2;
+   */
+  already: boolean;
 };
 
 /**
@@ -4556,6 +4656,13 @@ export enum ContentKind {
    * @generated from enum value: CONTENT_KIND_PAGE = 7;
    */
   PAGE = 7,
+
+  /**
+   * Event pictures: 1 to 20 pictures approved together. Its body stays empty.
+   *
+   * @generated from enum value: CONTENT_KIND_PICTURE_SET = 8;
+   */
+  PICTURE_SET = 8,
 }
 
 /**
@@ -4744,6 +4851,64 @@ export enum FileRole {
  * Describes the enum nwfl.mensa.v1.FileRole.
  */
 export declare const FileRoleSchema: GenEnum<FileRole>;
+
+/**
+ * @generated from enum nwfl.mensa.v1.PublishedItemOrder
+ */
+export enum PublishedItemOrder {
+  /**
+   * The latest published first.
+   *
+   * @generated from enum value: PUBLISHED_ITEM_ORDER_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The newsletter's loaded issues first, newest issue first by the month each
+   * is of (an older issue is loaded long after it was printed); then the rest,
+   * the latest published first. A page token is good for its own order only.
+   *
+   * @generated from enum value: PUBLISHED_ITEM_ORDER_ISSUE_DATE = 1;
+   */
+  ISSUE_DATE = 1,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.PublishedItemOrder.
+ */
+export declare const PublishedItemOrderSchema: GenEnum<PublishedItemOrder>;
+
+/**
+ * @generated from enum nwfl.mensa.v1.WorkingItemList
+ */
+export enum WorkingItemList {
+  /**
+   * Whatever states and version_statuses name.
+   *
+   * @generated from enum value: WORKING_ITEM_LIST_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Everything but the newsletter's loaded issues, and an issue only while a
+   * change to it is being written. Newest change first.
+   *
+   * @generated from enum value: WORKING_ITEM_LIST_NEWS = 1;
+   */
+  NEWS = 1,
+
+  /**
+   * The newsletter's loaded issues, newest issue first by the month it is of.
+   *
+   * @generated from enum value: WORKING_ITEM_LIST_ISSUES = 2;
+   */
+  ISSUES = 2,
+}
+
+/**
+ * Describes the enum nwfl.mensa.v1.WorkingItemList.
+ */
+export declare const WorkingItemListSchema: GenEnum<WorkingItemList>;
 
 /**
  * The link checker's latest verdict on a link (L-ITEM); unspecified until it

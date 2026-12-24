@@ -78,6 +78,20 @@ describe('newSession (R10)', () => {
     expect(newSession(claims(['nwfl-members']), NOW)).toMatchObject({ exp: NOW + 14 * 86400, sliding: true });
   });
 
+  // Whoever holds an officer's power, in the officers group or not. Who counts as an officer elsewhere is unchanged.
+  it.each(['nwfl-admin', 'nwfl-webmaster', 'nwfl-membership-approvers', 'nwfl-office-membership'])('gives %s alone 8 hours too, never renewed, at sign-in and on every read', (group) => {
+    const s = newSession(claims(['nwfl-members', group]), NOW);
+    expect(s).toMatchObject({ exp: NOW + 8 * 3600, sliding: false, officer: false });
+    const store = new TokenStore<object>();
+    store.put(s.sid, {}, NOW + 14 * 86400);
+    const read = (session: typeof s, at: number) => readSession(`${SESSION_COOKIE}=${sealValue(session, key, SESSION_COOKIE)}`, key, at, store);
+    expect(read(s, NOW + 8 * 3600 - 1)?.sid).toBe(s.sid);
+    // One sealed as a member's, before this rule: it ends 8 hours after its sign-in.
+    const older = { ...s, exp: NOW + 14 * 86400, sliding: true };
+    expect(read(older, NOW + 1)).toBeUndefined();
+    expect(read({ ...older, exp: NOW + 9 * 3600 }, NOW + 8 * 3600)).toBeUndefined();
+  });
+
   it('a new sign-in is a new session id (rotation)', () => {
     expect(newSession(claims([]), NOW).sid).not.toBe(newSession(claims([]), NOW).sid);
   });

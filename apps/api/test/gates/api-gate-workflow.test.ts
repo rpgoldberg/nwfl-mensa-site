@@ -161,16 +161,23 @@ describe(`the ${GATE_CHECK} workflow, the required check that runs the gate test
     expect(workflowProblems(changed((w) => delete w['defaults']))).toEqual(['every step must run in apps/api (defaults.run.working-directory)']);
   });
 
-  it('is the only check run of that name in any workflow', () => {
-    const reporters = readdirSync(WORKFLOWS)
+  /** Every job in any workflow whose check run has this name, as file:job. */
+  const reporters = (name: string): string[] =>
+    readdirSync(WORKFLOWS)
       .filter((file) => /\.ya?ml$/.test(file))
       .flatMap((file) => {
         const jobs = (parse(readFileSync(path.join(WORKFLOWS, file), 'utf8')) as Map)['jobs'];
         return Object.entries(isMap(jobs) ? jobs : {})
-          .filter(([key, job]) => (isMap(job) && typeof job['name'] === 'string' ? job['name'] : key) === GATE_CHECK)
+          .filter(([key, job]) => (isMap(job) && typeof job['name'] === 'string' ? job['name'] : key) === name)
           .map(([key]) => `${file}:${key}`);
       });
-    expect(reporters).toEqual([`api-gate.yml:${GATE_CHECK}`]);
+
+  it('is the only check run of that name in any workflow', () => {
+    expect(reporters(GATE_CHECK)).toEqual([`api-gate.yml:${GATE_CHECK}`]);
+  });
+
+  it('the API suite is the only check run of its name too, so a ruleset can require it', () => {
+    expect(reporters('Lint, typecheck, test')).toEqual(['api.yml:test']);
   });
 
   it('runs gate tests that are where it looks for them', () => {

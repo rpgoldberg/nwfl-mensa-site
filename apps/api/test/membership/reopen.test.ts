@@ -9,6 +9,7 @@ import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import { MemberStatus, MembershipService, Verification } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { type Api, MEMBER, OFFICER, PEOPLE, as, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
+import { accountId } from '../helpers/standing.js';
 
 /** The shared people, plus a membership approver without the seat and the seat without the approvers group. */
 const MORE: Record<string, VerifiedToken> = {
@@ -18,7 +19,7 @@ const MORE: Record<string, VerifiedToken> = {
   'redo2-token': { client: 'site', subject: 'sub-redo2', groups: ['nwfl-users'], scopes: [], name: 'Sawyer Sample', email: 'sawyer@example.org' },
   'redo3-token': { client: 'site', subject: 'sub-redo3', groups: ['nwfl-users'], scopes: [], name: 'Emery Placeholder', email: 'emery@example.org' },
   'redo4-token': { client: 'site', subject: 'sub-redo4', groups: ['nwfl-users'], scopes: [], name: 'Finley Example', email: 'finley@example.org' },
-  'redo5-token': { client: 'site', subject: 'sub-redo5', groups: ['nwfl-users'], scopes: [], name: 'Hayden Sample', email: 'hayden@example.org' },
+  'redo5-token': { client: 'site', subject: accountId('sub-redo5'), groups: ['nwfl-users'], scopes: [], name: 'Hayden Sample', email: 'hayden@example.org' },
 };
 const verifier: TokenVerifier = {
   verify: (token) => {
@@ -157,7 +158,7 @@ describe.skipIf(!live)('MembershipService: reopening a rejected sign-up (REOPEN)
   });
 
   it('refuses a sign-up that is not rejected, a second reopening, one whose account is no longer closed, and one\'s own', async () => {
-    const pending = (await membership.submitSignup({ lastName: LAST, membershipNumber: NUMBER }, tok('redo4-token'))).requestId;
+    const pending = (await membership.submitSignup({ lastName: LAST, membershipNumber: `4${NUMBER}` }, tok('redo4-token'))).requestId;
     // In the handler's own words: not the closed-account check, which a pending or approved account also fails.
     await expect(membership.reopenSignup({ requestId: pending }, APPROVER)).rejects.toMatchObject({ code: Code.FailedPrecondition, rawMessage: 'only a rejected sign-up is reopened, and only once' });
     await membership.approveSignup({ requestId: pending }, ADMIN);
@@ -167,7 +168,7 @@ describe.skipIf(!live)('MembershipService: reopening a rejected sign-up (REOPEN)
     const rejected = await turnedDown('redo5-token');
     await membership.reopenSignup({ requestId: rejected }, APPROVER);
     await expect(membership.reopenSignup({ requestId: rejected }, ADMIN)).rejects.toMatchObject({ code: Code.FailedPrecondition, rawMessage: 'only a rejected sign-up is reopened, and only once' });
-    expect((await rows('sub-redo5'))[0]).toMatchObject({ reopened_by_sub: 'sub-approver' });
+    expect((await rows(accountId('sub-redo5')))[0]).toMatchObject({ reopened_by_sub: 'sub-approver' });
     expect((await audits(rejected)).filter((a) => a.action === 'reopen')).toHaveLength(1);
 
     // Rejected while the account was no longer waiting (a member already, as the W-SIGNUP race leaves it): the
@@ -265,11 +266,11 @@ describe.skipIf(!live)('MembershipService: reopening a rejected sign-up (REOPEN)
     });
 
     it('grants affiliate standing on the open sign-up, never the reopened one', async () => {
-      const again = await membership.submitSignup({ lastName: LAST, membershipNumber: NUMBER }, tok('redo5-token'));
+      const again = await membership.submitSignup({ lastName: LAST, membershipNumber: `5${NUMBER}` }, tok('redo5-token'));
       await api.pool.query(`UPDATE signup_request SET verification = 'verified_other_group', verified_on = '2026-10-21' WHERE id = $1`, [again.requestId]);
-      const { account } = await membership.grantAffiliate({ subject: 'sub-redo5' }, ADMIN);
+      const { account } = await membership.grantAffiliate({ subject: accountId('sub-redo5') }, ADMIN);
       expect(account).toMatchObject({ status: MemberStatus.AFFILIATE, verifiedOn: { year: 2026, month: 10, day: 21 } });
-      expect((await rows('sub-redo5')).map((r) => [r.decision, r.reopened])).toEqual([
+      expect((await rows(accountId('sub-redo5'))).map((r) => [r.decision, r.reopened])).toEqual([
         ['rejected', true],
         ['approved', false],
       ]);

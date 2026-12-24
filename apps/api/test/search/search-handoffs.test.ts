@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto';
 import { type Client } from '@connectrpc/connect';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ContentKind, ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { type SearchResponse, SearchService } from '../../src/gen/nwfl/mensa/v1/search_pb.js';
 import { TEXT_ENGINE, recordItems } from '../../src/ledger/ledger.js';
@@ -25,7 +25,7 @@ import { type Texter, indexFile, indexSweeper } from '../../src/search/pages.js'
 import { parseQuery } from '../../src/search/query.js';
 import { type SearchRow, searchSql } from '../../src/search/sql.js';
 import { TEXT_VERSION } from '../../src/search/text.js';
-import { type Api, MEMBER, OFFICER, as, dump, insertId, startApi } from '../helpers/api.js';
+import { type Api, MEMBER, OFFICER, as, dumpSteady, insertId, startApi } from '../helpers/api.js';
 import { paragraph, publishItem, text } from '../helpers/content.js';
 import { live, url, urlFor } from '../helpers/pg.js';
 import { pagesPdf } from './synthetic.js';
@@ -41,7 +41,7 @@ type Who = { headers?: Record<string, string> };
 const pagesOf = (response: SearchResponse): Array<[string, number]> =>
   response.hits.flatMap((hit) => (hit.hit.case === 'issuePage' ? [[hit.hit.value.fileId, hit.hit.value.page] as [string, number]] : []));
 const slugsOf = (response: SearchResponse): string[] => response.hits.flatMap((hit) => (hit.hit.case === 'newsItem' ? [hit.hit.value.slug] : []));
-const said = (response: SearchResponse): string => dump(response).replaceAll(SNIPPET_START, '').replaceAll(SNIPPET_STOP, '');
+const said = (response: SearchResponse): string => dumpSteady(response).replaceAll(SNIPPET_START, '').replaceAll(SNIPPET_STOP, '');
 
 describe.skipIf(!live)('SearchService.Search: the write side\'s handoffs, closed on the read side', () => {
   let api: Api;
@@ -377,6 +377,58 @@ describe.skipIf(!live)('SearchService.Search: the write side\'s handoffs, closed
       // With every copy of the file gone (as after a deploy, before the sweep makes them again), the mark is after any copy.
       await owner.query(`DELETE FROM pdf_copy WHERE file_id = $1`, [made.files['public']]);
       expect(await matched('public', 'kiln')).not.toContain(made.files['public']);
+    });
+
+    // The other way round: a mark that takes nothing from an audience must not take its hits either. Each mark here is later
+    // than the item's last re-record and than every copy of its files, as a mark that changes no copy always is.
+    describe('a mark that takes nothing from an audience leaves it every hit', () => {
+      let made: { itemId: string; files: Record<string, string> };
+      let count = 0;
+      const word = (): string => `luthier${'abcdefgh'[count]}`;
+
+      beforeEach(async () => {
+        count++;
+        const line = `The ${word()} opens the workshop. Send 14 Pebblewick Row or 850-555-0193.`;
+        made = await issue(`Handoff issue, ${word()}`, { public: [[line]], members: [[line]] }, line);
+        expect(await work()).toBeGreaterThanOrEqual(2);
+        await both();
+      });
+      /** Both audiences have the item and the page of the file they are given, in the statement and in the answer. */
+      const both = async (audiences: ReadonlyArray<'public' | 'members'> = ['public', 'members']): Promise<void> => {
+        for (const audience of audiences) {
+          const own = made.files[audience] as string;
+          expect((await matched(audience, word())).sort(), audience).toEqual([made.itemId, own].sort());
+          const response = await find(word(), audience === 'members' ? MEMBER : ANYONE);
+          expect(pagesOf(response), audience).toEqual([[own, 1]]);
+          expect(slugsOf(response), audience).toHaveLength(1);
+        }
+      };
+
+      it('one in a category the audience is shown', async () => {
+        await sqlMark(made.itemId, '850-555-0193', 'member_phone');
+        await work();
+        await both(['members']);
+        // The control: the public is not shown phones, and its item row waits for the re-record.
+        expect(await matched('public', word())).not.toContain(made.itemId);
+      });
+
+      it('one that was taken off again', async () => {
+        await sqlMark(made.itemId, '14 Pebblewick Row', 'member_address');
+        expect(await matched('members', word())).toEqual([]);
+        const mark = (await owner.query<{ id: string }>(`SELECT id FROM redaction_mark WHERE content_item_id = $1`, [made.itemId])).rows[0]!.id;
+        const removal = (await owner.query<{ id: string }>(`SELECT id FROM redaction_mark_propose_removal($1, $2, $3, NULL)`, [mark, STORER.sub, STORER.groups])).rows[0]!.id;
+        await owner.query(`SELECT redaction_mark_approve_removal($1, 'sub-second-officer', $2, NULL)`, [removal, STORER.groups]);
+        expect((await owner.query(`SELECT 1 FROM redaction_mark WHERE id = $1 AND status = 'removed'`, [mark])).rowCount).toBe(1);
+        await work();
+        await both();
+      });
+
+      it('one of another group', async () => {
+        await owner.query(`INSERT INTO tenant (id, name) VALUES ('elsewhere', 'Elsewhere Example') ON CONFLICT DO NOTHING`);
+        await owner.query(`INSERT INTO redaction_mark (tenant_id, content_item_id, field, quote, category, created_by_sub) VALUES ('elsewhere', $1, 'body', '14 Pebblewick Row', 'member_address', 'sub-officer')`, [made.itemId]);
+        await work();
+        await both();
+      });
     });
 
     // Challenge S3-2, S1. The app role writes no policy cell itself, but it may call the owner's definer

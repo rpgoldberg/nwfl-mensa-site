@@ -27,8 +27,10 @@ export interface Issue {
   pdf?: string;
   /** The members copy, /documents/<id>.pdf: only in a member's view of /news, when the API listed it for them (A14). */
   membersPdf?: string;
-  /** No copy is known to exist anywhere. */
-  missing?: boolean;
+  /** An extra of its month, never an issue of its own: what it is, "Flyer 2". */
+  extra?: string;
+  /** Loaded for members only: there is no public PDF, and only a member's view lists it. */
+  membersOnly?: true;
   source: ContentSource;
 }
 
@@ -90,29 +92,12 @@ export const newestFirst = (a: Issue, b: Issue) => b.period.localeCompare(a.peri
 /** The line under an issue's name: a live issue's summary as the API wrote it, else the bundled volume and number. */
 export function issueSummary(issue: Issue): string {
   if (issue.summary !== undefined) return issue.summary;
-  return issue.volume === undefined ? '' : `Volume ${issue.volume}, Number ${issue.number}`;
+  return [...(issue.volume === undefined ? [] : [`Volume ${issue.volume}`]), ...(issue.number === undefined ? [] : [`Number ${issue.number}`])].join(', ');
 }
 
 /** What /news lists: the live issues once there is one; until then the bundled sample, which the page says is one. */
 export function newsIssues(live: readonly Issue[], bundled: readonly Issue[]): { issues: readonly Issue[]; sample: boolean } {
   return live.length > 0 ? { issues: live, sample: false } : { issues: bundled, sample: true };
-}
-
-/** The newest issue we have a copy of. */
-export function currentIssue(issues: readonly Issue[]): Issue | undefined {
-  return issues.filter((i) => !i.missing).sort(newestFirst)[0];
-}
-
-/** Every other issue, by year, newest first; missing issues are listed too. */
-export function issuesByYear(issues: readonly Issue[]): [string, Issue[]][] {
-  const current = currentIssue(issues);
-  const years = new Map<string, Issue[]>();
-  for (const issue of [...issues].sort(newestFirst)) {
-    if (issue === current) continue;
-    const year = issue.period.slice(0, 4);
-    years.set(year, [...(years.get(year) ?? []), issue]);
-  }
-  return [...years];
 }
 
 export function balanced(p: FinancePeriod): boolean {

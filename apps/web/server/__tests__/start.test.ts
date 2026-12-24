@@ -66,11 +66,10 @@ describe('listenOptions', () => {
 });
 
 describe('loadPrerendered', () => {
-  it("maps each built page's clean path, and its .html path, to its HTML", async () => {
+  it("maps each built page's one address to its HTML", async () => {
     const pages = await loadPrerendered(FIXTURE_CLIENT);
-    expect([...pages.keys()].sort()).toEqual(['/', '/about', '/about.html', '/index.html', '/nested/deep', '/nested/deep.html']);
+    expect([...pages.keys()].sort()).toEqual(['/', '/about', '/nested/deep']);
     expect(pages.get('/about')).toContain('<body>About</body>');
-    expect(pages.get('/about.html')).toBe(pages.get('/about'));
     expect(pages.get('/nested/deep')).toContain('Deep');
     expect(pages.get('/')).toContain('Home');
   });

@@ -31,6 +31,7 @@ import {
   FiguresState,
   MinutesState,
   ReportState,
+  WorkingItemList,
 } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { EventOccurrenceSchema, EventSeriesSchema, EventService, OccurrenceStatus, VenueKind, VenueSchema } from '../../gen/nwfl/mensa/v1/event_pb.js';
 import { Audience } from '../../gen/nwfl/mensa/v1/common_pb.js';
@@ -295,11 +296,49 @@ describe('grpcEditor: each call, with the officer\'s bearer, read into the edito
       }),
     );
     const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
-    expect(await api.listWorkingItems(OFFICER)).toEqual([EDITOR_ITEM]);
-    expect(await api.listWorkingItems(OFFICER, { states: ['ready'], officeId: OFFICE_ID, editionId: 'e1' })).toEqual([EDITOR_ITEM]);
+    expect(await api.listWorkingItems(OFFICER)).toEqual({ items: [EDITOR_ITEM], leftOut: 0 });
+    expect(await api.listWorkingItems(OFFICER, { states: ['ready'], officeId: OFFICE_ID, editionId: 'e1' })).toEqual({ items: [EDITOR_ITEM], leftOut: 0 });
     expect(await api.getWorkingItem(OFFICER, ITEM_ID)).toEqual(EDITOR_ITEM);
     expect(seen).toEqual([{ states: [], officeId: '', editionId: '' }, { states: [ItemState.READY], officeId: OFFICE_ID, editionId: 'e1' }, ITEM_ID]);
     expect(server.headers.map((h) => h['authorization'])).toEqual(['Bearer officer.tok-en', 'Bearer officer.tok-en', 'Bearer officer.tok-en']);
+  });
+
+  // ARCH-SCALE: the officers' two lists, a page at a time.
+  it('reads a page of one of the officers\' lists: only what the person may write for, with how many there are', async () => {
+    const seen: unknown[] = [];
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        listWorkingItems: (req) => {
+          seen.push({ list: req.list, mine: req.mine, pageSize: req.pageSize, page: req.page, states: [...req.states], versionStatuses: [...req.versionStatuses] });
+          return { items: [ITEM], total: 201, list: req.list };
+        },
+      }),
+    );
+    const lines: string[] = [];
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, (line) => lines.push(line));
+    expect(await api.officerList(OFFICER, 'issues', 2)).toEqual({ items: [EDITOR_ITEM], total: 201, pages: 5, leftOut: 0 });
+    expect(await api.officerList(OFFICER, 'news', 1)).toEqual({ items: [EDITOR_ITEM], total: 201, pages: 5, leftOut: 0 });
+    expect(lines).toEqual([]);
+    const asked = { mine: true, pageSize: 50, states: [], versionStatuses: [] };
+    expect(seen).toEqual([{ list: WorkingItemList.ISSUES, page: 2, ...asked }, { list: WorkingItemList.NEWS, page: 1, ...asked }]);
+  });
+
+  it('makes the lists itself from an API that does not know them: everything on one page, from the two reads made before', async () => {
+    const seen: number[][] = [];
+    const server = await grpcServer((router) =>
+      router.service(ContentService, {
+        // As an API from before the lists answers: the new fields are not read, and nothing says which list it is.
+        listWorkingItems: (req) => {
+          seen.push([...req.states]);
+          return { items: req.states.length === 0 ? [ITEM] : [{ id: 'i1', slug: 'pensa-mensa-2019-04', kind: ContentKind.DOCUMENT, officeId: OFFICE_ID, state: ItemState.PUBLISHED }] };
+        },
+      }),
+    );
+    const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
+    expect(await api.officerList(OFFICER, 'news', 1)).toEqual({ items: [EDITOR_ITEM], total: 1, pages: 1, leftOut: 0 });
+    expect((await api.officerList(OFFICER, 'issues', 3)).items.map((i) => i.slug)).toEqual(['pensa-mensa-2019-04']);
+    const both = [[], [ItemState.PUBLISHED, ItemState.WITHDRAWN]];
+    expect(seen).toEqual([...both, ...both]);
   });
 
   // EDITOR E4: A1's acting office, Publish and the version's new fields; A3b's link gate.
@@ -588,6 +627,7 @@ const CALLS: Record<string, (api: EditorApi) => Promise<unknown>> = {
   ConfirmLinks: (api) => api.confirmLinks(OFFICER, { itemId: ITEM_ID, linksSha256: HASH, answers: [{ url: 'https://club.example/', yes: true, note: '' }] }),
   Withdraw: (api) => api.withdraw(OFFICER, ITEM_ID),
   ListWorkingItems: (api) => api.listWorkingItems(OFFICER),
+  OfficerList: (api) => api.officerList(OFFICER, 'news', 1),
   GetWorkingItem: (api) => api.getWorkingItem(OFFICER, ITEM_ID),
   ListItemHistory: (api) => api.listItemHistory(OFFICER, ITEM_ID),
   PreviewWorkingItem: (api) => api.previewWorkingItem(OFFICER, ITEM_ID),
@@ -1850,6 +1890,54 @@ describe('editorAdmits (E3)', () => {
 });
 
 describe('grpcEditor: when an item last changed (E3 fix 1)', () => {
+  // The API is released first, so it can give a kind of piece this site was built without.
+  describe('a kind the site does not know', () => {
+    const LATER = 99 as ContentKind;
+    const serve = async (items: object[], older = false) => {
+      const lines: string[] = [];
+      const server = await grpcServer((router) =>
+        router.service(ContentService, {
+          listWorkingItems: (req) => ({ items: older && req.states.length > 0 ? [] : items, total: 7, ...(older ? {} : { list: req.list }) }),
+          getWorkingItem: () => ({ item: items[0]! }),
+        }),
+      );
+      return { lines, api: grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, (line) => lines.push(line)) };
+    };
+    const later = { ...ITEM, id: 'c0e20000-0000-4000-8000-0000000000aa', slug: 'a-later-one', kind: LATER };
+
+    it.each(['news', 'issues'] as const)('is left out of every list (%s), counted, with one log line that names no piece', async (list) => {
+      const { api, lines } = await serve([later, ITEM, later]);
+      const paged = await api.officerList(OFFICER, list, 1);
+      expect(paged).toMatchObject({ total: 7, pages: 1, leftOut: 2 });
+      const queue = await api.listWorkingItems(OFFICER);
+      expect(queue.leftOut).toBe(2);
+      for (const { items } of [paged, queue]) expect(items.map((item) => [item.id, item.kind])).toEqual([[ITEM_ID, 'announcement']]);
+      expect(lines.map((line) => JSON.parse(line) as unknown)).toEqual(['OfficerList', 'ListWorkingItems'].map((rpc) => ({ level: 'warn', msg: 'pieces of a kind the site does not know were left out', rpc, count: 2 })));
+    });
+
+    it('is left out of the lists made from an API that has none', async () => {
+      const { api, lines } = await serve([later, ITEM], true);
+      const made = await api.officerList(OFFICER, 'news', 1);
+      expect(made).toMatchObject({ total: 1, pages: 1, leftOut: 1 });
+      expect(made.items.map((item) => item.id)).toEqual([ITEM_ID]);
+      expect(lines).toHaveLength(1);
+    });
+
+    it('is not found when opened by its address', async () => {
+      const { api } = await serve([later]);
+      await expect(api.getWorkingItem(OFFICER, ITEM_ID)).rejects.toBeInstanceOf(ApiNotFound);
+    });
+
+    it('is no excuse for an answer the site cannot read: no kind at all, or a state it does not know, still fails', async () => {
+      for (const wrong of [{ ...ITEM, kind: ContentKind.UNSPECIFIED }, { ...ITEM, state: 99 as ItemState }]) {
+        const { api } = await serve([wrong]);
+        await expect(api.officerList(OFFICER, 'news', 1)).rejects.toBeInstanceOf(ApiUnavailable);
+        await expect(api.listWorkingItems(OFFICER)).rejects.toBeInstanceOf(ApiUnavailable);
+        await expect(api.getWorkingItem(OFFICER, ITEM_ID)).rejects.toBeInstanceOf(ApiUnavailable);
+      }
+    });
+  });
+
   it('reads last_changed_at, and lists published and taken-down items by their states', async () => {
     const CHANGED = new Date('2026-11-12T20:05:00Z');
     const seen: number[][] = [];
@@ -1862,7 +1950,7 @@ describe('grpcEditor: when an item last changed (E3 fix 1)', () => {
       }),
     );
     const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
-    const [listed] = await api.listWorkingItems(OFFICER, { states: ['published', 'withdrawn'] });
+    const [listed] = (await api.listWorkingItems(OFFICER, { states: ['published', 'withdrawn'] })).items;
     expect(listed?.lastChangedAt).toEqual(CHANGED);
     expect(seen).toEqual([[ItemState.PUBLISHED, ItemState.WITHDRAWN]]);
     const server2 = await grpcServer((router) => router.service(ContentService, { getWorkingItem: () => ({ item: ITEM }) }));

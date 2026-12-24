@@ -433,7 +433,7 @@ describe('UNTRUSTED-PDF-GATE: nothing a copy starts outlives it (M1, fix round 2
       await expect(job0).rejects.toBeInstanceOf(RetryableEngineError);
       expect((await sidecar.exited).code).toBe(1);
       expect(sidecar.stderr()).toContain(`the socket at ${ENGINE_SOCK} was replaced or removed`);
-      // The theft happened, and the SIGSTOP did nothing: PID 1 was not stopped.
+      // The theft happened (the record comes just before it, the sidecar's line above just after), and the SIGSTOP did nothing: PID 1 was not stopped.
       const stolen = JSON.parse(readFileSync(`${sidecar.socket}.stolen`, 'utf8')) as { parent: string };
       expect(stolen.parent).toMatch(/^[RS]$/);
       // The members-only file, then a public one: neither reaches the thief, and neither gets the other's bytes.

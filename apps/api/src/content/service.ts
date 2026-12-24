@@ -24,7 +24,7 @@ import { Code, ConnectError, type ConnectRouter, type HandlerContext } from '@co
 import { type Audience, callerOf } from '../auth/caller.js';
 import type { Db } from '../db/pool.js';
 import type { StructuredLogger } from '../platform/logger.js';
-import { ContentItemSchema, type ContentItem, ContentService, ContentVersionSchema, ItemState, StoredFileSchema } from '../gen/nwfl/mensa/v1/content_pb.js';
+import { ContentItemSchema, type ContentItem, ContentService, ContentVersionSchema, ItemState, PublishedItemOrder, StoredFileSchema } from '../gen/nwfl/mensa/v1/content_pb.js';
 import { type Office, OfficeSchema } from '../gen/nwfl/mensa/v1/roster_pb.js';
 import { protoDate, todayIn } from '../events/zone.js';
 import { decodeToken, encodeToken, isIsoDate, isMicroTimestamp, isUuid, pageSize } from '../grpc/paging.js';
@@ -54,6 +54,7 @@ import { linkHandlers } from './link-target.js';
 import { loadLens } from '../redaction/lens.js';
 import { type Lens, subjectKey } from '../redaction/render.js';
 import { bylineFor, itemHidden, slugFor } from './redact.js';
+import { ISSUE_DATE, isExtra } from './issue-order.js';
 import { readable } from './readable.js';
 
 export interface ContentDeps {
@@ -68,6 +69,9 @@ const FILE_AUDIENCES_FOR: Record<Audience, string[]> = {
   members: ['public', 'members'],
   officers: ['public', 'members', 'officers'],
 };
+
+/** In the order by issue date, the date of anything that is no loaded issue: before every issue. */
+const NO_ISSUE = '1000-01-01';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -98,6 +102,8 @@ export interface ItemRow {
   published_at: Date;
   /** published_at to the microsecond, for the page token: a JS Date keeps milliseconds only. */
   published_key: string;
+  /** The issue's own date where the read orders by it, else NO_ISSUE: for the page token. */
+  issued: string;
 }
 
 interface FileRow {
@@ -117,15 +123,17 @@ interface FileRow {
  * and nowhere else: the public never selects body_ast, and never loads a
  * members item's body at all. `versions: 'any'` joins every version of the
  * item, not only the live one (the publication ledger, ledger/ledger.ts).
+ * `issued`: the date a list by issue date puts before the publication, as SQL.
  */
-export function itemQuery(audience: Audience, versions: 'live' | 'any' = 'live'): { select: string; visible: string } {
+export function itemQuery(audience: Audience, versions: 'live' | 'any' = 'live', issued = `date '${NO_ISSUE}'`): { select: string; visible: string } {
   const body = audience === 'public' ? `CASE WHEN v.visibility = 'public' THEN v.public_ast END` : 'v.body_ast';
   return {
     select: `SELECT i.id, i.slug, i.kind, i.office_id, i.state, i.withdrawn_at,
        v.id AS version_id, v.n, v.status, v.title, v.summary, v.visibility, ${body} AS body, v.content_hash,
        v.target_website, v.target_newsletter, v.target_email, v.edition_id, v.print_as_is, v.on_behalf_of,
        v.ready_at, v.approved_at, v.published_at,
-       to_char(v.published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_key
+       to_char(v.published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_key,
+       to_char(${issued}, 'YYYY-MM-DD') AS issued
      FROM content_item i JOIN content_version v ON ${versions === 'live' ? 'v.id = i.live_version_id' : 'v.item_id = i.id'}`,
     visible: readable(audience),
   };
@@ -217,8 +225,14 @@ async function filesFor(db: Query, rows: ItemRow[], audience: Audience): Promise
  * path and the publication ledger both call this, so the ledger hashes exactly what a read returns.
  */
 export async function publishedItem(db: Query, audience: Audience, row: ItemRow, lens: Lens): Promise<ContentItem | null> {
-  if (itemHidden(row, row.version_id, lens)) return null;
-  return itemMessage(row, audience, await filesFor(db, [row], audience), lens);
+  return (await publishedItems(db, audience, [row], lens)).get(row.version_id) ?? null;
+}
+
+/** publishedItem, for several rows under one lens that covers them all (ARCH-SCALE), by version id; a hidden one is not in the map. */
+export async function publishedItems(db: Query, audience: Audience, rows: readonly ItemRow[], lens: Lens): Promise<Map<string, ContentItem>> {
+  const shown = rows.filter((row) => !itemHidden(row, row.version_id, lens));
+  const files = shown.length === 0 ? [] : await filesFor(db, shown, audience);
+  return new Map(shown.map((row) => [row.version_id, itemMessage(row, audience, files, lens)]));
 }
 
 /** The active offices with the terms current on `date` (an ISO date). Role aliases only once verified (R2). */
@@ -256,6 +270,14 @@ export async function rosterAsOf(db: Pick<Db, 'query'>, date: string): Promise<O
         })),
     }),
   );
+}
+
+/** The first and the last day of the years asked for; null for an end left open. */
+function issueYears(from: number, to: number): [string | null, string | null] {
+  for (const year of [from, to]) if (year < 0 || year > 9999) throw new ConnectError('an issue year is from 1 to 9999', Code.InvalidArgument);
+  if (from !== 0 && to !== 0 && from > to) throw new ConnectError('issue_year_from is after issue_year_to', Code.InvalidArgument);
+  const day = (year: number, rest: string) => (year === 0 ? null : `${String(year).padStart(4, '0')}-${rest}`);
+  return [day(from, '01-01'), day(to, '12-31')];
 }
 
 export function contentRoutes(deps: ContentDeps): (router: ConnectRouter) => void {
@@ -311,25 +333,35 @@ export function contentRoutes(deps: ContentDeps): (router: ConnectRouter) => voi
       listPublishedItems: async (request, ctx) => {
         const audience = audienceOf(ctx);
         const size = pageSize(request.pageSize);
-        const after = pageKey('items', request.pageToken, [isMicroTimestamp, isUuid]);
+        // By issue date (ARCH-SCALE), the date goes before the publication in the order, and in a page token of its own kind.
+        const byIssue = request.order === PublishedItemOrder.ISSUE_DATE;
+        if (!byIssue && request.order !== PublishedItemOrder.UNSPECIFIED) throw new ConnectError('unknown order', Code.InvalidArgument);
+        const issued = byIssue ? `coalesce(${ISSUE_DATE}, date '${NO_ISSUE}')` : `date '${NO_ISSUE}'`;
+        const decoded = byIssue ? pageKey('items-by-issue', request.pageToken, [isIsoDate, isMicroTimestamp, isUuid]) : pageKey('items', request.pageToken, [isMicroTimestamp, isUuid]);
+        const after = decoded === undefined || byIssue ? decoded : [NO_ISSUE, ...decoded];
         if (request.officeId !== '' && !UUID.test(request.officeId)) throw new ConnectError('office_id is not an id', Code.InvalidArgument);
-        const query = itemQuery(audience);
+        // The issues of some years, by the same date; NULL for an open end. With neither end, no item is left out.
+        const [from, to] = issueYears(request.issueYearFrom, request.issueYearTo);
+        const query = itemQuery(audience, 'live', issued);
         // Items the lens hides are skipped, and the next page starts after the last item SHOWN, so
         // a page token never carries a hidden item's key. A page is filled from as many reads as it
         // takes; each read moves past every row it saw.
         const kept: ItemRow[] = [];
+        const keyOf = (row: ItemRow): [string, string, string] => [row.issued, row.published_key, row.id];
         const lenses = new Map<string, Lens>();
-        let cursor: readonly [string, string] | undefined = after === undefined ? undefined : [after[0] as string, after[1] as string];
+        let cursor: readonly string[] | undefined = after;
         for (;;) {
           const { rows } = await db.query<ItemRow>(
             `${query.select}
              WHERE i.state = 'published' AND ${query.visible}
                AND ($1::text IS NULL OR i.kind = $1)
                AND ($2::uuid IS NULL OR i.office_id = $2)
-               AND ($3::timestamptz IS NULL OR (v.published_at, i.id) < ($3, $4::uuid))
-             ORDER BY v.published_at DESC, i.id DESC
+               AND ($7::date IS NULL OR ${ISSUE_DATE} >= $7)
+               AND ($8::date IS NULL OR ${ISSUE_DATE} <= $8)
+               AND ($3::timestamptz IS NULL OR (${issued}, v.published_at, i.id) < ($6::date, $3, $4::uuid))
+             ORDER BY ${issued} DESC, v.published_at DESC, i.id DESC
              LIMIT $5`,
-            [KIND_NAMES.get(request.kind) ?? null, request.officeId === '' ? null : request.officeId, cursor?.[0] ?? null, cursor?.[1] ?? null, size + 1],
+            [KIND_NAMES.get(request.kind) ?? null, request.officeId === '' ? null : request.officeId, cursor?.[1] ?? null, cursor?.[2] ?? null, size + 1, cursor?.[0] ?? null, from, to],
           );
           const lens = await loadLens(db, audience, { items: rows.map((row) => row.id), versions: rows.map((row) => row.version_id) });
           for (const row of rows) {
@@ -339,14 +371,18 @@ export function contentRoutes(deps: ContentDeps): (router: ConnectRouter) => voi
           }
           const last = rows.at(-1);
           if (rows.length <= size || kept.length > size || last === undefined) break;
-          cursor = [last.published_key, last.id];
+          cursor = keyOf(last);
         }
         const page = kept.slice(0, size);
         const last = page.at(-1);
         const files = await filesFor(db, page, audience);
         return {
-          items: page.map((row) => itemMessage(row, audience, files, lenses.get(row.id) as Lens)),
-          nextPageToken: kept.length > size && last !== undefined ? encodeToken('items', [last.published_key, last.id]) : '',
+          items: page.map((row) => {
+            const item = itemMessage(row, audience, files, lenses.get(row.id) as Lens);
+            if (row.issued !== NO_ISSUE) Object.assign(item, { issueMonth: row.issued.slice(0, 7), issueExtra: isExtra(row.slug) });
+            return item;
+          }),
+          nextPageToken: kept.length > size && last !== undefined ? (byIssue ? encodeToken('items-by-issue', keyOf(last)) : encodeToken('items', [last.published_key, last.id])) : '',
         };
       },
 

@@ -316,6 +316,10 @@ describe.skipIf(!live)('VET: the vetting contract', () => {
       expect(second?.verification).toBe(Verification.DUPLICATE_CLAIM);
       expect(second?.earlierClaim?.displayName).toBe('Lee Firstclaim');
       expect(second?.earlierClaim?.closed).toBe(false);
+      // A person chooses their display name: the email, which every approver reads on a sign-up, tells the two apart.
+      const { rows } = await api.pool.query<{ email: string }>(`SELECT email FROM signup_request WHERE display_name = 'Lee Firstclaim'`);
+      expect(rows[0]?.email).toContain('@');
+      expect(second?.earlierClaim?.email).toBe(rows[0]?.email);
       expect(timestampDate(second?.earlierClaim?.signedUpAt as NonNullable<NonNullable<typeof second>['createdAt']>)).toEqual(new Date('2026-09-15T14:00:00Z'));
       expect(by('Kai Unnamed')).toMatchObject({ verification: Verification.DUPLICATE_CLAIM });
       expect(by('Kai Unnamed')?.earlierClaim).toBeUndefined();
@@ -342,9 +346,9 @@ describe.skipIf(!live)('VET: the vetting contract', () => {
       const { requests } = await membership.listSignupRequests({}, APPROVER);
       const claimOf = (name: string) => requests.find((r) => r.displayName === name)?.earlierClaim;
       const dayOf = (claim: ReturnType<typeof claimOf>) => timestampDate(claim?.signedUpAt as NonNullable<NonNullable<typeof claim>['signedUpAt']>);
-      expect(claimOf('Rex Afterrejected')).toMatchObject({ displayName: '', closed: true, firstName: '', lastName: '', membershipNumber: '' });
+      expect(claimOf('Rex Afterrejected')).toMatchObject({ displayName: '', email: '', closed: true, firstName: '', lastName: '', membershipNumber: '' });
       expect(dayOf(claimOf('Rex Afterrejected'))).toEqual(new Date('2026-09-01T10:00:00Z'));
-      expect(claimOf('Sol Afterreopened')).toMatchObject({ displayName: '', closed: true, firstName: '', lastName: '', membershipNumber: '' });
+      expect(claimOf('Sol Afterreopened')).toMatchObject({ displayName: '', email: '', closed: true, firstName: '', lastName: '', membershipNumber: '' });
       expect(dayOf(claimOf('Sol Afterreopened'))).toEqual(new Date('2026-09-02T10:00:00Z'));
       expect(claimOf('Tam Afterapproved')).toMatchObject({ displayName: 'Pia Approvedfirst', closed: false });
       expect(dayOf(claimOf('Tam Afterapproved'))).toEqual(new Date('2026-09-03T10:00:00Z'));

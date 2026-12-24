@@ -15,6 +15,7 @@ import { MembershipService, UpdateMyProfileRequestSchema } from '../../src/gen/n
 import { MembershipVerifierService, VerificationOutcome } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { type Api, MEMBER, as, dump, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
+import { accountId } from '../helpers/standing.js';
 
 const APPROVER = as('approver-token');
 const ADMIN = as('admin-token');
@@ -114,7 +115,7 @@ describe.skipIf(!live)('PROFILE-ID: what a person typed, kept, and shown to its 
 
     it('through an affiliate grant that answers the sign-up', async () => {
       const typed = await signUp('affiliate-token');
-      await membership.grantAffiliate({ subject: 'sub-affiliate' }, ADMIN);
+      await membership.grantAffiliate({ subject: accountId('sub-affiliate') }, ADMIN);
       await keptOnce(typed);
     });
 
@@ -156,6 +157,13 @@ describe.skipIf(!live)('PROFILE-ID: what a person typed, kept, and shown to its 
       expect((await membership.getMyAccount({}, as('joiner-token'))).profile).toMatchObject({ firstName: 'Jamie-Lee', lastName: 'Example Two', membershipNumber: joiner.number });
       const { rows } = await api.pool.query(`SELECT actor_sub, subject_kind, subject_id, payload FROM audit_event WHERE action = 'profile_update'`);
       expect(rows).toEqual([{ actor_sub: 'sub-joiner', subject_kind: 'signup_request', subject_id: joiner.id, payload: {} }]);
+    });
+
+    // The day's limit on changes is name-history.test.ts.
+    it('writes nothing when the names are the ones on file', async () => {
+      const count = async () => (await api.pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM audit_event WHERE action = 'profile_update' AND actor_sub = 'sub-joiner'`)).rows[0]?.n;
+      for (let n = 0; n < 5; n += 1) await membership.updateMyProfile({ firstName: 'Jamie-Lee ', lastName: ' Example Two' }, as('joiner-token'));
+      expect(await count()).toBe(1);
     });
 
     it('refuses a number sent along under any field, changing nothing', async () => {

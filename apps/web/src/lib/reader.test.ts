@@ -42,7 +42,7 @@ function api(mine: FileRead['kind'], publics: FileRead['kind'], log: string[] = 
 
 describe('the notices', () => {
   it('say what the copy is, in plain words', () => {
-    expect(PUBLIC_COPY).toBe('Public copy: some personal details are hidden for privacy. Members can sign in for the full issue.');
+    expect(PUBLIC_COPY).toBe('Public copies: some personal details are hidden for privacy. Members who sign in see the full issues, and may find more here.');
     expect(MEMBERS_COPY).toBe('Members copy');
     expect(NEEDS_SCRIPT).toBe('Reading the issue on this page needs JavaScript, which is off or blocked. You can still open it in another app, or download it.');
   });
@@ -89,7 +89,7 @@ describe('readView', () => {
     const pdf = (...call: unknown[]): Promise<FileRead> => (asked.push(call.slice(1)), Promise.resolve({ kind: 'pdf', filename: 'x.pdf', size: 1, body: new ReadableStream() }));
     await readView({ file: pdf }, FILE, member);
     await readView({ file }, FILE, undefined);
-    expect(asked).toEqual([[member, true], [undefined, true], [undefined, false]]);
+    expect(asked).toEqual([[member, { signedIn: true }], [undefined, { signedIn: true }], [undefined, { signedIn: false }]]);
   });
 
   it('a signed-in reader with a file the public may not have, or not yet: a members copy', async () => {

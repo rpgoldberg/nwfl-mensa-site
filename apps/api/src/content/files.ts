@@ -26,9 +26,10 @@ import type { MessageInitShape } from '@bufbuild/protobuf';
 import type { ReadFileResponseSchema } from '../gen/nwfl/mensa/v1/content_pb.js';
 import { loadLens } from '../redaction/lens.js';
 import { subjectKey } from '../redaction/render.js';
-import { type ReadResult, inputsFor, readPdf } from '../pdf/store.js';
+import { type ReadResult, inputsFor, inputsForFiles, readPdf } from '../pdf/store.js';
 import { calendarSource } from '../events/service.js';
 import { type StructuredLogger, createStructuredLogger } from '../platform/logger.js';
+import { proofPdf } from '../render/proof-jobs.js';
 import { frozenFingerprint } from '../render/proof.js';
 import { EDITION_SELECT, type EditionRow } from './editions.js';
 import { itemHidden } from './redact.js';
@@ -58,22 +59,36 @@ export function fileName(title: string | null, id: string): string {
 
 /** The file's title as this audience sees it, or null when the audience may not have the file. */
 export async function servableFile(db: Query, fileId: string, audience: Audience): Promise<{ title: string | null } | null> {
-  const { rows } = await db.query<{ item_id: string | null; version_id: string | null; title: string | null; on_behalf_of: string | null; edition_title: string | null }>(
-    `SELECT i.id AS item_id, v.id AS version_id, v.title, v.on_behalf_of, e.title AS edition_title
+  const file = (await servableFiles(db, [fileId], audience)).get(fileId);
+  return file === undefined ? null : { title: file.title() };
+}
+
+/**
+ * servableFile, for several files at once, in the statements one file takes (ARCH-SCALE); a file the audience may not have
+ * is not in the map. A title is put through the lens only when it is asked for: a search checks some hundred files and
+ * names ten, and reading a title for every mark on an issue is most of the work.
+ */
+export async function servableFiles(db: Query, fileIds: readonly string[], audience: Audience): Promise<Map<string, { title: () => string | null }>> {
+  const { rows } = await db.query<{ file_id: string; item_id: string | null; version_id: string | null; title: string | null; on_behalf_of: string | null; edition_title: string | null }>(
+    `SELECT f.id AS file_id, i.id AS item_id, v.id AS version_id, v.title, v.on_behalf_of, e.title AS edition_title
      FROM stored_file f
      LEFT JOIN content_version v ON v.id = f.version_id
      LEFT JOIN content_item i ON i.live_version_id = v.id AND i.state = 'published' AND ${readable(audience)}
      LEFT JOIN edition e ON e.id = f.edition_id AND e.status = 'published'
-     WHERE f.id = $1 AND f.mime_type = 'application/pdf' AND (i.id IS NOT NULL OR e.id IS NOT NULL)`,
-    [fileId],
+     WHERE f.id = ANY($1::uuid[]) AND f.mime_type = 'application/pdf' AND (i.id IS NOT NULL OR e.id IS NOT NULL)`,
+    [[...new Set(fileIds)]],
   );
-  const row = rows[0];
-  const items = row?.item_id ? [row.item_id] : [];
-  const lens = await loadLens(db, audience, { items, versions: row?.version_id ? [row.version_id] : [] }, { uniform: true });
-  if (row === undefined) return null;
-  if (row.item_id === null) return { title: row.edition_title };
-  if (itemHidden({ id: row.item_id, on_behalf_of: row.on_behalf_of }, row.version_id as string, lens)) return null;
-  return { title: lens.text(row.title as string, [subjectKey('content_item', row.item_id)]) };
+  const named = (ids: ReadonlyArray<string | null>): string[] => [...new Set(ids.filter((id) => id !== null))];
+  const lens = await loadLens(db, audience, { items: named(rows.map((row) => row.item_id)), versions: named(rows.map((row) => row.version_id)) }, { uniform: true });
+  const out = new Map<string, { title: () => string | null }>();
+  for (const row of rows) {
+    if (row.item_id === null) out.set(row.file_id, { title: () => row.edition_title });
+    else if (!itemHidden({ id: row.item_id, on_behalf_of: row.on_behalf_of }, row.version_id as string, lens)) {
+      const subject = subjectKey('content_item', row.item_id);
+      out.set(row.file_id, { title: () => lens.text(row.title as string, [subject]) });
+    }
+  }
+  return out;
 }
 
 /**
@@ -90,6 +105,12 @@ export async function servedInputs(db: Query, fileId: string, audience: Audience
   return { kind: 'copy', hash: inputs.hash, quotes: inputs.request.quotes };
 }
 
+/** The key of the copy this audience is served for each file now, for the files it is served a copy of (servedInputs, several at once). */
+export async function servedCopies(db: Query, fileIds: readonly string[], audience: Audience): Promise<Map<string, Buffer>> {
+  const inputs = await inputsForFiles(db, fileIds, audience);
+  return new Map([...inputs].flatMap(([id, given]) => (given.kind === 'copy' ? [[id, given.hash] as const] : [])));
+}
+
 export interface FileDeps {
   db: Db;
   logger?: StructuredLogger;
@@ -104,16 +125,16 @@ type Part = MessageInitShape<typeof ReadFileResponseSchema>;
 
 const notFound = (): ConnectError => new ConnectError('file not found', Code.NotFound);
 
-export type Hosted = { kind: 'none' } | { kind: 'withheld' } | { kind: 'not_ready' } | { kind: 'pdf'; pdf: Buffer; title: string };
+export type Hosted = { kind: 'none' } | { kind: 'withheld' } | { kind: 'not_ready' } | { kind: 'pdf'; pdf: Uint8Array; title: string };
 
 /**
  * R5b-2: what a stored final gives this audience: 'none' when the file is no final; 'withheld' (answered as missing)
- * unless its edition is published and it is the hosted copy this audience may have; 'not_ready' when it is out of date.
+ * unless its edition is published and it is the hosted copy this audience may have, still kept and within the cap, and then not a byte of it is read; 'not_ready' when it is out of date.
  */
 export async function hostedFinal(db: Db, fileId: string, audience: Audience, logger?: StructuredLogger): Promise<Hosted> {
   const row = (
-    await db.query<{ edition_id: string; copy: string; input_sha256: Buffer; pdf: Buffer | null; status: string; hosted_public: boolean; hosted_members: boolean }>(
-      `SELECT e.id AS edition_id, j.audience AS copy, j.input_sha256, p.pdf, e.status,
+    await db.query<{ job_id: string; edition_id: string; copy: string; input_sha256: Buffer; status: string; hosted_public: boolean; hosted_members: boolean }>(
+      `SELECT j.id AS job_id, e.id AS edition_id, j.audience AS copy, j.input_sha256, e.status,
               e.public_pdf_file_id IS NOT DISTINCT FROM f.id AS hosted_public, e.members_pdf_file_id IS NOT DISTINCT FROM f.id AS hosted_members
          FROM stored_file f JOIN render_job j ON j.file_id = f.id JOIN render_payload p ON p.job_id = j.id JOIN edition e ON e.id = f.edition_id
         WHERE f.id = $1 AND j.kind = 'final'`,
@@ -122,16 +143,18 @@ export async function hostedFinal(db: Db, fileId: string, audience: Audience, lo
   ).rows[0];
   if (row === undefined) return { kind: 'none' };
   const mayHave = row.copy === 'public' ? row.hosted_public : row.hosted_members && audience !== 'public';
-  if (row.status !== 'published' || !mayHave || row.pdf === null) return { kind: 'withheld' };
+  if (row.status !== 'published' || !mayHave) return { kind: 'withheld' };
+  const pdf = await proofPdf(db, row.job_id, MAX_SERVED_BYTES);
+  if (pdf === undefined) return { kind: 'withheld' };
   const edition = (await db.query<EditionRow>(`${EDITION_SELECT} WHERE e.id = $1`, [row.edition_id])).rows[0] as EditionRow;
   const calendar = calendarSource(db, logger ?? createStructuredLogger({ sink: () => {} }));
   if (!row.input_sha256.equals(await frozenFingerprint(db, calendar, edition, row.copy as 'members' | 'public'))) return { kind: 'not_ready' };
-  return { kind: 'pdf', pdf: row.pdf, title: edition.title };
+  return { kind: 'pdf', pdf, title: edition.title };
 }
 
 export function fileHandlers(deps: FileDeps): { readFile: (request: { fileId: string }, ctx: HandlerContext) => AsyncGenerator<Part> } {
   const find = deps.find ?? servableFile;
-  const read = deps.read ?? readPdf;
+  const read = deps.read ?? ((db: Db, fileId: string, audience: string) => readPdf(db, fileId, audience, MAX_SERVED_BYTES));
   return {
     async *readFile(request, ctx): AsyncGenerator<Part> {
       const audience = callerOf(ctx.values).audience;
@@ -161,7 +184,7 @@ export function fileHandlers(deps: FileDeps): { readFile: (request: { fileId: st
 
 /** The head, then the chunks; a file over the cap is not served. */
 // eslint-disable-next-line @typescript-eslint/require-await -- a generator the handlers delegate to (yield*).
-async function* stream(pdf: Buffer | Uint8Array, filename: string, ctx: HandlerContext): AsyncGenerator<Part> {
+async function* stream(pdf: Uint8Array, filename: string, ctx: HandlerContext): AsyncGenerator<Part> {
   if (pdf.length > MAX_SERVED_BYTES) throw notFound();
   yield { part: { case: 'head', value: { filename, mimeType: 'application/pdf', sizeBytes: BigInt(pdf.length) } } };
   for (let at = 0; at < pdf.length; at += CHUNK_BYTES) {

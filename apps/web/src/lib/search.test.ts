@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ContentKind } from '../gen/nwfl/mensa/v1/content_pb.js';
 import { type SearchHit, SearchHitSchema } from '../gen/nwfl/mensa/v1/search_pb.js';
 import { ApiUnavailable, type Reader, type SearchRead } from './api/client';
-import { LAPSED_NOTE, UNNAMED_VISITOR, VISITOR_BURST, VISITOR_HEADER, hitView, readPage, readQuery, searchView, snippetHtml, visitorKey, visitorLimit } from './search';
+import { UNNAMED_VISITOR, VISITOR_BURST, VISITOR_HEADER, hitView, readPage, readQuery, searchView, snippetHtml, visitorKey, visitorLimit } from './search';
 
 const FILE = 'f0000000-0000-4000-8000-000000000010';
 const START = '';
@@ -141,6 +141,20 @@ describe('hitView', () => {
     expect(at(ContentKind.PRESIDENT_REPORT)).toEqual(['/', 'From the President, Tuesday, 3 March 2026']);
     expect(at(ContentKind.TREASURER_SUMMARY)).toEqual(['/finances#summary-spring-picnic', 'Treasurer’s summary, Tuesday, 3 March 2026']);
     expect(at(ContentKind.MINUTES)).toEqual(['/minutes#minutes-spring-picnic', 'Minutes, Tuesday, 3 March 2026']);
+  });
+
+  // An issue found by its title is named as the list names it, and opened there, on its year's page.
+  it("opens an issue, or an extra, at its line on its year's page, and gives no date: the day it was loaded says nothing of it", () => {
+    const at = (title: string) => {
+      const view = hitView(news({ kind: ContentKind.DOCUMENT, title }), 'picnic');
+      return view?.kind === 'item' ? [view.label, view.href, view.meta] : undefined;
+    };
+    expect(at('Pensa Mensa, March 2015')).toEqual(['Pensa Mensa, March 2015', '/news/2015#issue-2015-03', 'Newsletter']);
+    expect(at('Pensa Mensa, December 2015-January 2016')).toEqual(['Pensa Mensa, December 2015-January 2016', '/news/2015#issue-2015-12', 'Newsletter']);
+    expect(at('Pensa Mensa, March 2015: Flyer 2')).toEqual(['Pensa Mensa, March 2015: Flyer 2', '/news/2015#issue-2015-03-flyer-2', 'Newsletter']);
+    // Older than the first year, or dated after this one: the page that holds it.
+    expect(at('Pensa Mensa, April 1999')?.[1]).toBe('/news/2006#issue-1999-04');
+    expect(at('Pensa Mensa, April 2999')?.[1]).toBe(`/news/${new Date().getFullYear()}#issue-2999-04`);
   });
 
   it('drops a hit of a kind no page lists, and a hit that is neither an issue page nor an item', () => {
@@ -367,8 +381,7 @@ describe('searchView', () => {
     expect(tenth).toMatchObject({ heading: 'No more results', message: 'There are no more results.' });
   });
 
-  it("tells a reader whose sign-in has lapsed that only the public copies were searched, on results and on none; never anyone else", async () => {
-    expect(LAPSED_NOTE).toEqual({ lead: 'Your sign-in has expired, so only the public copies were searched.', rest: "to search the members' copies too." });
+  it("marks a search made as the public for a reader whose sign-in has lapsed, on results and on none; never anyone else's", async () => {
     const found = await view(answer({ kind: 'ok', hits: [issue()], hasMore: false }).live, 'q=picnic', { lapsed: true });
     expect(found).toMatchObject({ state: 'results', lapsed: true });
     expect(await view(answer({ kind: 'ok', hits: [], hasMore: false }).live, 'q=zebra', { lapsed: true })).toMatchObject({ state: 'none', lapsed: true });

@@ -51,7 +51,7 @@ test.describe('recurring events', () => {
     await expect(list).not.toContainText('Happy Hour');
 
     await page.getByRole('link', { name: 'Start a recurring event' }).click();
-    await expect(page).toHaveURL(/\/officer-area\/events\/series\/new$/);
+    await expect(page).toHaveURL(/\/officer-area\/events\/series\/new\?form=[0-9a-f-]{36}$/);
     await fillLastMonday(page, title);
     await page.getByRole('button', { name: 'Show the next dates' }).click();
     const preview = page.getByRole('region', { name: 'The next dates' });

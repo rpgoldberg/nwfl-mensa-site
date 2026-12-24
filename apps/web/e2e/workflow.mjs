@@ -41,7 +41,8 @@
 // own, so tests in parallel never disturb each other.
 import { Code, ConnectError } from '@connectrpc/connect';
 import { createHash, randomUUID } from 'node:crypto';
-import { ContentKind, ItemState, ItemVisibility, VersionStatus } from '../src/gen/nwfl/mensa/v1/content_pb.js';
+import { ContentKind, ItemState, ItemVisibility, VersionStatus, WorkingItemList } from '../src/gen/nwfl/mensa/v1/content_pb.js';
+import { once } from './new-id.mjs';
 
 /** @typedef {{ sub: string, groups: string[] }} Caller */
 /** @typedef {{ id: string, slug: string, title: string }} Office */
@@ -70,6 +71,9 @@ const KINDS = new Map([
   [ContentKind.ANNOUNCEMENT, 'announcement'],
   [ContentKind.MINUTES, 'minutes'],
   [ContentKind.TREASURER_SUMMARY, 'treasurer_summary'],
+  [ContentKind.DOCUMENT, 'document'],
+  // Its pictures are e2e/picture-sets.mjs's, on the version.
+  [ContentKind.PICTURE_SET, 'picture_set'],
 ]);
 /** @type {Record<string, ContentKind>} */
 const KIND_OUT = Object.fromEntries([...KINDS].map(([k, v]) => [v, k]));
@@ -371,9 +375,10 @@ function rolesOf(/** @type {Caller} */ caller) {
 
 /**
  * The publishing workflow, with state. `frozenEditions` (E4): editions already frozen for print, by id and title.
- * @param {{ offices: Office[], now?: () => Date, ruleFor?: (sub: string) => 'two_person' | 'one_approver', frozenEditions?: { id: string, title: string }[] }} options
+ * `picturesOpenFor`: for whom picture sets are open.
+ * @param {{ offices: Office[], now?: () => Date, ruleFor?: (sub: string) => 'two_person' | 'one_approver', frozenEditions?: { id: string, title: string }[], picturesOpenFor?: (sub: string) => boolean }} options
  */
-export function createWorkflow({ offices, now = () => new Date(), ruleFor = () => 'two_person', frozenEditions = [] }) {
+export function createWorkflow({ offices, now = () => new Date(), ruleFor = () => 'two_person', frozenEditions = [], picturesOpenFor = () => true }) {
   /** @type {Map<string, Item>} */
   const items = new Map();
   const officeById = (/** @type {string} */ id) => offices.find((o) => o.id === id);
@@ -512,7 +517,7 @@ export function createWorkflow({ offices, now = () => new Date(), ruleFor = () =
   };
 
   /** @param {Version} v @param {Targets} targets @param {string} editionId */
-  const hashOf = (v, targets, editionId) => new Uint8Array(createHash('sha256').update(JSON.stringify([v.title, v.summary, v.visibility, v.markup, targets, editionId])).digest());
+  const hashOf = (v, targets, editionId) => new Uint8Array(createHash('sha256').update(JSON.stringify([v.title, v.summary, v.visibility, v.markup, targets, editionId, ...(/** @type {any} */ (v).pictures ?? [])], (_key, value) => (typeof value === 'bigint' ? String(value) : value))).digest());
 
   /** A version as an officer reads it: with anything withheld, no markup and no hash. @param {Version} v @param {Caller} caller @param {boolean} withheld */
   const versionMessage = (v, caller, withheld) =>
@@ -646,35 +651,41 @@ export function createWorkflow({ offices, now = () => new Date(), ruleFor = () =
       if (kind === undefined) throw invalid('kind is required');
       const title = publicLine(req.title.trim());
       if (title === '') throw invalid('title is required');
+      // While picture sets are closed, nobody makes one.
+      if (kind === 'picture_set' && !picturesOpenFor(caller.sub)) throw precondition('Picture sets are not open yet.');
       const office = officeById(req.officeId);
       if (office === undefined) throw invalid('unknown office');
       const roles = rolesOf(caller);
       if (!roles.admin && !roles.offices.includes(office.slug)) throw denied();
-      if (!SLUG.test(req.slug)) throw invalid('a value is not allowed');
-      if ([...items.values()].some((i) => i.slug === req.slug)) throw new ConnectError('already exists', Code.AlreadyExists);
-      if ([...title].length > 200) throw invalid('a value is not allowed');
-      /** @type {Item} */
-      const item = { id: randomUUID(), slug: req.slug, kind, officeId: office.id, state: 'draft', updatedAt: now(), withheld: false, officersOnly: false, history: [] };
-      item.working = {
-        id: randomUUID(),
-        number: 1,
-        status: 'draft',
-        title,
-        summary: '',
-        visibility: 'public',
-        markup: '',
-        targets: { website: true, newsletter: true, email: false },
-        editionId: '',
-        printAsIs: false,
-        onBehalfOf: req.onBehalfOf.trim(),
-        editors: new Set([caller.sub]),
-        sendBackNote: '',
-        updatedAt: item.updatedAt,
-        answers: [],
+      const make = (/** @type {string | undefined} */ newId) => {
+        if (!SLUG.test(req.slug)) throw invalid('a value is not allowed');
+        if ([...items.values()].some((i) => i.slug === req.slug)) throw new ConnectError('already exists', Code.AlreadyExists);
+        if ([...title].length > 200) throw invalid('a value is not allowed');
+        /** @type {Item} */
+        const item = { id: newId ?? randomUUID(), slug: req.slug, kind, officeId: office.id, state: 'draft', updatedAt: now(), withheld: false, officersOnly: false, history: [] };
+        item.working = {
+          id: randomUUID(),
+          number: 1,
+          status: 'draft',
+          title,
+          summary: '',
+          visibility: 'public',
+          markup: '',
+          targets: { website: true, newsletter: true, email: false },
+          editionId: '',
+          printAsIs: false,
+          onBehalfOf: req.onBehalfOf.trim(),
+          editors: new Set([caller.sub]),
+          sendBackNote: '',
+          updatedAt: item.updatedAt,
+          answers: [],
       };
-      items.set(item.id, item);
-      record(item, caller, { action: 'create', versionNumber: 1, toState: 'draft' });
-      return { item: itemMessage(item, caller) };
+        items.set(item.id, item);
+        record(item, caller, { action: 'create', versionNumber: 1, toState: 'draft' });
+        return item;
+      };
+      const { is, already } = once('piece', req.newId, caller.sub, title, make, (id) => /** @type {Item} */ (items.get(id)));
+      return { item: itemMessage(is, caller), already };
     },
 
     saveDraft: async (/** @type {any} */ req, /** @type {import('@connectrpc/connect').HandlerContext} */ ctx) => {
@@ -921,13 +932,23 @@ export function createWorkflow({ offices, now = () => new Date(), ruleFor = () =
         : req.states.length === 0
           ? ['draft', 'ready', 'cleared']
           : named.filter((s) => s === 'draft' || s === 'ready');
+      // ARCH-SCALE: one of the two lists, with no state named, holds items of every state; the issues by their own date.
+      const list = req.list ?? WorkingItemList.UNSPECIFIED;
+      const every = list !== WorkingItemList.UNSPECIFIED && !byVersion && named.length === 0;
       /** @type {string[]} */
-      const itemStates = byVersion ? [] : named.filter((s) => s === 'published' || s === 'withdrawn');
+      const itemStates = byVersion ? [] : every ? ['published', 'withdrawn'] : named.filter((s) => s === 'published' || s === 'withdrawn');
+      const issueOf = (/** @type {Item} */ i) => (i.kind === 'document' ? (/^pensa-mensa-([0-9]{4}-(?:0[1-9]|1[0-2]))(?:-|$)/.exec(i.slug)?.[1] ?? '') : '');
+      const inList = (/** @type {Item} */ i) => (list === WorkingItemList.ISSUES ? issueOf(i) !== '' : list !== WorkingItemList.NEWS || issueOf(i) === '' || i.working !== undefined);
+      const roles = rolesOf(caller);
+      const own = (/** @type {Item} */ i) => !req.mine || roles.admin || roles.offices.includes(officeById(i.officeId)?.slug ?? '');
       const byStatus = (/** @type {Item} */ i) => i.working !== undefined && states.includes(i.working.status);
       const listed = [...items.values()]
-        .filter((i) => (byStatus(i) || itemStates.includes(i.state)) && (req.officeId === '' || i.officeId === req.officeId) && (req.editionId === '' || (byStatus(i) ? i.working?.editionId : i.live?.editionId) === req.editionId))
-        .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || a.id.localeCompare(b.id));
-      return { items: listed.map((i) => itemMessage(i, caller)) };
+        .filter((i) => (byStatus(i) || itemStates.includes(i.state)) && (req.officeId === '' || i.officeId === req.officeId) && (req.editionId === '' || (byStatus(i) ? i.working?.editionId : i.live?.editionId) === req.editionId) && inList(i) && own(i))
+        .sort((a, b) => (list === WorkingItemList.ISSUES ? issueOf(b).localeCompare(issueOf(a)) : 0) || b.updatedAt.getTime() - a.updatedAt.getTime() || a.id.localeCompare(b.id));
+      const size = Math.min(req.pageSize || listed.length, 100);
+      const from = req.pageSize ? size * (Math.max(req.page, 1) - 1) : 0;
+      const shown = req.pageSize ? listed.slice(from, from + size) : listed;
+      return { items: shown.map((i) => itemMessage(i, caller)), total: list === WorkingItemList.UNSPECIFIED ? 0 : listed.length, list };
     },
 
     getWorkingItem: async (/** @type {any} */ req, /** @type {import('@connectrpc/connect').HandlerContext} */ ctx) => {

@@ -67,6 +67,19 @@ export const NEWSLETTER = {
   sizeBytes: 987_654,
 };
 
+/**
+ * The older issues the stand-in API gives to a read that names years (api.mjs OLDER): the lines of
+ * /news/2010, newest first, as the public has them and as a member does.
+ */
+export const OLDER = {
+  year: 2010,
+  public: ['Pensa Mensa, December 2010', 'Pensa Mensa, October 2010', 'September 2010', 'Pensa Mensa, August 2010', 'Pensa Mensa, June 2010', 'Pensa Mensa, May 2010', 'Pensa Mensa, April 2010', 'Pensa Mensa, February 2010'],
+  members: ['Pensa Mensa, December 2010', 'Pensa Mensa, October 2010', 'September 2010', 'Pensa Mensa, August 2010', 'July 2010', 'Pensa Mensa, June 2010', 'Pensa Mensa, May 2010', 'Pensa Mensa, April 2010', 'Pensa Mensa, March 2010', 'Pensa Mensa, February 2010', 'January 2010'],
+  membersOnly: 'Pensa Mensa, March 2010',
+  /** An extra with its issue, and one of a month with no issue. */
+  extras: { 'Pensa Mensa, December 2010': 'Pensa Mensa, December 2010: Party notice', 'September 2010': 'Pensa Mensa, September 2010: Calendar' },
+} as const;
+
 /** A14: the test identity provider's people (e2e/idp.mjs), by login, with their subjects. */
 export const ACCOUNTS = {
   officer: '00000000-0000-4000-8000-0000000000a1',
@@ -89,6 +102,8 @@ export const ACCOUNTS = {
   invitee: '00000000-0000-4000-8000-0000000000d2',
   approver: '00000000-0000-4000-8000-0000000000d3',
   'turned-down': '00000000-0000-4000-8000-0000000000d5',
+  ended: '00000000-0000-4000-8000-0000000000d9',
+  returned: '00000000-0000-4000-8000-0000000000dc',
   'lone-approver': '00000000-0000-4000-8000-0000000000d6',
   'lone-webmaster': '00000000-0000-4000-8000-0000000000d7',
   'writer-lapsing': '00000000-0000-4000-8000-0000000000f7',
@@ -103,6 +118,9 @@ export const ACCOUNTS = {
   'name-confirmed': '00000000-0000-4000-8000-000000000103',
   'name-checking': '00000000-0000-4000-8000-000000000104',
   'officer-confirmed': '00000000-0000-4000-8000-000000000105',
+  'pictures-officer': '00000000-0000-4000-8000-000000000201',
+  'pictures-approver': '00000000-0000-4000-8000-000000000202',
+  'pictures-admin': '00000000-0000-4000-8000-000000000203',
 };
 
 /** SIGNUP-RETRY: numbers the stand-in's check answers at once, not confirmed; any other stays being checked. */
@@ -127,9 +145,17 @@ export const SIGNUP_QUEUE = [
   { name: 'Drew Secondclaim', first: 'Drew', last: 'Secondclaim', number: '000011006', email: 'drew@example.org', route: 'Signed up on the site', check: 'This membership number was already claimed by another account, on November 4, 2026' },
   { name: 'Eli Thirdclaim', first: 'Eli', last: 'Thirdclaim', number: '000011007', email: 'eli@example.org', route: 'Signed up on the site', check: 'This membership number was already claimed by another account, on November 5, 2026' },
   { name: 'Indy Unconfirmed', first: 'Indy', last: 'Unconfirmed', number: '000011008', email: 'indy@example.org', route: 'Invited by an officer', check: 'Not confirmed by the membership verification service, on November 6, 2026' },
-  { name: 'Lou Unlisted', first: 'Lou', last: 'Unlisted', number: '000011009', email: 'lou@example.org', route: 'Signed up on the site', check: 'Confirmed by the membership verification service, on November 6, 2026' },
+  { name: 'Lou Unlisted', first: 'Lou', last: 'Unlisted', number: '000011009', email: 'lou@example.org', route: 'Came back: had an account until October 2026', check: 'Confirmed by the membership verification service, on November 6, 2026' },
   { name: 'Remy Incomplete', first: 'Remy', last: 'Incomplete', number: '000011010', email: 'remy@example.org', route: 'Signed up on the site', check: 'The membership verification service could not complete the check, on November 7, 2026' },
+  { name: 'Wren Waiting', first: 'Wren', last: 'Waiting', number: '000011011', email: 'wren@example.org', route: 'Signed up on the site', check: 'Not checked yet' },
+  { name: 'Zuri Unanswered', first: 'Zuri', last: 'Unanswered', number: '000011012', email: 'zuri@example.org', route: 'Signed up on the site', check: 'Not checked yet' },
+  { name: 'Tess Firsttwin', first: 'Tess', last: 'Firsttwin', number: '000011013', email: 'tess@example.org', route: 'Signed up on the site', check: 'Confirmed by the membership verification service, on November 8, 2026' },
+  { name: 'Ty Secondtwin', first: 'Ty', last: 'Secondtwin', number: '000011013', email: 'ty@example.org', route: 'Signed up on the site', check: 'This membership number was already claimed by another account, on November 9, 2026' },
+  { name: 'Uma Usedup', first: 'Uma', last: 'Usedup', number: '000011015', email: 'uma@example.org', route: 'Signed up on the site', check: 'Not confirmed by the membership verification service' },
 ] as const;
+
+/** The answer that came after an approval by hand (api.mjs LATE_CHECK). */
+export const LATE_CHECK = { id: 'b2000000-0000-4000-8000-000000000001', name: 'Toni Latecheck', email: 'toni@example.org', number: '000055001', approved: 'November 9, 2026', check: 'Not confirmed by the membership verification service, on November 10, 2026' } as const;
 
 /** OFFICER-VERIFY: the request ids (api.mjs) of the queue's sign-ups the tests below decide or name. */
 export const QUEUE_IDS = {
@@ -139,6 +165,12 @@ export const QUEUE_IDS = {
   'Dana Mismatch': 'b1000000-0000-4000-8000-000000000005',
   'Indy Unconfirmed': 'b1000000-0000-4000-8000-000000000008',
   'Remy Incomplete': 'b1000000-0000-4000-8000-00000000000a',
+  'Wren Waiting': 'b1000000-0000-4000-8000-00000000000b',
+  'Zuri Unanswered': 'b1000000-0000-4000-8000-00000000000c',
+  'Tess Firsttwin': 'b1000000-0000-4000-8000-00000000000d',
+  'Ty Secondtwin': 'b1000000-0000-4000-8000-00000000000e',
+  'Drew Secondclaim': 'b1000000-0000-4000-8000-000000000006',
+  'Eli Thirdclaim': 'b1000000-0000-4000-8000-000000000007',
 } as const;
 
 /** OFFICER-VERIFY: what each card says of the first-name check and the local group (api.mjs), by name. */
@@ -149,26 +181,28 @@ export const CHECK_FACTS = {
 
 /**
  * VET: what the queue says before approving a sign-up that needs a confirmation: an email the membership
- * verification service did not confirm, a number an earlier sign-up (Jordan Firstclaim, October 28,
- * approved and so no longer queued) claimed first, and (SITE-ERROR-CONFIRM) a check it could not complete
+ * verification service did not confirm, a number somebody claimed before whose claim is closed, and (SITE-ERROR-CONFIRM) a check it could not complete
  * or that did not confirm the person.
  */
 export const VET_WARNINGS = {
   'Kendall Sample': 'The membership verification service did not confirm this person. Confirm the membership another way before approving.',
   'Dana Mismatch': 'The membership verification service did not confirm this email. Confirm with the member that this sign-up is theirs, from your own mailbox, before approving.',
-  'Drew Secondclaim': 'Another account already claimed this number (Jordan Firstclaim, October 28, 2026). Don\u2019t approve until an officer resolves it.',
   // Fix 1 (N2): an earlier claim since rejected is named only as closed, with its date.
-  'Eli Thirdclaim': 'Another account already claimed this number: an earlier claim (since closed), October 20, 2026. Don\u2019t approve until an officer resolves it.',
+  'Eli Thirdclaim': 'Another account claimed this number before: an earlier claim (since closed), October 20, 2026. Nobody else waits or is approved with it here now. Confirm with the member that the number is theirs before approving.',
   'Remy Incomplete': 'The membership check could not be completed. Confirm the membership another way before approving.',
+  'Zuri Unanswered': 'The membership check has still not answered. Approve this sign-up only if you know this person is a member.',
 } as const;
+
+/** The cards that say something else: no Approve for now, two on one number (one-number.spec.ts), no checks left, and an account before (sign-up-again.spec.ts). */
+export const OTHER_NOTES = ['Indy Unconfirmed', 'Drew Secondclaim', 'Tess Firsttwin', 'Ty Secondtwin', 'Uma Usedup', 'Lou Unlisted'];
 
 /** VET fix 1: the box by each warning that approving needs ticked, worded for its outcome. */
 export const VET_CONFIRMS = {
   'Kendall Sample': 'The service did not confirm this person, so I confirmed the membership another way.',
   'Dana Mismatch': 'I confirmed with the member that this sign-up is theirs.',
-  'Drew Secondclaim': 'I resolved the earlier claim on this number.',
-  'Eli Thirdclaim': 'I resolved the earlier claim on this number.',
+  'Eli Thirdclaim': 'I confirmed with the member that this number is theirs.',
   'Remy Incomplete': 'The check could not be completed, so I confirmed the membership another way.',
+  'Zuri Unanswered': 'I know this person is a member.',
 } as const;
 export const MEMBER_CHECKED_ON = 'October 20, 2026';
 
@@ -193,16 +227,20 @@ export const REJECTED = {
  * sign-in, so browsers in parallel never disturb each other.
  */
 export const RECORDS = {
-  member: { id: 'd1000000-0000-4000-8000-000000000001', name: 'Robin Member', email: 'robin@example.org', first: 'Robin', last: 'Member', number: '000044001', decision: 'Approved on November 6, 2026', account: 'Member' },
+  member: { id: 'd1000000-0000-4000-8000-000000000001', name: 'Robin Member', email: 'robin@example.org', first: 'Robin', last: 'Member', number: '000044001', decision: 'Approved on November 6, 2026', account: 'Member',
+    earlier: ['Bobbie MemberChanged on December 20, 2026.', 'Roberta BeforeChanged on December 19, 2026. Confirmed by the membership check.'], earlierNames: 'Bobbie Member; Roberta Before' },
   removed: { id: 'd1000000-0000-4000-8000-000000000002', name: 'Sage Leaver', email: 'sage@example.org', decision: 'Approved on November 5, 2026', account: 'Removed' },
   rejected: { id: 'd1000000-0000-4000-8000-000000000003', name: 'Toby Declined', email: 'toby@example.org', first: 'Toby', last: 'Declined', number: '000044003', decision: 'Rejected on November 4, 2026', account: 'Removed' },
   reopened: { id: 'd1000000-0000-4000-8000-000000000004', name: 'Uma Again', email: 'uma@example.org', first: 'Uma', last: 'Again', number: '000044004', decision: 'Rejected on November 3, 2026, then reopened', account: 'None' },
+  /** For the "lone-admin" alone: a person who came back, with the record they have now and the old one. */
+  returned: { id: 'd1000000-0000-4000-8000-000000000005', name: 'Casey Returned-Featherstonehaugh', email: 'casey.returned.featherstonehaugh@example.org', first: 'Casey', last: 'Returned-Featherstonehaugh', number: '000044005', decision: 'Approved on December 14, 2026', account: 'Member' },
+  returnedOld: { id: 'd1000000-0000-4000-8000-000000000006', name: 'Casey Before', email: 'casey.before@example.org' },
   ownId: 'd1000000-0000-4000-8000-00000000000a',
   ownNumber: '000044010',
 } as const;
 
 /** PROFILE-ID: what the duplicate claim's earlier claim typed (api.mjs), shown beside it; none for a claim since closed. */
-export const EARLIER_CLAIM = { 'Drew Secondclaim': { name: 'Jordan Firstclaim', first: 'Jordan', last: 'Firstclaim', number: '000011006' } } as const;
+export const EARLIER_CLAIM = { 'Drew Secondclaim': { name: 'Jordan Firstclaim', email: 'jordan.first@example.org', first: 'Jordie', last: 'Firstclaim', number: '000011006', confirmed: 'Jordan Firstclaim' } } as const;
 
 /** PROFILE-ID: the member "member" login's profile as approved (api.mjs MEMBER_PROFILE); no other member has one. */
 export const MEMBER_PROFILE = { first: 'Jordan', last: 'Example', number: '000033001' } as const;
@@ -215,6 +253,7 @@ export const ALL_NUMBERS = [
   RECORDS.member.number,
   RECORDS.rejected.number,
   RECORDS.reopened.number,
+  RECORDS.returned.number,
   RECORDS.ownNumber,
 ];
 

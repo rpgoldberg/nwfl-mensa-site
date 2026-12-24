@@ -10,6 +10,7 @@ import type { TokenVerifier } from '../src/auth/caller.js';
 import { MAX_EDGE_STREAMS_PER_CLIENT, READ_MAX_BYTES } from '../src/grpc/server.js';
 import { HEALTH, NEWSLETTER, edgeHeaders, edgeVerifier } from './helpers/edge.js';
 import { createStructuredLogger } from '../src/platform/logger.js';
+import { MembershipVerifierService, VerificationOutcome } from '../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { startTelemetry } from '../src/platform/telemetry.js';
 import { startServer } from '../src/server.js';
 import { startTenantGate } from '../src/tenant.js';
@@ -38,7 +39,7 @@ function connectRefused(port: number): Promise<boolean> {
   });
 }
 
-const base = { host: '127.0.0.1', grpcPort: 0, healthPort: 0 };
+const base = { host: '127.0.0.1', grpcPort: 0, healthPort: 0, checkIdRequired: false };
 
 /** Readiness probes only: these tests never reach a handler that needs rows. */
 const fakeDb = (query: () => Promise<unknown>): Db => ({ query }) as unknown as Db;
@@ -113,6 +114,25 @@ describe('startServer', () => {
     expect(await officerRead({ chapterGroup: 'Northwest Florida Mensa' })).toBe(7);
     expect(await officerRead(null)).toBe('ok');
     expect(await officerRead()).toBe('ok');
+  });
+
+  it('hands CHECK_ID_REQUIRED on to where the reports are taken: on, one without an id is refused; off, it is read', async () => {
+    const service: TokenVerifier = { verify: () => Promise.resolve({ client: 'verifier', subject: 'svc-nwfl-verifier', groups: [], scopes: [] }) };
+    const report = async (checkIdRequired: boolean): Promise<string> => {
+      const { sink } = captureLogs();
+      const server = await startServer({ ...base, db: fakeDb(() => Promise.resolve({ rows: [] })), logger: createStructuredLogger({ sink }), verifier: service, checkIdRequired });
+      try {
+        const client = createClient(MembershipVerifierService, createGrpcTransport({ baseUrl: `http://127.0.0.1:${server.grpcPort}` }));
+        return await client
+          .reportVerification({ requestId: '00000000-0000-4000-8000-000000000001', outcome: VerificationOutcome.ERROR }, { headers: { authorization: 'Bearer t' } })
+          .then(() => 'ok', (error: { rawMessage?: string }) => String(error.rawMessage));
+      } finally {
+        await server.close();
+      }
+    };
+    expect(await report(true)).toBe('check_id is required');
+    // Read, and then this database takes no change.
+    expect(await report(false)).toBe('transactions need a pool');
   });
 
   it('hands the configured edge identities and its verifier to the caller gate and the edge admission', async () => {

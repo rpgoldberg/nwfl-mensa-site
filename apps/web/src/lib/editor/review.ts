@@ -30,6 +30,8 @@ import { NOTE_MAX, hashFromHex, parseApprove, parseSendBack } from './form';
 import { type StatusKey, statusOf } from './status';
 import type { RosterOffice } from './writer';
 import { parseEdition } from './issue';
+import { NotConfirmed } from '../api/saving';
+import { type Look, unconfirmed } from '../not-confirmed';
 
 export const REVIEW_LINKS = {
   queue: '/officer-area/approvals',
@@ -464,6 +466,8 @@ export type Outcome =
       errors?: Record<string, string>;
       /** A refusal or a plain message, in words. */
       notice?: string;
+      /** Beside a notice that a step could not be confirmed: where to look. */
+      look?: Look;
       /** The sign-in ran out: Sign in again (nothing typed is lost). */
       signIn?: true;
       /** The edition this piece is for is frozen for print: send it back. */
@@ -510,7 +514,7 @@ export function loadFailure(error: unknown): 'not-found' | 'sign-in' | 'unavaila
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 /** A refused step in words: "It was not approved: <why>." */
-function refused(error: unknown, what: 'approved' | 'published' | 'sent back' | 'saved' | 'taken down', again: string, kept?: Kept): Outcome {
+function refused(error: unknown, itemId: string, what: 'approved' | 'published' | 'sent back' | 'saved' | 'taken down', again: string, kept?: Kept): Outcome {
   const lead = what === 'saved' ? 'Your answers were not saved' : `It was not ${what}`;
   const keep = kept === undefined ? {} : { kept };
   if (error instanceof SignInAgain) return { status: 401, signIn: true, notice: SIGN_IN_AGAIN, ...keep };
@@ -522,6 +526,8 @@ function refused(error: unknown, what: 'approved' | 'published' | 'sent back' | 
     if (frozen !== undefined) return { status: 409, frozen, notice: `${lead}: ${sentence(error.reason)}`, ...keep };
     return { status: 409, notice: `${lead}: ${sentence(error.reason)}`, ...keep };
   }
+  const unsure = unconfirmed(error, { href: REVIEW_LINKS.review(itemId), label: 'Look at the piece' }, what);
+  if (unsure !== undefined) return { ...unsure, ...keep };
   return { status: 503, unavailable: true, notice: `${lead}: the site could not reach its records just now. Try again in a few minutes.`, ...keep };
 }
 
@@ -583,7 +589,8 @@ export async function runReview(
       return { status: 409, saved: true, notice: notKept(notInPiece.length, others, approving), kept: { ...kept, answers: {} } };
     } catch (error) {
       if (error instanceof LinksChanged) return listAgain;
-      return refused(error, 'saved', 'answer', kept);
+      const out = refused(error, itemId, 'saved', 'answer', kept);
+      return approving && error instanceof NotConfirmed && 'notice' in out ? { ...out, notice: `Your answers: ${out.notice} It was not approved.` } : out;
     }
   };
 
@@ -613,7 +620,7 @@ export async function runReview(
       await api.approve(reader, { itemId, ...parsed.value, actingAsOfficeId, ...(edition.editionId === '' ? {} : { editionId: edition.editionId }) });
       return { redirect: `${REVIEW_LINKS.review(itemId)}?done=approved` };
     } catch (error) {
-      return refused(error, 'approved', 'approve', kept);
+      return refused(error, itemId, 'approved', 'approve', kept);
     }
   }
 
@@ -623,7 +630,7 @@ export async function runReview(
     await api.sendBack(reader, { itemId, note: parsed.value.note, actingAsOfficeId });
     return { redirect: `${REVIEW_LINKS.queue}?done=sent-back&id=${encodeURIComponent(itemId)}` };
   } catch (error) {
-    return refused(error, 'sent back', 'send it back', kept);
+    return refused(error, itemId, 'sent back', 'send it back', kept);
   }
 }
 
@@ -643,7 +650,7 @@ export async function runPublish(api: EditorApi, reader: Reader | undefined, ite
     await api.publish(reader, { itemId: item.id, contentHash, republishWithdrawn });
     return { redirect: `${REVIEW_LINKS.review(item.id)}?done=published` };
   } catch (error) {
-    return refused(error, 'published', 'publish');
+    return refused(error, item.id, 'published', 'publish');
   }
 }
 
@@ -654,6 +661,6 @@ export async function runTakeDown(api: EditorApi, reader: Reader | undefined, it
     await api.withdraw(reader, itemId);
     return { redirect: `${REVIEW_LINKS.review(itemId)}?done=taken-down` };
   } catch (error) {
-    return refused(error, 'taken down', 'take it down');
+    return refused(error, itemId, 'taken down', 'take it down');
   }
 }

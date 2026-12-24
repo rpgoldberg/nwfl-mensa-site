@@ -64,6 +64,28 @@ describe('beginSignIn', () => {
     expect(out.kind === 'redirect' && out.cookies[0]).toMatch(new RegExp(`^${AUTH_COOKIE}=v1\\.`));
   });
 
+  it('measures the return address as the cookie carries it: one that grows past 1,024 as it is written gives way to Home', async () => {
+    const d = deps();
+    // As long as the library makes them.
+    d.oidc.startSignIn = async () => ({ location: new URL('https://login.nwflorida.us/auth'), state: 's'.repeat(43), nonce: 'n'.repeat(43), verifier: 'v'.repeat(43) });
+    const begun = async (back: string) => {
+      const out = await beginSignIn(d, { cookieHeader: undefined, back, again: true, fresh: true });
+      const cookie = (out as { cookies: string[] }).cookies[0]!;
+      return { length: cookie.length, back: openTransaction(cookie.split(';')[0], key, NOW)?.back };
+    };
+    // Every character a return may hold, alone and again and again, up to the most one may be asked for.
+    for (let code = 0x21; code < 0x7f; code++) {
+      const long = `/${String.fromCharCode(code).repeat(1023)}`;
+      const { length, back } = await begun(long);
+      expect(JSON.stringify(back).length - 2, String.fromCharCode(code)).toBeLessThanOrEqual(1024);
+      expect(length, String.fromCharCode(code)).toBeLessThan(2048);
+    }
+    expect((await begun(`/news?q=${'"'.repeat(1000)}`)).back).toBe('/');
+    // A long address that stays as long as it was is still returned to.
+    const plain = `/news?q=${'a'.repeat(1016)}`;
+    expect((await begun(plain)).back).toBe(plain);
+  });
+
   it('sends someone already signed in straight back, with no new sign-in', async () => {
     const d = deps();
     const session = newSession({ sub: 'u' }, NOW);
@@ -257,6 +279,28 @@ describe('completeSignIn: the callback', () => {
     expect(out.kind).toBe('redirect');
     expect(readSession(oldCookie, key, NOW, d.tokens)).toBeUndefined();
     if (out.kind === 'redirect') expect(readSession(jar(out.cookies), key, NOW, d.tokens)).toBeDefined();
+  });
+
+  it('With no room for another sign-in, says it is not available and ends no one else\'s', async () => {
+    const d = deps({ tokens: new TokenStore(1) });
+    const other = newSession({ sub: 'user-9' }, NOW);
+    d.tokens.put(other.sid, { access_token: 'other' }, other.exp, { person: 'user-9', now: NOW });
+    const { cookieHeader, state } = await started(d);
+    expect(await completeSignIn(d, { url: url({ code: 'c', state }), cookieHeader })).toEqual({ kind: 'unavailable' });
+    expect(d.tokens.has(other.sid, NOW)).toBe(true);
+    expect(JSON.parse(d.lines.at(-1) as string)).toMatchObject({ level: 'error', msg: 'sign-in refused', reason: 'full' });
+  });
+
+  it('An eleventh sign-in of one person ends their own oldest', async () => {
+    const d = deps();
+    const sessions = [];
+    for (let i = 0; i < 11; i += 1) {
+      const { cookieHeader, state } = await started(d);
+      const out = await completeSignIn(d, { url: url({ code: 'c', state }), cookieHeader });
+      if (out.kind === 'redirect' && out.session) sessions.push(out.session.sid);
+    }
+    expect(sessions).toHaveLength(11);
+    expect(sessions.map((sid) => d.tokens.has(sid, NOW))).toEqual([false, ...Array.from({ length: 10 }, () => true)]);
   });
 
   it('reads the groups under the configured chapter prefix (CF-ISO-0): mensa-nwfl-officers is an officer, a bare nwfl-officers is not', async () => {

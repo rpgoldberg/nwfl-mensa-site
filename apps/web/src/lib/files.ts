@@ -13,8 +13,11 @@
 // same file as an attachment under the same name; nothing else changes.
 // signedIn: someone is signed in, whether or not `as` is there to send: they have the signed-in readers' places and
 // memory (file-places.ts, pdf-answer.ts), and what they are served is the same.
+// An issue whose first month is a year ago or more says noindex, so search engines leave it out.
+import { oldIssueFile } from '../data/issues';
 import type { LiveData } from '../data/live';
 import { ApiBusy, ApiUnavailable, type Reader } from './api/client';
+import { todayCentral } from './calendar';
 import { BUSY_HEADERS, BUSY_TEXT, pdfAnswer } from './pdf-answer';
 
 export const NOT_READY_TEXT = 'This file is being prepared; try again in a minute.';
@@ -39,7 +42,7 @@ export async function serveFile(live: Pick<LiveData, 'file'> | undefined, id: st
   if (live === undefined || id === undefined) return notFound();
   let file;
   try {
-    file = await live.file(id, as, signedIn);
+    file = await live.file(id, as, { signedIn });
   } catch (error) {
     if (error instanceof ApiBusy) return busy();
     if (error instanceof ApiUnavailable) return unavailable();
@@ -53,6 +56,7 @@ export async function serveFile(live: Pick<LiveData, 'file'> | undefined, id: st
     'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${filename}"`,
     'Content-Length': String(file.size),
     'X-Content-Type-Options': 'nosniff',
+    ...(oldIssueFile(file.filename, todayCentral(new Date())) ? { 'X-Robots-Tag': 'noindex' } : {}),
     ...(as === undefined ? {} : { 'Cache-Control': 'private, no-store' }),
   };
   try {

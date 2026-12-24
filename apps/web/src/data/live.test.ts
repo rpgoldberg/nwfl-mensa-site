@@ -1,6 +1,6 @@
 import { type MessageInitShape, create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BlockSchema, ContentItemSchema, ContentKind, type ContentItem, FileAudience, FileRole, ItemState, ItemVisibility } from '../gen/nwfl/mensa/v1/content_pb.js';
 import {
   Area,
@@ -20,7 +20,7 @@ import { TokenStore } from '../../server/token-store.mjs';
 import { readerFor } from '../lib/auth/bearer';
 import type { Tokens } from '../lib/auth/oidc';
 import { isPublicEvent, liveData } from './live';
-import { currentIssue, issuesByYear } from './site-data';
+import { currentIssue } from './issues';
 
 const SERIES = '0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20';
 const ONE_OFF = '7d3e2a10-5b6c-4f7d-8e9f-0a1b2c3d4e5f';
@@ -80,6 +80,8 @@ function reads(over: Partial<ApiReads> = {}): ApiReads {
     readFile: () => Promise.resolve({ kind: 'not_found' }),
     getLinkTarget: () => Promise.resolve({ kind: 'not_found' }),
     search: () => Promise.resolve({ kind: 'ok', hits: [], hasMore: false }),
+    readPicture: () => Promise.resolve({ kind: 'not_found' }),
+    getPlacedPicture: () => Promise.resolve(undefined),
     ...over,
   };
 }
@@ -486,7 +488,7 @@ describe('liveData.issues (the newsletter)', () => {
         },
       }),
     ).issues();
-    expect(asked).toEqual([[ContentKind.DOCUMENT, 50]]);
+    expect(asked).toEqual([[ContentKind.DOCUMENT, 24]]);
     expect(issues).toEqual([
       { period: '2026-10', label: 'Pensa Mensa, October-November 2026', summary: 'Volume 30, Number 5', pdf: `/documents/${PUBLIC_PDF.oct}.pdf`, source: 'pipeline' },
       { period: '2026-08', label: 'Pensa Mensa, August-September 2026', summary: 'Volume 30, Number 4', pdf: `/documents/${PUBLIC_PDF.aug}.pdf`, source: 'pipeline' },
@@ -574,11 +576,7 @@ describe('liveData.issues (the newsletter)', () => {
       { period: '2026-10', label: 'Pensa Mensa, October-November 2026', summary: 'Volume 30, Number 5', pdf: `/documents/${PUBLIC_PDF.oct}.pdf`, source: 'pipeline' },
       { period: '2025-12', label: 'Pensa Mensa, December 2025-January 2026', summary: 'Volume 29, Number 6', pdf: `/documents/${PUBLIC_PDF.jun}.pdf`, source: 'pipeline' },
     ]);
-    expect(currentIssue(issues)?.period).toBe('2026-12');
-    expect(issuesByYear(issues)).toEqual([
-      ['2026', [issues[1]]],
-      ['2025', [issues[2]]],
-    ]);
+    expect(currentIssue(issues, '2026-12-23')?.period).toBe('2026-12');
   });
 
   it('rejects a December title whose second year is not the next one, and every other two-year or one-year December form', async () => {
@@ -618,6 +616,89 @@ describe('liveData.issues (the newsletter)', () => {
     expect(JSON.stringify(byId)).not.toContain(ID.oct);
     // A slug that says something else is not believed either: the title decides.
     expect(await read('pensa-mensa-1999-01')).toEqual(bySlug);
+  });
+
+  // The older issues' titles (apps/api src/load/issue.ts).
+  it("lists a one-month issue, and an extra as an extra of its month, never as an issue", async () => {
+    const issues = await liveData(
+      reads({
+        listPublishedItems: () =>
+          Promise.resolve([
+            issue('Pensa Mensa, March 2015: Flyer 2', { id: ID.aug, summary: '', files: files('aug') }),
+            issue('Pensa Mensa, March 2015', { id: ID.jun, summary: 'Volume 19, Number 3', files: files('jun') }),
+          ]),
+      }),
+    ).issues();
+    expect(issues).toEqual([
+      { period: '2015-03', label: 'Pensa Mensa, March 2015: Flyer 2', summary: '', pdf: `/documents/${PUBLIC_PDF.aug}.pdf`, source: 'pipeline', extra: 'Flyer 2' },
+      { period: '2015-03', label: 'Pensa Mensa, March 2015', summary: 'Volume 19, Number 3', pdf: `/documents/${PUBLIC_PDF.jun}.pdf`, source: 'pipeline' },
+    ]);
+    expect(currentIssue(issues, '2026-12-23')?.label).toBe('Pensa Mensa, March 2015');
+  });
+
+  it('finds the current issue behind a page of extras and issues dated later, reading on only then', async () => {
+    const asked: [number, number][] = [];
+    const later = Array.from({ length: 24 }, (_unused, n) => issue(`Pensa Mensa, October 2026: Flyer${n === 0 ? '' : ` ${2 + (n % 8)}`}`));
+    const all = [...later, issue('Pensa Mensa, October-November 2026')];
+    const read = (list: ContentItem[]) =>
+      liveData(reads({ listPublishedItems: (_kind, size, _as, pages = 1) => (asked.push([size, pages]), Promise.resolve(list.slice(0, size * pages))) })).issues();
+    expect(currentIssue(await read(all), '2026-12-23')?.label).toBe('Pensa Mensa, October-November 2026');
+    expect(asked).toEqual([[24, 1], [49, 4]]);
+    asked.length = 0;
+    await read([issue('Pensa Mensa, October-November 2026'), ...later]);
+    await read([issue('Our bylaws')]);
+    expect(asked).toEqual([[24, 1], [24, 1]]);
+  });
+
+  describe('the issues of some years (issuesOf)', () => {
+    const member: Reader = { bearer: 'member.token', enrolee: true };
+    const membersIssue = (over = {}) => issue('Pensa Mensa, March 2015', { visibility: ItemVisibility.MEMBERS, files: [{ id: MEMBERS_PDF.jun, audience: FileAudience.MEMBERS }], ...over });
+
+    it('asks for fewer than 50 at a time, for those years, as the reader, and keeps no issue of another year an older API sent', async () => {
+      const asked: unknown[][] = [];
+      const live = liveData(
+        reads({
+          listPublishedItems: (...call) => {
+            asked.push(call);
+            return Promise.resolve([issue('Pensa Mensa, March 2015', { files: files('oct') }), issue('Pensa Mensa, October-November 2026', { files: files('aug') }), issue('Pensa Mensa, March 2014', { files: files('jun') })]);
+          },
+        }),
+      );
+      const list = await live.issuesOf({ from: 2015, to: 2015 }, member);
+      expect(asked).toEqual([[ContentKind.DOCUMENT, 49, { bearer: 'member.token', enrolee: true }, 4, { from: 2015, to: 2015 }]]);
+      expect(list.issues.map((i) => i.period)).toEqual(['2015-03']);
+      expect((await live.issuesOf({ to: 2015 })).issues.map((i) => i.period)).toEqual(['2015-03', '2014-03']);
+      expect((await live.issuesOf({ from: 2015 })).issues.map((i) => i.period)).toEqual(['2026-10', '2015-03']);
+    });
+
+    it("gives a member an issue for members only, marked so, with the members copy alone", async () => {
+      const list = await liveData(reads({ listPublishedItems: () => Promise.resolve([membersIssue()]) })).issuesOf({}, member);
+      expect(list).toEqual({ issues: [{ period: '2015-03', label: 'Pensa Mensa, March 2015', summary: 'Volume 30, Number 5', membersPdf: `/documents/${MEMBERS_PDF.jun}.pdf`, source: 'pipeline', membersOnly: true }], member: true, tokenRefused: false });
+    });
+
+    it('gives the public nothing of it, whatever the API sends: the answer is the one for no issue at all', async () => {
+      const nothing = { issues: [], member: false, tokenRefused: false };
+      const sent = [membersIssue(), membersIssue({ files: files('oct') }), membersIssue({ files: [{ id: PUBLIC_PDF.oct, audience: FileAudience.PUBLIC }] })];
+      const live = liveData(reads({ listPublishedItems: () => Promise.resolve(sent) }));
+      expect(await live.issuesOf({})).toEqual(nothing);
+      expect(await live.issuesOf({}, { bearer: 'outsider.token', enrolee: false })).toEqual(nothing);
+      expect(await liveData(reads({ listPublishedItems: () => Promise.resolve([]) })).issuesOf({})).toEqual(nothing);
+      expect((await live.news()).issues).toEqual([]);
+    });
+
+    it('leaves out an issue for members that has no members copy to read, and one for officers', async () => {
+      const live = liveData(reads({ listPublishedItems: () => Promise.resolve([membersIssue({ files: [{ id: PUBLIC_PDF.oct, audience: FileAudience.PUBLIC }] }), membersIssue({ visibility: ItemVisibility.OFFICERS })]) }));
+      expect((await live.issuesOf({}, member)).issues).toEqual([]);
+    });
+
+    it('asks again as the public when the API refuses the token, and says so', async () => {
+      const live = liveData(reads({ listPublishedItems: (_kind, _size, as) => (as ? Promise.reject(new ApiTokenRefused('ListPublishedItems')) : Promise.resolve([issue('Pensa Mensa, October-November 2026')])) }));
+      const list = await live.issuesOf({}, member);
+      expect(list).toMatchObject({ member: false, tokenRefused: true, issues: [{ period: '2026-10' }] });
+      expect(list.issues[0]).not.toHaveProperty('membersPdf');
+      const down = liveData(reads({ listPublishedItems: () => Promise.reject(new ApiUnavailable('ListPublishedItems')) }));
+      await expect(down.issuesOf({}, member)).rejects.toBeInstanceOf(ApiUnavailable);
+    });
   });
 
   it('passes an unavailable API on to the page', async () => {
@@ -732,6 +813,7 @@ describe('liveData.news', () => {
       },
     ],
     signedIn: false,
+    member: false,
     tokenRefused: false,
     itemsUnavailable: false,
   };
@@ -760,7 +842,7 @@ describe('liveData.news', () => {
     const { reads: r, asked } = api((as) => (as ? memberAnswer() : publicAnswer()));
     const news = await liveData(r).news(member);
     expect(asked).toEqual([
-      [ContentKind.DOCUMENT, 50, 'member.token'],
+      [ContentKind.DOCUMENT, 24, 'member.token'],
       [ContentKind.ARTICLE, 10, 'member.token'],
     ]);
     expect(news.signedIn).toBe(true);
@@ -820,10 +902,10 @@ describe('liveData.news', () => {
     expect(text).not.toMatch(/1234|members-picnic/);
   });
 
-  it('asks again as the public, once, when the API refuses the token, and says so: never a 503, and no box that sends the reader to sign in again (NOTE-2)', async () => {
+  it('asks again as the public, once, when the API refuses the token, and says so: never a 503, and no box that says the account has no member access', async () => {
     const { reads: r, asked } = api((as) => (as ? new ApiTokenRefused('ListPublishedItems') : publicAnswer()));
     const news = await liveData(r).news(member, { signIn: '/sign-in?return=%2Fnews&again=1' });
-    const box = `<p class="members-note">${NO_MEMBER_ACCESS} <a href="/help">Ask for help</a></p>`;
+    const box = '<p class="members-note">Members-only passage, <a href="/sign-in?return=%2Fnews&amp;again=1">sign in</a> to read.</p>';
     expect(news).toEqual({ ...ANONYMOUS, items: [{ ...ANONYMOUS.items[0]!, bodyHtml: `<p>Hello &amp; welcome</p>${box}` }], tokenRefused: true });
     expect(asked.filter(([, , bearer]) => bearer === undefined).map(([kind]) => kind).sort()).toEqual([ContentKind.DOCUMENT, ContentKind.ARTICLE].sort());
     expect(asked.filter(([, , bearer]) => bearer !== undefined).length).toBeLessThanOrEqual(2);
@@ -1030,7 +1112,7 @@ describe('liveData.news', () => {
         // The API would read this token as a member's (its records say so): it is never asked.
         const { reads: r, asked } = api((as) => (as ? memberAnswer() : publicAnswer()));
         const news = await liveData(r).news(reader, { signIn: '/sign-in?return=%2Fnews&again=1' });
-        expect(asked).toEqual([[ContentKind.DOCUMENT, 50, undefined], [ContentKind.ARTICLE, 10, undefined]]);
+        expect(asked).toEqual([[ContentKind.DOCUMENT, 24, undefined], [ContentKind.ARTICLE, 10, undefined]]);
         expect(news).toEqual({ ...ANONYMOUS, items: [{ ...ANONYMOUS.items[0]!, bodyHtml: `<p>Hello &amp; welcome</p>${BOX}` }] });
         expect(JSON.stringify(news)).not.toMatch(SECRETS);
       });
@@ -1169,8 +1251,11 @@ describe('liveData.file as a signed-in reader', () => {
         },
       }),
     );
-    expect(await live.file(FILE, { bearer: 'member.token', enrolee: true })).toEqual({ kind: 'not_found' });
-    expect(await live.file(FILE, { bearer: 'refused', enrolee: true })).toEqual({ kind: 'not_found' });
+    const onTokenRefused = vi.fn();
+    expect(await live.file(FILE, { bearer: 'member.token', enrolee: true }, { onTokenRefused })).toEqual({ kind: 'not_found' });
+    expect(onTokenRefused).not.toHaveBeenCalled();
+    expect(await live.file(FILE, { bearer: 'refused', enrolee: true }, { onTokenRefused })).toEqual({ kind: 'not_found' });
+    expect(onTokenRefused).toHaveBeenCalledTimes(1);
     expect(await live.file('../x', { bearer: 'member.token', enrolee: true })).toEqual({ kind: 'not_found' });
     expect(asked).toEqual(['member.token', 'refused', undefined]);
     await expect(liveData(reads({ readFile: () => Promise.reject(new ApiTokenRefused('ReadFile')) })).file(FILE)).rejects.toBeInstanceOf(ApiTokenRefused);
@@ -1179,9 +1264,9 @@ describe('liveData.file as a signed-in reader', () => {
   it('says who a call with no token is for: someone signed in, their token not sent or refused, or nobody', async () => {
     const asked: unknown[] = [];
     const live = liveData(reads({ readFile: (_id, as, who) => (asked.push([as?.bearer, who]), as ? Promise.reject(new ApiTokenRefused('ReadFile')) : Promise.resolve({ kind: 'not_found' as const })) }));
-    await live.file(FILE, { bearer: 'refused', enrolee: true }, true);
-    await live.file(FILE, { bearer: 'no.claim', enrolee: false }, true);
-    await live.file(FILE, undefined, true);
+    await live.file(FILE, { bearer: 'refused', enrolee: true }, { signedIn: true });
+    await live.file(FILE, { bearer: 'no.claim', enrolee: false }, { signedIn: true });
+    await live.file(FILE, undefined, { signedIn: true });
     await live.file(FILE);
     expect(asked).toEqual([['refused', undefined], [undefined, 'signed-in-public'], [undefined, 'signed-in-public'], [undefined, 'signed-in-public'], [undefined, undefined]]);
   });
@@ -1225,8 +1310,11 @@ describe('liveData.link (LINKS L4)', () => {
         },
       }),
     );
-    expect(await live.link(LINK, { bearer: 'member.token', enrolee: true })).toEqual(ACTIVE);
-    expect(await live.link(LINK, { bearer: 'refused', enrolee: true })).toEqual(ACTIVE);
+    const onTokenRefused = vi.fn();
+    expect(await live.link(LINK, { bearer: 'member.token', enrolee: true }, { onTokenRefused })).toEqual(ACTIVE);
+    expect(onTokenRefused).not.toHaveBeenCalled();
+    expect(await live.link(LINK, { bearer: 'refused', enrolee: true }, { onTokenRefused })).toEqual(ACTIVE);
+    expect(onTokenRefused).toHaveBeenCalledTimes(1);
     // D4: no enrolee group in the claim, or a bearer that is not one b64token: the public's read.
     expect(await live.link(LINK, { bearer: 'officer.token' })).toEqual(ACTIVE);
     expect(await live.link(LINK, { bearer: 'two words', enrolee: true })).toEqual(ACTIVE);
@@ -1375,7 +1463,7 @@ describe('liveData.minutes and liveData.treasurerSummaries as a reader', () => {
       expect(asked).toEqual(['member.token', undefined]);
       expect(got).toMatchObject({ tokenRefused: true });
       expect(got.items.map((one) => one.slug)).toEqual(['open']);
-      expect(got.items[0]!.bodyHtml).toContain('Your account does not have member access yet.');
+      expect(got.items[0]!.bodyHtml).not.toContain('Your account does not have member access yet.');
       await expect(read(liveData(reads({ listPublishedItems: () => Promise.reject(new ApiTokenRefused('ListPublishedItems')) })))).rejects.toBeInstanceOf(ApiTokenRefused);
       await expect(read(liveData(reads({ listPublishedItems: () => Promise.reject(new ApiUnavailable('ListPublishedItems')) })), member)).rejects.toBeInstanceOf(ApiUnavailable);
     });
@@ -1409,5 +1497,36 @@ describe('liveData.minutes and liveData.treasurerSummaries as a reader', () => {
     await live.minutes();
     await live.treasurerSummaries();
     expect(asked).toEqual([50, 4, 12, 4]);
+  });
+});
+
+describe('liveData.picture', () => {
+  it("sends an enrolee's token and no other, and hands on the answer, a refused token too: who asks is counted by who is asked for", async () => {
+    const asked: unknown[][] = [];
+    const options = { room: () => true };
+    const live = liveData(reads({ readPicture: (...args) => (asked.push(args), args[2] === undefined ? Promise.resolve({ kind: 'busy' }) : Promise.reject(new ApiTokenRefused('ReadPicture'))) }));
+    const member = { bearer: 'member.token', enrolee: true };
+    await expect(live.picture('an id', '512', member, options)).rejects.toBeInstanceOf(ApiTokenRefused);
+    for (const reader of [undefined, { bearer: 'other.token' }, { bearer: 'no token', enrolee: true }]) expect(await live.picture('an id', '512', reader, options)).toEqual({ kind: 'busy' });
+    expect(asked).toEqual([member, undefined, undefined, undefined].map((as) => ['an id', '512', as, options]));
+  });
+});
+
+describe('liveData.pagePictures', () => {
+  it("sends an enrolee's token and no other", async () => {
+    const asked: unknown[] = [];
+    const live = liveData(reads({ getPlacedPicture: (...args) => (asked.push(args), Promise.resolve(undefined)) }));
+    const member = { bearer: 'member.token', enrolee: true };
+    expect(await live.pagePictures('home', member)).toEqual([undefined]);
+    await live.pagePictures('event', { bearer: 'other.token' }, SERIES);
+    expect(asked).toEqual([['home', '', member], ['event', SERIES, undefined]]);
+  });
+});
+
+describe("an event's kind", () => {
+  it("is its series', for the words beside its picture; none for a one-off", async () => {
+    const own = { getOccurrence: () => Promise.resolve(occurrence({ id: `${SERIES}:2026-11-04`, seriesId: SERIES })), listSeries: () => Promise.resolve([create(EventSeriesSchema, { id: SERIES, category: EventCategory.LUNCH })]) };
+    expect((await liveData(reads(own)).event(`${SERIES}:2026-11-04`))!.event.category).toBe('lunch');
+    expect((await liveData(reads({ ...own, listSeries: () => Promise.resolve([]) })).event(`${SERIES}:2026-11-04`))!.event).not.toHaveProperty('category');
   });
 });

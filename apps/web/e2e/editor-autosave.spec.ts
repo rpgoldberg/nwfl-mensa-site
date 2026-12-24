@@ -17,7 +17,7 @@ const LIST = '/officer-area/news';
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const EDIT = new RegExp(`/officer-area/news/(${UUID})(\\?.*)?$`);
 const SAVED = /^Saved automatically at \d{1,2}:\d{2} (am|pm|noon)\.$/;
-const CONFLICT = 'Not saved: someone else changed this draft. Your text is kept here.';
+const CONFLICT = 'Not saved: this draft changed since you opened it, by someone else or by a save of yours that we could not confirm. Your text is kept here.';
 
 const titled = (what: string) => `${what} ${test.info().project.name} ${test.info().workerIndex}-${Date.now().toString(36)}`;
 const textBox = (page: Page) => page.getByRole('textbox', { name: 'The text', exact: true });
@@ -109,7 +109,7 @@ test.describe('a draft saves itself', () => {
     await expect(note).toContainText('Copy what you need, then open the latest version (opens a new tab).');
     await expect(note.getByRole('link', { name: 'open the latest version (opens a new tab)' })).toHaveAttribute('target', '_blank');
     await expect(textBox(page)).toHaveValue('Mine, typed after.');
-    expect(await page.evaluate((key) => sessionStorage.getItem(key), `nwfl-draft:${id}`)).toContain('Mine, typed after.');
+    expect(await page.evaluate((item) => Object.entries(sessionStorage).find(([name]) => name.startsWith('nwfl-draft:') && name.endsWith(item))?.[1], id)).toContain('Mine, typed after.');
     // Stopped for good.
     await textBox(page).fill('Mine, typed after, and more.');
     await page.clock.runFor(10 * 60_000);
@@ -118,7 +118,7 @@ test.describe('a draft saves itself', () => {
     await expect(textBox(other)).toHaveValue('The other tab saved first.');
     // Save draft, pressed now, is refused too: the text stays, nothing is written.
     await page.getByRole('button', { name: 'Save draft' }).first().click();
-    await expect(page.getByRole('alert')).toContainText('Nothing was saved: someone else changed this draft since you opened it.');
+    await expect(page.getByRole('alert')).toContainText('Nothing was saved: this draft changed since you opened it, by someone else or by a save of yours that we could not confirm.');
     await expect(textBox(page)).toHaveValue('Mine, typed after, and more.');
     await other.reload();
     await expect(textBox(other)).toHaveValue('The other tab saved first.');
@@ -197,7 +197,7 @@ test.describe('with no script', () => {
     const answer = page.waitForResponse((r) => r.request().method() === 'POST' && EDIT.test(r.url()));
     await page.getByRole('button', { name: 'Save draft' }).last().click();
     expect((await answer).status()).toBe(409);
-    await expect(page.getByRole('alert')).toContainText('Nothing was saved: someone else changed this draft since you opened it.');
+    await expect(page.getByRole('alert')).toContainText('Nothing was saved: this draft changed since you opened it, by someone else or by a save of yours that we could not confirm.');
     await expect(page.getByRole('alert').getByRole('link', { name: 'Open the latest version (opens a new tab)' })).toHaveAttribute('href', `/officer-area/news/${id}`);
     await expect(textBox(page)).toHaveValue('Mine, from the first page.');
     await other.reload();

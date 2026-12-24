@@ -10,11 +10,14 @@ import { readAuthConfig, verifierFrom } from './auth/config.js';
 import { readConfig } from './config.js';
 import { startFinalsKeeper } from './content/finals.js';
 import { calendarSource } from './events/service.js';
+import { startPictureClearing } from './pictures/clearing.js';
+import { NO_STORE, pictureStoreAt } from './pictures/store.js';
 import { NO_PICTURE_STORE } from './render/issue-input.js';
 import { createPool, describeTarget } from './db/pool.js';
 import { createStructuredLogger } from './platform/logger.js';
 import { logTraceExport, logTraceExportCounts, startTelemetry } from './platform/telemetry.js';
 import { runBackfill } from './search/backfill.js';
+import { copyShas, startCopyWarmer } from './search/copy-shas.js';
 import { startServer } from './server.js';
 import { refuseToStart, startTenantGate, tenantRows } from './tenant.js';
 
@@ -34,6 +37,14 @@ logger.info(
   { officer_verify: auth.officerVerify !== null ? 'on' : 'off', chapter_group: auth.officerVerify?.chapterGroup ?? '' },
   auth.officerVerify !== null ? 'officer powers need member standing' : 'officer powers do not need member standing',
 );
+// One line naming the mode, read once here (auth/config.ts CHECK_ID_REQUIRED; default off).
+logger.info(
+  { check_id_required: auth.checkIdRequired ? 'on' : 'off' },
+  auth.checkIdRequired ? 'an answer of the membership check must name its question' : 'an answer of the membership check may name its question',
+);
+
+// Event pictures: with no store, pages show without them and none can be added.
+logger.info({ picture_store: config.pictureStore ?? 'none' }, 'picture store');
 
 // The chapter this process serves must be the database's one tenant row (CF-ISO-0, tenant.ts). Checked in
 // the background: with the database down the server starts and reports not ready, as before; only a
@@ -44,6 +55,8 @@ const tenantGate = startTenantGate(tenantRows(pool), config.tenant, {
   onMismatch: refuseToStart((message) => logger.error({ tenant: config.tenant }, message)),
 });
 
+const pictures = config.pictureStore === undefined ? NO_STORE : pictureStoreAt(config.pictureStore);
+const shas = copyShas();
 const server = await startServer({
   host: config.host,
   grpcPort: config.grpcPort,
@@ -55,7 +68,10 @@ const server = await startServer({
   edgeClientIds: auth.edgeClientIds,
   groupPrefix: auth.groupPrefix,
   officerVerify: auth.officerVerify,
+  checkIdRequired: auth.checkIdRequired,
   tenantGate,
+  pictures,
+  copyShas: shas,
 });
 
 // The redacted PDF copies are made by the worker process (src/worker.ts), as its own database role.
@@ -77,6 +93,17 @@ const finalsKeeper = startFinalsKeeper({
 // ARCHIVE-SEARCH S1: the news-item rows no change has written since 0032. In the background; it never throws.
 void runBackfill(pool, logger);
 
+// ARCH-SCALE: the stored copies hashed ahead of the searches that check them. In the background; it never throws.
+const copyWarmer = startCopyWarmer({
+  db: pool,
+  shas,
+  ready: () => tenantGate.verified,
+  onError: (code) => logger.warn({ code }, 'hashing the stored copies failed'),
+});
+
+// Event pictures: what nobody needs is deleted in the picture store, once a night (pictures/clearing.ts); with no store, nothing.
+const pictureClearing = startPictureClearing({ db: pool, logger: logger.child({ component: 'pictures' }), store: pictures, ready: () => tenantGate.verified });
+
 let stopping = false;
 const stop = (signal: string): void => {
   if (stopping) return;
@@ -86,8 +113,7 @@ const stop = (signal: string): void => {
   // SIGKILL. unref'd, so it never holds a clean exit open.
   setTimeout(() => process.exit(1), config.drainTimeoutMs + 5_000).unref();
   tenantGate.stop();
-  void finalsKeeper
-    .stop()
+  void Promise.all([finalsKeeper.stop(), copyWarmer.stop(), pictureClearing.stop()])
     .then(() => server.close())
     .then(() => pool.end())
     .then(() => telemetry.shutdown())
