@@ -1,7 +1,7 @@
 // A prepared copy's hash: from the publication ledger when it is there, else made in the database, one copy at a
 // time and once however many ask, and kept by the copy's id.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { type CopyRow, copyHash, forget, keep } from './copy-hash.js';
+import { type CopyRow, copyHash, forget, keep, readHash } from './copy-hash.js';
 
 const HASH = (n: number) => Buffer.alloc(32, n);
 const copy = (n: number): CopyRow => ({ id: `copy-${n}`, fileId: `file-${n}`, inputHash: HASH(100 + n) });
@@ -80,6 +80,20 @@ describe('copyHash', () => {
     expect(await copyHash(db, copy(5))).toEqual(HASH(9));
     keep('copy-5', HASH(5));
     expect(await copyHash(db, copy(5))).toEqual(HASH(5));
+  });
+
+  it('leaves the last word to a reading that ends while the hash is looked for, in the ledger or in the database', async () => {
+    const { hashing, db } = database({ [`file-6 ${HASH(106).toString('hex')}`]: HASH(9) });
+    const recorded = copyHash(db, copy(6));
+    readHash('file-6', 'copy-6', HASH(6));
+    expect(await recorded).toEqual(HASH(6));
+    expect(await copyHash(db, copy(6))).toEqual(HASH(6));
+    const made = copyHash(db, copy(7));
+    await settle();
+    readHash('file-7', 'copy-7', HASH(7));
+    hashing[0]?.done(HASH(9));
+    expect(await made).toEqual(HASH(7));
+    expect(await copyHash(db, copy(7))).toEqual(HASH(7));
   });
 
   it('keeps the latest, up to a number', async () => {
