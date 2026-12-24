@@ -34,6 +34,8 @@ import { FakePictureStore, putParts } from '../helpers/picture-store.js';
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../migrations');
 const FILE = readdirSync(DIR).find((name) => name.endsWith('_picture_sets.sql')) ?? 'missing_picture_sets.sql';
 const NUMBER = Number.parseInt(FILE, 10);
+/** The file that writes three of its functions again (picture-removal.test.ts). Here they are as this one made them. */
+const NEXT = Number.parseInt(readdirSync(DIR).find((name) => name.endsWith('_picture_removal.sql')) as string, 10);
 
 const CHECK = '23514';
 const NOT_NULL = '23502';
@@ -250,7 +252,7 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
   const served = async (id: string, audience: string): Promise<boolean> => (await one<{ ok: boolean }>(`SELECT picture_servable($1, $2) AS ok`, [id, audience])).ok;
 
   beforeAll(async () => {
-    api = await startApi('nwfl_pictures');
+    api = await startApi('nwfl_pictures', { below: NEXT });
     pool = api.pool;
     await grantRemovals(api.db);
     owner = new pg.Client({ connectionString: urlFor(MIGRATOR, MIGRATOR_PW, api.db) });
@@ -346,12 +348,13 @@ describe.skipIf(!live)('the picture sets migration, live', () => {
     it('gives the app role no take-down and no clearing until the api calls them', async () => {
       const fresh = await freshDatabase('nwfl_pictures_acl');
       try {
-        expect((await migrate(fresh)).code).toBe(0);
+        expect((await migrate(fresh, await treeBelow(`${fresh}-below`, NEXT))).code).toBe(0);
         const may = (role: string, password: string): Promise<boolean[]> =>
           withClient(urlFor(role, password, fresh), async (c) => (await c.query<{ ok: boolean }>(`SELECT has_function_privilege(current_user, f, 'EXECUTE') AS ok FROM unnest($1::text[]) f`, [[...REMOVALS, 'picture_servable(uuid, text)']])).rows.map((r) => r.ok));
         expect(await may(APP, APP_PW)).toEqual([false, false, true]);
         expect(await may(MIGRATOR, MIGRATOR_PW)).toEqual([true, true, true]);
       } finally {
+        await dockerExec(['sh', '-c', `rm -rf /tmp/${fresh}-*`]);
         await dropDatabase(fresh);
       }
     });

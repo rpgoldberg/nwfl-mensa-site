@@ -10,7 +10,8 @@ import { readAuthConfig, verifierFrom } from './auth/config.js';
 import { readConfig } from './config.js';
 import { startFinalsKeeper } from './content/finals.js';
 import { calendarSource } from './events/service.js';
-import { pictureStoreAt } from './pictures/store.js';
+import { startPictureClearing } from './pictures/clearing.js';
+import { NO_STORE, pictureStoreAt } from './pictures/store.js';
 import { NO_PICTURE_STORE } from './render/issue-input.js';
 import { createPool, describeTarget } from './db/pool.js';
 import { createStructuredLogger } from './platform/logger.js';
@@ -54,6 +55,7 @@ const tenantGate = startTenantGate(tenantRows(pool), config.tenant, {
   onMismatch: refuseToStart((message) => logger.error({ tenant: config.tenant }, message)),
 });
 
+const pictures = config.pictureStore === undefined ? NO_STORE : pictureStoreAt(config.pictureStore);
 const shas = copyShas();
 const server = await startServer({
   host: config.host,
@@ -68,7 +70,7 @@ const server = await startServer({
   officerVerify: auth.officerVerify,
   checkIdRequired: auth.checkIdRequired,
   tenantGate,
-  pictures: config.pictureStore === undefined ? undefined : pictureStoreAt(config.pictureStore),
+  pictures,
   copyShas: shas,
 });
 
@@ -99,6 +101,9 @@ const copyWarmer = startCopyWarmer({
   onError: (code) => logger.warn({ code }, 'hashing the stored copies failed'),
 });
 
+// Event pictures: what nobody needs is deleted in the picture store, once a night (pictures/clearing.ts); with no store, nothing.
+const pictureClearing = startPictureClearing({ db: pool, logger: logger.child({ component: 'pictures' }), store: pictures, ready: () => tenantGate.verified });
+
 let stopping = false;
 const stop = (signal: string): void => {
   if (stopping) return;
@@ -108,7 +113,7 @@ const stop = (signal: string): void => {
   // SIGKILL. unref'd, so it never holds a clean exit open.
   setTimeout(() => process.exit(1), config.drainTimeoutMs + 5_000).unref();
   tenantGate.stop();
-  void Promise.all([finalsKeeper.stop(), copyWarmer.stop()])
+  void Promise.all([finalsKeeper.stop(), copyWarmer.stop(), pictureClearing.stop()])
     .then(() => server.close())
     .then(() => pool.end())
     .then(() => telemetry.shutdown())
