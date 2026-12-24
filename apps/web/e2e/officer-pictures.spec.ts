@@ -284,7 +284,7 @@ test.describe('for every reader', () => {
       }
     });
   }
-  test('at the largest text on a 320 px screen nothing scrolls sideways, and every button is large enough', async ({ page, context, baseURL }) => {
+  test('at the largest text on a 320 px screen nothing scrolls sideways, and every button is large enough', async ({ page, context, baseURL, browser }) => {
     test.setTimeout(240_000);
     await page.setViewportSize({ width: 320, height: 640 });
     await setPrefs(context, baseURL!, { size: SIZES[6] });
@@ -297,8 +297,30 @@ test.describe('for every reader', () => {
       const short = await page.locator('main button:visible, main .button:visible, main .choice:visible, main .crops__one:visible').evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().height < 48).map((el) => el.textContent?.trim()));
       expect.soft(short, path).toEqual([]);
     }
+    // Sent back with a note that holds a long address: every question answered, sent, and sent back by the other officer.
+    const at = new URL(page.url()).pathname.replace(/\/preview$/, '');
+    const base = async (path: string) => {
+      await page.goto(path);
+      return page.locator('input[name="base"]').first().inputValue();
+    };
+    const form = (fields: Record<string, string>) => ({ headers: { Origin: SITE_URL }, form: fields, maxRedirects: 0 });
+    await page.goto(at);
+    const questions = (await page.getByRole('link', { name: /^Answer the questions/ }).getAttribute('href'))!;
+    const said = { alt: 'A long table with three plates', caption: 'Lunch', month: '10', year: '2026', rights: 'own', people: 'nobody', names: 'none', child: 'no', home: 'no', details: 'no', shown: 'everyone' };
+    expect((await page.request.post(questions, form({ ...said, base: await base(questions) }))).status()).toBe(303);
+    expect((await page.request.post(`${at}/preview`, form({ base: await base(`${at}/preview`) }))).status()).toBe(303);
+    const other = await (browser as Browser).newContext({ ignoreHTTPSErrors: true, baseURL: SITE_URL });
+    const approver = await other.newPage();
+    await approver.goto('/');
+    await signIn(approver, 'pictures-approver');
+    const note = `Please see https://club.example/${'how-to-crop-a-picture-for-the-home-page-'.repeat(3)}`;
+    expect((await approver.request.post(`/officer-area/approvals/${at.split('/').at(-1)}`, form({ step: 'send-back', note }))).status()).toBe(303);
+    await other.close();
+    await page.goto(at);
+    await expect(page.getByText('Sent back with a note:')).toBeVisible();
+    expect(await sideways(page), 'the note of a set sent back').toBeLessThanOrEqual(0);
     // The sign-in run out as a picture is sent: a notice of its own on the page.
-    await page.goto(page.url().replace(/\/preview$/, '/add'));
+    await page.goto(`${at}/add`);
     await context.clearCookies({ name: /session/ });
     await page.getByLabel('Choose your pictures').setInputFiles([photo('late.png', 90_000)]);
     await page.getByRole('button', { name: 'Send', exact: true }).click();
