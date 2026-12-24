@@ -139,6 +139,11 @@ describe('a picture that was taken down, in its set', () => {
     expect(await shown({ takenDownAt, takenDownReason: PictureRemovalReason.RIGHTS })).toContain('by the Admin or the Webmaster. The reason: we have no right to show it.');
     expect(await shown({ takenDownAt, takenDownByOfficeId: '99999999-9999-4999-8999-999999999999', takenDownReason: PictureRemovalReason.OTHER })).toContain('by an office that is no longer listed. The reason: another reason.');
   });
+  it('says when and by which office, and no word of a reason, to whom the API gives none', async () => {
+    const text = await shown({ takenDownAt, takenDownByOfficeId: '11111111-1111-4111-8111-111111111111', takenDownReason: PictureRemovalReason.UNSPECIFIED });
+    expect(text).toContain('This picture was taken down on December 23, 2026 by the Secretary. Nobody sees it any more.');
+    expect(text).not.toMatch(/reason/i);
+  });
   it('claims no person did it when nobody did', async () => {
     const text = await shown({});
     expect(text).toContain('This picture is no longer there. Nobody sees it any more.');
