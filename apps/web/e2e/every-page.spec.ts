@@ -1,6 +1,7 @@
 // Every page the other lists do not walk (e2e/page-checks.ts OPENED), each opened at its own address by the person it is
 // for: at the largest text on two phone widths no ordinary word is broken, nothing is wider than the screen, and axe finds
-// nothing. What comes must be that very page, never one it led on to. All finds of a person's pages are told at once.
+// nothing. What comes must be that very page, never one it led on to. Then the same with each fold-out of the page open,
+// the Account menu of everyone signed in among them. All finds of a person's pages are told at once.
 import { type Page, expect, test } from '@playwright/test';
 import { SIZES } from '../server/prefs.mjs';
 import { axe } from './axe';
@@ -32,6 +33,32 @@ async function land(page: Page, route: string, { site, status = 200 }: Opened, a
   const size = await page.locator('html').getAttribute('data-size');
   if (size !== String(LARGEST)) wrong.push(`${route}: shown at ${size} %`);
   return wrong;
+}
+
+/** What is wrong with the page while a fold-out is open: each in its turn, opened by a tap, or a click where there is no touch. */
+async function foldOuts(page: Page, route: string, touch: boolean): Promise<{ names: string[]; finds: string[] }> {
+  const names: string[] = [];
+  const finds: string[] = [];
+  for (const fold of await page.locator('details:not([open])').filter({ has: page.locator('summary:visible') }).elementHandles()) {
+    const summary = (await fold.$('summary'))!;
+    const name = (await summary.innerText()).trim();
+    const at = `${route}, "${name}" open`;
+    names.push(name);
+    await (touch ? summary.tap() : summary.click());
+    if (!(await fold.evaluate((el) => (el as HTMLDetailsElement).open))) finds.push(`${at}: it stays shut`);
+    // What reaches past the left edge makes no page wider, and nobody can scroll there.
+    const cut = await fold.evaluate((el) =>
+      [...(el as Element).querySelectorAll('*')].filter((e) => e.checkVisibility() && !e.closest('.visually-hidden') && e.getBoundingClientRect().left < -0.5).map((e) => e.tagName.toLowerCase()),
+    );
+    if (cut.length > 0) finds.push(`${at}: cut off on the left, ${cut.slice(0, 3).join(', ')}`);
+    for (const control of await fold.$$('a, button')) {
+      if (!(await control.isVisible())) continue;
+      const free = await control.click({ trial: true, timeout: 3_000 }).then(() => true, () => false);
+      if (!free) finds.push(`${at}: "${(await control.innerText()).trim()}" cannot be pressed`);
+    }
+    finds.push(...(await tooNarrow(page, at)), ...(await axe(page, at)));
+  }
+  return { names, finds };
 }
 
 /** A set with one picture, its name with an ordinary long word, as an officer would write it: their ids. */
@@ -68,7 +95,7 @@ for (const width of PHONE_WIDTHS) {
     }
 
     for (const as of people) {
-      test(as ?? 'nobody signed in', async ({ page }) => {
+      test(as ?? 'nobody signed in', async ({ page, hasTouch }) => {
         test.setTimeout(240_000);
         await come(page, as);
         const pages = Object.entries(OPENED).filter(([, opened]) => opened.as === as);
@@ -77,6 +104,9 @@ for (const width of PHONE_WIDTHS) {
         for (const [route, opened] of pages) {
           const at = addressOf(route).replace('<set>', made?.set ?? '').replace('<picture>', made?.picture ?? '');
           finds.push(...(await land(page, route, opened, at)), ...(await tooNarrow(page, route)), ...(await axe(page, route)));
+          const folds = await foldOuts(page, route, hasTouch);
+          finds.push(...folds.finds);
+          if (as && !folds.names.includes('Account')) finds.push(`${route}: no Account menu`);
         }
         expect(finds).toEqual([]);
       });
@@ -91,6 +121,31 @@ for (const width of PHONE_WIDTHS) {
       expect((await axe(page, '/help')).join()).toContain('/help: axe image-alt');
       expect(await land(page, '/help', {}, '/no-such-page')).toEqual(['/help: /no-such-page is another page', '/help: answered 404, not 200']);
       expect((await land(page, '/calendar', {}, '/calendar')).join()).toContain('/calendar: came to /events, not /calendar');
+    });
+
+    test('the checks see what is wrong inside an open Account menu, and nothing of it while it is shut', async ({ page, hasTouch }) => {
+      await come(page, 'member');
+      await page.goto('/account');
+      expect(await foldOuts(page, '/account', hasTouch)).toEqual({ names: ['Account'], finds: [] });
+      await page.goto('/account');
+      // By the style object: the site's own policy lets no style attribute in.
+      await page.locator('[data-account-menu] ul').evaluate((menu) => {
+        const add = (tag: string, text: string, css: Partial<CSSStyleDeclaration>) => {
+          const el = menu.appendChild(document.createElement('li')).appendChild(document.createElement(tag));
+          el.textContent = text;
+          Object.assign(el.style, css);
+        };
+        add('p', 'Announcement', { width: '60px', overflowWrap: 'anywhere', hyphens: 'none' });
+        add('div', '', { width: '900px', height: '20px' });
+        add('span', 'Far left', { position: 'relative', left: '-900px' });
+        add('button', 'Under glass', { pointerEvents: 'none' });
+        add('img', '', {});
+      });
+      expect([...(await tooNarrow(page, '/account')), ...(await axe(page, '/account'))]).toEqual([]);
+      const { finds } = await foldOuts(page, '/account', hasTouch);
+      for (const wrong of ['cut off on the left', '"Under glass" cannot be pressed', '"Announcement" on two lines', 'px too wide', 'axe image-alt']) {
+        expect(finds, wrong).toContainEqual(expect.stringMatching(`^/account, "Account" open: .*${wrong}`));
+      }
     });
   });
 }
