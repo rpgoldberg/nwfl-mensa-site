@@ -673,7 +673,7 @@ input[type="file"]::file-selector-button {
    width of the card on the row below, so it is never squeezed into a narrow column beside the number
    (at 320 px and the largest text that broke words: "newslette / r"). */
 .hit::marker { font-weight: 700; }
-.hit__link { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; vertical-align: middle; max-width: 100%; }
+.hit__link { display: inline-flex; align-items: center; min-height: var(--target); font-weight: 700; vertical-align: middle; max-width: 100%; overflow-wrap: anywhere; }
 .hit__meta, .hit__snippet { margin: 0; }
 .hit__snippet { margin-bottom: var(--space-1); }
 /* A word found, and (COMPOSE C1-2) an amount in a passage of the minutes: bold on the theme's highlight, so it is
@@ -1083,7 +1083,7 @@ html[data-size="175"] .size-max-note { display: block; }
 .ev .t { display: grid; gap: var(--space-1); align-content: start; }
 .ev .t > * { margin: 0; }
 .ev h2 a, .ev h3 a { color: var(--ink); }
-.ev h2, .ev h3 { font-size: min(1.25rem, 9vw); }
+.ev h2, .ev h3 { font-size: min(1.25rem, 9vw); overflow-wrap: anywhere; }
 .ev.cx h2 a, .ev.cx h3 a { color: var(--muted); }
 .dt {
   margin: 0;
@@ -1379,7 +1379,7 @@ dl.facts dd { margin: 0; }
 /* Published items: the President's report, announcements, the treasurer's summaries. */
 .item { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); margin: var(--space-4) 0; }
 .item > * { margin: 0; }
-.offices .holder { display: block; }
+.offices .holder { display: block; overflow-wrap: anywhere; }
 .members-note { padding: var(--space-2) var(--space-3); border-left: 0.375rem solid var(--members); background: var(--members-bg); color: var(--ink); }
 span.members-note { padding: 0 var(--space-1); border-left-width: 0.1875rem; }
 /* A14: a members-only passage as a member reads it, and the line not to forward it: visible words in
@@ -1510,6 +1510,7 @@ dl.kept .kept__text { white-space: pre-wrap; }
 dl.facts--grid .reason-text { white-space: pre-wrap; }
 .signup-who { display: grid; gap: 0; }
 .signup-who > * { margin: 0; }
+.signup-who h2 { overflow-wrap: anywhere; }
 .signup-who p { overflow-wrap: anywhere; line-height: 1.4; }
 /* Short labels and values, not running text: set a little closer than a paragraph. */
 dl.facts--grid {
