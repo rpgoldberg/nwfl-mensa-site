@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import http from 'node:http';
 import { expect, test, type APIResponse } from '@playwright/test';
 import { SESSION_COOKIE, parseCsp, securityHeaders } from '../server/policy.mjs';
@@ -95,6 +95,13 @@ test('the stylesheet is a hashed file, cached for a year, and no page has an inl
   expect(css.status()).toBe(200);
   expect(css.headers()['cache-control']).toBe('public, max-age=31536000, immutable');
   expectSecurityHeaders(css);
+});
+
+test('every big built asset has an ending that caches know: the pages\' styles, scripts and fonts', () => {
+  const folder = new URL('../dist/client/_astro/', import.meta.url);
+  const big = readdirSync(folder).filter((name) => statSync(new URL(name, folder)).size > 100 * 1024);
+  expect(big.filter((name) => name.startsWith('pdf.'))).toHaveLength(2);
+  expect(big.filter((name) => !/\.(?:css|js|woff2?)$/.test(name))).toEqual([]);
 });
 
 test('a missing page is a 404 with the same headers, never stored', async ({ request }) => {
@@ -482,7 +489,7 @@ test.describe('the reader (PDFVIEW)', () => {
     expect(Object.values(csp).flat().filter((source) => /unsafe-eval|wasm-unsafe-eval|blob:|data:/.test(source))).toEqual([]);
     const html = await (await request.get(read)).text();
     for (const asset of [...html.matchAll(/data-(?:pdfjs|worker)="([^"]+)"/g)].map((m) => m[1]!)) {
-      expect(asset).toMatch(/^\/_astro\/pdf(\.worker)?\.min\.[\w-]+\.mjs$/);
+      expect(asset).toMatch(/^\/_astro\/pdf(\.worker)?\.min\.[\w-]+\.js$/);
       const res = await request.get(asset);
       expect(res.status(), asset).toBe(200);
       expect(res.headers()['content-type'], asset).toMatch(/^(text|application)\/javascript/);

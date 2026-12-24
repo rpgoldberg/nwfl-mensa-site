@@ -1,8 +1,14 @@
 // REDACT R3c: /documents/[id].pdf, a PDF streamed from the API as the public may have it.
-import { describe, expect, it } from 'vitest';
+import { once } from 'node:events';
+import http from 'node:http';
+import net from 'node:net';
+import { writeResponse } from 'astro/app/node';
+import { describe, expect, it, vi } from 'vitest';
+import { createSiteServer } from '../../server/siteServer.mjs';
 import type { FileRead, Reader } from './api/client';
-import { ApiUnavailable } from './api/client';
+import { ApiBusy, ApiUnavailable } from './api/client';
 import { NOT_READY_TEXT, serveFile } from './files';
+import { pdfBytesHeld } from './pdf-answer';
 
 const FILE = '3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7';
 const body = (text: string) => new Blob([text]).stream() as ReadableStream<Uint8Array>;
@@ -161,5 +167,110 @@ describe('serveFile for a download', () => {
     for (const read of [() => Promise.resolve({ kind: 'not_found' } as FileRead), () => Promise.resolve({ kind: 'not_ready' } as FileRead), () => Promise.reject(new ApiUnavailable('ReadFile'))]) {
       expect(await snapshot(await serveFile(live(read), FILE, undefined, { download: true }))).toEqual(await snapshot(await serveFile(live(read), FILE)));
     }
+  });
+});
+
+// The API's call is over as soon as it can be, and a PDF is written at its reader's pace (pdf-answer.ts).
+describe('serveFile and how busy the site is', () => {
+  const BUSY = 'Many people are reading right now. Please try again in a minute.';
+  /** `size` bytes from the API, and what became of them. */
+  const from = (size: number) => {
+    const seen = { sent: 0, letGo: false };
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(c) {
+          const piece = new Uint8Array(Math.min(65_536, size - seen.sent));
+          seen.sent += piece.length;
+          c.enqueue(piece);
+          if (seen.sent === size) c.close();
+        },
+        cancel: () => void (seen.letGo = true),
+      },
+      { highWaterMark: 0 },
+    );
+    return { seen, read: { kind: 'pdf', filename: 'x.pdf', size, body } as FileRead };
+  };
+  /** Asks the site's server for the file `make` gives, with `method`, reading nothing of the body; the server's own answer. */
+  async function ask(make: () => FileRead, method: string): Promise<{ answer: http.ServerResponse; end: () => Promise<void> }> {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    let answer: http.ServerResponse | undefined;
+    const server = createSiteServer(async (req, res) => {
+      const given = await serveFile(live(async () => make()), FILE);
+      await writeResponse(req.method === 'HEAD' ? new Response(null, given) : given, res);
+    });
+    server.prependListener('request', (_req, res: http.ServerResponse) => (answer = res));
+    await once(server.listen(0, '127.0.0.1'), 'listening');
+    const socket = net.connect((server.address() as net.AddressInfo).port, '127.0.0.1');
+    socket.pause();
+    socket.on('error', () => undefined);
+    socket.write(`${method} /documents/${FILE}.pdf HTTP/1.1\r\nHost: localhost\r\n\r\n`);
+    await vi.waitFor(() => expect(answer?.headersSent).toBe(true));
+    await new Promise((r) => setTimeout(r, 200));
+    const end = async () => {
+      socket.destroy();
+      await new Promise((r) => server.close(r));
+      log.mockRestore();
+    };
+    return { answer: answer!, end };
+  }
+
+  it('lets the file go unread for HEAD', async () => {
+    const { seen, read } = from(1_000_000);
+    const { answer, end } = await ask(() => read, 'HEAD');
+    expect(answer.getHeader('content-length')).toBe('1000000');
+    expect(seen).toEqual({ sent: 0, letGo: true });
+    await end();
+  });
+
+  it('takes the whole file from the API, and writes to a reader who takes nothing only what the connection holds', async () => {
+    const { seen, read } = from(9_000_000);
+    const { answer, end } = await ask(() => read, 'GET');
+    expect(seen.sent).toBe(9_000_000);
+    expect(answer.writableLength).toBeLessThan(200_000);
+    await end();
+  });
+
+  it('says to try again in a minute when the API or the site has no room for another file', async () => {
+    const held: Response[] = [];
+    let full: Response | undefined;
+    for (let n = 0; n < 20 && !full; n++) {
+      const got = await serveFile(live(async () => from(10_000_000).read), FILE);
+      if (got.status === 200) held.push(got);
+      else full = got;
+    }
+    expect(held.length).toBeGreaterThanOrEqual(3);
+    for (const res of [full, await serveFile(live(() => Promise.reject(new ApiBusy('ReadFile'))), FILE)]) {
+      expect(res?.status).toBe(503);
+      expect(res?.headers.get('retry-after')).toBe('30');
+      expect(res?.headers.get('content-type')).toBe('text/html; charset=utf-8');
+      expect(await res?.text()).toContain(BUSY);
+    }
+    for (const res of held) await res.body!.cancel();
+    expect((await serveFile(live(async () => from(10).read), FILE)).status).toBe(200);
+  });
+
+  it('counts the memory of someone signed in, their token sent or not, apart from the signed-out readers\' share', async () => {
+    const cases: Array<[Parameters<typeof serveFile>[2], Parameters<typeof serveFile>[3], number]> = [
+      [undefined, undefined, 5000],
+      [undefined, { signedIn: false }, 5000],
+      [{ bearer: 'member.token' }, undefined, 0],
+      [{ bearer: 'member.token' }, { signedIn: true }, 0],
+      [undefined, { signedIn: true }, 0],
+    ];
+    for (const [as, options, signedOut] of cases) {
+      const before = pdfBytesHeld();
+      const res = await serveFile(live(async () => from(5000).read), FILE, as, options);
+      const now = pdfBytesHeld();
+      expect([now.all - before.all, now.signedOut - before.signedOut], JSON.stringify([as, options])).toEqual([5000, signedOut]);
+      await res.body!.cancel();
+    }
+  });
+
+  it('is unavailable, with none of the file sent, when the API breaks off partway', async () => {
+    const breaks = (error: Error) => live(async () => ({ kind: 'pdf', filename: 'x.pdf', size: 9, body: new ReadableStream({ pull: (c) => c.error(error) }) }));
+    const res = await serveFile(breaks(new ApiUnavailable('ReadFile')), FILE);
+    expect(res.status).toBe(503);
+    expect(await res.text()).toContain('temporarily unavailable');
+    await expect(serveFile(breaks(new TypeError('bug')), FILE)).rejects.toThrow('bug');
   });
 });

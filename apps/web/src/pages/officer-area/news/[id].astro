@@ -321,7 +321,8 @@ const pageTitle = view === 'gone' ? 'Page not found' : (item?.working?.title ?? 
             </p>
           )}
           <textarea id="markup" name="markup" rows="18" class="markup-box" aria-invalid={errors['markup'] ? 'true' : undefined} aria-describedby={describedBy('roster-warning', 'markup-length', errors['markup'] && 'markup-error')}>{values.markup}</textarea>
-          <p class="hint" id="markup-length" data-length>{lengthText(values.markup)}</p>
+          {/* With no session (a kept text) the server counts nothing: the script fills the line in. */}
+          <p class="hint" id="markup-length" data-length>{session && lengthText(values.markup)}</p>
         </div>
         <section class="how-to-format" aria-labelledby="how-to-title">
           <h2 id="how-to-title">How to format</h2>

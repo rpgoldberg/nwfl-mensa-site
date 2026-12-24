@@ -83,6 +83,15 @@ describe('readView', () => {
     expect(a.log).toEqual(['reader let go', 'public let go']);
   });
 
+  it("asks for the public's copy as part of the signed-in reader's page, never in the signed-out readers' line", async () => {
+    const asked: unknown[][] = [];
+    const file = (...call: unknown[]): Promise<FileRead> => (asked.push(call.slice(1)), Promise.resolve({ kind: 'not_ready' }));
+    const pdf = (...call: unknown[]): Promise<FileRead> => (asked.push(call.slice(1)), Promise.resolve({ kind: 'pdf', filename: 'x.pdf', size: 1, body: new ReadableStream() }));
+    await readView({ file: pdf }, FILE, member);
+    await readView({ file }, FILE, undefined);
+    expect(asked).toEqual([[member, { signedIn: true }], [undefined, { signedIn: true }], [undefined, { signedIn: false }]]);
+  });
+
   it('a signed-in reader with a file the public may not have, or not yet: a members copy', async () => {
     expect(await readView(api('pdf', 'not_found').live, FILE, member)).toMatchObject({ kind: 'ok', copy: 'members' });
     expect(await readView(api('pdf', 'not_ready').live, FILE, member)).toMatchObject({ kind: 'ok', copy: 'members' });

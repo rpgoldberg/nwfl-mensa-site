@@ -11,7 +11,8 @@ import { ContentKind, ContentService, LinkTargetKind, LinkTargetStatus, Publishe
 import { EventOccurrenceSchema, EventService, EventVisibility } from '../../gen/nwfl/mensa/v1/event_pb.js';
 import { PicturePlace, PictureService, PictureSize, type ReadPictureRequest, type ReadPictureResponseSchema } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
 import { SearchService } from '../../gen/nwfl/mensa/v1/search_pb.js';
-import { ApiNotFound, ApiTokenRefused, ApiUnavailable, type ApiReads, type Reader, apiSetup, grpcReads, unavailableReads } from './client';
+import { ApiBusy, ApiNotFound, ApiTokenRefused, ApiUnavailable, type ApiReads, type Reader, apiSetup, grpcReads, unavailableReads } from './client';
+import { filePlaces } from './file-places';
 
 const SERIES = '0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20';
 
@@ -314,6 +315,80 @@ describe('grpcReads.readFile', () => {
       expect(lines, name).toEqual([expect.objectContaining({ level: 'error', msg: 'api stream failed', rpc: 'ReadFile' })]);
       expect(JSON.stringify(lines)).not.toContain('secret');
     }
+  });
+
+  // file-places.ts: the API runs few file calls at once and refuses the rest, so further readers wait here.
+  it('asks for a few files at once, the rest in turn as each ends, is let go, or is none', async () => {
+    let open = 0;
+    let most = 0;
+    const api = await grpcServer((router) =>
+      router.service(ContentService, {
+        async *readFile(req) {
+          most = Math.max(most, ++open);
+          try {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            if (req.fileId !== FILE) throw new ConnectError('file not found', Code.NotFound);
+            yield head(6);
+            yield chunk(Buffer.from('%PDF-1'));
+          } finally {
+            open--;
+          }
+        },
+      }),
+    );
+    const reads = grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, () => {});
+    const kinds = await Promise.all(
+      Array.from({ length: 40 }, async (_, n) => {
+        const file = await reads.readFile(n % 4 === 0 ? '00000000-0000-4000-8000-000000000000' : FILE);
+        if (file.kind !== 'pdf') return file.kind;
+        if (n % 4 === 1) await file.body.cancel();
+        else expect((await drainBody(file.body)).toString()).toBe('%PDF-1');
+        return file.kind;
+      }),
+    );
+    expect(kinds.filter((k) => k === 'pdf')).toHaveLength(30);
+    expect(most).toBeLessThanOrEqual(5);
+  });
+
+  it('is busy when the API has no room for the file, and unavailable for a file too big', async () => {
+    const api = await grpcServer((router) =>
+      router.service(ContentService, {
+        async *readFile(req) {
+          if (req.fileId !== FILE) throw new ConnectError('full', Code.ResourceExhausted);
+          yield head(10 * 1024 * 1024 + 1);
+        },
+      }),
+    );
+    const { lines, log } = logs();
+    const reads = grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, log);
+    await expect(reads.readFile('00000000-0000-4000-8000-000000000000')).rejects.toBeInstanceOf(ApiBusy);
+    expect(lines).toEqual([expect.objectContaining({ level: 'error', msg: 'api call failed', rpc: 'ReadFile', code: 'resource_exhausted' })]);
+    const tooBig: unknown = await reads.readFile(FILE).catch((error: unknown) => error);
+    expect(tooBig).toBeInstanceOf(ApiUnavailable);
+    expect(tooBig).not.toBeInstanceOf(ApiBusy);
+  });
+
+  it('takes a place as signed in, signed out, or for someone signed in with no token sent', async () => {
+    const api = await grpcServer((router) => router.service(ContentService, { async *readFile() { yield { part: { case: 'notReady' as const, value: {} } }; } }));
+    const reads = grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, () => {});
+    const take = vi.spyOn(filePlaces, 'take');
+    await reads.readFile(FILE, { bearer: 'tok' });
+    await reads.readFile(FILE);
+    await reads.readFile(FILE, undefined, 'signed-in-public');
+    expect(take.mock.calls).toEqual([[true], [false], ['signed-in-public']]);
+    take.mockRestore();
+    expect(api.seen.map((s) => s.headers['authorization'])).toEqual(['Bearer tok', undefined, undefined]);
+  });
+
+  it('is busy, the API not asked, when no place comes free in time', async () => {
+    const api = await grpcServer((router) => router.service(ContentService, { async *readFile() { yield head(6); await new Promise((resolve) => setTimeout(resolve, 500)); } }));
+    const { lines, log } = logs();
+    const reads = grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, log);
+    const take = vi.spyOn(filePlaces, 'take').mockResolvedValue(undefined);
+    await expect(reads.readFile(FILE)).rejects.toBeInstanceOf(ApiBusy);
+    take.mockRestore();
+    expect(api.seen).toHaveLength(0);
+    expect(lines).toEqual([expect.objectContaining({ level: 'warn', msg: 'no place for the file', rpc: 'ReadFile' })]);
   });
 
   it('stops reading when the reader goes away', async () => {

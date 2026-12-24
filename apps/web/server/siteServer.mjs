@@ -361,7 +361,7 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
   const headers = securityHeaders({ formAction });
   // LG-N3: each request is served inside a trace minted here (trace.mjs: never a browser's).
   // LOGVIEWS-M3: and recorded as one span with that trace's own ids.
-  // The answer goes along (answer.mjs), for a page that must know when its reader has it.
+  // The answer goes along (answer.mjs), for a page that writes at its reader's pace or must know when its reader has it.
   return (req, res) => {
     const trace = newTrace();
     runWithTrace(trace, () => runWithAnswer(res, () => serve(req, res, trace)));
