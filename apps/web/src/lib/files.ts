@@ -11,8 +11,14 @@
 // missing one, byte for byte, and not ready is the public's answer too.
 // PDFVIEW: { download: true } (the reader's Download, ?download=1) answers the
 // same file as an attachment under the same name; nothing else changes.
+// signedIn: someone is signed in, whether or not `as` is there to send: they have the signed-in readers' places and
+// memory (file-places.ts, pdf-answer.ts), and what they are served is the same.
+// An issue whose first month is a year ago or more says noindex, so search engines leave it out.
+import { oldIssueFile } from '../data/issues';
 import type { LiveData } from '../data/live';
-import { ApiUnavailable, type Reader } from './api/client';
+import { ApiBusy, ApiUnavailable, type Reader } from './api/client';
+import { todayCentral } from './calendar';
+import { BUSY_HEADERS, BUSY_TEXT, pdfAnswer } from './pdf-answer';
 
 export const NOT_READY_TEXT = 'This file is being prepared; try again in a minute.';
 const SAFE_NAME = /^[a-z0-9][a-z0-9-]{0,79}\.pdf$/;
@@ -28,28 +34,35 @@ function page(status: number, title: string, text: string, extra: Record<string,
   return new Response(html, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', ...extra } });
 }
 
+const unavailable = () => page(503, 'File temporarily unavailable', 'This file is temporarily unavailable. Please try again later.');
+const busy = () => page(503, 'Please wait a minute', BUSY_TEXT, BUSY_HEADERS);
 const notFound = () => page(404, 'No such file', 'There is no file at this address. It may have been moved or taken down.');
 
-export async function serveFile(live: Pick<LiveData, 'file'> | undefined, id: string | undefined, as?: Reader, { download = false }: { download?: boolean } = {}): Promise<Response> {
+export async function serveFile(live: Pick<LiveData, 'file'> | undefined, id: string | undefined, as?: Reader, { download = false, signedIn = as !== undefined }: { download?: boolean; signedIn?: boolean } = {}): Promise<Response> {
   if (live === undefined || id === undefined) return notFound();
   let file;
   try {
-    file = await live.file(id, as);
+    file = await live.file(id, as, { signedIn });
   } catch (error) {
-    if (error instanceof ApiUnavailable) return page(503, 'File temporarily unavailable', 'This file is temporarily unavailable. Please try again later.');
+    if (error instanceof ApiBusy) return busy();
+    if (error instanceof ApiUnavailable) return unavailable();
     throw error;
   }
   if (file.kind === 'not_found') return notFound();
   if (file.kind === 'not_ready') return page(503, 'File not ready yet', NOT_READY_TEXT, { 'Retry-After': '60' });
   const filename = SAFE_NAME.test(file.filename) ? file.filename : `${id}.pdf`;
-  return new Response(file.body, {
-    status: 200,
-    headers: {
-      'Content-Type': 'application/pdf',
-      'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${filename}"`,
-      'Content-Length': String(file.size),
-      'X-Content-Type-Options': 'nosniff',
-      ...(as === undefined ? {} : { 'Cache-Control': 'private, no-store' }),
-    },
-  });
+  const headers = {
+    'Content-Type': 'application/pdf',
+    'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${filename}"`,
+    'Content-Length': String(file.size),
+    'X-Content-Type-Options': 'nosniff',
+    ...(oldIssueFile(file.filename, todayCentral(new Date())) ? { 'X-Robots-Tag': 'noindex' } : {}),
+    ...(as === undefined ? {} : { 'Cache-Control': 'private, no-store' }),
+  };
+  try {
+    return (await pdfAnswer(file, headers, signedIn)) ?? busy();
+  } catch (error) {
+    if (error instanceof ApiUnavailable) return unavailable();
+    throw error;
+  }
 }

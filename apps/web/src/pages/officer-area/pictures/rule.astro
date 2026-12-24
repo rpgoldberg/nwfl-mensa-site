@@ -1,0 +1,117 @@
+---
+// What the group decided about people and names in its pictures (GetPictureRule): told to every officer in a sentence each,
+// changed by the Admin alone (SetPictureRule; the API refuses anyone else and records it). It does not open the picture sets.
+import NotSavedNote from '../../../components/NotSavedNote.astro';
+import PasswordNote from '../../../components/PasswordNote.astro';
+import Unavailable from '../../../components/Unavailable.astro';
+import { PictureNamesRule, PicturePeopleRule, type PictureRule } from '../../../gen/nwfl/mensa/v1/pictures_pb.js';
+import Base from '../../../layouts/Base.astro';
+import { isAdmin } from '../../../lib/approval-rules';
+import { NotAllowed, SignInAgain, editorAdmits, editorReader } from '../../../lib/api/editor';
+import { officerPicturesApi } from '../../../lib/api/officer-pictures';
+import { markUnavailable, signInFirst } from '../../../lib/api/page';
+import { runtimeDeps } from '../../../lib/auth/flow';
+import { PICTURE_LINKS, SETS_SOON } from '../../../lib/editor/picture-links';
+import { type NotSaved, hadRunOut } from '../../../lib/editor/picture-page';
+import { readForm } from '../../../lib/form';
+import { unconfirmed } from '../../../lib/not-confirmed';
+import { page } from '../../../lib/site';
+
+export const prerender = false;
+
+const PEOPLE = [
+  { value: 'agreed_only', rule: PicturePeopleRule.AGREED_ONLY, text: 'A picture is used only when everybody who can be recognized in it said yes.' },
+  { value: 'members_until_agreed', rule: PicturePeopleRule.MEMBERS_UNTIL_AGREED, text: 'Only signed-in members see a picture until everybody who can be recognized in it said yes.' },
+  { value: 'not_needed', rule: PicturePeopleRule.NOT_NEEDED, text: 'Pictures of people are shown to everyone without asking them first.' },
+] as const;
+const NAMES = [
+  { value: 'none', rule: PictureNamesRule.NONE, text: 'No names stand under public pictures.' },
+  { value: 'first_names_agreed', rule: PictureNamesRule.FIRST_NAMES_AGREED, text: 'First names may stand under a public picture, when that person said yes to the name too.' },
+] as const;
+
+const HERE = PICTURE_LINKS.rule;
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+const session = Astro.locals.session;
+// Pressed after the session ended: the page says on the way back that nothing came of it.
+if (!session) return signInFirst(Astro.request.method === 'POST' ? `/sign-in?return=${encodeURIComponent(`${HERE}?done=not`)}` : SIGN_IN);
+const admin = isAdmin(session);
+const post = Astro.request.method === 'POST';
+if (!editorAdmits(session) || (post && !admin)) return Astro.rewrite('/404');
+const p = page(HERE);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+const api = officerPicturesApi();
+const { reader } = editorReader(session, runtimeDeps());
+let failed: NotSaved | undefined;
+let chosen: { people: string | undefined; names: string | undefined } | undefined;
+if (post) {
+  const read = await readForm(Astro.request, 2 * 1024);
+  if (!read.ok) return new Response(read.status === 413 ? 'Too large.' : 'Send the form.', { status: read.status, headers: read.status === 413 ? { Connection: 'close' } : {} });
+  chosen = { people: read.field('people'), names: read.field('names') };
+  const people = PEOPLE.find(({ value }) => value === chosen?.people)?.rule;
+  const names = NAMES.find(({ value }) => value === chosen?.names)?.rule;
+  if (people === undefined || names === undefined) failed = { status: 400, text: 'Nothing was changed. Answer both questions.' };
+  else {
+    try {
+      if (!reader || !api) throw new SignInAgain('SetPictureRule');
+      await api.setRule(reader, { people, names });
+      return Astro.redirect(`${HERE}?done=1`, 303);
+    } catch (error) {
+      const lost = unconfirmed(error, { href: HERE, label: 'Look at the setting' });
+      if (lost) failed = { status: lost.status, text: lost.notice, look: lost.look };
+      else if (error instanceof SignInAgain) failed = { status: 401, text: 'Your sign-in has run out. Nothing was changed.', signIn: true };
+      else if (error instanceof NotAllowed) failed = { status: 403, text: 'Nothing was changed: only the Admin can.' };
+      else failed = { status: 503, text: 'Nothing was changed: the site could not reach its records just now. Try again in a few minutes.' };
+    }
+  }
+  Astro.response.status = failed.status;
+}
+let rule: PictureRule | undefined;
+let signIn = false;
+if (api && reader) rule = await api.rule(reader).catch((error: unknown) => ((signIn = error instanceof SignInAgain), undefined));
+else signIn = api !== undefined;
+if (rule === undefined && !signIn && !failed) markUnavailable(Astro.response);
+const people = PEOPLE.find((one) => one.rule === rule?.people);
+const names = NAMES.find((one) => one.rule === rule?.names);
+const done = !post && Astro.url.searchParams.get('done') === '1' && rule !== undefined;
+---
+<Base {...p}>
+  <h1>{p.title}</h1>
+  <NotSavedNote what={failed} here={HERE} />
+  {signIn && !failed && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>}
+  {signIn && !failed && <PasswordNote />}
+  {rule === undefined && !signIn && <Unavailable what="This setting" />}
+  {admin && !post && Astro.url.searchParams.get('done') === 'not' && <p class="notice" role="status">{hadRunOut('nothing was changed')}</p>}
+  {done && <p class="notice" role="status">Saved. This is how it is now.</p>}
+  {rule && (
+    <>
+      <h2>How it is now</h2>
+      <ul>
+        <li>{people?.text ?? 'What pictures of people need is not known.'}</li>
+        <li>{names?.text ?? 'What is decided about names is not known.'}</li>
+        <li>A picture in which a child can be recognized is not used.</li>
+      </ul>
+      {!rule.setsOpen && <p class="notice" role="note">{SETS_SOON}</p>}
+    </>
+  )}
+  {!admin && <p>Only the Admin can change this.</p>}
+  {admin && (rule || chosen) && (
+    <form method="post" action={HERE} class="rule-form editor-form" novalidate>
+      <h2>Change it</h2>
+      {[{ key: 'people', legend: 'People who can be recognized', all: PEOPLE, now: people?.value }, { key: 'names', legend: 'Names under public pictures', all: NAMES, now: names?.value }].map(({ key, legend, all, now }) => (
+        <fieldset>
+          <legend>{legend}</legend>
+          {all.map(({ value, text }) => (
+            <div class="choice">
+              <input type="radio" id={`${key}-${value}`} name={key} value={value} checked={(chosen ? chosen[key as 'people' | 'names'] : now) === value} />
+              <label for={`${key}-${value}`}>{text}</label>
+            </div>
+          ))}
+        </fieldset>
+      ))}
+      <p>A stricter answer also takes pictures off the site at once that do not keep to it. The change is recorded.</p>
+      <div class="btns"><button class="button button--wide" type="submit">Save</button></div>
+    </form>
+  )}
+  <p><a href={PICTURE_LINKS.list}>Back to Event pictures</a></p>
+</Base>

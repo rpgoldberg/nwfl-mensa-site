@@ -42,7 +42,8 @@ describe('the route registry (e2e/routes.ts)', () => {
       expect(source, route).not.toMatch(/\bliveData\b/);
       expect(source, route).toMatch(/lib\/api\/(officer|membership|editor)/);
       // EDITOR E3: the edit page alone keeps the text of a save posted after the session ended (below).
-      if (route === '/officer-area/news/[id]') expect(source, route).toMatch(/if \(!session && kept === undefined\) return (Astro\.redirect|signInFirst)\(/);
+      // So do the questions about an event picture, from the post alone too.
+      if (route === '/officer-area/news/[id]' || route === '/officer-area/pictures/[id]/[picture]') expect(source, route).toMatch(/if \(!session && kept === undefined\) return (Astro\.redirect|signInFirst)\(/);
       // Round 2: the auto-save endpoint answers a script, so no session is a plain 401, never a page.
       else if (route === '/officer-area/news/[id]/autosave') expect(source, route).toMatch(/if \(!session\) return answer\(401, /);
       else expect(source, route).toMatch(/if \(!session\) return (Astro\.redirect|signInFirst)\(/);
@@ -54,6 +55,12 @@ describe('the route registry (e2e/routes.ts)', () => {
     // Only a post, only with no session, and only from what was posted: before any API call is made.
     expect(source).toMatch(/const kept = !session && Astro\.request\.method === 'POST' \? await keptText\(Astro\.request\) : undefined;/);
     expect(source.indexOf('const kept =')).toBeLessThan(source.indexOf('editorApi()'));
+  });
+
+  it("keeps a session-less save's answers about an event picture from the post alone, reading nothing from the API", () => {
+    const source = readFileSync(path.join(PAGES, byRoute.get('/officer-area/pictures/[id]/[picture]')!), 'utf8');
+    expect(source).toMatch(/const kept = !session && Astro\.request\.method === 'POST' \? await readForm\(Astro\.request, FORM_LIMIT\) : undefined;/);
+    expect(source).toMatch(/const opened = session \? await openSet\(.*\) : \{ view: 'sign_in' as const \};/);
   });
 
   it('lists the writer screens as OFFICER routes (EDITOR E3)', () => {
@@ -96,6 +103,7 @@ describe('the route registry (e2e/routes.ts)', () => {
     expect(patternOf('/events/0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20')).toBe('/events/[id]');
     expect(patternOf('/events/0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20_2026-11-04.ics')).toBe('/events/[id].ics');
     expect(patternOf('/documents/3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7.pdf')).toBe('/documents/[id].pdf');
+    expect(patternOf('/officer-area/pictures/0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20/add')).toBe('/officer-area/pictures/[id]/add');
     expect(patternOf('/no/such/thing')).toBeUndefined();
   });
 
@@ -104,10 +112,12 @@ describe('the route registry (e2e/routes.ts)', () => {
       eventIds: ['3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7', '0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20:2026-11-04'],
       months: ['2026-11'],
       fileIds: ['9c51279e-6426-43e6-a52c-3fa78711e10b'],
+      pictureIds: ['5d0f7a3c-2b1e-4c6d-8f90-a1b2c3d4e5f6'],
     });
     expect(seeds).toContain('/documents/9c51279e-6426-43e6-a52c-3fa78711e10b.pdf');
     expect(seeds).toContain('/events/3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7.ics');
     expect(seeds).toContain('/events/0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20_2026-11-04');
+    expect(seeds).toContain('/pictures/5d0f7a3c-2b1e-4c6d-8f90-a1b2c3d4e5f6/1024');
     expect(seeds).toContain('/events?month=2026-11');
     const covered = new Set(seeds.map((url) => patternOf(new URL(url, 'https://x.invalid').pathname)));
     expect([...Object.keys(LIVE), ...Object.keys(STATIC), ...Object.keys(OFFICER), ...Object.keys(SIGNED_IN)].filter((r) => !covered.has(r))).toEqual([]);

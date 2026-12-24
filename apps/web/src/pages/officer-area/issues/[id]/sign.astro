@@ -12,6 +12,7 @@
 // sign-off); and to everyone, while the issue is open, that any change after the sign-off cancels it.
 // The API decides every step again. Not signed in: sign in first (303). Nobody the page admits: 403. An id that is
 // not one, or no such issue: the plain not-found page. Private, no-store. Astro's origin check refuses a cross-site post.
+import LookFirst from '../../../../components/LookFirst.astro';
 import PasswordNote from '../../../../components/PasswordNote.astro';
 import Unavailable from '../../../../components/Unavailable.astro';
 import Base from '../../../../layouts/Base.astro';
@@ -94,7 +95,7 @@ const canAskNow = view !== undefined && view.canAsk && view.hashes.members !== '
     </>
   )}
   {problem === 'unavailable' && <Unavailable what="This sign-off" />}
-  {outcome?.notice && <p class="notice" role="alert">{outcome.notice}</p>}
+  {outcome?.notice && <p class="notice" role="alert">{outcome.notice} <LookFirst look={outcome.look} /></p>}
   {done && !outcome && <p class="notice" role="status">{done}</p>}
 
   {view && edition && confirm && (
@@ -157,7 +158,7 @@ const canAskNow = view !== undefined && view.canAsk && view.hashes.members !== '
         {view.pieces.length > 0 && (
           <>
             <h3>The pieces in it</h3>
-            <ul>{view.pieces.map((p) => <li>{p.office === '' ? p.title : `${p.office}: ${p.title}`}</li>)}</ul>
+            <ul class="words">{view.pieces.map((p) => <li>{p.office === '' ? p.title : `${p.office}: ${p.title}`}</li>)}</ul>
           </>
         )}
       </section>

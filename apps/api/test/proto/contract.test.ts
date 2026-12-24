@@ -94,17 +94,26 @@ beforeAll(async () => {
 });
 
 describe(`${PKG}: services`, () => {
-  it('declares the nine services and nothing else', () => {
+  it('declares the ten services and nothing else', () => {
     expect(services().map((s) => s.name).sort()).toEqual(
-      ['ApprovalRuleService', 'ContentService', 'EventService', 'LinkCheckService', 'MembershipService', 'MembershipVerifierService', 'NewsletterService', 'RedactionPolicyService', 'SearchService'].sort(),
+      ['ApprovalRuleService', 'ContentService', 'EventService', 'LinkCheckService', 'MembershipService', 'MembershipVerifierService', 'NewsletterService', 'PictureService', 'RedactionPolicyService', 'SearchService'].sort(),
     );
   });
 
   // Two exceptions: ReadFile streams a file of at most 10 MiB in 64 KiB chunks and stops at the drain deadline
   // (content/files.ts); NEWS-RENDER R5a's ReadProof streams a proof of at most 20 MiB the same way (content/proofs.ts).
-  it('keeps every RPC unary but ReadFile and ReadProof: no stream holds a drain open', () => {
+  // Event pictures: ReadPicture and PreviewPicture stream one copy the same way, and AddPicture takes a file of at most
+  // 20 MiB within its minute (grpc/picture-calls.ts).
+  it('keeps every RPC unary but the ones that carry a file: no stream holds a drain open', () => {
+    const streams: Record<string, string> = {
+      'ContentService.ReadFile': 'server_streaming',
+      'ContentService.ReadProof': 'server_streaming',
+      'PictureService.ReadPicture': 'server_streaming',
+      'PictureService.PreviewPicture': 'server_streaming',
+      'PictureService.AddPicture': 'client_streaming',
+    };
     expect(methods().length).toBeGreaterThan(0);
-    for (const m of methods()) expect(m.methodKind, rpc(m)).toBe(['ContentService.ReadFile', 'ContentService.ReadProof'].includes(rpc(m)) ? 'server_streaming' : 'unary');
+    for (const m of methods()) expect(m.methodKind, rpc(m)).toBe(streams[rpc(m)] ?? 'unary');
   });
 
   // EDITOR E1: Preview names a read too (ContentService.PreviewWorkingItem). ARCHIVE-SEARCH S3: so does Search.
@@ -165,6 +174,35 @@ describe(`${PKG}: the approval rule (SOLO-APPROVE)`, () => {
   });
 });
 
+describe(`${PKG}: event pictures`, () => {
+  it("has these calls, and says of each whether it changes anything", () => {
+    expect(service('PictureService')?.methods.map((m) => [m.name, m.idempotency === Idempotency.NO_SIDE_EFFECTS])).toEqual([
+      ['GetPictureRule', true],
+      ['SetPictureRule', false],
+      ['AddPicture', false],
+      ['GetPictureSet', true],
+      ['SavePictureSet', false],
+      ['TakeDownPicture', false],
+      ['PreviewPicture', true],
+      ['GetPlacedPicture', true],
+      ['ReadPicture', true],
+    ]);
+  });
+
+  it('takes no audience from a reader, and gives a page neither who took a picture nor what was answered about it', () => {
+    const of = (name: string) => service('PictureService')?.methods.find((m) => m.name === name);
+    expect(fieldNames(of('ReadPicture')?.input)).toEqual(['picture_id', 'size', 'known_sha256']);
+    expect(fieldNames(of('GetPlacedPicture')?.input)).toEqual(['place', 'series_id']);
+    expect(fieldNames(of('GetPlacedPicture')?.output.fields.map(fieldMessage).find((m) => m !== undefined))).toEqual(['picture_id', 'caption', 'alt_text', 'taken_month', 'crop', 'members_only', 'copies']);
+  });
+
+  it('lets nobody open the picture sets, nor says who set the rule', () => {
+    const [get, set] = service('PictureService')?.methods ?? [];
+    expect(fieldNames(set?.input)).toEqual(['people', 'names']);
+    expect(fieldNames(get?.output.fields.map(fieldMessage).find((m) => m !== undefined))).toEqual(['people', 'names', 'set_at', 'sets_open']);
+  });
+});
+
 describe(`${PKG}: the link checker (L-ITEM)`, () => {
   it('is its own service with exactly ListLinksAwaitingVerdict (a read) and RecordLinkVerdicts', () => {
     expect(service('LinkCheckService')?.methods.map((m) => [m.name, m.idempotency === Idempotency.NO_SIDE_EFFECTS])).toEqual([
@@ -204,17 +242,17 @@ describe(`${PKG}: the membership verifier`, () => {
   });
 
   // OFFICER-VERIFY (D): and the first name the sign-up typed, so the check can compare it too.
-  it('lists a pending verification as request id, membership number, last name, the sign-up\'s email and first name only, a page at a time', () => {
+  it('lists a pending verification as request id, membership number, last name, the sign-up\'s email, first name and the question\'s id only, a page at a time', () => {
     const list = service('MembershipVerifierService')?.methods.find((m) => m.name === 'ListPendingVerifications');
     expect(fieldNames(list?.input)).toEqual(['page_size']);
     const item = list?.output.fields.map(fieldMessage).find((m) => m !== undefined);
-    expect(fieldNames(item)).toEqual(['request_id', 'membership_number', 'last_name', 'email', 'first_name']);
+    expect(fieldNames(item)).toEqual(['request_id', 'membership_number', 'last_name', 'email', 'first_name', 'check_id']);
   });
 
   // OFFICER-VERIFY: and whether the first name matched, and the local group the check found.
-  it('takes back a request id, an outcome, for a duplicate claim the earlier sign-up, the first-name answer and the local group: nothing else', () => {
+  it('takes back a request id, an outcome, for a duplicate claim the earlier sign-up, the first-name answer, the local group and the id of the question it answers: nothing else', () => {
     const report = service('MembershipVerifierService')?.methods.find((m) => m.name === 'ReportVerification');
-    expect(fieldNames(report?.input)).toEqual(['request_id', 'outcome', 'conflicting_request_id', 'first_name_matched', 'local_group']);
+    expect(fieldNames(report?.input)).toEqual(['request_id', 'outcome', 'conflicting_request_id', 'first_name_matched', 'local_group', 'check_id']);
     expect(report?.input.fields.find((f) => f.name === 'first_name_matched')?.proto.proto3Optional).toBe(true);
     expect(fieldNames(report?.output)).toEqual([]);
     const outcome = report?.input.fields.map(fieldEnum).find((e) => e !== undefined);
@@ -257,18 +295,35 @@ describe(`${PKG}: the membership verifier`, () => {
     expect(earlier?.number).toBe(8);
     // Fix 1 (N2): closed, with no display name, when the earlier sign-up was rejected or reopened.
     // PROFILE-ID: and the names and number it typed, so the approver can compare.
-    expect(fieldNames(earlier === undefined ? undefined : fieldMessage(earlier))).toEqual(['display_name', 'signed_up_at', 'closed', 'first_name', 'last_name', 'membership_number']);
+    expect(fieldNames(earlier === undefined ? undefined : fieldMessage(earlier))).toEqual([
+      'display_name', 'signed_up_at', 'closed', 'first_name', 'last_name', 'membership_number',
+      // NAME-HISTORY: whether the name was changed after the check, and (two roles alone) the name it confirmed.
+      'name_changed_after_check', 'confirmed_first_name', 'confirmed_last_name',
+      // Beside the display name, which a person chooses.
+      'email',
+      // What the check answered on that sign-up, and whether it is approved.
+      'verification', 'verified_on', 'approved',
+    ]);
   });
 
   it('PROFILE-ID: shows the approvers what each sign-up typed, pending or rejected', () => {
     const message = (name: string) => allMessages().find((m) => m.typeName === `${PKG}.${name}`);
     // OFFICER-VERIFY: then the check's first-name answer and local group, what an approver may do by hand, and
     // (ruling 3) whether it is an approved member's fresh check held for an approver. SIGNUP-RETRY: which try it is.
-    expect(fieldNames(message('SignupRequest')).slice(-10)).toEqual(['first_name', 'last_name', 'membership_number', 'first_name_matched', 'local_group', 'local_group_standing', 'hand_approval', 'fresh_check', 'try_number', 'tries_allowed']);
+    // Whether the check may still answer. The card's own digest, which a decision sends back.
+    expect(fieldNames(message('SignupRequest')).slice(-15)).toEqual(['first_name', 'last_name', 'membership_number', 'first_name_matched', 'local_group', 'local_group_standing', 'hand_approval', 'fresh_check', 'try_number', 'tries_allowed', 'awaiting_check', 'seen', 'other_claims', 'number_taken', 'earlier_account']);
+    // Of an account that ended: dates and the decision, nothing that was erased.
+    expect(fieldNames(message('EarlierAccount'))).toEqual(['approved', 'decided_at', 'ended_at', 'not_approved_at']);
     expect(fieldNames(message('RejectedSignup')).slice(-3)).toEqual(['first_name', 'last_name', 'membership_number']);
     expect(fieldNames(message('SubmitSignupRequest'))).toEqual(['last_name', 'membership_number', 'first_name', 'retry_of']);
     // SIGNUP-RETRY: the owner learns that a try was not confirmed and how many are left, never which detail or why.
     expect(fieldNames(message('SignupTry'))).toEqual(['state', 'request_id', 'tries_left']);
+  });
+
+  it("NAME-HISTORY: gives earlier names in the member's record alone, never in the owner's account, a list of members or a sign-up", () => {
+    const carriers = allMessages().filter((m) => m.fields.some((f) => fieldMessage(f)?.typeName === `${PKG}.EarlierName`));
+    expect(carriers.map((m) => m.typeName).sort()).toEqual([`${PKG}.GetMemberResponse`, `${PKG}.SignupRecord`]);
+    expect(fieldNames(allMessages().find((m) => m.typeName === `${PKG}.EarlierName`))).toEqual(['first_name', 'last_name', 'confirmed_by_check', 'changed_at']);
   });
 
   it('PROFILE-ID: gives the owner a profile to read, and a change that takes the two names and nothing else', () => {
@@ -286,9 +341,12 @@ describe(`${PKG}: the membership verifier`, () => {
     expect(fieldNames(allMessages().find((m) => m.typeName === `${PKG}.Member`))).not.toContain('membership_number');
   });
 
-  it('VET fix 1: an approval of a warning outcome carries the approver\'s confirmation, nothing else new', () => {
+  it('VET fix 1: an approval of a warning outcome carries the approver\'s confirmation; it, a rejection and a grant carry what the card showed; nothing else new', () => {
     const approve = service('MembershipService')?.methods.find((m) => m.name === 'ApproveSignup');
-    expect(fieldNames(approve?.input)).toEqual(['request_id', 'confirmed_warning']);
+    expect(fieldNames(approve?.input)).toEqual(['request_id', 'confirmed_warning', 'seen', 'reject_other_claims']);
+    for (const [name, id] of [['RejectSignup', 'request_id'], ['GrantAffiliate', 'subject']]) {
+      expect(fieldNames(service('MembershipService')?.methods.find((m) => m.name === name)?.input)).toEqual([id, 'seen']);
+    }
     expect(approve?.input.fields.find((f) => f.name === 'confirmed_warning')?.fieldKind).toBe('scalar');
   });
 
@@ -400,9 +458,9 @@ describe(`${PKG}: rules by name as well as by type`, () => {
     expect(offenders.sort()).toEqual(['ContentService.GetEditionIssue.audience', 'NewsletterService.ExportEdition.audience']);
   });
 
-  it('returns the verifier exactly its pending list of five fields (VET: the email; OFFICER-VERIFY: the first name), nothing reachable besides', () => {
+  it('returns the verifier exactly its pending list of six fields (VET: the email; OFFICER-VERIFY: the first name; the question\'s id), nothing reachable besides', () => {
     const list = service('MembershipVerifierService')?.methods.find((m) => m.name === 'ListPendingVerifications');
-    expect(list === undefined ? [] : reachableFields(list.output).map((f) => f.name)).toEqual(['pending', 'request_id', 'membership_number', 'last_name', 'email', 'first_name']);
+    expect(list === undefined ? [] : reachableFields(list.output).map((f) => f.name)).toEqual(['pending', 'request_id', 'membership_number', 'last_name', 'email', 'first_name', 'check_id']);
   });
 
   it('lets a membership number under any name reach only the places it is shown (PROFILE-ID), and never in to change it', () => {

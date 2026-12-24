@@ -132,15 +132,24 @@ export function inputHashV1(sha256: Uint8Array, request: RedactRequest, engine: 
   return createHash('sha256').update(canonical).digest();
 }
 
-/** The file's links active at `asOf` (now when absent): the latest status at or before it, ties to the later one. */
-async function activeLinks(db: Query, fileId: string, asOf?: Date): Promise<Array<{ id: string; page: number; rect: number[]; url: string; host: string }>> {
+interface LinkRow {
+  id: string;
+  file_id: string;
+  page: number;
+  rect: number[];
+  url: string;
+  host: string;
+}
+
+/** These files' links active at `asOf` (now when absent): the latest status at or before it, ties to the later one. */
+async function activeLinks(db: Query, fileIds: readonly string[], asOf?: Date): Promise<LinkRow[]> {
   const at = asOf === undefined ? '' : ' AND s.at <= $2';
-  const { rows } = await db.query<{ id: string; page: number; rect: number[]; url: string; host: string }>(
-    `SELECT l.id, l.page, l.rect, l.url, l.host FROM pdf_link l
-      WHERE l.file_id = $1${asOf === undefined ? '' : ' AND l.created_at <= $2'}
+  const { rows } = await db.query<LinkRow>(
+    `SELECT l.id, l.file_id, l.page, l.rect, l.url, l.host FROM pdf_link l
+      WHERE l.file_id = ANY($1::uuid[])${asOf === undefined ? '' : ' AND l.created_at <= $2'}
         AND (SELECT s.status FROM pdf_link_status s WHERE s.link_id = l.id${at} ORDER BY s.at DESC, s.id DESC LIMIT 1) = 'active'
       ORDER BY l.id`,
-    [fileId, ...(asOf === undefined ? [] : [asOf])],
+    [fileIds, ...(asOf === undefined ? [] : [asOf])],
   );
   return rows;
 }
@@ -153,49 +162,90 @@ async function activeLinks(db: Query, fileId: string, asOf?: Date): Promise<Arra
  * keyed by inputHashV1.
  */
 export async function inputsFor(db: Query, fileId: string, audience: string, asOf?: Date, origin = linkOrigin(), engine = ENGINE_VERSION, version: 1 | 2 = 2): Promise<Inputs | null> {
+  return (await inputsForFiles(db, [fileId], audience, asOf, origin, engine, version)).get(fileId) ?? null;
+}
+
+interface MarkText {
+  quote: string | null;
+  category: string;
+}
+
+/** inputsFor, for several files at once, in the statements one file takes (ARCH-SCALE); a file inputsFor answers null for is not in the map. */
+export async function inputsForFiles(
+  db: Query,
+  fileIds: readonly string[],
+  audience: string,
+  asOf?: Date,
+  origin = linkOrigin(),
+  engine = ENGINE_VERSION,
+  version: 1 | 2 = 2,
+): Promise<Map<string, Inputs>> {
+  const out = new Map<string, Inputs>();
   const asked = RANK[audience];
-  if (asked === undefined) return null;
-  const [file, cells, marks] = await Promise.all([
-    db.query<{ audience: string; sha256: Buffer }>(
-      `SELECT f.audience, f.sha256 FROM stored_file f WHERE f.id = $1 AND EXISTS (SELECT 1 FROM pdf_original o WHERE o.file_id = f.id)`,
-      [fileId],
+  if (asked === undefined) return out;
+  const ids = [...new Set(fileIds)];
+  const [files, cells, marks] = await Promise.all([
+    db.query<{ id: string; audience: string; sha256: Buffer }>(
+      `SELECT f.id, f.audience, f.sha256 FROM stored_file f WHERE f.id = ANY($1::uuid[]) AND EXISTS (SELECT 1 FROM pdf_original o WHERE o.file_id = f.id)`,
+      [ids],
     ),
     policyCells(db, audience, asOf),
-    db.query<{ quote: string | null; category: string }>(
-      `SELECT quote, category FROM redaction_mark WHERE tenant_id = $1 AND ${markActive(asOf, 3)} AND content_item_id IN (SELECT pdf_file_items($2))`,
-      [TENANT, fileId, ...(asOf === undefined ? [] : [asOf])],
+    db.query<MarkText & { file_id: string }>(
+      `SELECT f.id AS file_id, m.quote, m.category
+         FROM unnest($2::uuid[]) AS f (id) CROSS JOIN LATERAL pdf_file_items(f.id) AS o (item) JOIN redaction_mark m ON m.content_item_id = o.item
+        WHERE m.tenant_id = $1 AND ${markActive(asOf, 3)}`,
+      [TENANT, ids, ...(asOf === undefined ? [] : [asOf])],
     ),
   ]);
-  const row = file.rows[0];
-  if (row === undefined || (RANK[row.audience] as number) > asked) return null;
   const policy = new Map(cells.map((cell) => [cellKey(audience, cell.category), cell.action]));
   const action = (category: string) => resolveAction(policy, audience, category);
-  if (marks.rows.some((mark) => action(mark.category) === 'hide' || (mark.quote === null && action(mark.category) !== 'show'))) return { kind: 'hidden' };
   // Members are always given a prepared copy (cleaned, with the file's links), even when their policy shows everything; officers alone the original.
-  if (audience === 'officers' && CATEGORIES.every((category) => action(category) === 'show')) return { kind: 'original' };
-  const quotes = canonicalQuotes(marks.rows.flatMap((mark) => (mark.quote !== null && action(mark.category) === 'redact' ? [mark.quote] : [])));
-  // Each link whose target holds none of this audience's passages, as the loader checks them (CONTRACT item 5), and
-  // whose rect is a hundredth of a point wide and high once rounded (fix 1, N4: one attached before 0025's CHECK).
-  if (version === 1) {
-    const request: CopyRequest = { quotes, redactsAny: true, image: action('image') as ImageAction, links: [] };
-    return { kind: 'copy', hash: inputHashV1(row.sha256, request, engine), request };
+  const originals = audience === 'officers' && CATEGORIES.every((category) => action(category) === 'show');
+  const copies: Array<{ id: string; sha256: Buffer; marks: MarkText[]; quotes: string[] }> = [];
+  const marksOf = Map.groupBy(marks.rows, (mark) => mark.file_id);
+  for (const row of files.rows) {
+    if ((RANK[row.audience] as number) > asked) continue;
+    const own = marksOf.get(row.id) ?? [];
+    if (own.some((mark) => action(mark.category) === 'hide' || (mark.quote === null && action(mark.category) !== 'show'))) out.set(row.id, { kind: 'hidden' });
+    else if (originals) out.set(row.id, { kind: 'original' });
+    else copies.push({ id: row.id, sha256: row.sha256, marks: own, quotes: canonicalQuotes(own.flatMap((mark) => (mark.quote !== null && action(mark.category) === 'redact' ? [mark.quote] : []))) });
   }
-  const passing = (await activeLinks(db, fileId, asOf)).filter((link) => wideEnough(link.rect as unknown as Rect) && !targetHolds(link.url, quotes));
-  const links: EngineLink[] = passing.map((link) => ({ id: link.id, page: link.page, rect: roundRect(link.rect as unknown as Rect), label: linkLabel(link.host) }));
-  const urls = Object.fromEntries(passing.map((link) => [link.id, link.url]));
-  const withheld = audience === 'public' ? await membersWithhold(db, asOf, marks.rows) : null;
-  const request: CopyRequest = { quotes, redactsAny: true, image: action('image') as ImageAction, origin, links, membersWithhold: quotes.map((quote) => withheld?.has(quote) ?? true) };
-  return { kind: 'copy', hash: inputHash(row.sha256, request, engine, urls), request };
+  if (copies.length === 0) return out;
+  const image = action('image') as ImageAction;
+  if (version === 1) {
+    for (const { id, sha256, quotes } of copies) {
+      const request: CopyRequest = { quotes, redactsAny: true, image, links: [] };
+      out.set(id, { kind: 'copy', hash: inputHashV1(sha256, request, engine), request });
+    }
+    return out;
+  }
+  const linksOf = Map.groupBy(await activeLinks(db, copies.map((copy) => copy.id), asOf), (link) => link.file_id);
+  const members = audience === 'public' ? await membersActions(db, asOf) : null;
+  for (const { id, sha256, marks: own, quotes } of copies) {
+    // Each link whose target holds none of this audience's passages, as the loader checks them (CONTRACT item 5), and
+    // whose rect is a hundredth of a point wide and high once rounded (fix 1, N4: one attached before 0025's CHECK).
+    const passing = (linksOf.get(id) ?? []).filter((link) => wideEnough(link.rect as unknown as Rect) && !targetHolds(link.url, quotes));
+    const links: EngineLink[] = passing.map((link) => ({ id: link.id, page: link.page, rect: roundRect(link.rect as unknown as Rect), label: linkLabel(link.host) }));
+    const urls = Object.fromEntries(passing.map((link) => [link.id, link.url]));
+    const withheld = members === null ? null : membersWithhold(members, own);
+    const request: CopyRequest = { quotes, redactsAny: true, image, origin, links, membersWithhold: quotes.map((quote) => withheld?.has(quote) ?? true) };
+    out.set(id, { kind: 'copy', hash: inputHash(sha256, request, engine, urls), request });
+  }
+  return out;
+}
+
+/** What the members' policy does with a category, as of `asOf`. */
+async function membersActions(db: Query, asOf: Date | undefined): Promise<(category: string) => string> {
+  const cells = await policyCells(db, 'members', asOf);
+  const policy = new Map(cells.map((cell) => [cellKey('members', cell.category), cell.action]));
+  return (category) => resolveAction(policy, 'members', category);
 }
 
 /**
- * The public's quotes (trimmed) that members withhold too (BOXLABEL), from the members' policy as of `asOf`: every one
- * when a mark hides the file's item from members, else each with an active mark in a category members do not show.
+ * The public's quotes (trimmed) that members withhold too (BOXLABEL), by the members' policy: every one when a mark
+ * hides the file's item from members, else each with an active mark in a category members do not show.
  */
-async function membersWithhold(db: Query, asOf: Date | undefined, marks: ReadonlyArray<{ quote: string | null; category: string }>): Promise<Set<string>> {
-  const cells = await policyCells(db, 'members', asOf);
-  const policy = new Map(cells.map((cell) => [cellKey('members', cell.category), cell.action]));
-  const action = (category: string) => resolveAction(policy, 'members', category);
+function membersWithhold(action: (category: string) => string, marks: readonly MarkText[]): Set<string> {
   const hidden = marks.some((mark) => action(mark.category) === 'hide' || (mark.quote === null && action(mark.category) !== 'show'));
   return new Set(marks.flatMap((mark) => (mark.quote !== null && (hidden || action(mark.category) !== 'show') ? [mark.quote.trim()] : [])));
 }

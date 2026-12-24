@@ -55,7 +55,7 @@ async function axe(page: Page): Promise<string[]> {
 async function addEvent(page: Page, e: { title: string; date: string; time: string; venue?: string; members?: boolean; detail?: string }) {
   await page.goto('/officer-area/events');
   await page.getByRole('link', { name: 'Add a one-off event' }).click();
-  await expect(page).toHaveURL(/\/officer-area\/events\/new$/);
+  await expect(page).toHaveURL(/\/officer-area\/events\/new\?form=[0-9a-f-]{36}$/);
   await page.getByLabel('Title').fill(e.title);
   await page.getByLabel('Date', { exact: true }).fill(e.date);
   await page.getByLabel('Start time, in Central time').fill(e.time);
@@ -280,7 +280,7 @@ test.describe('the event screens, signed in', () => {
     await page.getByLabel('Details').fill('Parking:\nsee https://example.org:8080/parking please');
     await page.getByLabel('Web address (if there is one)').fill('http://example.org/e6');
     await page.getByRole('button', { name: 'Add the event' }).click();
-    await expect(page).toHaveURL(/\/officer-area\/events\/new$/);
+    await expect(page).toHaveURL(/\/officer-area\/events\/new\?form=[0-9a-f-]{36}$/);
     const summary = page.locator('[data-error-summary]');
     await expect(summary.getByRole('link', { name: 'Web address: The address "http://example.org/e6" must start with https://, not http://.' })).toHaveAttribute('href', '#url');
     await expect(summary.getByRole('link', { name: /^Details: Line 2: the address "https:\/\/example\.org:8080\/parking" names a port/ })).toHaveAttribute('href', '#detail');

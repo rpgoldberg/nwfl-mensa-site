@@ -15,7 +15,7 @@ import { RedactionPolicyService } from '../../src/gen/nwfl/mensa/v1/redaction_pb
 import { LOADER, applyBundle, parseBundle } from '../../src/load/load.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
 import { APP, APP_PW, live, urlFor } from '../helpers/pg.js';
-import { bundleJson } from '../load/bundle.js';
+import { issueJson } from '../load/bundle.js';
 
 const ADMIN = as('admin-token');
 const WEBMASTER = as('webmaster-token');
@@ -169,7 +169,7 @@ describe.skipIf(!live)('content approval under the approval rule', () => {
     });
 
     it('lets the issue loader approve as before, recording the rule in force', async () => {
-      const loaded = await applyBundle(api.pool, parseBundle(await bundleJson({ period: '2026-08', volume: 30, number: 4 })));
+      const loaded = await applyBundle(api.pool, parseBundle(await issueJson({ period: '2026-08', volume: 30, number: 4 })));
       expect(await recorded(loaded.itemId)).toMatchObject({ approval_kind: 'self_breakglass', approval_rule: 'one_approver', approved_by_sub: LOADER });
     });
   });

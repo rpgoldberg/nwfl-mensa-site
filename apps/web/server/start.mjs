@@ -6,6 +6,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { accountLinks } from './account-links.mjs';
 import { authConfig } from './auth-config.mjs';
 import { readBuildInfo } from './build-info.mjs';
+import { maxConnections } from './connection-limit.mjs';
 import { machineRouteFromEnv } from './machine-route.mjs';
 import { compileRedirects } from './redirects.mjs';
 import { sessionKey } from './session.mjs';
@@ -29,8 +30,8 @@ export function listenOptions(env) {
 }
 
 /**
- * Every .html file Astro prerendered into `clientDir`, by the paths it answers:
- * `about.html` is /about and /about.html, `index.html` is / and /index.html.
+ * Every .html file Astro prerendered into `clientDir`, by the one address it answers (path.mjs):
+ * `about.html` is /about, `index.html` is /.
  *
  * @param {URL} clientDir
  * @returns {Promise<Map<string, string>>}
@@ -47,10 +48,7 @@ export async function loadPrerendered(clientDir) {
   }
   for (const file of files.filter((f) => f.endsWith('.html'))) {
     const html = await readFile(new URL(file, clientDir), 'utf8');
-    const path = `/${file}`;
-    const clean = path.replace(/(?:\/index)?\.html$/, '') || '/';
-    pages.set(clean, html);
-    pages.set(path, html);
+    pages.set(`/${file}`.replace(/(?:\/index)?\.html$/, '') || '/', html);
   }
   return pages;
 }
@@ -72,6 +70,7 @@ export async function start({ env, loadHandler, proc, clientDir, oldSite, buildI
   env['ASTRO_NODE_AUTOSTART'] = 'disabled';
   const { handler } = await loadHandler();
   const { port, host } = listenOptions(env);
+  const max = maxConnections(env);
   const pages = clientDir ? await loadPrerendered(clientDir) : new Map();
   const redirects = oldSite ? compileRedirects(JSON.parse(await readFile(oldSite, 'utf8'))) : undefined;
   // Sign-in (W4): forms may lead to a validly set-up issuer (sign-out ends its
@@ -108,6 +107,7 @@ export async function start({ env, loadHandler, proc, clientDir, oldSite, buildI
   logTraceExport(telemetry, log);
   const server = createSiteServer(handler, {
     telemetry,
+    connections: { max, shares: env['NODE_ENV'] === 'production' },
     pages,
     ...(machine ? { machine } : {}),
     ...(redirects ? { redirects } : {}),

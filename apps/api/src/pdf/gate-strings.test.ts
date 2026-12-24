@@ -1,18 +1,53 @@
-// PDF-GATE-QUAD: the gate reads every literal string, `(...)`, out of a copy's content. The scan must take time
-// in step with the input: a copy is untrusted bytes, and `(` followed by a long run of escaped `\(` with no `)`
+// PDF-GATE-QUAD: the gate reads every literal string, `(...)`, out of a copy's content. The scan must read
+// in step with the input's length: a copy is untrusted bytes, and `(` followed by a long run of escaped `\(` with no `)`
 // made the old pattern retry from every escaped `(` (100,000 characters took about 1.2 s, 1,000,000 about 2 min).
 import { describe, expect, it } from 'vitest';
 import { literalStrings } from './gate.js';
 
-const crafted = (chars: number, tail = ''): string => `(${'\\('.repeat(Math.ceil(chars / 2))}${tail}`;
-const TAILS = ['', '\\', 'a(', '\n'];
-let shortFailed = false;
+const unclosed = (chars: number, tail = ''): string => `(${'\\('.repeat(Math.ceil(chars / 2))}${tail}`;
+const TAILS = ['', '\\', 'a(', '\n', ')'];
+/** The most reads the scan may make for each character of its input: it looks at one up to three times, and at the length. */
+const READS_PER_CHARACTER = 5;
 
-const timed = (input: string): [string[], number] => {
-  const start = performance.now();
-  const found = literalStrings(input);
-  return [found, performance.now() - start];
-};
+/**
+ * The strings the scan finds in `text`, with every read of a character counted: by its place, or passed over by
+ * indexOf. Past the bound the scan is stopped there and then.
+ */
+function counted(text: string): { found: string[]; reads: number } {
+  const most = READS_PER_CHARACTER * text.length + 10;
+  let reads = 0;
+  const read = (n: number): void => {
+    reads += n;
+    if (reads > most) throw new Error(`more than ${READS_PER_CHARACTER} reads for each of ${text.length} characters`);
+  };
+  const members: Record<string, unknown> = {
+    indexOf: (sought: string, from = 0): number => {
+      const at = text.indexOf(sought, from);
+      read((at === -1 ? text.length : at + 1) - from);
+      return at;
+    },
+    slice: (from: number, to: number): string => {
+      read(to - from);
+      return text.slice(from, to);
+    },
+  };
+  const watched = new Proxy(members, {
+    get: (_members, name) => {
+      if (typeof name === 'string' && /^\d+$/.test(name)) {
+        read(1);
+        return text[Number(name)];
+      }
+      if (name === 'length') {
+        read(1);
+        return text.length;
+      }
+      const member = typeof name === 'string' ? members[name] : undefined;
+      if (member === undefined) throw new Error(`the scan reads its input by ${String(name)}, which is not counted here`);
+      return member;
+    },
+  });
+  return { found: literalStrings(watched as unknown as string), reads };
+}
 
 describe('reading literal strings out of content', () => {
   it('finds each string with its escapes, in order, and nothing unclosed', () => {
@@ -26,35 +61,14 @@ describe('reading literal strings out of content', () => {
     expect(literalStrings('')).toEqual([]);
   });
 
-  // Short first: a regression fails here on time, in well under a second, and the long cases below then stop at once.
-  it('takes no time over crafted inputs of 5,000 characters', () => {
-    try {
-      for (const tail of TAILS) {
-        let total = 0;
-        for (let round = 0; round < 100; round += 1) {
-          const [found, ms] = timed(crafted(5_000, tail));
-          expect(found).toEqual([]);
-          total += ms;
-        }
-        expect(total).toBeLessThan(50);
-      }
-    } catch (error) {
-      shortFailed = true;
-      throw error;
-    }
-  });
-
-  it('takes time in step with crafted inputs of 100,000 and 1,000,000 characters', () => {
-    if (shortFailed) throw new Error('not run: the short case already failed on time');
-    for (const [chars, bound] of [[100_000, 100], [1_000_000, 500]] as const) {
-      for (const tail of TAILS) {
-        const [found, ms] = timed(crafted(chars, tail));
-        expect(found).toEqual([]);
-        expect(ms).toBeLessThan(bound);
-      }
-      const [closed, ms] = timed(crafted(chars, ')'));
-      expect(closed).toHaveLength(1);
-      expect(ms).toBeLessThan(bound);
+  // Counted, not timed, so the machine's load has no say. Short first: each length stops at its own bound.
+  it.each([5_000, 100_000, 1_000_000])('reads each of %i characters a fixed number of times at most, and finds nothing unclosed', (chars) => {
+    for (const tail of TAILS) {
+      const text = unclosed(chars, tail);
+      const { found, reads } = counted(text);
+      expect(reads).toBeGreaterThanOrEqual(text.length);
+      expect(found).toEqual(tail === ')' ? [text] : []);
+      expect(literalStrings(text)).toEqual(found);
     }
   });
 });

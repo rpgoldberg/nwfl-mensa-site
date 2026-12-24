@@ -11,6 +11,7 @@ import { formatDate } from '../../data/format';
 import { AREAS } from '../../data/live';
 import { type EventOccurrence, type EventOccurrenceSchema, EventVisibility, OccurrenceStatus, type Venue } from '../../gen/nwfl/mensa/v1/event_pb.js';
 import { type EventStatus, centralParts, formatTime } from '../calendar';
+import { sameTexts } from '../new-id';
 
 export const EVENTS_PATH = '/officer-area/events';
 export const NEW_EVENT_PATH = `${EVENTS_PATH}/new`;
@@ -383,6 +384,19 @@ export function saveRequestFor(input: EventInput, existing: EventOccurrence | un
     },
     venueDecidedLater: input.venueId === '',
   };
+}
+
+/** Whether a new event, as the form sends it, is the one stored: nothing was changed between two sends. */
+export function sameOneOff(sent: SaveRequest, stored: EventOccurrence): boolean {
+  const at = (t: SaveRequest['startsAt']) => String(t?.seconds ?? '');
+  return (
+    sameTexts([[sent.title, stored.title], [sent.statusNote, stored.statusNote], [sent.detail, stored.detail], [sent.url, stored.url]]) &&
+    at(sent.startsAt) === at(stored.startsAt) &&
+    sent.venueId === stored.venueId &&
+    sent.status === stored.status &&
+    sent.visibility === stored.visibility &&
+    sent.ownerOfficeId === stored.ownerOfficeId
+  );
 }
 
 const sentence = (text: string) => (/[.…]$/.test(text) ? text : `${text}.`);

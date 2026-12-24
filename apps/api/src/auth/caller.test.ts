@@ -62,7 +62,7 @@ const fakeVerifier: TokenVerifier = {
     return Promise.reject(new ConnectError('kid unknown: details an attacker should not see', Code.PermissionDenied));
   },
 };
-const standing: MemberStanding = { standingOf: (subject) => Promise.resolve(subject === 'sub-member' ? 'unconfirmed' : 'none') };
+const standing: MemberStanding = { officerToolsHeld: () => Promise.resolve(false), standingOf: (subject) => Promise.resolve(subject === 'sub-member' ? 'unconfirmed' : 'none') };
 
 function harness(verifier: TokenVerifier = fakeVerifier, memberStanding: MemberStanding = standing, groupPrefix?: string, officerVerify?: boolean) {
   let seen: Caller | undefined;
@@ -225,8 +225,9 @@ describe('authInterceptor: officer powers need member standing (OFFICER-VERIFY)'
   const ALL = ['nwfl-members', 'nwfl-officers', 'nwfl-office-membership', 'nwfl-admin', 'nwfl-webmaster', 'nwfl-membership-approvers', 'nwfl-invited', 'nwfl-role-rvc'];
   const holding = (subject: string): TokenVerifier => ({ verify: () => Promise.resolve({ client: 'site', subject, groups: ALL, scopes: [] }) });
   const verified: MemberStanding = {
+    officerToolsHeld: (subject) => Promise.resolve(subject === 'sub-back'),
     standingOf: (subject) =>
-      Promise.resolve(({ 'sub-verified': 'chapter', 'sub-affiliate': 'affiliate', 'sub-guest': 'guest', 'sub-unconfirmed': 'unconfirmed' } as const)[subject] ?? 'none'),
+      Promise.resolve(({ 'sub-verified': 'chapter', 'sub-back': 'chapter', 'sub-affiliate': 'affiliate', 'sub-guest': 'guest', 'sub-unconfirmed': 'unconfirmed' } as const)[subject] ?? 'none'),
   };
 
   it('switched on, withholds every power from a holder without standing, who then reads as the public', async () => {
@@ -241,18 +242,33 @@ describe('authInterceptor: officer powers need member standing (OFFICER-VERIFY)'
     });
   });
 
+  it.each([true, false])('switched on or off (%s), withholds every power from somebody who came back, who reads as a member', async (on) => {
+    const caller = await harness(holding('sub-back'), verified, undefined, on).events(bearer('t'));
+    expect(caller).toMatchObject({ groups: ['nwfl-members', 'nwfl-invited', 'nwfl-role-rvc'], withheld: ['nwfl-officers', 'nwfl-office-membership', 'nwfl-admin', 'nwfl-webmaster', 'nwfl-membership-approvers'], held: true, audience: 'members' });
+  });
+
+  it('asks about a hold only for a sign-in that has a power', async () => {
+    const asked: string[] = [];
+    const standing: MemberStanding = { standingOf: () => Promise.resolve('chapter'), officerToolsHeld: (subject) => { asked.push(subject); return Promise.resolve(true); } };
+    const plain: TokenVerifier = { verify: () => Promise.resolve({ client: 'site', subject: 'sub-plain', groups: ['nwfl-members'], scopes: [] }) };
+    expect(await harness(plain, standing).events(bearer('t'))).not.toHaveProperty('held');
+    expect(asked).toEqual([]);
+  });
+
   it('switched on, keeps every power of a holder with standing, at the officers audience, with nothing withheld', async () => {
     const caller = await harness(holding('sub-verified'), verified, undefined, true).events(bearer('t'));
     expect(caller).toEqual({ kind: 'user', subject: 'sub-verified', groups: ALL, scopes: [], audience: 'officers' });
   });
 
-  it('switched on, an affiliate keeps every power; an unconfirmed member reads as a member, a guest as the public but events as a member, powers withheld', async () => {
+  it('switched on, an affiliate keeps every power; an unconfirmed member reads as a member, a guest too, powers withheld', async () => {
     expect(await harness(holding('sub-affiliate'), verified, undefined, true).events(bearer('t'))).toMatchObject({ groups: ALL, audience: 'officers' });
     const kept = ['nwfl-members', 'nwfl-invited', 'nwfl-role-rvc'];
     const unconfirmed = await harness(holding('sub-unconfirmed'), verified, undefined, true).events(bearer('t'));
     expect(unconfirmed).toMatchObject({ groups: kept, audience: 'members' });
     expect(unconfirmed).not.toHaveProperty('eventsAudience');
-    expect(await harness(holding('sub-guest'), verified, undefined, true).events(bearer('t'))).toMatchObject({ groups: kept, audience: 'public', eventsAudience: 'members' });
+    const guest = await harness(holding('sub-guest'), verified, undefined, true).events(bearer('t'));
+    expect(guest).toMatchObject({ groups: kept, audience: 'members' });
+    expect(guest).not.toHaveProperty('eventsAudience');
   });
 
   // Fix round 1 (the orchestrator's rule: switched off, everything as develop) replaces a test that pinned

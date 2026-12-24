@@ -27,6 +27,7 @@ import { traceId } from '../audit/audit.js';
 import { type Caller, callerOf } from '../auth/caller.js';
 import { requireAdmin, requireOfficerOrAdmin } from '../auth/roles.js';
 import { dbError } from '../db/errors.js';
+import { inTransaction } from '../db/tx.js';
 import type { Db } from '../db/pool.js';
 import type { TxClient } from '../db/tx.js';
 import {
@@ -131,9 +132,11 @@ export function approvalRoutes(deps: ApprovalDeps): (router: ConnectRouter) => v
         const expected = request.expectedRevision;
         if (expected !== undefined && expected.length > MAX_REVISION) throw invalid('no such revision');
         try {
-          const { rows } = await db.query<{ rule: Rule; set_at: Date | null; change_id: string | null; changed: boolean }>(
-            `SELECT rule, set_at, change_id, changed FROM approval_rule_set($1, $2, $3, $4, $5, $6, $7)`,
-            [scope, rule, reason, caller.subject, [...caller.groups], traceId(), expected ?? null],
+          const { rows } = await inTransaction(db, (client) =>
+            client.query<{ rule: Rule; set_at: Date | null; change_id: string | null; changed: boolean }>(
+              `SELECT rule, set_at, change_id, changed FROM approval_rule_set($1, $2, $3, $4, $5, $6, $7)`,
+              [scope, rule, reason, caller.subject, [...caller.groups], traceId(), expected ?? null],
+            ),
           );
           const row = rows[0] as { rule: Rule; set_at: Date | null; change_id: string | null; changed: boolean };
           return { setting: settingMessage({ scope, rule: row.rule, set_at: row.set_at, change_id: row.change_id }), changed: row.changed };

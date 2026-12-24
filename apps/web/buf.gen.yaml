@@ -22,6 +22,8 @@ inputs:
       - ../api/proto/nwfl/mensa/v1/newsletter.proto
       # ARCHIVE-SEARCH: the archive search, one read; the API picks the index from the reader's token.
       - ../api/proto/nwfl/mensa/v1/search.proto
+      # Event pictures: the picture a page shows at a place, and its bytes.
+      - ../api/proto/nwfl/mensa/v1/pictures.proto
 plugins:
   - local: protoc-gen-es
     out: src/gen

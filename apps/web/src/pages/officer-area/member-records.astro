@@ -1,13 +1,15 @@
 ---
 // PROFILE-ERASE: the Admin's member records. The decided sign-ups, newest first, one card each: the
 // name and email from the person's sign-in, what they typed if it is still held, the decision and
-// its day, and the account's standing. Two things are done here, each by the Admin alone:
+// its day, the account's standing and (NAME-HISTORY) an approved member's earlier names. Two things are done here, each by the Admin alone:
 //
 //   Erase this record   when the person asks (the privacy page's promise). A confirmation step first
 //                       names everything that will be erased, says it cannot be undone and, for an
 //                       approved member, that their member access ends with it. The API then erases
 //                       the name, the email, the names and the number of every decided sign-up of
-//                       that person; the date and the decision stay.
+//                       that person; ERASURE_KEEPS says what stays. The account at the
+//                       sign-in service is not the site's to erase: the step and the outcome say
+//                       that the Admin removes it there, and to note its email first.
 //   Correct the number  for an approved member whose number is wrong. A form with a labelled field (the
 //                       new number, digits only as at sign-up) and a group of three labelled choices for
 //                       why (fix 1: no free text), then a step that shows the change before it is made.
@@ -18,6 +20,8 @@
 // Admin: the plain not-found page, and it is never linked for them. It works with no script: each step
 // is a link or a form post, answered with a page or a 303 back here. Astro's origin check refuses a
 // cross-site post first; the body is capped and must be a form (src/lib/form.ts).
+import EarlierNames from '../../components/EarlierNames.astro';
+import LookFirst from '../../components/LookFirst.astro';
 import PasswordNote from '../../components/PasswordNote.astro';
 import Unavailable from '../../components/Unavailable.astro';
 import Base from '../../layouts/Base.astro';
@@ -26,18 +30,26 @@ import { markUnavailable, signInFirst } from '../../lib/api/page';
 import { isAdmin } from '../../lib/approval-rules';
 import { runtimeDeps } from '../../lib/auth/flow';
 import { readForm } from '../../lib/form';
+import { unconfirmed } from '../../lib/not-confirmed';
 import {
   CORRECTION_REASONS,
   CORRECT_REFUSED,
   type CorrectErrors,
+  ERASE_ASK,
   ERASE_REFUSED,
+  ERASURE_KEEPS,
   RECORDS_PATH,
   type RecordForm,
+  SIGN_IN_STEP,
+  TOOLS_REFUSED,
   canCorrect,
   doneFromQuery,
   doneText,
   endsAccess,
   eraseList,
+  erasesPresent,
+  otherRecordTitle,
+  otherRecordsOf,
   parseRecordForm,
   recordFacts,
   reasonText,
@@ -52,6 +64,8 @@ const HERE = RECORDS_PATH;
 const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
 /** Five short fields fit many times over. */
 const MAX_FORM_BYTES = 16 * 1024;
+/** What each step does, when it could not be confirmed. */
+const STEP_DONE = { erase: 'erased', correct: 'corrected', tools: 'given back' } as const;
 const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const session = Astro.locals.session;
@@ -68,6 +82,8 @@ let step: RecordForm | undefined;
 let correcting: { requestId: string; errors: CorrectErrors; values: { membershipNumber: string; reason: CorrectionCode | '' } } | undefined;
 let refused: string | undefined;
 let problem: 'sign-in' | 'unavailable' | 'form' | undefined;
+/** A change that may have been made: the page below is read after it. */
+let unsure: ReturnType<typeof unconfirmed>;
 
 if (Astro.request.method === 'POST') {
   const read = await readForm(Astro.request, MAX_FORM_BYTES);
@@ -77,7 +93,7 @@ if (Astro.request.method === 'POST') {
     if (parsed.requestId === undefined) problem = 'form';
     else correcting = { requestId: parsed.requestId, errors: parsed.errors, values: parsed.values };
     Astro.response.status = 400;
-  } else if (parsed.value.action === 'erase' ? !parsed.value.confirmed : parsed.value.step === 'review') {
+  } else if (parsed.value.action === 'correct' ? parsed.value.step === 'review' : !parsed.value.confirmed) {
     step = parsed.value;
   } else if (api === undefined) {
     problem = 'unavailable';
@@ -90,12 +106,19 @@ if (Astro.request.method === 'POST') {
         const { erased, accessEnded } = await api.eraseSignup(reader, form.requestId);
         return Astro.redirect(`${HERE}?done=${erased === 0 ? 'already' : accessEnded ? 'erased-access' : 'erased'}`, 303);
       }
+      if (form.action === 'tools') {
+        await api.giveOfficerToolsBack(reader, form.requestId);
+        return Astro.redirect(`${HERE}?done=tools`, 303);
+      }
       await api.correctMembershipNumber(reader, form.requestId, { membershipNumber: form.membershipNumber, reason: form.reason });
       return Astro.redirect(`${HERE}?done=corrected`, 303);
     } catch (error) {
-      if (error instanceof DecisionRefused) refused = ERASE_REFUSED[error.reason];
+      if (error instanceof DecisionRefused) refused = (form.action === 'tools' ? TOOLS_REFUSED : ERASE_REFUSED)[error.reason === 'own' ? 'own' : 'closed'];
       else if (error instanceof CorrectionRefused) refused = CORRECT_REFUSED[error.reason];
-      else problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
+      else {
+        unsure = unconfirmed(error, { href: HERE, label: 'Look at the member records' }, STEP_DONE[form.action]);
+        if (unsure === undefined) problem = error instanceof MembershipSignInAgain ? 'sign-in' : 'unavailable';
+      }
       if (refused !== undefined) Astro.response.status = 409;
     }
   }
@@ -115,21 +138,24 @@ if (api !== undefined && reader !== undefined) {
 } else {
   problem ??= api === undefined ? 'unavailable' : 'sign-in';
 }
-if (problem === 'unavailable') markUnavailable(Astro.response);
+if (problem === 'unavailable' || unsure !== undefined) markUnavailable(Astro.response);
 
 const find = (id: string | undefined): SignupRecord | undefined => records?.find((r) => r.requestId === id);
 const erasing = step?.action === 'erase' ? find(step.requestId) : undefined;
+const eraseAlso = erasing ? otherRecordsOf(erasing, records ?? []) : [];
+const asked = step?.action === 'tools' ? find(step.requestId) : undefined;
+const giving = asked?.officerToolsHeld ? asked : undefined;
 const review = step?.action === 'correct' ? step : undefined;
 const reviewed = review && find(review.requestId);
 // Only a record the API lists, and only one whose number can be corrected.
 const formFor = correcting && find(correcting.requestId);
 const correctable = formFor !== undefined && canCorrect(formFor) ? formFor : undefined;
 // A step for a record no longer in the list: nothing to show but the list as it is now.
-if (records !== undefined && ((step !== undefined && !erasing && !(reviewed && canCorrect(reviewed))) || (correcting !== undefined && !correctable))) {
+if (records !== undefined && ((step !== undefined && !erasing && !giving && !(reviewed && canCorrect(reviewed))) || (correcting !== undefined && !correctable))) {
   problem ??= 'form';
   if (Astro.request.method === 'POST') Astro.response.status = 400;
 }
-const showing = erasing ? 'erase' : reviewed && canCorrect(reviewed) ? 'review' : correctable ? 'correct' : 'list';
+const showing = erasing ? 'erase' : giving ? 'tools' : reviewed && canCorrect(reviewed) ? 'review' : correctable ? 'correct' : 'list';
 const done = Astro.request.method === 'GET' && showing === 'list' ? doneFromQuery(Astro.url.searchParams) : undefined;
 const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Boolean).join(' ') || undefined;
 ---
@@ -141,6 +167,7 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
   {problem === 'form' && <p class="notice" role="alert">Nothing was changed: start again from the list below.</p>}
   {problem === 'sign-in' && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>, then try again.</p>}
   {problem === 'sign-in' && <PasswordNote />}
+  {unsure && <p class="notice" role="alert">{unsure.notice} <LookFirst look={unsure.look} /></p>}
   {problem === 'unavailable' && <Unavailable what="The member records" />}
 
   {showing === 'erase' && erasing && (
@@ -151,13 +178,40 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
       <ul aria-labelledby="erase-what">
         {eraseList(erasing).map((line) => <li>{line}</li>)}
       </ul>
-      <p><b>This cannot be undone. Only the date and the decision are kept.{endsAccess(erasing) && ' Their member access ends as well.'}</b></p>
+      {erasesPresent(erasing, eraseAlso) && <p class="notice" role="note"><strong>More than this record:</strong> {erasesPresent(erasing, eraseAlso)}</p>}
+      {eraseAlso.map((other, i) => (
+        <>
+          <p id={`erase-also-${i}`}>{otherRecordTitle(other)}</p>
+          <ul aria-labelledby={`erase-also-${i}`}>{eraseList(other).map((line) => <li>{line}</li>)}</ul>
+        </>
+      ))}
+      <p><b>This cannot be undone. {ERASURE_KEEPS}{endsAccess(erasing) && ' Their member access ends as well.'}</b></p>
+      <p class="notice" role="note"><strong>Before you erase:</strong> {ERASE_ASK}</p>
+      <p class="notice" role="note">Their sign-in account is kept apart from this record. After this, in the sign-in service, {SIGN_IN_STEP} Write down their email address now, to find it there: <b>{erasing.email}</b></p>
       <form method="post" action={HERE}>
         <input type="hidden" name="action" value="erase" />
         <input type="hidden" name="request" value={erasing.requestId} />
         <input type="hidden" name="confirmed" value="yes" />
         <div class="btns">
           <button class="button" type="submit">Yes, erase it</button>
+          <a class="button button--secondary" href={HERE}>Cancel</a>
+        </div>
+      </form>
+    </section>
+  )}
+
+  {showing === 'tools' && giving && (
+    <section class="card record-step" aria-labelledby="confirm-title">
+      <h2 id="confirm-title">Give the officer tools back?</h2>
+      <p>{giving.displayName} ({giving.email}).</p>
+      <p>This person came back after their account ended. They are a member, and their officer tools are off.</p>
+      <p class="notice" role="note"><strong>Before you do:</strong> Every officer group their sign-in has in the sign-in service then counts again, at once. Look there first, and take away the groups they should not have.</p>
+      <form method="post" action={HERE}>
+        <input type="hidden" name="action" value="tools" />
+        <input type="hidden" name="request" value={giving.requestId} />
+        <input type="hidden" name="confirmed" value="yes" />
+        <div class="btns">
+          <button class="button" type="submit">Yes, give them back</button>
           <a class="button button--secondary" href={HERE}>Cancel</a>
         </div>
       </form>
@@ -246,8 +300,16 @@ const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Bo
             <dl class="facts facts--grid">
               {recordFacts(r).map(([label, value]) => <div><dt>{label}</dt><dd>{value}</dd></div>)}
             </dl>
+            <EarlierNames names={r.earlierNames} />
             <div class="btns">
               {canCorrect(r) && <a class="button button--secondary" href={`${HERE}?correct=${r.requestId}`} aria-describedby={`record-${i}`}>Correct the number</a>}
+              {r.officerToolsHeld && (
+                <form method="post" action={HERE}>
+                  <input type="hidden" name="action" value="tools" />
+                  <input type="hidden" name="request" value={r.requestId} />
+                  <button class="button button--secondary" type="submit" aria-describedby={`record-${i}`}>Give the officer tools back</button>
+                </form>
+              )}
               <form method="post" action={HERE}>
                 <input type="hidden" name="action" value="erase" />
                 <input type="hidden" name="request" value={r.requestId} />

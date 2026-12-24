@@ -70,6 +70,7 @@ import {
   SignoffHow,
   SignoffStatus,
   VersionStatus,
+  WorkingItemList,
 } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { Audience, type Date as ProtoDate } from '../../gen/nwfl/mensa/v1/common_pb.js';
 import { type Edition, EditionKind, EditionStatus } from '../../gen/nwfl/mensa/v1/edition_pb.js';
@@ -84,10 +85,13 @@ import {
   type VenueSchema,
 } from '../../gen/nwfl/mensa/v1/event_pb.js';
 import { type EventStatus, centralParts } from '../calendar';
+import { LIST_PAGE, type ListName, type OfficerList, bothInOne, pagesOf } from '../editor/lists';
 import type { RosterOffice } from '../editor/writer';
-import { type ApiConfig, ApiNotFound, ApiUnavailable, READ_MAX_BYTES, type Reader, apiSetup, sendable } from './client';
+import { ApiBusy, type ApiConfig, ApiNotFound, ApiUnavailable, READ_MAX_BYTES, type Reader, apiSetup, sendable } from './client';
+import { filePlaces, type Leave, leaveSoon } from './file-places';
 import { sessionReader } from './membership';
 import { OfficerSignInAgain, type OfficerReaderDeps } from './officer';
+import { failureOf } from './saving';
 
 /** The officer's token was refused, has run out, or is not one to send: the officer pages' own (officer.ts). */
 export { OfficerSignInAgain as SignInAgain };
@@ -145,6 +149,26 @@ export class LinksChanged extends Error {
 /** The API's words for that refusal (apps/api/src/content/link-gate.ts, EDITOR A3b). */
 export const LINKS_CHANGED = 'the links changed since you opened them; reload them';
 
+/** The form made this before (new_id): nothing was written now, and this is what is stored. */
+export class AlreadyMade extends Error {
+  constructor(
+    readonly rpc: string,
+    readonly made: EditorItem | EventOccurrence | EventSeries,
+  ) {
+    super(`${rpc}: this form made it before`);
+    this.name = 'AlreadyMade';
+  }
+}
+
+/** The API's words for a form whose id is in use for something else (apps/api/src/db/new-id.ts). */
+export const ID_IN_USE = 'this form cannot be sent again: open the page again and start from there';
+export class FormUsed extends Error {
+  constructor(readonly rpc: string) {
+    super(`${rpc}: the form's id is in use`);
+    this.name = 'FormUsed';
+  }
+}
+
 /** The slug is someone else's already. */
 export class SlugTaken extends Error {
   constructor(readonly rpc: string) {
@@ -178,7 +202,7 @@ export class EditorRefused extends Error {
   }
 }
 
-export type KindName = 'article' | 'president_report' | 'announcement' | 'minutes' | 'treasurer_summary' | 'document' | 'page';
+export type KindName = 'article' | 'president_report' | 'announcement' | 'minutes' | 'treasurer_summary' | 'document' | 'page' | 'picture_set';
 export type StateName = 'draft' | 'ready' | 'published' | 'withdrawn';
 /** cleared (EDITOR A1): approved by a reviewer, waiting to be published; approved: published (live). */
 export type VersionStatusName = 'draft' | 'ready' | 'cleared' | 'approved' | 'superseded' | 'discarded';
@@ -626,7 +650,7 @@ export interface FreezeCheck {
 }
 
 export interface EditorApi {
-  createItem(as: Reader, item: { kind: KindName; officeId: string; slug: string; title: string; onBehalfOf?: string }): Promise<EditorItem>;
+  createItem(as: Reader, item: { kind: KindName; officeId: string; slug: string; title: string; onBehalfOf?: string; newId?: string }): Promise<EditorItem>;
   /** `base`: the version's base as the form opened it (a changed one is refused: DraftChanged); `auto`: an automatic save, of a draft only. */
   saveDraft(
     as: Reader,
@@ -653,8 +677,15 @@ export interface EditorApi {
   /**
    * No states: drafts and ready ones (by the working version); published and withdrawn: items in that state (E3).
    * `versionStatuses` (E4): by the working version's status, draft, ready or cleared; then states are not read.
+   * A piece of a kind the site does not know is left out, and counted; so too in officerList.
    */
-  listWorkingItems(as: Reader, filter?: { states?: readonly StateName[]; officeId?: string; editionId?: string; versionStatuses?: readonly ('draft' | 'ready' | 'cleared')[] }): Promise<EditorItem[]>;
+  listWorkingItems(as: Reader, filter?: { states?: readonly StateName[]; officeId?: string; editionId?: string; versionStatuses?: readonly ('draft' | 'ready' | 'cleared')[] }): Promise<Pick<OfficerList, 'items' | 'leftOut'>>;
+  /**
+   * ARCH-SCALE: one page of one of the officers' lists (src/lib/editor/lists.ts), of the offices the person may write for.
+   * From an API that does not know the lists, the whole list on one page, of every office.
+   */
+  officerList(as: Reader, list: ListName, page: number): Promise<OfficerList>;
+  /** One of a kind the site does not know is not found. */
   getWorkingItem(as: Reader, itemId: string): Promise<EditorItem>;
   /** Oldest first, as the API gives it. */
   listItemHistory(as: Reader, itemId: string): Promise<HistoryStep[]>;
@@ -663,9 +694,9 @@ export interface EditorApi {
    * Live on save. A series date is addressed as `<series>:<YYYY-MM-DD>`; an empty id creates a one-off.
    * `venueDecidedLater` (EDITOR E6): the event has no venue after this one save, even a series date's first change.
    */
-  saveOccurrence(as: Reader, occurrence: MessageInitShape<typeof EventOccurrenceSchema>, options?: { venueDecidedLater?: boolean }): Promise<EventOccurrence>;
+  saveOccurrence(as: Reader, occurrence: MessageInitShape<typeof EventOccurrenceSchema>, options?: { venueDecidedLater?: boolean; newId?: string }): Promise<EventOccurrence>;
   /** `active` unset keeps the series as it is. */
-  saveSeries(as: Reader, series: MessageInitShape<typeof EventSeriesSchema>, active?: boolean): Promise<EventSeries>;
+  saveSeries(as: Reader, series: MessageInitShape<typeof EventSeriesSchema>, active?: boolean, newId?: string): Promise<EventSeries>;
   /** `active` unset keeps the venue as it is. */
   saveVenue(as: Reader, venue: MessageInitShape<typeof VenueSchema>, active?: boolean): Promise<Venue>;
   /** E3: the roster's active offices, in its order, read as the public. */
@@ -783,6 +814,7 @@ const KINDS: Record<KindName, ContentKind> = {
   treasurer_summary: ContentKind.TREASURER_SUMMARY,
   document: ContentKind.DOCUMENT,
   page: ContentKind.PAGE,
+  picture_set: ContentKind.PICTURE_SET,
 };
 const STATES: Record<StateName, ItemState> = { draft: ItemState.DRAFT, ready: ItemState.READY, published: ItemState.PUBLISHED, withdrawn: ItemState.WITHDRAWN };
 const STATUSES: Record<VersionStatusName, VersionStatus> = {
@@ -858,6 +890,12 @@ function linkOf(link: ItemLink): PieceLink {
     accepted: link.accepted,
   };
 }
+
+/**
+ * Whether a piece is of a kind that came to the API after this site was built: the API is released first, so that is no
+ * fault. A list goes on without it, and by its address it is not found. A piece with no kind at all is a fault.
+ */
+const isLater = (item: ContentItem): boolean => item.kind !== ContentKind.UNSPECIFIED && !Object.values(KINDS).includes(item.kind);
 
 function itemOf(item: ContentItem | undefined): EditorItem {
   if (item === undefined) throw new ConnectError('no item in the answer', Code.DataLoss);
@@ -1020,7 +1058,7 @@ function present<T>(value: T | undefined, what: string): T {
 }
 
 /** The API's words as a page may show them: one line of plain text, capped. */
-function plainReason(message: string): string {
+export function plainReason(message: string): string {
   // By code points, so a cut never splits a character written as two UTF-16 units.
   const line = [...message.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim()];
   return line.length > REASON_MAX ? `${line.slice(0, REASON_MAX - 1).join('').trimEnd()}…` : line.join('');
@@ -1083,6 +1121,7 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
           throw new VersionChanged(rpc);
         case Code.FailedPrecondition:
           if (failure.rawMessage === STALE_BASE) throw new DraftChanged(rpc);
+          if (failure.rawMessage === ID_IN_USE) throw new FormUsed(rpc);
           if (failure.rawMessage === LINKS_CHANGED) throw new LinksChanged(rpc);
           throw new EditorRefused(rpc, plainReason(failure.rawMessage));
         case Code.InvalidArgument:
@@ -1095,9 +1134,25 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
         case Code.NotFound:
           throw new ApiNotFound(rpc);
         default:
-          throw new ApiUnavailable(rpc);
+          if (rpc === 'ReadProof' && code === Code.ResourceExhausted) throw new ApiBusy(rpc);
+          throw failureOf([ContentService, EventService], rpc, error);
       }
     }
+  };
+
+  /** The pieces of each answer of a list, without those of a later kind, which are counted, here and in the log. */
+  const known = (rpc: string, ...answers: { items: ContentItem[] }[]): { read: EditorItem[][]; leftOut: number } => {
+    const read = answers.map(({ items }) => items.filter((item) => !isLater(item)).map(itemOf));
+    const leftOut = answers.reduce((sum, { items }, i) => sum + items.length - read[i]!.length, 0);
+    if (leftOut > 0) log(JSON.stringify({ level: 'warn', msg: 'pieces of a kind the site does not know were left out', rpc, count: leftOut }));
+    return { read, leftOut };
+  };
+
+  /** A call that may make something new: AlreadyMade when its form made it before (new_id). */
+  const once = async <T extends EditorItem | EventOccurrence | EventSeries>(rpc: string, as: Reader, run: (options: { headers: { authorization: string } }) => Promise<{ made: T; already: boolean }>): Promise<T> => {
+    const { made, already } = await call(rpc, as, run);
+    if (already) throw new AlreadyMade(rpc, made);
+    return made;
   };
 
   /** A public read: no bearer; any failure is unavailable, logged by call and code. */
@@ -1112,9 +1167,10 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
 
   return {
     createItem: (as, item) =>
-      call('CreateItem', as, async (o) =>
-        itemOf((await content.createItem({ kind: KINDS[item.kind], officeId: item.officeId, slug: item.slug, title: item.title, onBehalfOf: item.onBehalfOf ?? '' }, o)).item),
-      ),
+      once('CreateItem', as, async (o) => {
+        const answer = await content.createItem({ kind: KINDS[item.kind], officeId: item.officeId, slug: item.slug, title: item.title, onBehalfOf: item.onBehalfOf ?? '', newId: item.newId ?? '' }, o);
+        return { made: itemOf(answer.item), already: answer.already };
+      }),
     saveDraft: (as, draft) =>
       call(
         'SaveDraft',
@@ -1199,20 +1255,43 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
       ),
     withdraw: (as, itemId) => call('Withdraw', as, async (o) => itemOf((await content.withdraw({ itemId }, o)).item), itemId),
     listWorkingItems: (as, filter = {}) =>
-      call('ListWorkingItems', as, async (o) =>
-        (
-          await content.listWorkingItems(
-            {
-              states: (filter.states ?? []).map((s) => STATES[s]),
-              officeId: filter.officeId ?? '',
-              editionId: filter.editionId ?? '',
-              versionStatuses: (filter.versionStatuses ?? []).map((s) => STATUSES[s]),
-            },
-            o,
-          )
-        ).items.map(itemOf),
+      call('ListWorkingItems', as, async (o) => {
+        const answer = await content.listWorkingItems(
+          {
+            states: (filter.states ?? []).map((s) => STATES[s]),
+            officeId: filter.officeId ?? '',
+            editionId: filter.editionId ?? '',
+            versionStatuses: (filter.versionStatuses ?? []).map((s) => STATUSES[s]),
+          },
+          o,
+        );
+        const { read, leftOut } = known('ListWorkingItems', answer);
+        return { items: read[0]!, leftOut };
+      }),
+    officerList: (as, list, page) =>
+      call('OfficerList', as, async (o) => {
+        const asked = list === 'issues' ? WorkingItemList.ISSUES : WorkingItemList.NEWS;
+        const answer = await content.listWorkingItems({ list: asked, mine: true, pageSize: LIST_PAGE, page }, o);
+        if (answer.list === asked) {
+          const { read, leftOut } = known('OfficerList', answer);
+          return { items: read[0]!, total: answer.total, pages: pagesOf(answer.total), leftOut };
+        }
+        // An API from before the lists read none of that, and gave the items being written.
+        const published = await content.listWorkingItems({ states: [ItemState.PUBLISHED, ItemState.WITHDRAWN] }, o);
+        const { read, leftOut } = known('OfficerList', answer, published);
+        return { ...bothInOne(list, read[0]!, read[1]!), leftOut };
+      }),
+    getWorkingItem: (as, itemId) =>
+      call(
+        'GetWorkingItem',
+        as,
+        async (o) => {
+          const { item } = await content.getWorkingItem({ itemId }, o);
+          if (item !== undefined && isLater(item)) throw new ConnectError('of a kind the site does not know', Code.NotFound);
+          return itemOf(item);
+        },
+        itemId,
       ),
-    getWorkingItem: (as, itemId) => call('GetWorkingItem', as, async (o) => itemOf((await content.getWorkingItem({ itemId }, o)).item), itemId),
     listItemHistory: (as, itemId) => call('ListItemHistory', as, async (o) => (await content.listItemHistory({ itemId }, o)).entries.map(stepOf), itemId),
     previewWorkingItem: (as, itemId) =>
       call(
@@ -1231,8 +1310,15 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
         itemId,
       ),
     saveOccurrence: (as, occurrence, options = {}) =>
-      call('SaveOccurrence', as, async (o) => present((await events.saveOccurrence({ occurrence, venueDecidedLater: options.venueDecidedLater ?? false }, o)).occurrence, 'occurrence')),
-    saveSeries: (as, series, active) => call('SaveSeries', as, async (o) => present((await events.saveSeries({ series, ...(active === undefined ? {} : { active }) }, o)).series, 'series')),
+      once('SaveOccurrence', as, async (o) => {
+        const answer = await events.saveOccurrence({ occurrence, venueDecidedLater: options.venueDecidedLater ?? false, newId: options.newId ?? '' }, o);
+        return { made: present(answer.occurrence, 'occurrence'), already: answer.already };
+      }),
+    saveSeries: (as, series, active, newId = '') =>
+      once('SaveSeries', as, async (o) => {
+        const answer = await events.saveSeries({ series, ...(active === undefined ? {} : { active }), newId }, o);
+        return { made: present(answer.series, 'series'), already: answer.already };
+      }),
     saveVenue: (as, venue, active) => call('SaveVenue', as, async (o) => present((await events.saveVenue({ venue, ...(active === undefined ? {} : { active }) }, o)).venue, 'venue')),
     offices: () =>
       read('GetRoster', async () => (await content.getRoster({})).offices.filter((o) => o.active).map((o) => ({ id: o.id, slug: o.slug, title: o.title }))),
@@ -1343,17 +1429,23 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
       // An id that is not one is no proof: never sent.
       if (!UUID.test(editionId) || !UUID.test(jobId)) return { kind: 'not_found' };
       const abort = new AbortController();
+      const leave = await filePlaces.take(true);
+      if (leave === undefined) {
+        log(JSON.stringify({ level: 'warn', msg: 'no place for the file', rpc: 'ReadProof' }));
+        throw new ApiBusy('ReadProof');
+      }
       try {
         return await call('ReadProof', as, async (o) => {
           const messages = content.readProof({ editionId, jobId }, { ...o, signal: abort.signal, timeoutMs: PROOF_TIMEOUT_MS })[Symbol.asyncIterator]();
           const first = await messages.next();
           const part = first.done ? undefined : first.value.part;
           if (part?.case !== 'head') throw new ConnectError('the answer did not start with its head', Code.DataLoss);
-          if (part.value.sizeBytes > BigInt(PROOF_MAX_BYTES)) throw new ConnectError('the proof is over 20 MiB', Code.ResourceExhausted);
-          return { kind: 'pdf' as const, filename: part.value.filename, size: Number(part.value.sizeBytes), body: proofBody(messages, Number(part.value.sizeBytes), abort, log) };
+          if (part.value.sizeBytes > BigInt(PROOF_MAX_BYTES)) throw new ConnectError('the proof is over 20 MiB', Code.OutOfRange);
+          return { kind: 'pdf' as const, filename: part.value.filename, size: Number(part.value.sizeBytes), body: proofBody(messages, Number(part.value.sizeBytes), abort, log, leave) };
         });
       } catch (error) {
         abort.abort();
+        leave();
         if (error instanceof ApiNotFound) return { kind: 'not_found' };
         throw error;
       }
@@ -1490,14 +1582,15 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
   };
 }
 
-/** R5a: a proof's bytes after the head, as a stream that fails on a break, or on more or fewer bytes than the head said. */
-function proofBody(messages: AsyncIterator<ReadProofResponse>, size: number, abort: AbortController, log: (line: string) => void): ReadableStream<Uint8Array> {
+/** R5a: a proof's bytes after the head, as a stream that fails on a break, or on more or fewer bytes than the head said. However it ends, its place is given back. */
+function proofBody(messages: AsyncIterator<ReadProofResponse>, size: number, abort: AbortController, log: (line: string) => void, leave: Leave): ReadableStream<Uint8Array> {
   let seen = 0;
   let letGo = false;
   const fail = (controller: ReadableStreamDefaultController<Uint8Array>, code: string) => {
     if (letGo) return;
     log(JSON.stringify({ level: 'error', msg: 'api stream failed', rpc: 'ReadProof', code }));
     abort.abort();
+    leave();
     controller.error(new ApiUnavailable('ReadProof'));
   };
   return new ReadableStream<Uint8Array>({
@@ -1510,8 +1603,9 @@ function proofBody(messages: AsyncIterator<ReadProofResponse>, size: number, abo
         return;
       }
       if (next.done) {
-        if (seen === size) controller.close();
-        else fail(controller, 'short');
+        if (seen !== size) return fail(controller, 'short');
+        leave();
+        controller.close();
         return;
       }
       const { part } = next.value;
@@ -1523,6 +1617,7 @@ function proofBody(messages: AsyncIterator<ReadProofResponse>, size: number, abo
     cancel() {
       letGo = true;
       abort.abort();
+      leaveSoon(leave);
     },
   });
 }
@@ -1610,6 +1705,7 @@ export function unavailableEditor(): EditorApi {
     confirmLinks: fail('ConfirmLinks'),
     withdraw: fail('Withdraw'),
     listWorkingItems: fail('ListWorkingItems'),
+    officerList: fail('OfficerList'),
     getWorkingItem: fail('GetWorkingItem'),
     listItemHistory: fail('ListItemHistory'),
     previewWorkingItem: fail('PreviewWorkingItem'),

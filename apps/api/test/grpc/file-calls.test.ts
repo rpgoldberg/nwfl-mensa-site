@@ -11,8 +11,10 @@ import http2 from 'node:http2';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TokenVerifier } from '../../src/auth/caller.js';
 import { ContentService, ReadFileRequestSchema } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
+import { PictureService } from '../../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { FILE_CALLS, FILE_IDLE_MS, MAX_ANONYMOUS_FILE_CALLS, MAX_FILE_CALLS } from '../../src/grpc/file-calls.js';
 import { apiInterceptors } from '../../src/grpc/interceptors.js';
+import { pictureCallKind } from '../../src/grpc/picture-calls.js';
 import { type GrpcServerOptions, MAX_ACTIVE_STREAMS, createGrpcServer } from '../../src/grpc/server.js';
 import { createStructuredLogger } from '../../src/platform/logger.js';
 import { grpcFrame } from '../helpers/h2.js';
@@ -65,6 +67,7 @@ describe('calls that carry a file', () => {
       store.gate = new Promise<void>((resolve) => (store.open = resolve));
     };
     const roster = { waiting: 0, gate: Promise.resolve() };
+    const pictures = { begun: 0, gate: Promise.resolve() };
     async function* read() {
       store.begun += 1;
       await store.gate;
@@ -73,7 +76,15 @@ describe('calls that carry a file', () => {
       for (let at = 0; at < store.size; at += CHUNK) yield { part: { case: 'chunk' as const, value: new Uint8Array(Math.min(CHUNK, store.size - at)) } };
     }
     const server = createGrpcServer({
-      routes: (router) =>
+      routes: (router) => {
+        router.service(PictureService, {
+          async *readPicture() {
+            pictures.begun += 1;
+            await pictures.gate;
+            yield { part: { case: 'info' as const, value: { sizeBytes: 1n } } };
+            yield { part: { case: 'chunk' as const, value: new Uint8Array(1) } };
+          },
+        });
         router.service(ContentService, {
           readFile: read,
           readProof: read,
@@ -82,7 +93,8 @@ describe('calls that carry a file', () => {
             await roster.gate;
             return {};
           },
-        }),
+        });
+      },
       interceptors: apiInterceptors({ logger, verifier }),
       logger,
       verifier,
@@ -100,7 +112,10 @@ describe('calls that carry a file', () => {
     const readProof = async (call: { headers?: Record<string, string> } = {}): Promise<void> => {
       for await (const message of client.readProof({ editionId: 'a', jobId: 'b' }, call)) void message;
     };
-    return { baseUrl, client, readFile, readProof, store, shut, roster, lines };
+    const readPicture = async (): Promise<void> => {
+      for await (const message of createClient(PictureService, createGrpcTransport({ baseUrl })).readPicture({})) void message;
+    };
+    return { baseUrl, client, readFile, readProof, readPicture, store, shut, roster, pictures, lines };
   };
 
   /** A reader that asks for the file and takes nothing the window does not let through. */
@@ -115,7 +130,7 @@ describe('calls that carry a file', () => {
     return { stream, closed };
   };
 
-  it('are every call that streams its answer, eight at once and five without a token, inside the 24', async () => {
+  it('are, with the calls that carry a picture, every call that streams, eight at once and five without a token, inside the 24', async () => {
     const streaming: string[] = [];
     const gen = new URL('../../src/gen/nwfl/mensa/v1/', import.meta.url);
     for (const name of readdirSync(gen)) {
@@ -125,7 +140,10 @@ describe('calls that carry a file', () => {
         for (const method of service.methods) if (method.methodKind !== 'unary') streaming.push(`${service.typeName}/${method.name}`);
       }
     }
-    expect([...FILE_CALLS].sort()).toEqual(streaming.sort());
+    // Each streaming call has places of one kind: a file's (FILE_CALLS) or a picture's (picture-calls.ts).
+    const pictures = streaming.filter((rpc) => pictureCallKind(rpc) !== undefined);
+    expect(pictures.length).toBeGreaterThan(0);
+    expect([...FILE_CALLS, ...pictures].sort()).toEqual(streaming.sort());
     expect([MAX_FILE_CALLS, MAX_ANONYMOUS_FILE_CALLS, FILE_IDLE_MS]).toEqual([8, 5, 10_000]);
     expect(MAX_ACTIVE_STREAMS - MAX_FILE_CALLS).toBe(16);
   });
@@ -156,6 +174,28 @@ describe('calls that carry a file', () => {
     // Every place came back.
     await wait(50);
     expect(await Promise.all(Array.from({ length: 5 }, () => codeOf(readFile())))).toEqual(Array(5).fill('ok'));
+  });
+
+  it('and the calls that carry a picture have places of their own: neither kind takes one of the other', async () => {
+    const { readFile, readPicture, store, shut, pictures } = await start({ maxFileCalls: 2, maxAnonymousFileCalls: 2, pictures: { reads: 1, anonymousReads: 1 } });
+    shut();
+    const files = [codeOf(readFile()), codeOf(readFile())];
+    await until(() => store.begun === 2);
+    expect(await codeOf(readFile())).toBe('ResourceExhausted');
+    // Every place for a file is held: a picture has its own.
+    let go = (): void => {};
+    pictures.gate = new Promise<void>((resolve) => (go = resolve));
+    const picture = codeOf(readPicture());
+    await until(() => pictures.begun === 1);
+    expect(await codeOf(readPicture())).toBe('ResourceExhausted');
+    store.open();
+    expect(await Promise.all(files)).toEqual(['ok', 'ok']);
+    // And the other way round: every place for a picture is held.
+    expect(await codeOf(readFile())).toBe('ok');
+    go();
+    expect(await picture).toBe('ok');
+    await wait(20);
+    expect(await codeOf(readPicture())).toBe('ok');
   });
 
   it('answers a refusal whole, in its headers, and lets the calls beside it go on', async () => {

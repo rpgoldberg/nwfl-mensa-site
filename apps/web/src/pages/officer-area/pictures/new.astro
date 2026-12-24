@@ -1,0 +1,125 @@
+---
+// A new picture set: its title, and the office when there is a choice. As "Write something new" (news/new.astro): the form
+// carries the new set's id, so one sent twice makes one set.
+import LookFirst from '../../../components/LookFirst.astro';
+import PasswordNote from '../../../components/PasswordNote.astro';
+import Unavailable from '../../../components/Unavailable.astro';
+import Base from '../../../layouts/Base.astro';
+import { AlreadyMade, type EditorItem, EditorRefused, FormUsed, NotAllowed, SignInAgain, editorAdmits, editorApi, editorReader } from '../../../lib/api/editor';
+import { officerPicturesApi } from '../../../lib/api/officer-pictures';
+import { markUnavailable, signInFirst } from '../../../lib/api/page';
+import { runtimeDeps } from '../../../lib/auth/flow';
+import { todayCentral } from '../../../lib/calendar';
+import { TITLE_MAX } from '../../../lib/editor/form';
+import { PICTURE_LINKS, SETS_SOON } from '../../../lib/editor/picture-links';
+import { hadRunOut } from '../../../lib/editor/picture-page';
+import { createWithSlug } from '../../../lib/editor/slug';
+import { type PostingOffice, officeName, postingOffices } from '../../../lib/editor/writer';
+import { readForm } from '../../../lib/form';
+import { USED_BEFORE, formAt, freshId, idIn, madeBefore, nextId, openForm, sameTexts } from '../../../lib/new-id';
+import { type Look, unconfirmed } from '../../../lib/not-confirmed';
+import { page } from '../../../lib/site';
+
+export const prerender = false;
+
+const HERE = PICTURE_LINKS.create;
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+const MAX_FORM_BYTES = 8 * 1024;
+const session = Astro.locals.session;
+// Pressed after the session ended: the page says on the way back that nothing came of it.
+if (!session) return signInFirst(Astro.request.method === 'POST' ? `/sign-in?return=${encodeURIComponent(`${formAt(HERE, idIn(Astro.url) ?? freshId())}&done=not`)}` : SIGN_IN);
+if (!editorAdmits(session)) return Astro.rewrite('/404');
+const post = Astro.request.method === 'POST';
+if (!post && idIn(Astro.url) === undefined) return openForm(HERE);
+const p = page(HERE);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+const api = editorApi();
+const { reader } = editorReader(session, runtimeDeps());
+let offices: PostingOffice[] | undefined;
+if (api) offices = await api.offices().then((roster) => postingOffices(session.groups, roster), () => undefined);
+/** The API refuses a new set too while they are closed; this page then offers none. */
+const open = api && reader ? await officerPicturesApi()?.rule(reader).then((rule) => rule.setsOpen, () => false) : undefined;
+let newId = idIn(Astro.url) ?? freshId();
+let title = '';
+let office = '';
+let errors: { title?: string; office?: string } = {};
+let notice: { status: number; text: string; look?: Look; signIn?: true } | undefined;
+if (post && open === false && offices && offices.length > 0) {
+  // Before the form is looked at: whatever an older page or a second tab sends has this one answer. Its body stays unread.
+  notice = { status: 409, text: 'It was not made.' };
+  Astro.response.headers.set('Connection', 'close');
+} else if (post && api && offices && offices.length > 0) {
+  const read = await readForm(Astro.request, MAX_FORM_BYTES);
+  if (!read.ok) return new Response(read.status === 413 ? 'Too large.' : 'Send the form.', { status: read.status, headers: read.status === 413 ? { Connection: 'close' } : {} });
+  title = (read.field('title') ?? '').trim();
+  office = offices.length === 1 ? offices[0]!.id : (read.field('office') ?? '');
+  errors = {
+    ...(title === '' ? { title: 'Give the set a title, like “Lunch in October”.' } : [...title].length > TITLE_MAX ? { title: `Use at most ${TITLE_MAX} letters.` } : {}),
+    ...(offices.some((o) => o.id === office) ? {} : { office: 'Choose the office.' }),
+  };
+  if (errors.title === undefined && errors.office === undefined) {
+    const again = () => (newId = nextId(newId, session.sub, todayCentral(new Date()), { office, title }));
+    try {
+      if (!reader) throw new SignInAgain('CreateItem');
+      const item = await createWithSlug(`pictures ${title}`, (slug) => api.createItem(reader, { kind: 'picture_set', officeId: office, slug, title, newId }));
+      return Astro.redirect(PICTURE_LINKS.add(item.id), 303);
+    } catch (error) {
+      const lost = unconfirmed(error, { href: PICTURE_LINKS.list, label: 'Look at Event pictures', note: 'If it is not there, press the button again: it will not be made twice.' });
+      if (error instanceof SignInAgain) notice = { status: 401, text: 'Your sign-in has run out. Nothing was made yet.', signIn: true };
+      else if (error instanceof AlreadyMade) {
+        const made = error.made as EditorItem;
+        const its = (made.working ?? made.live)?.title ?? '';
+        if (made.kind === 'picture_set' && made.officeId === office && sameTexts([[title, its]])) return Astro.redirect(PICTURE_LINKS.set(made.id), 303);
+        notice = { status: 409, text: madeBefore(its, 'item'), look: { href: PICTURE_LINKS.set(made.id), label: 'Open that set' } };
+        again();
+      } else if (error instanceof FormUsed) {
+        notice = { status: 409, text: USED_BEFORE };
+        again();
+      } else if (lost) notice = { status: 503, text: lost.notice, look: lost.look };
+      else if (error instanceof NotAllowed) notice = { status: 403, text: 'It was not made: you cannot add pictures for that office.' };
+      else if (error instanceof EditorRefused) notice = { status: 400, text: `It was not made: ${error.reason}` };
+      else notice = { status: 503, text: 'It was not made: the site could not reach its records just now. Try again in a few minutes.' };
+    }
+  }
+}
+if (offices === undefined) markUnavailable(Astro.response);
+else if (offices.length === 0) Astro.response.status = 403;
+else if (errors.title || errors.office) Astro.response.status = 400;
+else if (notice) Astro.response.status = notice.status;
+---
+<Base {...p}>
+  <h1>{p.title}</h1>
+  {offices === undefined && <Unavailable what="Event pictures" />}
+  {notice && <p class="notice" role="alert">{notice.text} <LookFirst look={notice.look} />{notice.signIn && <a href={`${SIGN_IN}&again=1`} target="_blank" rel="noopener">Sign in again (opens a new tab)</a>}</p>}
+  {notice?.signIn && <PasswordNote />}
+  {!post && open !== false && Astro.url.searchParams.get('done') === 'not' && <p class="notice" role="status">{hadRunOut('no set was made')}</p>}
+  {offices?.length === 0 && <p class="lead">You hold no office that adds pictures. If you think you should, ask the Webmaster.</p>}
+  {offices && offices.length > 0 && open === false && <p class="notice" role="note">{SETS_SOON}</p>}
+  {offices && offices.length > 0 && open !== false && (
+    <form method="post" action={formAt(HERE, newId)} class="rule-form editor-form" novalidate>
+      <div class="field">
+        <label for="title">What are the pictures of?</label>
+        <p class="hint" id="title-hint">A short title, like “Lunch in October”. It is always public.</p>
+        {errors.title && <p class="error" id="title-error">Problem: {errors.title}</p>}
+        <input type="text" id="title" name="title" maxlength={TITLE_MAX} required value={title} aria-invalid={errors.title ? 'true' : undefined} aria-describedby={errors.title ? 'title-hint title-error' : 'title-hint'} />
+      </div>
+      {offices.length === 1
+        ? <p>For the {officeName(offices[0]!)}.</p>
+        : (
+          <fieldset aria-describedby={errors.office ? 'office-error' : undefined}>
+            <legend>For which office?</legend>
+            {errors.office && <p class="error" id="office-error">Problem: {errors.office}</p>}
+            {offices.map((o) => (
+              <div class="choice">
+                <input type="radio" id={`office-${o.id}`} name="office" value={o.id} checked={office === o.id} />
+                <label for={`office-${o.id}`}>{officeName(o)}</label>
+              </div>
+            ))}
+          </fieldset>
+        )}
+      <div class="btns"><button class="button button--wide" type="submit">Go on to the pictures</button></div>
+    </form>
+  )}
+  <p><a href={PICTURE_LINKS.list}>Back to Event pictures</a></p>
+</Base>

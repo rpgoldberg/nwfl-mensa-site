@@ -45,6 +45,7 @@
 // Its log line holds counts only, never a title or a word of text.
 // ============================================================================
 import type pg from 'pg';
+import { checkout } from '../db/checkout.js';
 import { inTransaction } from '../db/tx.js';
 import { recordItems, renderVersion } from '../ledger/ledger.js';
 import { TENANT } from '../redaction/policy.js';
@@ -113,7 +114,7 @@ export function staleItemsSql(audience: SearchAudience): string {
 const same = (a: Buffer | null, b: Buffer | null): boolean => (a === null || b === null ? a === b : a.equals(b));
 
 export async function backfillItems(pool: pg.Pool, options: { batch?: number } = {}): Promise<BackfillResult> {
-  const holder = await pool.connect();
+  const holder = await checkout(pool);
   try {
     const lock = await holder.query<{ held: boolean }>(`SELECT pg_try_advisory_lock(hashtext($1)) AS held`, [BACKFILL_LOCK]);
     if (lock.rows[0]?.held !== true) return { ran: false, written: 0, skipped: 0, rerecorded: 0, requeued: 0 };

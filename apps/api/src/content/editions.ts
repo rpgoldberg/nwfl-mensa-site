@@ -34,6 +34,7 @@ import type { StructuredLogger } from '../platform/logger.js';
 import { subjectKey } from '../redaction/render.js';
 import { EDITION_KINDS, EDITION_STATUSES, KINDS, namesOf } from './enums.js';
 import { nextEdition } from './next-edition.js';
+import { LISTED_KIND } from './readable.js';
 import { asLf, refuseHidden } from './save-text.js';
 import { officerItem } from './workflow.js';
 import { keepFinals } from '../render/finals.js';
@@ -55,15 +56,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  * Ticked for the newsletter with no edition: by the version being sent (ready or approved) when there is
  * one, else by the live one. The newest first, at most 200.
  */
-const UNPLACED = `SELECT i.id FROM content_item i
+export const UNPLACED = `SELECT i.id FROM content_item i
      LEFT JOIN content_version w ON w.id = i.working_version_id
      LEFT JOIN content_version l ON l.id = i.live_version_id
-   WHERE CASE WHEN w.status IN ('ready', 'cleared') THEN w.target_newsletter AND w.edition_id IS NULL
+   WHERE ${LISTED_KIND} AND CASE WHEN w.status IN ('ready', 'cleared') THEN w.target_newsletter AND w.edition_id IS NULL
               ELSE i.state = 'published' AND l.target_newsletter AND l.edition_id IS NULL END
    ORDER BY i.updated_at DESC, i.id LIMIT 200`;
 /** Picked for the edition and not yet live: the version being sent is ready or approved. */
-const PENDING = `SELECT i.id FROM content_item i JOIN content_version w ON w.id = i.working_version_id
-   WHERE w.status IN ('ready', 'cleared') AND w.edition_id = $1 ORDER BY i.updated_at DESC, i.id`;
+export const PENDING = `SELECT i.id FROM content_item i JOIN content_version w ON w.id = i.working_version_id
+   WHERE ${LISTED_KIND} AND w.status IN ('ready', 'cleared') AND w.edition_id = $1 ORDER BY i.updated_at DESC, i.id`;
 
 export interface EditionRow {
   id: string;

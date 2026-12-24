@@ -136,6 +136,8 @@ function fold(text: string): string {
 
 const TEXTUAL = /^(text\/|application\/(json|xml|manifest\+json|javascript|xhtml)|image\/svg)/;
 const MAX_FETCHES = 900;
+/** The one live route with nothing to show here: no picture is published. */
+const PICTURES = '/pictures/[id]/[size]';
 
 let fixture: Fixture;
 const fetched = new Map<string, Fetched>();
@@ -146,7 +148,7 @@ function context(f: Fixture) {
   const month = today.slice(0, 7);
   const [y, m] = month.split('-').map(Number) as [number, number];
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
-  return { eventIds: [f.ids['games']!, f.ids['potluck']!, f.ids['online']!, `${f.ids['series']}:${today}`], months: [month, next], fileIds: [f.ids['pdf']!], linkIds: [f.links.plain, f.links.held, f.links.off] };
+  return { eventIds: [f.ids['games']!, f.ids['potluck']!, f.ids['online']!, `${f.ids['series']}:${today}`], months: [month, next], fileIds: [f.ids['pdf']!], linkIds: [f.links.plain, f.links.held, f.links.off], pictureIds: [f.ids['draftPicture']!] };
 }
 
 async function get(request: APIRequestContext, url: string): Promise<Fetched> {
@@ -217,14 +219,21 @@ test('as the public, every route and every page it links to carries no canary in
   expect(queue, 'the crawl stopped at its cap').toEqual([]);
   console.log(JSON.stringify({ crawled: fetched.size }));
 
-  // Every route was reached, and a live route answered 200 at least once.
+  // Every route was reached, and a live route answered 200 at least once; that of the pictures has its own check below.
   const reached = new Map<string, number[]>();
   for (const page of fetched.values()) {
     const pattern = patternOf(new URL(page.url, REDACTION.siteUrl).pathname);
     if (pattern) reached.set(pattern, [...(reached.get(pattern) ?? []), page.status]);
   }
   expect([...Object.keys(LIVE), ...Object.keys(STATIC)].filter((r) => !reached.has(r))).toEqual([]);
-  for (const route of Object.keys(LIVE)) expect(reached.get(route), route).toContain(200);
+  for (const route of Object.keys(LIVE).filter((r) => r !== PICTURES)) expect(reached.get(route), route).toContain(200);
+  // While no picture is published, a picture's address is a 404 every time, and the same one for a draft's picture as
+  // for an id that is no picture: it does not say which it is.
+  const pictures = [...fetched.values()].filter((page) => patternOf(new URL(page.url, REDACTION.siteUrl).pathname) === PICTURES);
+  expect(pictures.map((page) => [page.url, page.status]).sort()).toEqual(LIVE[PICTURES]!(ctx).map((url) => [url, 404]).sort());
+  const said = pictures.map(({ url, contentType, headers, body }) => ({ contentType, cache: headers['cache-control'], body: body.replaceAll(url.split('/')[2]!, '<id>') }));
+  expect(said).toHaveLength(2);
+  expect(said[1]).toEqual(said[0]);
   // Each series date the calendar listed was followed, page and file.
   expect((reached.get('/events/[id]') ?? []).length).toBeGreaterThan(20);
   expect((reached.get('/events/[id].ics') ?? []).length).toBeGreaterThan(3);

@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "pdfjs-dist": "6.4.299",
-    "tldts": "7.6.8"
+    "tldts": "7.6.9"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

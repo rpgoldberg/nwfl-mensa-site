@@ -11,13 +11,14 @@
 // or no series at all is the plain not-found page. The API checks the office again on every save.
 // Not signed in: sign in first. Not an officer or the Admin: not found. Astro's origin check refuses a
 // cross-site post first.
+import LookFirst from '../../../../components/LookFirst.astro';
 import PasswordNote from '../../../../components/PasswordNote.astro';
 import SeriesForm from '../../../../components/SeriesForm.astro';
 import Unavailable from '../../../../components/Unavailable.astro';
 import Base from '../../../../layouts/Base.astro';
 import type { EventOccurrence, EventSeries } from '../../../../gen/nwfl/mensa/v1/event_pb.js';
 import { ApiNotFound } from '../../../../lib/api/client';
-import { Duplicate, EditorRefused, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../../lib/api/editor';
+import { AlreadyMade, Duplicate, EditorRefused, FormUsed, NotAllowed, SignInAgain, editorApi, editorReader } from '../../../../lib/api/editor';
 import { officerEventsApi } from '../../../../lib/api/officer-events';
 import { markUnavailable, signInFirst } from '../../../../lib/api/page';
 import { runtimeDeps } from '../../../../lib/auth/flow';
@@ -34,6 +35,7 @@ import {
   droppedOverrides,
   nextDates,
   parseSeriesForm,
+  sameSeries,
   saveWithSeriesSlug,
   seriesIdFromParam,
   seriesPathOf,
@@ -43,6 +45,8 @@ import {
   valuesFromSeries,
 } from '../../../../lib/editor/series';
 import { readForm } from '../../../../lib/form';
+import { NOT_THERE, USED_BEFORE, formAt, freshId, idIn, madeBefore, nextId, openForm } from '../../../../lib/new-id';
+import { type Look, unconfirmed } from '../../../../lib/not-confirmed';
 
 export const prerender = false;
 
@@ -54,6 +58,7 @@ const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
 const session = Astro.locals.session;
 if (!session) return signInFirst(SIGN_IN);
 if (id === undefined || !mayUseEvents(session.groups)) return Astro.rewrite('/404');
+if (isNew && Astro.request.method !== 'POST' && idIn(Astro.url) === undefined) return openForm(HERE);
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
 type View = 'form' | 'no-office' | 'sign-in' | 'unavailable' | 'confirm-stop' | 'gone';
@@ -66,6 +71,9 @@ let keep: KeptRule | undefined;
 let values: SeriesValues | undefined;
 let errors: SeriesErrors = {};
 let notice: string | undefined;
+let look: Look | undefined;
+/** A new series' id, in the form's address, so a form sent twice starts one. */
+let newId = idIn(Astro.url) ?? freshId();
 let preview: string[] | undefined;
 let dropped: DroppedOverride[] = [];
 const today = todayCentral(new Date());
@@ -106,8 +114,12 @@ else {
 
 /** A save the API did not make: what the officer is told, with what was typed kept. */
 const refused = (error: unknown) => {
+  const unsure = unconfirmed(error, isNew ? { href: seriesPathOf(newId), label: 'Look for this recurring event', note: NOT_THERE } : { href: HERE, label: 'Look at this recurring event', note: 'If that page is not found, it was stopped.' });
   if (error instanceof SignInAgain) view = 'sign-in';
-  else if (error instanceof ApiNotFound) {
+  else if (unsure !== undefined) {
+    ({ notice, look } = unsure);
+    markUnavailable(Astro.response);
+  } else if (error instanceof ApiNotFound) {
     view = 'gone';
     Astro.response.status = 404;
   } else if (error instanceof NotAllowed) {
@@ -157,12 +169,24 @@ if (Astro.request.method === 'POST' && (view === 'form' || view === 'sign-in')) 
         errors = { overrides: ['Some dates changed one by one are not on the new pattern. Read them, then tick the box to keep them as they are.'] };
         Astro.response.status = 400;
       } else if (step === 'save') {
+        const asked = (slug: string) => seriesRequest(input, { slug, hostOfficeId: input.officeId });
         try {
-          if (existing === undefined) await saveWithSeriesSlug(input.title, (slug) => editor.saveSeries(reader, seriesRequest(input, { slug, hostOfficeId: input.officeId })));
+          if (existing === undefined) await saveWithSeriesSlug(input.title, (slug) => editor.saveSeries(reader, asked(slug), undefined, newId));
           else await editor.saveSeries(reader, seriesRequest(input, { id: existing.id, slug: existing.slug, hostOfficeId: existing.hostOfficeId }));
           return Astro.redirect(`${EVENTS_PATH}?series=saved`, 303);
         } catch (error) {
-          refused(error);
+          if (error instanceof AlreadyMade) {
+            const made = error.made as EventSeries;
+            if (sameSeries(asked(''), made)) return Astro.redirect(`${EVENTS_PATH}?series=already`, 303);
+            notice = madeBefore(made.title, 'event');
+            look = { href: seriesPathOf(made.id), label: 'Open that event' };
+            newId = nextId(newId, session.sub, today, values);
+            Astro.response.status = 409;
+          } else if (error instanceof FormUsed) {
+            notice = USED_BEFORE;
+            newId = nextId(newId, session.sub, today, values);
+            Astro.response.status = 409;
+          } else refused(error);
         }
       }
     }
@@ -183,7 +207,7 @@ const offices = who?.offices.map((o) => ({ id: o.id, title: o.held || !who?.admi
   {view === 'unavailable' && <Unavailable what="The recurring event form" />}
   {view === 'gone' && <p class="notice" role="alert">Nothing was saved: this recurring event is no longer on the calendar. <a href={EVENTS_PATH}>Back to our events</a>.</p>}
   {view === 'no-office' && <p>You hold no office, so you cannot start a recurring event. Ask the Admin if that is wrong. <a href={EVENTS_PATH}>Back to our events</a>.</p>}
-  {notice && <p class="notice" role="alert">{notice}</p>}
+  {notice && <p class="notice" role="alert">{notice} <LookFirst look={look} /></p>}
   {view === 'confirm-stop' && existing !== undefined && (
     <section class="card" aria-labelledby="stop-title">
       <h2 id="stop-title">Stop {existing.title}?</h2>
@@ -206,7 +230,7 @@ const offices = who?.offices.map((o) => ({ id: o.id, title: o.held || !who?.admi
     </>
   )}
   {(view === 'form' || (view === 'sign-in' && Astro.request.method === 'POST')) && (
-    <SeriesForm action={HERE} mode={isNew ? 'new' : 'change'} values={values} errors={errors} venues={venues} offices={offices} keep={keep} preview={preview} dropped={dropped} submit={isNew ? 'Start it' : 'Save'} back={EVENTS_PATH} />
+    <SeriesForm action={isNew ? formAt(HERE, newId) : HERE} mode={isNew ? 'new' : 'change'} values={values} errors={errors} venues={venues} offices={offices} keep={keep} preview={preview} dropped={dropped} submit={isNew ? 'Start it' : 'Save'} back={EVENTS_PATH} />
   )}
   {view === 'form' && existing !== undefined && (
     <section class="card series-stop" aria-labelledby="stop-heading">

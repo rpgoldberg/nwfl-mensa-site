@@ -8,10 +8,11 @@
 // members copy, or a member's or officer's copy of a public file), so the page
 // can say so. Every path it gives is built from the id, a
 // file id or nothing; no URL ever comes from the query.
-import type { LiveData } from '../data/live';
-import type { FileRead, Reader } from './api/client';
+import type { FileOptions, LiveData } from '../data/live';
+import { ApiBusy, type FileRead, type Reader } from './api/client';
 
-export const PUBLIC_COPY = 'Public copy: some personal details are hidden for privacy. Members can sign in for the full issue.';
+/** Above a list with public copies in it, for a reader without the members copies. True whatever else the site holds, so it tells nothing of an issue for members only. */
+export const PUBLIC_COPY = 'Public copies: some personal details are hidden for privacy. Members who sign in see the full issues, and may find more here.';
 /** A member's view, on an issue the API gave this reader as a public copy alone: its own short line, in its card or row. */
 export const PUBLIC_COPY_ONLY = 'Public copy only';
 export const MEMBERS_COPY = 'Members copy';
@@ -60,11 +61,12 @@ async function letGo(read: FileRead): Promise<void> {
 /**
  * What /read/<id> shows this reader: their copy and which it is, not ready, or not found. A signed-in
  * reader's copy is the public's when the public may have the same file; otherwise it is a members copy.
- * The API being unavailable is let through (ApiUnavailable), for the page to say so.
+ * The API being unavailable is let through (ApiUnavailable), for the page to say so; a token it refused is
+ * told to `onTokenRefused`. `signedIn`: someone is signed in, whether or not `as` is there to send (LiveData.file).
  */
-export async function readView(live: Pick<LiveData, 'file'> | undefined, id: string | undefined, as: Reader | undefined): Promise<ReadView> {
+export async function readView(live: Pick<LiveData, 'file'> | undefined, id: string | undefined, as: Reader | undefined, { signedIn = as !== undefined, onTokenRefused }: FileOptions = {}): Promise<ReadView> {
   if (live === undefined || id === undefined || !FILE_ID.test(id)) return { kind: 'not_found' };
-  const mine = await live.file(id, as);
+  const mine = await live.file(id, as, { signedIn, onTokenRefused });
   await letGo(mine);
   if (mine.kind !== 'pdf') return { kind: mine.kind };
   let copy: Copy = 'public';
@@ -72,9 +74,13 @@ export async function readView(live: Pick<LiveData, 'file'> | undefined, id: str
     // The public's copy of the same file, by its head: the reader's is the public's only when the public
     // has it too, under the same name and at the same size. Otherwise it is a members copy, or a member's
     // or an officer's own copy of a public file, with more in it than the public's: never "public".
-    const publics = await live.file(id);
-    await letGo(publics);
-    if (publics.kind !== 'pdf' || publics.size !== mine.size || publics.filename !== mine.filename) copy = 'members';
+    // With no room at the API for that look, the page still opens, and the copy is not called public.
+    const publics = await live.file(id, undefined, { signedIn: true }).catch((error: unknown) => {
+      if (error instanceof ApiBusy) return undefined;
+      throw error;
+    });
+    if (publics) await letGo(publics);
+    if (publics?.kind !== 'pdf' || publics.size !== mine.size || publics.filename !== mine.filename) copy = 'members';
   }
   return { kind: 'ok', copy, filename: mine.filename, ...readPaths(id) };
 }

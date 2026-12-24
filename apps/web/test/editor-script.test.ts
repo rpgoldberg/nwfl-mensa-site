@@ -105,6 +105,12 @@ class FakeElement extends EventTarget {
 class FakeStorage {
   readonly map = new Map<string, string>();
   broken = false;
+  get length() {
+    return this.map.size;
+  }
+  key(i: number) {
+    return [...this.map.keys()][i] ?? null;
+  }
   getItem(key: string) {
     if (this.broken) throw new Error('SecurityError');
     return this.map.get(key) ?? null;
@@ -127,17 +133,18 @@ class FakeWindow extends EventTarget {
   }
 }
 
-const KEY = 'nwfl-draft:c0000000-0000-4000-8000-000000000001';
+const ITEM = 'c0000000-0000-4000-8000-000000000001';
+const KEY = `nwfl-draft:0123456789abcdef:${ITEM}`;
 const EXPIRES = 1_800_000_000;
 
-function page(options: { saved?: boolean; stored?: unknown; markup?: string; withSignIn?: boolean; withToolbar?: boolean; brokenStorage?: boolean; now?: number } = {}) {
+function page(options: { saved?: boolean; stored?: unknown; markup?: string; withSignIn?: boolean; withToolbar?: boolean; brokenStorage?: boolean; now?: number; signedOut?: boolean } = {}) {
   const title = new FakeElement({ value: 'Our year' });
   const summary = new FakeElement({ value: '' });
   const markup = new FakeElement({ value: options.markup ?? 'Thank you all' });
   const marks = ['bold', 'italic', 'link', 'list', 'heading', 'members'].map((mark) => new FakeElement({ dataset: { mark } }));
   const toolbar = new FakeElement({ hidden: true });
   toolbar.children['button[data-mark]'] = marks;
-  const form = new FakeElement({ dataset: { draftKey: KEY, ...(options.saved ? { saved: 'yes' } : {}) } });
+  const form = new FakeElement({ dataset: { ...(options.signedOut ? { draftItem: ITEM } : { draftKey: KEY }), ...(options.saved ? { saved: 'yes' } : {}) } });
   form.children['input[name="title"]'] = [title];
   form.children['input[name="summary"]'] = [summary];
   form.children['textarea[name="markup"]'] = [markup];
@@ -207,6 +214,15 @@ describe('wireEditor', () => {
     expect(p.length.textContent).toBe('No words yet.');
     p.type(p.title, 'A new title');
     expect(JSON.parse(p.storage.map.get(KEY)!)).toEqual({ title: 'A new title', summary: '', markup: '' });
+  });
+
+  it('given back after a sign-in that ran out, goes on keeping the text where the tab already has it; with nothing kept, under no name', () => {
+    const p = page({ signedOut: true, stored: { title: 'Our year', summary: '', markup: 'Thank you all' } });
+    p.type(p.markup, 'Thank you all, again');
+    expect([...p.storage.map]).toEqual([[KEY, JSON.stringify({ title: 'Our year', summary: '', markup: 'Thank you all, again' })]]);
+    const none = page({ signedOut: true });
+    none.type(none.markup, 'Typed with no sign-in');
+    expect(none.storage.map.size).toBe(0);
   });
 
   it('asks before leaving with unsaved changes, and not once the form is being sent', () => {
@@ -538,7 +554,7 @@ describe('wireEditor: auto-save', () => {
     p.c.run(60_000);
     p.sent[0]?.resolve({ status: 409 });
     await settle();
-    expect(p.status.textContent).toBe('Not saved: someone else changed this draft. Your text is kept here.');
+    expect(p.status.textContent).toBe('Not saved: this draft changed since you opened it, by someone else or by a save of yours that we could not confirm. Your text is kept here.');
     expect(p.conflict.hidden).toBe(false);
     expect(p.storage.map.has(KEY)).toBe(true);
     expect(p.leave()).toBe(true);
@@ -547,7 +563,7 @@ describe('wireEditor: auto-save', () => {
   it.each([
     [401, 'Not saved automatically: your sign-in has ended. Your text is kept here: press Save draft.'],
     [422, 'Not saved automatically: it is no longer a draft. Your text is kept here: press Save draft.'],
-    [503, 'Not saved yet: will try again.'],
+    [503, 'Not confirmed yet: will try again.'],
   ])('says what happened on %i', async (status, words) => {
     const p = autoPage();
     p.type('Mine.');

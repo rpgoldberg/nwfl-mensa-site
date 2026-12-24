@@ -404,3 +404,52 @@ export function showsText(stream: Uint8Array): boolean {
   }
   return false;
 }
+
+/** A step that decides what a content stream draws pictures with: the state kept and put back, a named state set, a named object drawn, or an inline picture. */
+export type DrawingStep = { op: 'q' | 'Q' } | { op: 'gs' | 'Do'; name: string } | { op: 'BI'; dict: string; data: Uint8Array };
+
+/**
+ * These steps of decoded content, in order (ARCHIVE pictures, load/pictures.ts), read with the lexer above. Null when it
+ * cannot be read to its end. The name is the last operand before gs or Do, without its slash; an inline picture has the text
+ * between BI and ID, and the bytes between ID and EI.
+ */
+export function drawingSteps(stream: Uint8Array): DrawingStep[] | null {
+  const s = Buffer.from(stream).toString('latin1');
+  const out: DrawingStep[] = [];
+  let name: string | undefined;
+  let i = 0;
+  try {
+    while (i < s.length) {
+      const code = s.charCodeAt(i);
+      const c = s[i] as string;
+      if (c === '%') {
+        const eol = s.slice(i, i + 65_536).search(/[\r\n]/);
+        i = eol < 0 ? s.length : i + eol;
+      } else if (c === '(') i = stringEnd(s, i);
+      else if (c === '<' && s[i + 1] !== '<') i = hexEnd(s, i);
+      else if (c === '/') {
+        const end = regularEnd(s, i + 1);
+        name = s.slice(i + 1, end);
+        i = end;
+      } else if (WHITESPACE.has(code) || DELIMITERS.has(code)) i += c === '<' || c === '>' ? 2 : 1;
+      else {
+        const end = Math.max(regularEnd(s, i), i + 1);
+        const word = s.slice(i, end);
+        i = end;
+        if (word === 'BI') {
+          const id = new RegExp(`(^|[${PDF_WS}])ID[${PDF_WS}]`, 'g');
+          id.lastIndex = end;
+          const from = id.exec(s);
+          i = inlineImageEnd(s, end);
+          if (from === null) return null;
+          out.push({ op: 'BI', dict: s.slice(end, from.index), data: stream.subarray(from.index + from[0].length, i - 3) });
+        } else if (word === 'q' || word === 'Q') out.push({ op: word });
+        else if ((word === 'gs' || word === 'Do') && name !== undefined) out.push({ op: word, name });
+        if (!REGULAR.test(word)) name = undefined;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return out;
+}

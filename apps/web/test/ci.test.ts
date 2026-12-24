@@ -1,10 +1,12 @@
 // The web app's CI: .github/workflows/web.yml at the repository root, the only
 // place GitHub reads workflows from. It runs when apps/web or the workflow
 // itself changes, inside apps/web.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
+import type { PlaywrightTestConfig } from '@playwright/test';
 
 const ROOT = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
 const ci = readFileSync(path.join(ROOT, '.github', 'workflows', 'web.yml'), 'utf8');
@@ -18,7 +20,34 @@ function job(name: string): string {
   return next === -1 ? rest : rest.slice(0, next);
 }
 
-const JOBS = ['lint', 'typecheck', 'unit', 'e2e', 'docker', 'publish'];
+interface Job {
+  name?: string;
+  if?: unknown;
+  needs?: unknown;
+  'timeout-minutes'?: number;
+  strategy?: { 'fail-fast'?: unknown; matrix: { browser: string[]; shard: number[]; include: { browser: string; projects: string }[] } };
+  steps: { id?: string; if?: unknown; 'timeout-minutes'?: number; run?: string; uses?: string; env?: Record<string, unknown>; with?: Record<string, unknown>; 'continue-on-error'?: unknown }[];
+}
+
+/** One job as GitHub reads it. */
+const parsed = (name: string): Job => (parse(ci) as { jobs: Record<string, Job> }).jobs[name]!;
+
+/** Each of these is in the job, and in this order. */
+function inOrder(body: string, steps: string[]): void {
+  const at = steps.map((step) => body.search(new RegExp(step, 'm')));
+  for (const [i, where] of at.entries()) expect(where, steps[i]).toBeGreaterThan(-1);
+  expect([...at].sort((a, b) => a - b)).toEqual(at);
+}
+
+/** The main suite's config, as CI reads it. */
+let config: PlaywrightTestConfig;
+beforeAll(async () => {
+  vi.stubEnv('CI', 'true');
+  config = (await import('../playwright.config')).default;
+});
+afterAll(() => vi.unstubAllEnvs());
+
+const JOBS = ['lint', 'typecheck', 'unit', 'e2e-part', 'e2e-real', 'e2e', 'docker', 'publish'];
 
 describe('web workflow', () => {
   it('runs only for changes to the web app, the API protos its client is generated from, the API the leak test runs, the checker the machine route test drives, or itself, on pushes and pull requests', () => {
@@ -43,7 +72,7 @@ describe('web workflow', () => {
 
   it('takes Node from apps/web/.nvmrc and caches by the app lockfile', () => {
     const setups = ci.match(/uses: actions\/setup-node@\S+.*\n(?: {8}.*\n)+/g) ?? [];
-    expect(setups.length).toBe(4);
+    expect(setups.length).toBe(6);
     for (const setup of setups) {
       expect(setup).toMatch(/node-version-file: apps\/web\/\.nvmrc$/m);
       expect(setup).toMatch(/cache-dependency-path: apps\/web\/package-lock\.json$/m);
@@ -53,7 +82,7 @@ describe('web workflow', () => {
 
   it('reads the repository, and only the publishing job may write packages', () => {
     expect(ci).toMatch(/^permissions:\n {2}contents: read$/m);
-    const writes = ci.split('\n').filter((line) => /write/.test(line) && !/^\s*#/.test(line));
+    const writes = ci.split('\n').filter((line) => /\bwrite\b/.test(line) && !/^\s*#/.test(line));
     expect(writes).toEqual(['      packages: write']);
     expect(job('publish')).toMatch(/^ {4}permissions:\n {6}contents: read\n {6}packages: write$/m);
   });
@@ -81,33 +110,88 @@ describe('web workflow', () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
-  it('runs one e2e job: the built site, then the public-only canary, with one browser install', () => {
-    const e2e = job('e2e');
-    expect(e2e.match(/playwright install/g)).toHaveLength(1);
-    expect(e2e).toMatch(/run: npx playwright install --with-deps chromium webkit$/m);
-    const order = ['run: npm run build$', 'run: npm run e2e$', 'run: npm run build:public-only$', 'run: npm run e2e:public-only$'].map((step) => e2e.search(new RegExp(step, 'm')));
-    for (const at of order) expect(at).toBeGreaterThan(-1);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(e2e).toMatch(/apps\/web\/playwright-report\//);
+  it('runs the main browser suite in parts, by browser and then by shard, each on the built site with the browser it needs', () => {
+    const part = parsed('e2e-part');
+    const { browser, shard, include } = part.strategy!.matrix;
+    expect(part.strategy!['fail-fast']).toBe(false);
+    expect(shard).toEqual(shard.map((_, i) => i + 1));
+    // Every project of the config belongs to one browser's parts; the last job would find a missing one too.
+    expect(include.map((entry) => entry.browser)).toEqual(browser);
+    const projects = include.flatMap((entry) => entry.projects.split(' ').map((option) => option.replace(/^--project=/, '')));
+    expect(projects.sort()).toEqual((config.projects ?? []).map((project) => project.name).sort());
+    const run = part.steps.find((step) => step.run?.includes('npm run e2e '))!;
+    expect(run.run).toBe('sh scripts/capped.sh npm run e2e -- $PROJECTS --shard="$SHARD/$SHARDS"');
+    expect(run.env).toEqual({ PROJECTS: '${{ matrix.projects }}', SHARD: '${{ matrix.shard }}', SHARDS: shard.length, PLAYWRIGHT_JSON_OUTPUT_FILE: '${{ runner.temp }}/e2e/main.${{ matrix.browser }}-${{ matrix.shard }}.json' });
+    inOrder(job('e2e-part'), ['run: sh scripts/install-browsers.sh \\$\\{\\{ matrix\\.browser \\}\\}$', 'run: npm run build$', 'run: sh scripts/capped.sh npm run e2e -- ']);
   });
 
-  it('runs the redaction leak test against the real API, on the full build, before the canary build replaces it (REDACT R2b)', () => {
-    const e2e = job('e2e');
-    const order = [
-      'run: npm run e2e$',
+  it('runs the leak test and the officers\u2019 editor against the real API, on the full build, before the public-only build replaces it, and the canary last', () => {
+    const real = job('e2e-real');
+    expect(real.match(/run: .*install-browsers/g)).toHaveLength(1);
+    inOrder(real, [
+      'run: sh scripts/install-browsers.sh chromium webkit$',
+      'run: npm run build$',
       'run: npm ci --ignore-scripts && npm run build\\n {8}working-directory: apps/api$',
       'run: sh \\.\\./api/scripts/test-db\\.sh start >> "\\$GITHUB_ENV"$',
-      'run: npm run e2e:redaction$',
+      'run: sh scripts/capped.sh npm run e2e:redaction$',
+      'run: sh scripts/capped.sh npm run e2e:editor-real$',
+      // The throwaway database goes, by the id it was started with, whatever happened.
+      '- if: always\\(\\) && env\\.NWFL_TEST_PG_CONTAINER != \'\'\\n {8}run: sh \\.\\./api/scripts/test-db\\.sh stop "\\$NWFL_TEST_PG_CONTAINER"$',
       'run: npm run build:public-only$',
-    ].map((step) => e2e.search(new RegExp(step, 'm')));
-    for (const at of order) expect(at).toBeGreaterThan(-1);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
-    // EDITOR E7a: the officers' editor on the same real stack and database, before the database goes.
-    const editor = e2e.search(/^ {6}- run: npm run e2e:editor-real$/m);
-    expect(editor).toBeGreaterThan(order[3]!);
-    expect(editor).toBeLessThan(e2e.search(/^ {6}- if: always\(\) && env\.NWFL_TEST_PG_CONTAINER/m));
-    // The throwaway database goes, by the id it was started with, whatever happened.
-    expect(e2e).toMatch(/^ {6}- if: always\(\) && env\.NWFL_TEST_PG_CONTAINER != ''\n {8}run: sh \.\.\/api\/scripts\/test-db\.sh stop "\$NWFL_TEST_PG_CONTAINER"$/m);
+      'run: sh scripts/capped.sh npm run e2e:public-only$',
+    ]);
+    const { steps } = parsed('e2e-real');
+    for (const suite of ['redaction', 'editor-real', 'public-only']) expect(steps.find((step) => step.run === `sh scripts/capped.sh npm run e2e:${suite}`)?.env, suite).toEqual({ PLAYWRIGHT_JSON_OUTPUT_FILE: `\${{ runner.temp }}/e2e/${suite}.json` });
+  });
+
+  it('gives every part a time limit, and Playwright a shorter one of its own on CI, so that a hang ends with its test named', async () => {
+    const minutes = 60_000;
+    expect(parsed('e2e-part')['timeout-minutes']! * minutes).toBeGreaterThan(config.globalTimeout!);
+    const real = await Promise.all([import('../playwright.redaction.config'), import('../playwright.editor-real.config'), import('../playwright.public-only.config')]);
+    const limits = real.map((one) => one.default.globalTimeout!);
+    for (const limit of [config.globalTimeout!, ...limits]) expect(limit).toBeGreaterThan(0);
+    expect(parsed('e2e-real')['timeout-minutes']! * minutes).toBeGreaterThan(limits.reduce((sum, limit) => sum + limit, 0));
+    expect(parsed('e2e')['timeout-minutes']).toBeLessThanOrEqual(10);
+    // A slow package mirror must not eat the part's time: the script tries again, and this limit is behind it.
+    for (const name of ['e2e-part', 'e2e-real']) expect(parsed(name).steps.find((step) => step.run?.startsWith('sh scripts/install-browsers.sh '))?.['timeout-minutes'], name).toBe(10);
+  });
+
+  it('runs no more browsers at once than half of the runner\u2019s four cores, whatever the machine', () => {
+    expect(config.workers).toBe(2);
+  });
+
+  it('keeps the report and traces of a failed part under a name of its own, and hands every part\u2019s list to the last job', () => {
+    for (const [name, own] of [['e2e-part', '-${{ matrix.browser }}-${{ matrix.shard }}'], ['e2e-real', '-real']] as const) {
+      const uploads = parsed(name).steps.filter((step) => step.uses?.startsWith('actions/upload-artifact@'));
+      expect(uploads).toHaveLength(3);
+      expect(uploads.find((step) => step.if === 'failure()')?.with, name).toMatchObject({ name: `web-playwright-report${own}`, path: 'apps/web/playwright-report/\napps/web/test-results/\n' });
+      // GitHub's storage fails now and then after a whole part has passed: one more try, and that one may fail the part.
+      const [first, again] = uploads.filter((step) => step.if !== 'failure()');
+      expect([first!.id, first!['continue-on-error'], first!.if]).toEqual(['list', true, undefined]);
+      expect([again!['continue-on-error'], again!.if]).toEqual([undefined, "steps.list.outcome == 'failure'"]);
+      for (const step of [first!, again!]) expect(step.with, name).toEqual({ name: `web-e2e-part${own}`, path: '${{ runner.temp }}/e2e/', 'if-no-files-found': 'error', overwrite: true, 'retention-days': 7 });
+    }
+  });
+
+  it('ends in one job of the old name that always reports, and fails first unless every part succeeded', () => {
+    const last = parsed('e2e');
+    expect(last.name).toBe('E2E (Chromium, WebKit iPhone, axe), then the public-only canary');
+    expect(last.needs).toEqual(['e2e-part', 'e2e-real']);
+    // Without always() a failed or cancelled part would leave this job skipped, and a skipped check counts as passed.
+    expect(last.if).toBe('always()');
+    const first = last.steps[0]!;
+    expect(first.env).toEqual({ PARTS: '${{ needs.e2e-part.result }}', REAL: '${{ needs.e2e-real.result }}' });
+    const run = (PARTS: string, REAL: string): number | null => spawnSync('bash', ['-e', '-c', first.run!], { env: { PATH: process.env['PATH'], PARTS, REAL } }).status;
+    expect(run('success', 'success')).toBe(0);
+    for (const bad of ['failure', 'cancelled', 'skipped', '']) {
+      expect(run('success', bad), `real ${bad}`).toBe(1);
+      expect(run(bad, 'success'), `parts ${bad}`).toBe(1);
+    }
+    for (const step of last.steps) {
+      expect(step.if).toBeUndefined();
+      expect(step['continue-on-error']).toBeUndefined();
+    }
+    expect(last.steps.at(-1)!.run).toBe('node scripts/e2e-parts.mjs "$RUNNER_TEMP/e2e"');
   });
 
   it('builds the image from apps/web and starts it with a read-only root, the canary image too', () => {
