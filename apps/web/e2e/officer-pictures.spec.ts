@@ -132,7 +132,7 @@ test('what one officer typed stays when another changed the set meanwhile', asyn
   // The way on is a button, to the first picture with an open question.
   await page.getByRole('link', { name: 'Next: answer the questions' }).click();
   await expect(heading(page)).toHaveText('About picture 1 of 1');
-  await expect(page.getByText('Still open when you last saved: 4.')).toBeVisible();
+  await expect(page.getByText('Still to answer: 4.')).toBeVisible();
   const second = await page.context().newPage();
   await second.goto(page.url());
   await second.getByRole('textbox', { name: 'The line under the picture' }).fill('Saved first');
@@ -142,6 +142,8 @@ test('what one officer typed stays when another changed the set meanwhile', asyn
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('someone else changed this set since you opened it. Your answers are still here.');
   await expect(page.getByRole('textbox', { name: 'The line under the picture' })).toHaveValue('Typed meanwhile');
+  await expect(page.getByText('Not saved yet. Your answers stand below.')).toBeVisible();
+  await expect(page.getByText(/^(Still (open|to answer)|All answered)/)).toHaveCount(0);
 });
 
 test('when the sign-in has ended, no picture goes out, the page says how to go on, and the chosen ones stay', async ({ page, context }) => {
@@ -158,6 +160,9 @@ test('when the sign-in has ended, no picture goes out, the page says how to go o
   await expect(told).toBeVisible();
   await expect(told.getByRole('link', { name: 'Sign in again (opens a new tab)' })).toBeVisible();
   await expect(page.getByText('could not confirm')).toHaveCount(0);
+  // They still have to go: the way on is not offered yet.
+  const next = page.getByRole('link', { name: 'Next: answer the questions' });
+  await expect(next).toBeHidden();
   expect(sent).toEqual([]);
   expect(await axe(page)).toEqual([]);
   // In another tab, as the page says; then back here.
@@ -167,6 +172,7 @@ test('when the sign-in has ended, no picture goes out, the page says how to go o
   await page.getByRole('button', { name: 'Send the other 2 again' }).click();
   await expect(page.getByRole('status').filter({ hasText: '2 of 2 added.' })).toBeVisible({ timeout: 2 * TURN });
   await expect(told).toBeHidden();
+  await expect(next).toBeVisible();
   await page.goto(at);
   await expect(page.locator('.set-pictures > li')).toHaveCount(2);
   // A button pressed after the session ended: through the sign-in and back, where the page says that nothing came of it.
@@ -224,6 +230,8 @@ test.describe('with no script', () => {
         await expect(page.getByRole('status').filter({ hasText: 'Added. You can add another one' })).toBeVisible();
       }).toPass({ timeout: TURN });
     }
+    await page.getByRole('link', { name: 'Next: answer the questions' }).click();
+    await expect(heading(page)).toHaveText('About picture 1 of 2');
     await page.goto(at);
     await expect(page.locator('.set-pictures > li')).toHaveCount(2);
     await page.getByRole('link', { name: 'Take picture 2 out of this set' }).click();

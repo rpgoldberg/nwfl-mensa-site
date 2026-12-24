@@ -19,7 +19,7 @@ const BUSY = { state: 'busy', text: 'Another picture is being sent just now. Try
 const LARGEST = 20 * 1024 * 1024;
 const UNKNOWN = { state: 'unknown', text: 'We could not confirm that this picture was added. Look at the set first. Sending it again never adds it twice.' };
 
-/** @typedef {{ state: string, text: string }} Line */
+/** @typedef {{ state: string, text: string, open?: boolean }} Line `open`: whether a question of the set is open, said of a picture that is in it. */
 
 /**
  * The site's answer as a line. One that is not the page's own (the connection broke, the edge gave up) says nothing of
@@ -31,7 +31,7 @@ const UNKNOWN = { state: 'unknown', text: 'We could not confirm that this pictur
 export function wordsFor(status, body) {
   try {
     const said = JSON.parse(body);
-    if (status >= 200 && typeof said?.state === 'string' && typeof said.text === 'string') return { state: said.state, text: said.text };
+    if (status >= 200 && typeof said?.state === 'string' && typeof said.text === 'string') return { state: said.state, text: said.text, ...(typeof said.open === 'boolean' ? { open: said.open } : {}) };
   } catch {
     // Not the page's answer.
   }
@@ -83,9 +83,17 @@ export async function sendAll(files, { send, ask, show, say, pause }) {
     show(n, line);
     states.push(line.state);
   }
-  const there = states.filter((state) => state === 'added' || state === 'already').length;
-  const rest = states.length - there;
-  say(`${there} of ${states.length} added.${rest === 0 ? '' : ` ${rest} ${rest === 1 ? 'needs' : 'need'} another look: see the list below.`}`);
+  const added = states.filter((state) => state === 'added').length;
+  const before = states.filter((state) => state === 'already').length;
+  const rest = states.length - added - before;
+  const all = ` of ${states.length}`;
+  say(
+    [
+      added > 0 || before === 0 ? `${added}${all} added.` : '',
+      before === 0 ? '' : `${before}${added > 0 ? '' : all} ${before === 1 ? 'was' : 'were'} in the set already.`,
+      rest === 0 ? '' : `${rest} ${rest === 1 ? 'needs' : 'need'} another look: see the list below.`,
+    ].filter(Boolean).join(' '),
+  );
   return states;
 }
 
@@ -136,7 +144,8 @@ export function wireAddPictures(doc) {
   const again = /** @type {HTMLButtonElement | null} */ (form?.querySelector('[data-add-again]') ?? null);
   const signIn = /** @type {HTMLElement | null} */ (form?.querySelector('[data-add-sign-in]') ?? null);
   const next = /** @type {HTMLElement | null} */ (form?.querySelector('[data-add-next]') ?? null);
-  if (!form || !input || !list || !status || !button || !again || !signIn) return;
+  const done = /** @type {HTMLElement | null} */ (form?.querySelector('[data-add-done]') ?? null);
+  if (!form || !input || !list || !status || !button || !again || !signIn || !next || !done) return;
   input.multiple = true;
   const label = form.querySelector('[data-many]');
   if (label) label.textContent = label.getAttribute('data-many');
@@ -151,6 +160,16 @@ export function wireAddPictures(doc) {
   /** @typedef {{ file: File, row: HTMLElement, text: HTMLElement }} Row */
   /** Those that may still get there: not in the set, and not refused for what they are. @type {Row[]} */
   let left = [];
+  /** Whether a question of the set is open; not known, and no way on, before a picture is in it. @type {boolean | undefined} */
+  let open = !next.hidden ? true : !done.hidden ? false : undefined;
+  /** More were chosen at once than go at a time: some are still to be chosen. */
+  let more = false;
+  /** The way on stands there only while nothing is waiting to be sent: going on would lose it. */
+  const way = () => {
+    const waiting = sending || more || left.length > 0 || (input.files?.length ?? 0) > 0;
+    next.hidden = waiting || open !== true;
+    done.hidden = waiting || open !== false;
+  };
 
   /** Sends these and leaves the lines of the others as they are. @param {Row[]} rows */
   const start = async (rows) => {
@@ -159,8 +178,13 @@ export function wireAddPictures(doc) {
     input.disabled = true;
     again.hidden = true;
     signIn.hidden = true;
+    way();
     const states = await sendAll(rows.map(({ file }) => file), {
-      send: (file, progress) => post(form.action, file, progress),
+      send: async (file, progress) => {
+        const line = await post(form.action, file, progress);
+        open = line.open ?? open;
+        return line;
+      },
       ask: () => askPage(form.action),
       show: (n, line) => {
         const at = rows[n];
@@ -173,22 +197,22 @@ export function wireAddPictures(doc) {
       },
       pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     });
-    left = rows.filter((_row, n) => !['added', 'already', 'problem'].includes(states[n] ?? ''));
+    left = [...left.filter((row) => !rows.includes(row)), ...rows.filter((_row, n) => !['added', 'already', 'problem'].includes(states[n] ?? ''))];
     again.hidden = left.length === 0;
-    // One in the set is enough to go on; the form stays for more.
-    if (next && states.some((state) => state === 'added' || state === 'already')) next.hidden = false;
     signIn.hidden = !states.includes('sign_in');
     again.textContent = left.length === 1 ? `Send ${left[0]?.file.name} again` : `Send the other ${left.length} again`;
     sending = false;
     button.disabled = false;
     input.disabled = false;
     input.value = '';
+    way();
   };
   again.addEventListener('click', () => void start(left));
   // At large text on a phone the field has no room for a file's name beside its button.
   input.addEventListener('change', () => {
     const chosen = input.files?.length ?? 0;
-    status.textContent = chosen === 0 ? '' : `${chosen} ${chosen === 1 ? 'picture' : 'pictures'} chosen. Press Send.`;
+    status.textContent = chosen === 0 ? '' : `${chosen} ${chosen === 1 ? 'picture' : 'pictures'} chosen${chosen > MOST ? `, but only ${MOST} go at a time. Press Send for the first ${MOST}.` : '. Press Send.'}`;
+    way();
   });
 
   form.addEventListener('submit', (event) => {
@@ -207,7 +231,10 @@ export function wireAddPictures(doc) {
       return { file, row, text };
     });
     list.hidden = false;
-    list.replaceChildren(...rows.map(({ row }) => row));
+    // One that is not sent yet stays, unless it was chosen again.
+    left = left.filter(({ file }) => !rows.some((row) => row.file.name === file.name && row.file.size === file.size));
+    list.replaceChildren(...[...left, ...rows].map(({ row }) => row));
+    more = chosen.length > MOST;
     void start(rows).then(() => {
       if (chosen.length > MOST) status.textContent += ` You chose ${chosen.length}. Choose the other ${chosen.length - MOST} now and press Send again.`;
     });

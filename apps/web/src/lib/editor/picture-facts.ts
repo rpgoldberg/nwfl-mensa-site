@@ -192,8 +192,11 @@ export function openIn(part: Part, answers: Answers): number {
     }
   }).length;
 }
+/** Whether anybody answered anything: a new picture is for members only without anybody saying so. */
+export const everSaved = ({ choices: { shown, ...choices }, places, ...texts }: Answers): boolean =>
+  places.length > 0 || shown === 'everyone' || [...Object.values(choices), ...Object.values(texts)].some((said) => said !== '');
 /** Of the answers that are saved: what stands in the form now may be more, and is not counted. */
-export const openText = (open: number): string => (open === 0 ? 'All answered.' : `Still open when you last saved: ${open}.`);
+export const openText = (open: number, saved: boolean): string => (open === 0 ? 'All answered.' : `${saved ? 'Still open when you last saved' : 'Still to answer'}: ${open}.`);
 
 /** Which question a sentence of the API's (apps/api/src/pictures/set.ts) belongs to, by what it speaks of; undefined for one about the picture itself. */
 const ABOUT: readonly [RegExp, string][] = [

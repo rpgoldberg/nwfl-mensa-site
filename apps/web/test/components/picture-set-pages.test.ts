@@ -239,7 +239,9 @@ describe('the questions', () => {
     const ticked = [...html.matchAll(/<input type="(?:radio|checkbox)"[^>]*\bchecked[^>]*>/g)].map((m) => /id="([^"]+)"/.exec(m[0])![1]);
     expect(ticked).toEqual(['shown-members']);
     expect(text).toContain('About picture 2 of 2');
-    expect([...text.matchAll(/(Still open when you last saved: \d|All answered)\./g)].map((m) => m[1])).toEqual(['Still open when you last saved: 4', 'Still open when you last saved: 5', 'All answered']);
+    expect([...text.matchAll(/(Still (?:open when you last saved|to answer): \d|All answered)\./g)].map((m) => m[1])).toEqual(['Still to answer: 4', 'Still to answer: 5', 'All answered']);
+    // Something of the first one was saved.
+    expect((await picture(A)).text).toContain('Still open when you last saved: 2.');
     expect(text).toContain('A picture is used only when everybody who can be recognized said yes.');
     expect(text).toContain('No names stand under public pictures.');
     site.rule = { people: PicturePeopleRule.NOT_NEEDED, names: PictureNamesRule.FIRST_NAMES_AGREED };
@@ -262,8 +264,9 @@ describe('the questions', () => {
     expect(got.text).toContain(words);
     expect(got.html).toContain('value="Reading day"');
     expect(got.html).toMatch(/id="child-no"[^>]*checked/);
-    // What was typed is not saved: the counts are those of the last save still.
-    expect(got.text).toContain('Still open when you last saved: 4.');
+    // Nothing was saved, and no count or "All answered." says otherwise.
+    expect(got.text).toContain('Not saved yet. Your answers stand below.');
+    expect(got.text).not.toMatch(/Still open when|Still to answer|All answered|You can save at any time/);
   });
   it('keeps them too when somebody changed the set, when the sign-in is gone, and when the form itself is wrong', async () => {
     const stale = await picture(B, { form: { ...said, base: '1.000000000' } });
@@ -274,6 +277,8 @@ describe('the questions', () => {
     expect(wrong.status).toBe(400);
     expect(wrong.text).toContain('Choose both the month and the year.');
     expect(wrong.html).toContain('<a href="#consentOn">');
+    expect(wrong.text).toContain('Not saved yet. Your answers stand below.');
+    expect(wrong.text).not.toMatch(/Still open when|Still to answer|All answered/);
     site.get = new SignInAgain('x');
     const out = await picture(B, { form: said });
     expect(out.status).toBe(401);
@@ -304,7 +309,8 @@ describe('the questions', () => {
     for (const theirs of ['Lunch, October', 'Four people eat', 'Secretary', `/${B}/512`]) expect(out.html, theirs).not.toContain(theirs);
     expect(site.saved).toEqual([]);
     expect((await picture(B, { form: { alt: 'x'.repeat(17 * 1024) }, session: null })).status).toBe(413);
-    expect(out.text, 'what was saved is not known then').not.toContain('Still open when');
+    expect(out.text).toContain('Not saved yet. Your answers stand below.');
+    expect(out.text).not.toMatch(/Still open when|Still to answer|All answered/);
   });
   it('gives answers back to the very request that sent them, and to nothing after it: not stored, in no cache, in no cookie', async () => {
     const typed = { ...said, caption: 'Typed after the session ended' };

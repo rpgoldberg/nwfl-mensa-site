@@ -39,7 +39,7 @@ describe('several pictures', () => {
   it('go on when one is refused, and say how many were added', async () => {
     const { shown, said, result } = await run([file('a'), file('b'), file('c')], answers({ state: 'added', text: 'Added.' }, { state: 'problem', text: 'It was not added: damaged.' }, { state: 'already', text: 'It is there once.' }));
     expect(shown.map((lines) => lines.at(-1))).toEqual(['Added.', 'It was not added: damaged.', 'It is there once.']);
-    expect(said.at(-1)).toBe('2 of 3 added. 1 needs another look: see the list below.');
+    expect(said.at(-1)).toBe('1 of 3 added. 1 was in the set already. 1 needs another look: see the list below.');
     expect(result).toEqual(['added', 'problem', 'already']);
   });
 
@@ -119,4 +119,17 @@ describe('an answer', () => {
     }
   });
   it('is asked for at most ten pictures at a time', () => expect(MOST).toBe(10));
+});
+
+it('counts as added only what was not in the set before', async () => {
+  const [added, already] = [{ state: 'added' }, { state: 'already' }];
+  const last = async (...given: { state: string }[]) => (await run(given.map((_one, n) => file(`${n}`)), answers(...given))).said.at(-1);
+  expect(await last(already, already)).toBe('2 of 2 were in the set already.');
+  expect(await last(already)).toBe('1 of 1 was in the set already.');
+  expect(await last(added, already, already)).toBe('1 of 3 added. 2 were in the set already.');
+});
+
+it('passes on whether a question of the set is open, only as a plain yes or no', () => {
+  expect(wordsFor(200, JSON.stringify({ state: 'already', text: 'x', open: false }))).toEqual({ state: 'already', text: 'x', open: false });
+  expect(wordsFor(200, JSON.stringify({ state: 'already', text: 'x', open: 'no' }))).toEqual({ state: 'already', text: 'x' });
 });
