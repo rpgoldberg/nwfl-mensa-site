@@ -18,7 +18,7 @@ import Base from '../../../layouts/Base.astro';
 import { type EditorItem, SignInAgain, editorAdmits, editorApi, editorReader } from '../../../lib/api/editor';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
-import { askedList, listHref } from '../../../lib/editor/lists';
+import { askedList, leftOutText, listHref } from '../../../lib/editor/lists';
 import { KIND_WORDS, statusOf } from '../../../lib/editor/status';
 import { openLink } from '../../../lib/editor/picture-links';
 import { EDIT_LINKS, type PostingOffice, type RosterOffice, lastChangeText, mayWriteFor, postingOffices } from '../../../lib/editor/writer';
@@ -43,13 +43,14 @@ let items: EditorItem[] = [];
 const { list, page: pageNumber } = askedList(Astro.url.searchParams);
 const issues = list === 'issues';
 let pages = 1;
+let leftOut = 0;
 if (api === undefined) problem = 'unavailable';
 else if (reader === undefined) problem = 'sign-in';
 else {
   try {
     const [offices, asked] = await Promise.all([api.offices(), api.officerList(reader, list, pageNumber)]);
     roster = offices;
-    ({ items, pages } = asked);
+    ({ items, pages, leftOut } = asked);
   } catch (error) {
     problem = error instanceof SignInAgain ? 'sign-in' : 'unavailable';
   }
@@ -87,8 +88,9 @@ const sent = Astro.url.searchParams.get('sent') === '1';
           {lists.map(({ name, label }) => <a class="button button--secondary" href={listHref(name, 1)} aria-current={name === list ? 'page' : undefined}>{label}</a>)}
         </nav>
       )}
+      {leftOut > 0 && <p class="notice" role="note">{leftOutText(leftOut)}</p>}
       {ours.length === 0
-        ? <p>{issues ? 'Your office has no newsletter issues here.' : 'Your office has no news here yet.'}</p>
+        ? leftOut === 0 && <p>{issues ? 'Your office has no newsletter issues here.' : 'Your office has no news here yet.'}</p>
         : (
           <div class="writer-items">
             {pages > 1 && <p>Page {pageNumber} of {pages}.</p>}

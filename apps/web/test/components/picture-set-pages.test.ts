@@ -4,17 +4,17 @@ import { create } from '@bufbuild/protobuf';
 import { experimental_AstroContainer as AstroContainer } from 'astro/container';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const site = vi.hoisted(() => ({ item: {} as Record<string, unknown>, set: {} as unknown, rule: {} as unknown, save: undefined as unknown, saved: [] as unknown[][], reader: { bearer: 'x' } as unknown, get: undefined as unknown, made: undefined as unknown, created: [] as unknown[], lists: [] as unknown[], pages: 1, asked: [] as unknown[], offices: undefined as unknown, off: false }));
+const site = vi.hoisted(() => ({ item: {} as Record<string, unknown>, set: {} as unknown, rule: {} as unknown, save: undefined as unknown, saved: [] as unknown[][], reader: { bearer: 'x' } as unknown, get: undefined as unknown, made: undefined as unknown, created: [] as unknown[], lists: [] as unknown[], pages: 1, asked: [] as unknown[], offices: undefined as unknown, off: false, leftOut: 0 }));
 const settle = (value: unknown) => (value instanceof Error ? Promise.reject(value) : Promise.resolve(value));
 vi.mock('../../src/lib/auth/flow', async (actual) => ({ ...(await actual<object>()), runtimeDeps: () => ({ tokens: { get: () => undefined }, now: () => 1_798_000_000 }) }));
 vi.mock('../../src/lib/api/editor', async (actual) => ({
   ...(await actual<object>()),
   editorApi: () => (site.off ? undefined : {
     offices: () => settle(site.offices ?? [{ id: '11111111-1111-4111-8111-111111111111', slug: 'secretary', title: 'Secretary' }, { id: '22222222-2222-4222-8222-222222222222', slug: 'president', title: 'President' }]),
-    listWorkingItems: () => Promise.resolve([]),
+    listWorkingItems: () => Promise.resolve({ items: [], leftOut: site.leftOut }),
     listSignoffWaiting: () => Promise.resolve(undefined),
     getWorkingItem: () => settle(site.get ?? site.item),
-    officerList: (_as: unknown, list: string, page: number) => (site.asked.push([list, page]), Promise.resolve({ items: page === 1 ? site.lists : [], total: site.lists.length, pages: site.pages })),
+    officerList: (_as: unknown, list: string, page: number) => (site.asked.push([list, page]), Promise.resolve({ items: page === 1 ? site.lists : [], total: site.lists.length, pages: site.pages, leftOut: 0 })),
     createItem: (_as: unknown, item: unknown) => (site.created.push(item), settle(site.made)),
   }),
   editorReader: () => ({ reader: site.reader, lapsed: false }),
@@ -57,7 +57,7 @@ beforeAll(async () => {
 beforeEach(() => {
   Object.assign(site, {
     item: { id: SET, kind: 'picture_set', officeId: OFFICE, state: 'draft', working: { title: 'Lunch, October', status: 'draft', sendBackNote: '' } }, set: { working: version() }, rule: { people: PicturePeopleRule.AGREED_ONLY, names: PictureNamesRule.NONE, setsOpen: false },
-    save: version(), saved: [], reader: { bearer: 'x' }, get: undefined, made: { id: SET }, created: [], lists: [], pages: 1, asked: [], offices: undefined, off: false,
+    save: version(), saved: [], reader: { bearer: 'x' }, get: undefined, made: { id: SET }, created: [], lists: [], pages: 1, asked: [], offices: undefined, off: false, leftOut: 0,
   });
 });
 type Page = Parameters<AstroContainer['renderToResponse']>[0];
@@ -283,6 +283,13 @@ describe('the questions', () => {
     expect((await picture(C)).status).toBe(404);
     expect((await picture('nonsense')).status).toBe(404);
   });
+});
+
+it('the officer area says beside the counts how many pieces it cannot count, and nothing when there are none', async () => {
+  const area = async () => (await ask(Area, '/officer-area')).text;
+  expect(await area()).not.toContain('cannot show yet');
+  site.leftOut = 2;
+  expect(await area()).toContain('2 pieces of a kind this page cannot show yet.');
 });
 
 describe('while picture sets are closed', () => {
