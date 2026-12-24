@@ -249,6 +249,19 @@ describe('the questions', () => {
     expect(out.html).toContain('value="Reading day"');
     expect(site.saved).toEqual([]);
   });
+  it('ties each mistake to its field, for who does not see the list at the top; and nothing when there is none', async () => {
+    const { html } = await picture(B, { form: { ...said, alt: 'x'.repeat(201), caption: 'x'.repeat(201), credit: 'x'.repeat(121), year: '', consentOn: 'soon', placeSeries: '' } });
+    const tag = (id: string) => new RegExp(`<(?:input|textarea|select)[^>]*\\bid="${id}"[^>]*>`).exec(html)![0];
+    for (const [id, error] of [['alt', 'alt'], ['caption', 'caption'], ['credit', 'credit'], ['month', 'month'], ['year', 'month'], ['consentOn', 'consentOn'], ['placeSeries', 'placeSeries']] as const) {
+      expect(tag(id), id).toContain('aria-invalid="true"');
+      expect(tag(id), id).toMatch(new RegExp(`aria-describedby="[^"]*\\b${error}-error`));
+      expect(html, id).toContain(`id="${error}-error"`);
+    }
+    expect(tag('alt'), 'the hint stays').toContain('alt-hint');
+    const right = (await picture(B)).html;
+    expect(right).not.toContain('aria-invalid');
+    expect(right).not.toContain('-error');
+  });
   it('keeps them when the session itself is gone, and reads nothing of the set', async () => {
     const out = await picture(B, { form: { ...said, consentOffice: OFFICE }, session: null });
     expect(out.status).toBe(401);

@@ -113,7 +113,7 @@ describe('what the officer is told', () => {
       expect(got.html).toMatch(/<form method="post" action="[^"]*\/add" enctype="multipart\/form-data"/);
       expect(got.html).toContain('accept="image/jpeg,image/png"');
       // For the script, hidden until it is needed: how to sign in and keep what was chosen.
-      expect(got.html).toMatch(/<div class="notice" role="alert" data-add-sign-in hidden>/);
+      expect(got.html).toMatch(/<div class="notice words" role="alert" data-add-sign-in hidden>/);
       expect(got.html).toMatch(new RegExp(`href="/sign-in\\?return=${encodeURIComponent(PATH)}(&|&amp;|&#38;)again=1" target="_blank"`));
       expect(got.text).toContain('Keep your own copy. We do not keep the original.');
       expect(got.text).toContain('To the set “Lunch, October”.');

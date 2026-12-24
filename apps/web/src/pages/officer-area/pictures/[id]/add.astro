@@ -100,7 +100,7 @@ const signInAgain = view === 'sign-in' || outcome?.kind === 'sign_in';
 ---
 <Base path={HERE} title={`Add pictures: ${title}`} description="Add pictures of an event to a set.">
   <h1>Add pictures</h1>
-  <p class="lead">To the set “{title}”.</p>
+  <p class="lead words">To the set “{title}”.</p>
   {added && <p class="notice" role="status">Added. You can add another one, or <a href={PICTURE_LINKS.set(id)}>go to the set and answer the questions about it</a>.</p>}
   {said && !signInAgain && <p class="notice" role="alert">{said.text}{outcome?.kind === 'unknown' && <> <a href={PICTURE_LINKS.set(id)} target="_blank" rel="noopener">Look at the set (opens a new tab)</a></>}</p>}
   {signInAgain && (
@@ -121,7 +121,7 @@ const signInAgain = view === 'sign-in' || outcome?.kind === 'sign_in';
       <div class="btns"><button class="button button--wide" type="submit">Send</button></div>
       <p class="hint">Sending can take a minute or two. Leave this page open until it says “Added”.</p>
       <p role="status" data-add-status></p>
-      <div class="notice" role="alert" data-add-sign-in hidden>
+      <div class="notice words" role="alert" data-add-sign-in hidden>
         <p>Your sign-in has run out. A picture below that does not say “Added” was not added. <a href={`${SIGN_IN}&again=1`} target="_blank" rel="noopener">Sign in again (opens a new tab)</a>, then come back to this tab and press Send again. Your pictures stay chosen here.</p>
         <PasswordNote />
       </div>

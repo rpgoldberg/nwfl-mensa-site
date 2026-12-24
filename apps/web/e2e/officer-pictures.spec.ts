@@ -263,7 +263,7 @@ test.describe('for every reader', () => {
     await signIn(page, 'pictures-admin');
     await page.goto(LIST);
     await page.getByRole('link', { name: 'Start a new set' }).click();
-    await page.getByRole('textbox', { name: 'What are the pictures of?' }).fill('A picnic with a very long title for a small screen');
+    await page.getByRole('textbox', { name: 'What are the pictures of?' }).fill('A picnic at Lakewoodbeachfrontparkpavilionandboathouselandingnorth with a very long title for a small screen');
     await page.getByRole('radio').first().check();
     await page.getByRole('button', { name: 'Go on to the pictures' }).click();
     await expect(heading(page)).toHaveText('Add pictures');
@@ -297,5 +297,12 @@ test.describe('for every reader', () => {
       const short = await page.locator('main button:visible, main .button:visible, main .choice:visible, main .crops__one:visible').evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().height < 48).map((el) => el.textContent?.trim()));
       expect.soft(short, path).toEqual([]);
     }
+    // The sign-in run out as a picture is sent: a notice of its own on the page.
+    await page.goto(page.url().replace(/\/preview$/, '/add'));
+    await context.clearCookies({ name: /session/ });
+    await page.getByLabel('Choose your pictures').setInputFiles([photo('late.png', 90_000)]);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Your sign-in has run out.' })).toBeVisible();
+    expect(await sideways(page), 'the sign-in run out').toBeLessThanOrEqual(0);
   });
 });

@@ -76,7 +76,7 @@ const leaving = all.findIndex((p) => p.pictureId === asked);
   {opened.view === 'set' && status && (
     <>
       <p class="set-status"><span class={`chip ${status.tone}`}>{status.label}</span></p>
-      {opened.item.working?.sendBackNote && <p class="notice" role="note"><b>Sent back with a note:</b> {opened.item.working.sendBackNote}</p>}
+      {opened.item.working?.sendBackNote && <p class="notice words" role="note"><b>Sent back with a note:</b> {opened.item.working.sendBackNote}</p>}
       {!opened.open && <p class="notice" role="note">{SETS_CLOSED}</p>}
       <NotSavedNote what={failed} here={HERE} />
       {done === 'not' && <p class="notice" role="status">{hadRunOut('nothing was changed')}</p>}
@@ -112,7 +112,7 @@ const leaving = all.findIndex((p) => p.pictureId === asked);
                 {p.removed
                   ? <p class="notice" role="note">This picture was taken down. Nobody sees it any more.</p>
                   : <img class="set-pictures__shot" src={PICTURE_LINKS.copy(id, p.pictureId, '512')} srcset={`${PICTURE_LINKS.copy(id, p.pictureId, '512')} 512w, ${PICTURE_LINKS.copy(id, p.pictureId, '1024')} 1024w`} sizes="(min-width: 48rem) 40rem, 92vw" width={p.width || 4} height={p.height || 3} alt={p.facts?.altText || `${name}, not described yet`} loading={n === 0 ? undefined : 'lazy'} decoding="async" />}
-                {p.facts?.caption && <p><b>{p.facts.caption}</b></p>}
+                {p.facts?.caption && <p class="words"><b>{p.facts.caption}</b></p>}
                 {!p.removed && (p.problems.length === 0
                   ? <p class="set-pictures__done">Nothing is missing.</p>
                   : (

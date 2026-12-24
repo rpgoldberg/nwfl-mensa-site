@@ -2078,6 +2078,9 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
 .passages li + li { margin-top: var(--space-1); }
 .passages mark { white-space: nowrap; }
 
+/* Words an officer typed, or an address: one longer than a narrow phone is broken, never the page widened. */
+.words, .crumbs [aria-current="page"] { min-width: 0; overflow-wrap: anywhere; }
+
 /* The officers' event picture sets. The picture first and large; on a wide page the questions stand beside it. */
 .picture-sets, .set-pictures { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
 .set-pictures { max-width: 44rem; }

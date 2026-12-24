@@ -26,7 +26,7 @@ const and = (words: string[]) => new Intl.ListFormat('en-US').format(words);
           : (
             <>
               <EventPicture picture={asOnPage(picture)} copies={PICTURE_LINKS.copies(id, picture.pictureId)} sizes="(min-width: 56rem) 45rem, calc(100vw - 4rem)" />
-              <p><b>For those who cannot see it:</b> {picture.facts?.altText || 'Not described yet.'}</p>
+              <p class="words"><b>For those who cannot see it:</b> {picture.facts?.altText || 'Not described yet.'}</p>
               <p>{at.length === 0 ? 'It shows on no page.' : `It shows ${and(at.map((p) => `on ${p.page}`))}.`}</p>
               <dl class="facts facts--grid">
                 {saidOf(picture, { events, offices }).map(({ about, text, look }) => <div><dt>{about}</dt><dd>{look ? <b>Look at this: {text}</b> : text}</dd></div>)}

@@ -94,11 +94,13 @@ const names = rule?.names === PictureNamesRule.FIRST_NAMES_AGREED ? 'First names
 const CROPS = [['top_left', 'Top left'], ['top', 'Top'], ['top_right', 'Top right'], ['left', 'Left'], ['center', 'Middle'], ['right', 'Right'], ['bottom_left', 'Bottom left'], ['bottom', 'Bottom'], ['bottom_right', 'Bottom right']] as const;
 const yesNo = [['no', 'No'], ['yes', 'Yes']] as const;
 const listed = Object.entries(wrong);
+/** What ties a field to its mistake, and to its hint. */
+const tied = (field: keyof typeof wrong, hint?: string) => ({ 'aria-invalid': wrong[field] ? ('true' as const) : undefined, 'aria-describedby': [hint, wrong[field] && `${field}-error`].filter(Boolean).join(' ') || undefined });
 const FIELD_OF: Record<string, string> = { consentOn: 'consentOn', month: 'month', placeSeries: 'placeSeries' };
 ---
 <Base path={HERE} title={`About ${name}`} description="The questions about one event picture.">
   <h1>About {name}</h1>
-  {opened.view === 'set' && <p class="lead">In the set “{opened.title}”.</p>}
+  {opened.view === 'set' && <p class="lead words">In the set “{opened.title}”.</p>}
   {opened.view === 'sign_in' && !post && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>}
   {opened.view === 'sign_in' && !post && <PasswordNote />}
   {opened.view === 'unavailable' && !post && <Unavailable what="This picture" />}
@@ -126,19 +128,19 @@ const FIELD_OF: Record<string, string> = { consentOn: 'consentOn', month: 'month
           <label for="alt">What does it show?</label>
           <p class="hint" id="alt-hint">For somebody who cannot see it, like “Four people play a board game at a round table”.</p>
           {wrong.alt && <p class="error" id="alt-error">Problem: {wrong.alt}</p>}
-          <textarea id="alt" name="alt" rows="3" maxlength={TEXT_MAX} aria-describedby="alt-hint">{answers.alt}</textarea>
+          <textarea id="alt" name="alt" rows="3" maxlength={TEXT_MAX} {...tied('alt', 'alt-hint')}>{answers.alt}</textarea>
         </div>
         <div class="field" id={questionId('caption')}>
           <label for="caption">The line under the picture</label>
           <p class="hint" id="caption-hint">Like “Games night in October”. {names}</p>
-          {wrong.caption && <p class="error">Problem: {wrong.caption}</p>}
-          <input type="text" id="caption" name="caption" maxlength={TEXT_MAX} value={answers.caption} aria-describedby="caption-hint" />
+          {wrong.caption && <p class="error" id="caption-error">Problem: {wrong.caption}</p>}
+          <input type="text" id="caption" name="caption" maxlength={TEXT_MAX} value={answers.caption} {...tied('caption', 'caption-hint')} />
         </div>
         <fieldset id={questionId('month')}>
           <legend>When was it taken?</legend>
-          {wrong.month && <p class="error">Problem: {wrong.month}</p>}
-          <div class="field"><label for="month">Month</label><select id="month" name="month"><option value="">Choose</option>{MONTHS.map((word, n) => <option value={String(n + 1).padStart(2, '0')} selected={answers.month === String(n + 1).padStart(2, '0')}>{word}</option>)}</select></div>
-          <div class="field"><label for="year">Year</label><select id="year" name="year"><option value="">Choose</option>{years.map((y) => <option value={y} selected={answers.year === y}>{y}</option>)}</select></div>
+          {wrong.month && <p class="error" id="month-error">Problem: {wrong.month}</p>}
+          <div class="field"><label for="month">Month</label><select id="month" name="month" {...tied('month')}><option value="">Choose</option>{MONTHS.map((word, n) => <option value={String(n + 1).padStart(2, '0')} selected={answers.month === String(n + 1).padStart(2, '0')}>{word}</option>)}</select></div>
+          <div class="field"><label for="year">Year</label><select id="year" name="year" {...tied('month')}><option value="">Choose</option>{years.map((y) => <option value={y} selected={answers.year === y}>{y}</option>)}</select></div>
         </fieldset>
         <div class="field">
           <label for="series">Is it one of our regular events?</label>
@@ -152,8 +154,8 @@ const FIELD_OF: Record<string, string> = { consentOn: 'consentOn', month: 'month
         <div class="field">
           <label for="credit">Who took it?</label>
           <p class="hint" id="credit-hint">Only if it was somebody else. Officers see this name; it stands on no page.</p>
-          {wrong.credit && <p class="error">Problem: {wrong.credit}</p>}
-          <input type="text" id="credit" name="credit" maxlength={CREDIT_MAX} value={answers.credit} aria-describedby="credit-hint" autocomplete="off" />
+          {wrong.credit && <p class="error" id="credit-error">Problem: {wrong.credit}</p>}
+          <input type="text" id="credit" name="credit" maxlength={CREDIT_MAX} value={answers.credit} {...tied('credit', 'credit-hint')} autocomplete="off" />
         </div>
 
         <h2 id="part-who">{PARTS[1].title}</h2>
@@ -169,7 +171,7 @@ const FIELD_OF: Record<string, string> = { consentOn: 'consentOn', month: 'month
           <legend>If they said yes: how, when, and to which office?</legend>
           <div class="choice"><input type="radio" id="how-in_person" name="how" value="in_person" checked={c.how === 'in_person'} /><label for="how-in_person">In person or by phone</label></div>
           <div class="choice"><input type="radio" id="how-by_email" name="how" value="by_email" checked={c.how === 'by_email'} /><label for="how-by_email">In writing, by email</label></div>
-          <div class="field"><label for="consentOn">The day the last of them said yes</label>{wrong.consentOn && <p class="error">Problem: {wrong.consentOn}</p>}<input type="date" id="consentOn" name="consentOn" value={answers.consentOn} /></div>
+          <div class="field"><label for="consentOn">The day the last of them said yes</label>{wrong.consentOn && <p class="error" id="consentOn-error">Problem: {wrong.consentOn}</p>}<input type="date" id="consentOn" name="consentOn" {...tied('consentOn')} value={answers.consentOn} /></div>
           <div class="field"><label for="consentOffice">The office that asked them</label><select id="consentOffice" name="consentOffice"><option value="">Choose</option>{choices(offices, answers.consentOffice).map((o) => <option value={o.id} selected={answers.consentOffice === o.id}>{o.title}</option>)}</select></div>
         </fieldset>
         <fieldset id={questionId('names')}>
@@ -197,7 +199,7 @@ const FIELD_OF: Record<string, string> = { consentOn: 'consentOn', month: 'month
           <p class="hint" id="places-hint">Tick none to keep it in the set only. Each place shows one picture.</p>
           {([['home', 'Home'], ['about_first', 'About us, the first picture'], ['about_second', 'About us, the second picture'], ['join', 'Join']] as const).map(([value, label]) => <div class="choice"><input type="checkbox" id={`place-${value}`} name={`place_${value}`} checked={answers.places.includes(value)} /><label for={`place-${value}`}>{label}</label></div>)}
           <div class="choice"><input type="checkbox" id="place-event" name="place_event" checked={answers.placeSeries !== '' || wrong.placeSeries !== undefined} /><label for="place-event">The page of a regular event</label></div>
-          <div class="field"><label for="placeSeries">Which event?</label>{wrong.placeSeries && <p class="error">Problem: {wrong.placeSeries}</p>}<select id="placeSeries" name="placeSeries"><option value="">Choose</option>{choices(events, answers.placeSeries).map((e) => <option value={e.id} selected={answers.placeSeries === e.id}>{e.title}</option>)}</select></div>
+          <div class="field"><label for="placeSeries">Which event?</label>{wrong.placeSeries && <p class="error" id="placeSeries-error">Problem: {wrong.placeSeries}</p>}<select id="placeSeries" name="placeSeries" {...tied('placeSeries')}><option value="">Choose</option>{choices(events, answers.placeSeries).map((e) => <option value={e.id} selected={answers.placeSeries === e.id}>{e.title}</option>)}</select></div>
         </fieldset>
         <fieldset id={questionId('crop')} aria-describedby="crop-hint">
           <legend>Which part must stay in view?</legend>
