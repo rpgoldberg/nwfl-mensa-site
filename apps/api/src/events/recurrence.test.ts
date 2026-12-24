@@ -2,7 +2,12 @@
 // monthly on the nth weekday or a month day, with INTERVAL, COUNT and UNTIL,
 // anchored on the series' first date. Anything else is refused, never guessed.
 import { describe, expect, it } from 'vitest';
-import { RecurrenceError, expand, parseRule } from './recurrence.js';
+import { MAX_RULE_LENGTH, RecurrenceError, expand, parseRule } from './recurrence.js';
+
+const DAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+/** Every weekday, and every one counted from either end of the month: 77 in all. */
+const WEEKDAYS_OF_A_MONTH = ['', 1, 2, 3, 4, 5, -1, -2, -3, -4, -5].flatMap((n) => DAYS.map((day) => `${n}${day}`));
+const MONTH_DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
 
 const dates = (rule: string, startsOn: string, from: string, to: string): string[] => expand(parseRule(rule), startsOn, from, to);
 
@@ -32,6 +37,27 @@ describe('parseRule', () => {
     '',
   ])('refuses %j', (rule) => {
     expect(() => parseRule(rule)).toThrow(RecurrenceError);
+  });
+
+  it.each([
+    ['a weekday given twice', 'FREQ=WEEKLY;BYDAY=MO,TU,MO', 'BYDAY has the same day twice'],
+    ['a weekday of the month given twice', 'FREQ=MONTHLY;BYDAY=2FR,-1MO,2FR', 'BYDAY has the same day twice'],
+    ['one weekday 12,000 times', `FREQ=MONTHLY;BYDAY=${Array(12_000).fill('MO').join(',')}`, `the rule is longer than ${MAX_RULE_LENGTH} characters`],
+    ['a month day given twice', 'FREQ=MONTHLY;BYMONTHDAY=1,15,1', 'BYMONTHDAY has the same day twice'],
+    ['a month day given twice, written two ways', 'FREQ=MONTHLY;BYMONTHDAY=1,01', 'BYMONTHDAY has the same day twice'],
+    ['36 weekdays', `FREQ=MONTHLY;BYDAY=${WEEKDAYS_OF_A_MONTH.slice(0, 36).join(',')}`, 'BYDAY has more than 35 days'],
+    ['32 month days', `FREQ=MONTHLY;BYMONTHDAY=${[...MONTH_DAYS, -1].join(',')}`, 'BYMONTHDAY has more than 31 days'],
+    ['a rule text over the length', `FREQ=WEEKLY;INTERVAL=${'1'.padStart(MAX_RULE_LENGTH, '0')}`, `the rule is longer than ${MAX_RULE_LENGTH} characters`],
+  ])('refuses %s', (_what, rule, message) => {
+    expect(() => parseRule(rule)).toThrow(new RecurrenceError(message));
+  });
+
+  it('takes the longest rule within those limits: 35 weekdays, or all 31 month days', () => {
+    const longest = [...WEEKDAYS_OF_A_MONTH].sort((a, b) => b.length - a.length).slice(0, 35);
+    const rule = `FREQ=MONTHLY;INTERVAL=52;BYDAY=${longest.join(',')};UNTIL=20271231T000000Z`;
+    expect(rule.length).toBeLessThanOrEqual(MAX_RULE_LENGTH);
+    expect(parseRule(rule).byDay).toHaveLength(35);
+    expect(parseRule(`FREQ=MONTHLY;BYMONTHDAY=${MONTH_DAYS.join(',')}`).byMonthDay).toHaveLength(31);
   });
 
   it('reads the parts it supports', () => {
@@ -111,5 +137,14 @@ describe('expand', () => {
   it('returns nothing for a range before the anchor or an empty range', () => {
     expect(dates('FREQ=WEEKLY;BYDAY=WE', '2027-01-01', '2026-10-01', '2026-10-31')).toEqual([]);
     expect(dates('FREQ=WEEKLY;BYDAY=WE', '2026-01-01', '2026-10-31', '2026-10-01')).toEqual([]);
+  });
+
+  it('gives each date once, in order, however many of the rule\u2019s days fall on it', () => {
+    const all = `FREQ=MONTHLY;BYDAY=${WEEKDAYS_OF_A_MONTH.slice(0, 35).join(',')}`;
+    const march = Array.from({ length: 31 }, (_, i) => `2026-03-${String(i + 1).padStart(2, '0')}`);
+    expect(dates(all, '1990-05-10', '2026-03-01', '2026-03-31')).toEqual(march);
+    expect(dates('FREQ=MONTHLY;BYMONTHDAY=31,-1,1', '2026-01-01', '2026-02-01', '2026-03-31')).toEqual(['2026-02-01', '2026-02-28', '2026-03-01', '2026-03-31']);
+    expect(dates('FREQ=WEEKLY;BYDAY=SU,MO', '2026-10-01', '2026-10-01', '2026-10-12')).toEqual(['2026-10-04', '2026-10-05', '2026-10-11', '2026-10-12']);
+    expect(dates('FREQ=MONTHLY;BYDAY=5FR;COUNT=2', '2024-01-01', '2024-01-01', '2025-01-31')).toEqual(['2024-03-29', '2024-05-31']);
   });
 });

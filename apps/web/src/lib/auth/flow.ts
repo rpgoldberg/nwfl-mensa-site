@@ -162,6 +162,12 @@ function signInElsewhere(config: AuthConfig, host: string | null | undefined, to
   return `${home.origin}/sign-in${query ? `?${query}` : ''}`;
 }
 
+/** The most characters a return address may take in the transaction cookie. */
+const RETURN_MAX = 1024;
+
+/** A return address by its length as the cookie holds it (JSON), not as it was asked for: Home for one too long. */
+const thatFits = (to: string): string => (JSON.stringify(to).length - 2 > RETURN_MAX ? '/' : to);
+
 /** The pages of signing in and out: nothing to come back to once signed in. */
 const SIGN_PAGES = ['/sign-in', '/sign-out', '/signed-out', '/auth'];
 
@@ -196,7 +202,7 @@ export async function beginSignIn(
     log(d, 'error', 'sign-in is not set up', { reason: d.setup.enabled ? 'SESSION_KEY is not set' : d.setup.reason });
     return { kind: 'unavailable' };
   }
-  const to = signInBack(back);
+  const to = thatFits(signInBack(back));
   const elsewhere = signInElsewhere(d.setup.config, host, to, again, fresh);
   if (elsewhere) return { kind: 'redirect', location: elsewhere, cookies: [], cache: 'private, no-store' };
   if (!again && readSession(cookieHeader, d.key, now, d.tokens)) return { kind: 'redirect', location: to, cookies: [] };
@@ -327,7 +333,11 @@ export async function completeSignIn(d: Deps, { url, cookieHeader }: { url: URL;
     // A session this sign-in replaces (signing in again) ends here, its record with it.
     const replaced = readSession(cookieHeader, d.key, now, d.tokens);
     if (replaced) d.tokens.take(replaced.sid, now);
-    d.tokens.put(session.sid, withExpiry(signedIn.tokens, now), session.exp);
+    if (!d.tokens.put(session.sid, withExpiry(signedIn.tokens, now), session.exp, { person: session.sub, now })) {
+      // No room. Nobody else's sign-in is ended for this one.
+      log(d, 'error', 'sign-in refused', { reason: 'full' });
+      return { kind: 'unavailable' };
+    }
     log(d, 'info', 'signed in', { officer: session.officer, member: session.member });
     return { kind: 'redirect', location: tx.back, cookies: [...cookies, sessionSetCookie(session, d.key, now)], session };
   } catch (err) {
@@ -357,8 +367,9 @@ export interface SignedOut {
  * the profile's issuer origin, server/auth-config.mjs) and the reader's text
  * size and theme; "cache" held the installed app's navigation while the browser
  * cleared, and there is nothing members-only to clear, as every such answer is
- * private, no-store (server/policy.mjs); "storage" has nothing to clear, as the
- * site keeps nothing in the browser's storage. e2e/signout.spec.ts pins both.
+ * private, no-store (server/policy.mjs); "storage" is not needed: all the site keeps there is
+ * an officer's unsent text and answers, which the page's own script drops as Sign out is pressed
+ * (public/scripts/tab-copies.js). e2e/signout.spec.ts pins both.
  */
 export async function signOut(d: Deps, { cookieHeader }: { cookieHeader: string | null | undefined }): Promise<SignedOut> {
   const now = d.now();

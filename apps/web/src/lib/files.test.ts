@@ -8,6 +8,7 @@ import { createSiteServer } from '../../server/siteServer.mjs';
 import type { FileRead, Reader } from './api/client';
 import { ApiBusy, ApiUnavailable } from './api/client';
 import { NOT_READY_TEXT, serveFile } from './files';
+import { pdfBytesHeld } from './pdf-answer';
 
 const FILE = '3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7';
 const body = (text: string) => new Blob([text]).stream() as ReadableStream<Uint8Array>;
@@ -22,6 +23,18 @@ describe('serveFile', () => {
     expect(res.headers.get('content-length')).toBe('6');
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(await res.text()).toBe('%PDF-1');
+  });
+
+  // The older issues stay out of search engines; the newer ones, and any other document, as before.
+  it('asks search engines to leave out an issue whose first month is a year ago or more, opened or downloaded', async () => {
+    const robots = async (filename: string, options = {}) => (await serveFile(live(() => Promise.resolve({ kind: 'pdf', filename, size: 1, body: body('x') })), FILE, undefined, options)).headers.get('x-robots-tag');
+    const [now, past] = [new Date().getFullYear(), new Date().getFullYear() - 2];
+    for (const options of [{}, { download: true }]) {
+      expect(await robots('pensa-mensa-march-2015.pdf', options)).toBe('noindex');
+      expect(await robots(`pensa-mensa-december-${past}-january-${past + 1}-flyer.pdf`, options)).toBe('noindex');
+      expect(await robots(`pensa-mensa-december-${now}-january-${now + 1}.pdf`, options)).toBeNull();
+      expect(await robots('our-bylaws.pdf', options)).toBeNull();
+    }
   });
 
   it('names the file by its id when the API gave a name that is not plain', async () => {
@@ -234,6 +247,23 @@ describe('serveFile and how busy the site is', () => {
     }
     for (const res of held) await res.body!.cancel();
     expect((await serveFile(live(async () => from(10).read), FILE)).status).toBe(200);
+  });
+
+  it('counts the memory of someone signed in, their token sent or not, apart from the signed-out readers\' share', async () => {
+    const cases: Array<[Parameters<typeof serveFile>[2], Parameters<typeof serveFile>[3], number]> = [
+      [undefined, undefined, 5000],
+      [undefined, { signedIn: false }, 5000],
+      [{ bearer: 'member.token' }, undefined, 0],
+      [{ bearer: 'member.token' }, { signedIn: true }, 0],
+      [undefined, { signedIn: true }, 0],
+    ];
+    for (const [as, options, signedOut] of cases) {
+      const before = pdfBytesHeld();
+      const res = await serveFile(live(async () => from(5000).read), FILE, as, options);
+      const now = pdfBytesHeld();
+      expect([now.all - before.all, now.signedOut - before.signedOut], JSON.stringify([as, options])).toEqual([5000, signedOut]);
+      await res.body!.cancel();
+    }
   });
 
   it('is unavailable, with none of the file sent, when the API breaks off partway', async () => {

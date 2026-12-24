@@ -1,7 +1,11 @@
 ---
+// Join, on request, as About us is: its picture is the API's answer now.
 import SitePage from '../components/SitePage.astro';
+import { liveData } from '../data';
+import { readerFor } from '../lib/auth/bearer';
+import { runtimeDeps } from '../lib/auth/flow';
 import { page } from '../lib/site';
 
-export const prerender = true;
+const [picture] = (await liveData()?.pagePictures('join', readerFor(Astro.locals.session, runtimeDeps()).reader)) ?? [];
 ---
-<SitePage page={page('/join')} entry="join" />
+<SitePage page={page('/join')} entry="join" pictures={[{ before: 'visit-us-first', picture }]} />

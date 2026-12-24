@@ -12,6 +12,8 @@ export const KINDS: Record<string, ContentKind> = {
   treasurer_summary: ContentKind.TREASURER_SUMMARY,
   document: ContentKind.DOCUMENT,
   page: ContentKind.PAGE,
+  // On the officers' screens only: no list or page shows it (readable.ts LISTED_KINDS).
+  picture_set: ContentKind.PICTURE_SET,
 };
 export const KIND_NAMES = new Map(Object.entries(KINDS).map(([name, kind]) => [kind, name]));
 export const STATES: Record<string, ItemState> = {

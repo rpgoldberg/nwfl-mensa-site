@@ -116,20 +116,23 @@ const ticked = tickedLine(Astro.url.searchParams);
           {checks && amounts.length > 0 && (
             <>
               <p>{AMOUNTS_LEAD}</p>
-              <table class="figures amounts">
+              <table class="figures amounts" role="table">
                 <caption>The Treasurer's report against the minutes</caption>
-                <thead><tr><th scope="col">Amount in the report</th><th scope="col">{WHERE_HEADER}</th></tr></thead>
+                <thead><tr role="row"><th scope="col" role="columnheader">Amount in the report</th><th scope="col" role="columnheader">{WHERE_HEADER}</th></tr></thead>
                 <tbody>
+                  {/* Explicit roles: on a phone at large text the rows stack (site.css). A td is a plain cell here, not a grid's. */}
+                  {/* eslint-disable astro/jsx-a11y/no-interactive-element-to-noninteractive-role */}
                   {amounts.map((r) => (
-                    <tr>
-                      <th scope="row">{r.label}{' '}<span class="figure">{r.amount}</span></th>
-                      <td class="where">
+                    <tr role="row">
+                      <th scope="row" role="rowheader">{r.label}{' '}<span class="figure">{r.amount}</span></th>
+                      <td class="where" role="cell">
                         {r.passages.length === 0
                           ? NOT_SEEN
                           : <ul class="passages">{r.passages.map((p) => <li>{p.clippedBefore && '\u2026 '}{p.before}<mark>{p.amount}</mark>{p.after}{p.clippedAfter && ' \u2026'}</li>)}</ul>}
                       </td>
                     </tr>
                   ))}
+                  {/* eslint-enable astro/jsx-a11y/no-interactive-element-to-noninteractive-role */}
                 </tbody>
               </table>
               {checks.inMinutes?.ticked

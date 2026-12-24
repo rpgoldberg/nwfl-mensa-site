@@ -8,10 +8,10 @@
 export const ROUTE_CLASSES = Object.freeze([
   'home', 'about', 'account', 'asset', 'auth-callback', 'calendar-feed', 'document', 'error-page', 'event', 'events',
   'finances', 'gone', 'governance', 'help', 'home-screen', 'join', 'machine', 'minutes', 'more', 'news', 'officers',
-  'old-site', 'out', 'prefs', 'privacy', 'read', 'renamed', 'robots', 'search', 'sign-in', 'sign-out', 'signed-out',
+  'old-site', 'out', 'picture', 'prefs', 'privacy', 'read', 'renamed', 'robots', 'search', 'sign-in', 'sign-out', 'signed-out',
   'sitemap',
   'officer-area', 'officer-approval-rules', 'officer-approvals', 'officer-events', 'officer-figures', 'officer-issues',
-  'officer-member-records', 'officer-news', 'officer-sign-ups',
+  'officer-member-records', 'officer-news', 'officer-pictures', 'officer-sign-ups',
   'other',
 ]);
 
@@ -55,12 +55,15 @@ const SHAPED = /** @type {const} */ ([
   [/^\/events\/[^/]+$/, 'event'],
   [/^\/documents\/[^/]+\.pdf$/, 'document'],
   [/^\/read\/[^/]+$/, 'read'],
+  [/^\/pictures\/[^/]+\/[^/]+$/, 'picture'],
   [/^\/out\/[^/]+$/, 'out'],
+  // The newsletter's issues of one year.
+  [/^\/news\/[0-9]{4}$/, 'news'],
   [/^\/(?:_astro|fonts|icons|licences|scripts)\//, 'asset'],
 ]);
 
 /** The officer area's sections (src/pages/officer-area/<section>), each its own class, whatever lies below it. */
-const OFFICER_SECTIONS = new Set(['approval-rules', 'approvals', 'events', 'figures', 'issues', 'member-records', 'news', 'sign-ups']);
+const OFFICER_SECTIONS = new Set(['approval-rules', 'approvals', 'events', 'figures', 'issues', 'member-records', 'news', 'pictures', 'sign-ups']);
 
 /**
  * The route class of a decoded, normalised path (path.mjs readPath): `other` for none.

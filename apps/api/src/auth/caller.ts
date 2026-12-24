@@ -8,8 +8,8 @@
 //               <SITE_GROUP_PREFIX>officers, carried as nwfl-officers: groups.ts);
 //               members by member_account (AC6 b: the database, not the
 //               token, which a 30-day session can leave stale). A guest
-//               member (standing-policy.ts) reads as the public, but events
-//               as a member (eventsAudience, read by EventService alone).
+//               member reads as a member, by the one guest policy
+//               (standing-policy.ts).
 //     agent     the newsletter agent (audience members: it builds the issue
 //               members receive).
 //     verifier  the membership verifier (audience public).
@@ -25,12 +25,19 @@
 //               whose membership check confirmed number, last name and first
 //               name; a guest by the one guest policy; a partly checked,
 //               unconfirmed or absent standing never); the powers ride apart
-//               in `withheld`, read only for the sign-up route and
-//               GetMyAccount. This is the ONE gate: every role check
+//               in `withheld`, which is no officer power to anyone. Three read
+//               it: SubmitSignup, for the invite route and a fresh check of the
+//               person's own details; GetMyAccount, to say that tools wait; and
+//               the sign-off (content/signoff.ts), only to refuse whoever holds
+//               a seat that may not sign. This is the ONE gate: every role check
 //               (roles.ts) and every SQL function handed caller.groups (0014,
 //               0015, 0016, 0020, 0023) sees no power. Off (the default),
 //               everything is as before: the groups pass, and any standing
 //               reads at member level, events too (no guest policy).
+//   A RETURN (0051): whoever signed up again after their account ended holds no
+//               officer power, with the switch on or off and whatever their
+//               standing, until the Admin gives the tools back. The same one
+//               gate: their power groups go to `withheld`, and `held` says why.
 //   anything else                -> UNAUTHENTICATED, never a quiet downgrade
 //   a subject starting system:   -> UNAUTHENTICATED: the database trusts the issue
 //                                   loader's subject (system:issue-loader, 0029), and
@@ -56,7 +63,7 @@
 // on their own, and the mesh policy is the first line.
 // ============================================================================
 import { Code, ConnectError, type ContextValues, type Interceptor, createContextKey } from '@connectrpc/connect';
-import { DEFAULT_SITE_GROUP_PREFIX, internalGroups, withholdPower } from './groups.js';
+import { DEFAULT_SITE_GROUP_PREFIX, internalGroups, isPowerGroup, withholdPower } from './groups.js';
 import { type StandingKind, holdsOfficerPower, readsAsMember, readsEventsAsMember } from './standing-policy.js';
 
 export type Audience = 'public' | 'members' | 'officers';
@@ -81,6 +88,8 @@ export interface TokenVerifier {
 /** A subject's standing from member_account (standing.ts); what each kind allows is standing-policy.ts. */
 export interface MemberStanding {
   standingOf(subject: string): Promise<StandingKind>;
+  /** Whether the person came back after their account ended, and the Admin has not given their officer tools back (0051). */
+  officerToolsHeld(subject: string): Promise<boolean>;
 }
 
 export interface Caller {
@@ -90,9 +99,12 @@ export interface Caller {
   groups: readonly string[];
   /** OFFICER-VERIFY: the power groups withheld for want of member standing; absent when none are. */
   withheld?: readonly string[];
+  /** The powers are withheld until the Admin gives them back, whatever the standing (0051). Absent when they are not, or there are none. */
+  held?: true;
   scopes: readonly string[];
   audience: Audience;
   /** OFFICER-VERIFY: the audience for events, when it differs from `audience` (a guest member: standing-policy.ts). */
+  // Never set today: a guest member reads everything, events included, as a member.
   eventsAudience?: Audience;
   /** A site user's name and email, as their token carries them; never a machine caller's. */
   name?: string;
@@ -133,7 +145,7 @@ export const rejectAllTokens: TokenVerifier = {
   verify: () => Promise.reject(new ConnectError('token verification is not configured', Code.Unauthenticated)),
 };
 
-export const noStanding: MemberStanding = { standingOf: () => Promise.resolve('none') };
+export const noStanding: MemberStanding = { standingOf: () => Promise.resolve('none'), officerToolsHeld: () => Promise.resolve(false) };
 
 /** The prefix of the subjects the API writes as itself (load.ts LOADER); never a token's. */
 export const SYSTEM_SUBJECT = 'system:';
@@ -175,7 +187,9 @@ async function establish(header: string | null, verifier: TokenVerifier, standin
   // Switched off, as before: any standing reads at member level (there is no guest), and no power waits.
   const member = officerVerify ? readsAsMember(kind) : kind !== 'none';
   const all = internalGroups(verified.groups, groupPrefix);
-  const { kept: groups, withheld } = officerVerify && !holdsOfficerPower(kind) ? withholdPower(all) : { kept: all, withheld: [] };
+  // Asked only of a sign-in that has a power to hold.
+  const held = all.some(isPowerGroup) && (await standing.officerToolsHeld(verified.subject));
+  const { kept: groups, withheld } = held || (officerVerify && !holdsOfficerPower(kind)) ? withholdPower(all) : { kept: all, withheld: [] };
   const audience = audienceFor(groups, member);
   const eventsAudience = officerVerify ? audienceFor(groups, readsEventsAsMember(kind)) : audience;
   return {
@@ -183,6 +197,7 @@ async function establish(header: string | null, verifier: TokenVerifier, standin
     subject: verified.subject,
     groups,
     ...(withheld.length > 0 ? { withheld } : {}),
+    ...(held ? { held } : {}),
     scopes,
     audience,
     ...(eventsAudience !== audience ? { eventsAudience } : {}),

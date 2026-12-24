@@ -22,12 +22,13 @@ const imports = moduleNames(frontmatter);
 // What the search page may read: the layout and page list, the API (src/data's liveData, over src/lib/api/client.ts),
 // the reader whose token goes with the read (as src/pages/read/[id].astro), and the shaping of the API's answer; for a
 // lapsed sign-in, the way to sign in again (PUBLIC_ONLY and the password note, as on /news); for a refused token, /news's note.
-const ALLOWED_IMPORTS = ['astro:env/server', '../components/PasswordNote.astro', '../components/TokenRefusedNote.astro', '../layouts/Base.astro', '../lib/site', '../data', '../lib/api/client', '../lib/api/page', '../lib/auth/bearer', '../lib/auth/flow', '../lib/search'];
+const ALLOWED_IMPORTS = ['astro:env/server', '../components/PasswordNote.astro', '../components/SignInRunOut.astro', '../layouts/Base.astro', '../lib/site', '../data', '../lib/api/client', '../lib/api/page', '../lib/auth/bearer', '../lib/auth/flow', '../lib/search'];
 
 const shaping = readFileSync('src/lib/search.ts', 'utf8');
 const shapingImports = moduleNames(shaping);
-// What the shaping may read: the API's answer and its types, the date format, and node's address check for the visitor limit.
-const SHAPING_IMPORTS = ['../../server/visitor.mjs', '../data/format', '../data/live', '../gen/nwfl/mensa/v1/content_pb.js', '../gen/nwfl/mensa/v1/search_pb.js', './api/client'];
+// What the shaping may read: the API's answer and its types, the date format, where the list has an issue by its title and
+// today's date for it, and node's address check for the visitor limit.
+const SHAPING_IMPORTS = ['../../server/visitor.mjs', '../data/format', '../data/issues', '../data/live', '../gen/nwfl/mensa/v1/content_pb.js', '../gen/nwfl/mensa/v1/search_pb.js', './api/client', './calendar'];
 const READS_ITS_OWN_COPY = /astro:content|getCollection|getEntry|import\.meta\.glob|data\/fixtures|siteData|site-data|lib\/content|\.\/content\b|node:fs|["']fs(?:\/promises)?["']|\bfetch\(/;
 // A module loaded at run time, which the import lists above never see: none is allowed in either source.
 const LOADS_AT_RUN_TIME = /\bimport\s*\(|\brequire\s*\(|createRequire/;
@@ -47,7 +48,7 @@ describe('the search contract', () => {
       expect(read).toContain(line);
       expect(frontmatter).toContain(line);
     }
-    expect(read).toContain('const { reader } = readerFor(Astro.locals.session, auth);');
+    expect(read).toContain('const { reader, lapsed } = readerFor(Astro.locals.session, auth);');
     // Besides the token, the page reads only whether the sign-in has lapsed, as /news does, to say only the public copies were searched.
     expect(frontmatter).toContain('const { reader, lapsed } = readerFor(Astro.locals.session, auth);');
     // The session is read for the token alone: never its groups, its name or whether it is a member's.

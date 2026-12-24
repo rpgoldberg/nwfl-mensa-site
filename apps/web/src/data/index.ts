@@ -28,7 +28,7 @@ export function liveFromEnv(env: Record<string, string | undefined>, { publicOnl
     log(JSON.stringify({ level: 'error', msg: setup.error }));
     return liveFrom(unavailableReads(), PRODUCTION);
   }
-  return liveFrom(grpcReads(setup.config, log), PRODUCTION);
+  return liveFrom(grpcReads(setup.config, log), { ...PRODUCTION, log });
 }
 
 let live: { data: LiveData | undefined } | undefined;

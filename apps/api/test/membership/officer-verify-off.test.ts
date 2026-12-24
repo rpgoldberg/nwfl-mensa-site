@@ -22,16 +22,16 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { type Api, insertId, startApi } from '../helpers/api.js';
 import { membersSpan, paragraph, publishItem } from '../helpers/content.js';
 import { live } from '../helpers/pg.js';
-import { seedAccount } from '../helpers/standing.js';
+import { accountId, seedAccount } from '../helpers/standing.js';
 
 const CHAPTER = 'Northwest Florida Mensa';
 const person = (subject: string, groups: string[]): VerifiedToken => ({ client: 'site', subject, groups, scopes: [], name: `Sam ${subject}`, email: `${subject}@example.org` });
 const PEOPLE: Record<string, VerifiedToken> = {
   verifier: { client: 'verifier', subject: 'svc-nwfl-verifier', groups: [], scopes: ['membership.verify'] },
-  approver: person('sub-off-approver', ['nwfl-members', 'nwfl-officers', 'nwfl-office-membership', 'nwfl-office-publications', 'nwfl-membership-approvers']),
-  powerless: person('sub-off-powerless', ['nwfl-members']),
-  admin: person('sub-off-admin', ['nwfl-members', 'nwfl-admin', 'nwfl-webmaster']),
-  webmaster: person('sub-off-webmaster', ['nwfl-members', 'nwfl-webmaster']),
+  approver: person(accountId('sub-off-approver'), ['nwfl-members', 'nwfl-officers', 'nwfl-office-membership', 'nwfl-office-publications', 'nwfl-membership-approvers']),
+  powerless: person(accountId('sub-off-powerless'), ['nwfl-members']),
+  admin: person(accountId('sub-off-admin'), ['nwfl-members', 'nwfl-admin', 'nwfl-webmaster']),
+  webmaster: person(accountId('sub-off-webmaster'), ['nwfl-members', 'nwfl-webmaster']),
 };
 let n = 0;
 const next = (): number => (n += 1);
@@ -40,9 +40,9 @@ const verifier: TokenVerifier = {
     const known = PEOPLE[token];
     if (known !== undefined) return Promise.resolve(known);
     const [kind, i] = token.split('.');
-    if (kind === 'officer') return Promise.resolve(person(`sub-off-officer-${i}`, ['nwfl-members', 'nwfl-officers']));
-    if (kind === 'invitee') return Promise.resolve(person(`sub-off-invitee-${i}`, ['nwfl-users', 'nwfl-invited']));
-    if (kind === 'joiner') return Promise.resolve(person(`sub-off-joiner-${i}`, ['nwfl-pending']));
+    if (kind === 'officer') return Promise.resolve(person(accountId(`sub-off-officer-${i}`), ['nwfl-members', 'nwfl-officers']));
+    if (kind === 'invitee') return Promise.resolve(person(accountId(`sub-off-invitee-${i}`), ['nwfl-users', 'nwfl-invited']));
+    if (kind === 'joiner') return Promise.resolve(person(accountId(`sub-off-joiner-${i}`), ['nwfl-pending']));
     return Promise.reject(new Error('unknown token'));
   },
 };
@@ -188,12 +188,12 @@ describe.skipIf(!live).each([
         const { rows } = await api.pool.query<{ id: string }>(
           `INSERT INTO signup_request (sub, display_name, email, first_name, verification, verified_on, first_name_matched, local_group, decision, decided_at, decided_by_sub)
            VALUES ($1, 'Pat Madeup', $1 || '@example.org', 'Pat', 'verified_local', '2026-10-01', true, 'Boston Mensa', $2,
-                   CASE WHEN $2 = 'approved' THEN now() END, CASE WHEN $2 = 'approved' THEN 'sub-off-approver' END) RETURNING id`,
+                   CASE WHEN $2 = 'approved' THEN now() END, CASE WHEN $2 = 'approved' THEN '${accountId('sub-off-approver')}' END) RETURNING id`,
           [sub, decision],
         );
         await api.pool.query(
           decision === 'approved'
-            ? `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ($1, 'member', 'signup', 'sub-off-approver', now(), '2026-10-01')`
+            ? `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ($1, 'member', 'signup', '${accountId('sub-off-approver')}', now(), '2026-10-01')`
             : `INSERT INTO member_account (sub, status, route) VALUES ($1, 'pending', 'invite')`,
           [sub],
         );
@@ -232,11 +232,11 @@ describe.skipIf(!live).each([
         const { rows } = await api.pool.query<{ id: string }>(
           `INSERT INTO signup_request (sub, display_name, email, first_name, last_name, membership_number, verification, verified_on, first_name_matched, local_group,
              decision, decided_at, decided_by_sub, recheck_requested_at)
-           VALUES ($1, 'Pat Madeup', $1 || '@example.org', 'Pat', 'Madeup', $2, $3, '2026-10-01', false, $4, 'approved', now(), 'sub-off-approver', CASE WHEN $5 THEN now() END)
+           VALUES ($1, 'Pat Madeup', $1 || '@example.org', 'Pat', 'Madeup', $2, $3, '2026-10-01', false, $4, 'approved', now(), '${accountId('sub-off-approver')}', CASE WHEN $5 THEN now() END)
            RETURNING id`,
           [sub, String(5900000 + next()), verification, group, asked],
         );
-        await api.pool.query(`INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ($1, 'member', 'invite', 'sub-off-approver', now(), '2026-10-01')`, [sub]);
+        await api.pool.query(`INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ($1, 'member', 'invite', '${accountId('sub-off-approver')}', now(), '2026-10-01')`, [sub]);
         return { token, sub, id: rows[0]!.id };
       };
 
@@ -280,7 +280,7 @@ describe.skipIf(!live).each([
         const sub = (await api.pool.query<{ sub: string }>(`SELECT sub FROM signup_request WHERE id = $1`, [id])).rows[0]!.sub;
         expect(await code(membership().grantAffiliate({ subject: sub }, as('admin')))).toBe('ok');
         expect(await row(id)).toMatchObject({ decision: 'approved', status: 'affiliate' });
-        const lapsed = `sub-off-lapsed-${next()}`;
+        const lapsed = accountId(`sub-off-lapsed-${next()}`);
         await seedAccount(api.pool, { sub: lapsed, status: 'lapsed', check: { localGroup: CHAPTER } });
         expect(await code(membership().grantAffiliate({ subject: lapsed }, as('admin')))).toBe('ok');
       });
@@ -290,7 +290,7 @@ describe.skipIf(!live).each([
         const sub = (await api.pool.query<{ sub: string }>(`SELECT sub FROM signup_request WHERE id = $1`, [id])).rows[0]!.sub;
         expect(await code(membership().grantAffiliate({ subject: sub }, as('webmaster')))).toBe('ok');
         expect(await row(id)).toMatchObject({ decision: 'approved', status: 'affiliate' });
-        expect((await api.pool.query(`SELECT affiliate_granted_by_sub FROM member_account WHERE sub = $1`, [sub])).rows).toEqual([{ affiliate_granted_by_sub: 'sub-off-webmaster' }]);
+        expect((await api.pool.query(`SELECT affiliate_granted_by_sub FROM member_account WHERE sub = $1`, [sub])).rows).toEqual([{ affiliate_granted_by_sub: accountId('sub-off-webmaster') }]);
         // A pending local match with no group reported is granted too, as develop does (fix round 5's S6 refusal is switched on only).
         const unreported = await signUp(`joiner.${next()}`);
         await report(unreported, VerificationOutcome.VERIFIED_LOCAL, { firstNameMatched: true });
@@ -308,12 +308,13 @@ describe.skipIf(!live).each([
 
     // (V), fix round 2: what goes to the verifier is develop's payload, byte for byte (PROFILE-ID: never a first
     // name until the flip), and nothing it reports beyond develop's fields is stored or used.
-    it('sends the verifier develop\'s pending payload, byte for byte: id, number, last name and email, never a first name', async () => {
+    it('sends the verifier develop\'s pending payload and the question\'s id, byte for byte: id, number, last name and email, never a first name', async () => {
       const id = await signUp(`joiner.${next()}`, 'Robin');
       const { pending } = await api.client(MembershipVerifierService).listPendingVerifications({ pageSize: 100 }, as('verifier'));
       const item = pending.find((p) => p.requestId === id);
       expect(item?.firstName).toBe('');
-      const develop = create(PendingVerificationSchema, { requestId: id, membershipNumber: item?.membershipNumber ?? '', lastName: 'Madeup', email: item?.email ?? '' });
+      const develop = create(PendingVerificationSchema, { requestId: id, membershipNumber: item?.membershipNumber ?? '', lastName: 'Madeup', email: item?.email ?? '', checkId: item?.checkId ?? '' });
+      expect(item?.checkId).toMatch(/^[0-9a-f-]{36}$/);
       expect(Buffer.from(toBinary(PendingVerificationSchema, item!)).toString('hex')).toBe(Buffer.from(toBinary(PendingVerificationSchema, develop)).toString('hex'));
       expect(JSON.stringify(pending)).not.toContain('Robin');
       await report(id, VerificationOutcome.NOT_FOUND);

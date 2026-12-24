@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiBusy, ApiNotFound, ApiUnavailable } from '../api/client';
 import { type EditorApi, EditorRefused, NotAllowed, type ProofView, SignInAgain } from '../api/editor';
+import { pdfBytesHeld } from '../pdf-answer';
 import { FINALS_LINKS, PROOF_LINKS, proofStatusLine, refusalWords, runBuildProof, runRemakeFinals, serveProof, warningWords } from './proof';
 
 const EDITION = 'e0000000-0000-4000-8000-000000000001';
@@ -217,6 +218,14 @@ describe('serveProof', () => {
       expect(await res!.text()).toBe('Many people are reading right now. Please try again in a minute.');
     }
     for (const res of held) await res.body!.cancel();
+  });
+
+  it('counts its memory as a signed-in reader\'s, never in the signed-out readers\' share', async () => {
+    const before = pdfBytesHeld();
+    const res = await serveProof(api({ readProof: async () => ({ kind: 'pdf', filename: 'x.pdf', size: 4, body: body() }) }), READER, EDITION, JOB, false);
+    expect(pdfBytesHeld()).toEqual({ all: before.all + 4, signedOut: before.signedOut });
+    await res.body!.cancel();
+    expect(pdfBytesHeld()).toEqual(before);
   });
 
   it('names an odd file by its job', async () => {

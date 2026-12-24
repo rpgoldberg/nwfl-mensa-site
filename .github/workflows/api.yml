@@ -151,12 +151,24 @@ jobs:
           --coverage.thresholds.functions=0 --coverage.thresholds.statements=0
 
       - name: Hand this shard's report to the test job
+        id: report
+        # GitHub's storage fails now and then: the next step tries once more.
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: api-test-shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/shards/
           if-no-files-found: error
           # A re-run of a failed shard replaces its own report.
+          overwrite: true
+          retention-days: 7
+      - name: Hand this shard's report to the test job, once more
+        if: steps.report.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: api-test-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shards/
+          if-no-files-found: error
           overwrite: true
           retention-days: 7
 
@@ -301,9 +313,23 @@ jobs:
             ''|root|0|0:*) echo "::error::the image runs as root"; exit 1 ;;
           esac
 
+      - name: It needs a verified database connection to start
+        # src/db/pool.ts: without PGSSLMODE=verify-full and a CA file it exits 1 and says what it needs.
+        run: |
+          code=0
+          out=$(timeout 60 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges nwfl-mensa-api:ci 2>&1) || code=$?
+          echo "$out" | tail -5
+          [ "$code" = "1" ] || { echo "::error::exit code ${code}, expected 1"; exit 1; }
+          echo "$out" | grep -q 'set PGSSLMODE=verify-full' || { echo "::error::it does not say what it needs"; exit 1; }
+
       - name: It serves on a read-only root filesystem and drains on SIGTERM
         run: |
+          # A throwaway CA certificate: this run reaches no database, but the image starts only with one named.
+          ca="$RUNNER_TEMP/smoke-ca.crt"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=smoke -keyout /dev/null -out "$ca"
+          chmod 0644 "$ca"
           id=$(docker run -d --read-only --cap-drop ALL --security-opt no-new-privileges \
+            -e PGSSLMODE=verify-full -e PGSSLROOTCERT=/etc/smoke-ca.crt -v "$ca:/etc/smoke-ca.crt:ro" \
             -p 127.0.0.1::8081 nwfl-mensa-api:ci)
           # On the way out, pass or fail, say how the container ended before removing it.
           trap 'docker inspect "$id" --format "state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}"; docker logs "$id" 2>&1 | tail -30; docker rm -f "$id" >/dev/null' EXIT

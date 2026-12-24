@@ -1,0 +1,19 @@
+---
+// A save of the officers' picture pages that was not made, or not confirmed (src/lib/editor/picture-page.ts): what, and where to go on.
+import type { NotSaved } from '../lib/editor/picture-page';
+import LookFirst from './LookFirst.astro';
+import PasswordNote from './PasswordNote.astro';
+
+interface Props {
+  what: NotSaved | undefined;
+  /** Where Sign in comes back to. */
+  here: string;
+}
+const { what, here } = Astro.props;
+---
+{what && (
+  <>
+    <p class="notice" role="alert">{what.text} <LookFirst look={what.look} />{what.signIn && <a href={`/sign-in?return=${encodeURIComponent(here)}&again=1`} target="_blank" rel="noopener">Sign in again (opens a new tab)</a>}</p>
+    {what.signIn && <PasswordNote />}
+  </>
+)}

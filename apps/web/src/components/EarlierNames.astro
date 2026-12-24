@@ -1,0 +1,19 @@
+---
+// NAME-HISTORY: the names a member had before, newest first, on their record. Only for a page of the Admin or the
+// Membership Officer: the API sends them to no one else. Nothing when there are none.
+import type { EarlierName } from '../lib/api/membership';
+import { earlierNameLines } from '../lib/member-records';
+
+interface Props {
+  names: readonly EarlierName[] | undefined;
+}
+const lines = earlierNameLines(Astro.props.names);
+---
+{lines.length > 0 && (
+  <div class="earlier-claim">
+    <h3>Earlier names</h3>
+    <ul>
+      {lines.map(({ name, said }) => <li><b>{name}</b><br />{said}</li>)}
+    </ul>
+  </div>
+)}

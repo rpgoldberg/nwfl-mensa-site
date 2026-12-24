@@ -190,11 +190,12 @@ export async function loadLens(db: Query, audience: string, subjects: Subjects, 
         )
       : Promise.resolve({ rows: [] as Array<{ mark_id: string; version_id: string }> }),
   ]);
+  const anchorsOf = Map.groupBy(anchors.rows, (anchor) => anchor.mark_id);
   const rows: MarkRow[] = marks.rows.map((row) => {
     const subject = keyOf(row);
     const mark: MarkRow = { id: row.id, subject, quote: row.quote, category: row.category };
     if (row.field === 'file') {
-      return { ...mark, file: true, anchoredIn: new Set(anchors.rows.filter((anchor) => anchor.mark_id === row.id).map((anchor) => anchor.version_id)) };
+      return { ...mark, file: true, anchoredIn: new Set((anchorsOf.get(row.id) ?? []).map((anchor) => anchor.version_id)) };
     }
     if (row.quote === null) return mark;
     const quote = row.quote;

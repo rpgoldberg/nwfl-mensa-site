@@ -5,6 +5,8 @@
 // Signed in: the name, Your account (the group's enrolees), Officer area (those
 // the officer area admits) and Sign out; below 1200 px wide, in an Account menu (W-LOOK2).
 
+import { personTag } from './person.mjs';
+
 /** @typedef {import('./session.mjs').Session} Session */
 
 /** @type {Record<string, string>} */
@@ -54,6 +56,7 @@ const PERSON_ICON =
  * Sign out, as before) and the narrower screen's Account menu: a native <details>, so it opens with no
  * script, holding the same, the role too. CSS shows one; the other is display: none, so a reader and a
  * screen reader only ever meet one. account-menu.js adds Escape and closing on a tap elsewhere.
+ * data-person: whose unsent text the tab may keep (public/scripts/tab-copies.js).
  *
  * @param {Session | undefined} session
  * @param {{ back: string, signIn: boolean }} opts back: where Sign in returns to;
@@ -72,7 +75,7 @@ export function accountHtml(session, { back, signIn }) {
   const role = roleFor(session);
   const items = [account, officer, signOut].filter(Boolean).map((item) => `<li>${item}</li>`).join('');
   return (
-    '<div class="account" data-account="signed-in">' +
+    `<div class="account" data-account="signed-in" data-person="${personTag(session.sub)}">` +
     `<div class="account__inline"><span class="who"><span class="visually-hidden">Signed in as </span>${name}</span>${account}${officer}${signOut}</div>` +
     `<details class="account__menu" data-account-menu><summary class="hbtn hbtn--stack">${PERSON_ICON}<span class="hbtn__word">Account</span></summary>` +
     '<div class="account__panel">' +

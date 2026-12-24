@@ -40,6 +40,11 @@
 //                          Florida Mensa; membership/local-groups.ts). Unset,
 //                          blank or any other name then refuses to start.
 //                          Off, it is ignored, whatever it says
+//   CHECK_ID_REQUIRED      on or off (default off; unset or empty is off):
+//                          on, a report of the membership check must name the
+//                          question it answers (membership/verifier.ts). On
+//                          only once the membership verification service sends
+//                          check_id. Any other value refuses to start
 //
 // The scope and subject defaults follow the plan's names; the real values come
 // from the Authentik blueprint (I4) and are set here when they differ.
@@ -69,6 +74,8 @@ export interface AuthConfig {
   groupPrefix: string;
   /** OFFICER_VERIFY: on, with the chapter's own local group (CHAPTER_GROUP_NAME); null when off. */
   officerVerify: OfficerVerify | null;
+  /** CHECK_ID_REQUIRED: a report of the membership check must name the question it answers. */
+  checkIdRequired: boolean;
 }
 
 /**
@@ -146,8 +153,8 @@ export function readAuthConfig(env: Env): AuthConfig {
     }
   }
   // OFFICER-VERIFY: switched off, CHAPTER_GROUP_NAME is not read at all (fix round 1: off is as before).
-  const officerVerify = officerVerifyOf(env['OFFICER_VERIFY']) ? { chapterGroup: chapterGroupOf(env['CHAPTER_GROUP_NAME']) } : null;
-  return { clients, edgeClientIds, groupPrefix: parseGroupPrefix(env['SITE_GROUP_PREFIX']), officerVerify };
+  const officerVerify = switchOf(env, 'OFFICER_VERIFY') ? { chapterGroup: chapterGroupOf(env['CHAPTER_GROUP_NAME']) } : null;
+  return { clients, edgeClientIds, groupPrefix: parseGroupPrefix(env['SITE_GROUP_PREFIX']), officerVerify, checkIdRequired: switchOf(env, 'CHECK_ID_REQUIRED') };
 }
 
 /**
@@ -163,17 +170,21 @@ function chapterGroupOf(value: string | undefined): string {
 }
 
 /**
- * OFFICER_VERIFY, read once at startup: on, or off (unset and empty are off, the default, so the change
+ * A switch, read once at startup: on, or off (unset and empty are off, the default, so the change
  * rolls dark). Any other value refuses to start: a typo must never leave an operator believing it is on.
  */
-function officerVerifyOf(value: string | undefined): boolean {
+function switchOf(env: Env, name: 'OFFICER_VERIFY' | 'CHECK_ID_REQUIRED'): boolean {
+  const value = env[name];
   if (value === undefined || value === '' || value === 'off') return false;
   if (value === 'on') return true;
-  throw new Error('OFFICER_VERIFY must be on or off (unset is off)');
+  throw new Error(`${name} must be on or off (unset is off)`);
 }
 
-/** A remote, cached key set per client (jose's defaults: 5 s timeout, 10 min cache, 30 s cooldown). */
-export function toClientConfigs(specs: ClientSpec[], keySet: (url: URL) => JWTVerifyGetKey = (url) => createRemoteJWKSet(url)): ClientConfig[] {
+/** How long after a read an unknown key id cannot cause another one, so tokens with made-up ids never keep us asking. */
+const KEY_SET_COOLDOWN_MS = 30_000;
+
+/** A remote, cached key set per client (otherwise jose's defaults: 5 s timeout, 10 min cache). */
+export function toClientConfigs(specs: ClientSpec[], keySet: (url: URL) => JWTVerifyGetKey = (url) => createRemoteJWKSet(url, { cooldownDuration: KEY_SET_COOLDOWN_MS })): ClientConfig[] {
   return specs.map(({ jwksUrl, ...client }) => ({ ...client, jwks: keySet(new URL(jwksUrl)) }));
 }
 

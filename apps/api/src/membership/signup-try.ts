@@ -15,8 +15,10 @@
 //
 // The owner is told one thing whatever the check said (NOT_CONFIRMED), so
 // nothing here tells them that a number is claimed, or which detail is wrong.
-// An email mismatch and another local group are an approver's to settle: the
-// owner is told nothing, as while the check runs.
+// A person reads the same words whatever the check did not confirm, an email
+// among it. An approver sees the reason and may still settle it
+// (ApproveSignup). Another local group is an approver's alone: the owner is
+// told nothing, as while the check runs.
 // ============================================================================
 import { create } from '@bufbuild/protobuf';
 import { recordAudit } from '../audit/audit.js';
@@ -66,7 +68,7 @@ export async function openSignup(client: Pick<Db, 'query'> | TxClient, sub: stri
 
 /** Whether the check answered and did not confirm the details; chapterGroup is null while OFFICER_VERIFY is off. */
 function notConfirmed(row: OpenSignup, chapterGroup: string | null): boolean {
-  if (row.verification === 'not_found' || row.verification === 'duplicate_claim') return true;
+  if (row.verification === 'not_found' || row.verification === 'duplicate_claim' || row.verification === 'email_mismatch') return true;
   // On the invite route the first name must match too, and no approver may approve without it (local-group.ts).
   return (
     chapterGroup !== null &&

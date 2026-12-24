@@ -3,14 +3,18 @@
 // role address, Add to my calendar (its .ics) and Add to Google Calendar, and what the labels mean. A members event,
 // or one that is not there, is the 404 page.
 import Address from '../../components/Address.astro';
+import EventPicture from '../../components/EventPicture.astro';
 import Icon from '../../components/Icon.astro';
 import StatusChip from '../../components/StatusChip.astro';
 import Unavailable from '../../components/Unavailable.astro';
 import { liveData } from '../../data';
 import Base from '../../layouts/Base.astro';
 import { attempt, markUnavailable } from '../../lib/api/page';
+import { readerFor } from '../../lib/auth/bearer';
+import { runtimeDeps } from '../../lib/auth/flow';
 import { chipStatus, eventIdFromParam, whenText } from '../../lib/calendar';
 import { googleEventUrl } from '../../lib/event-views';
+import { earlierLine } from '../../lib/page-pictures';
 import { publicOrigin } from '../../lib/origin';
 
 const id = eventIdFromParam(Astro.params['id']);
@@ -22,6 +26,8 @@ if (!loaded.ok) markUnavailable(Astro.response);
 const details = loaded.ok ? loaded.value : undefined;
 const event = details?.event;
 const venue = event?.venue;
+// From another day of the same series; the event itself is the public's, its picture the reader's.
+const [picture] = event ? await live.pagePictures('event', readerFor(Astro.locals.session, runtimeDeps()).reader, event.seriesId) : [];
 const paragraphs = (text: string) => text.split(/\n\s*\n/).map((t) => t.trim()).filter(Boolean);
 ---
 <Base path={Astro.url.pathname} title={event?.title ?? 'Event'} description={event ? whenText(event) : 'One event on the calendar.'}>
@@ -43,7 +49,7 @@ const paragraphs = (text: string) => text.split(/\n\s*\n/).map((t) => t.trim()).
         </div>
         {venue?.accessibilityNote && <div><dt>Getting in</dt><dd>{venue.accessibilityNote}</dd></div>}
         {details.contact && venue?.kind !== 'home' && <div><dt>Who to ask</dt><dd><Address class="addr" email={details.contact} /></dd></div>}
-      </dl>
+      </dl>{picture && <EventPicture picture={picture} sizes="(min-width: 44rem) 40rem, calc(100vw - 2rem)" when={earlierLine(event.category, picture.month)} />}
       <p class="btns">
         <a class="button" href={`${event.path}.ics`}><Icon name="add-calendar" />Add to my calendar</a>
         {/* EVENTS2: on an Android phone, where a calendar cannot be subscribed to, this one event still can be added. */}

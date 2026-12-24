@@ -23,7 +23,10 @@ export default defineConfig({
   testDir: 'e2e/redaction',
   forbidOnly: !!process.env['CI'],
   retries: 0,
-  reporter: process.env['CI'] ? [['list'], ['html', { open: 'never' }]] : 'list',
+  // On CI a hang ends here, with its test named, before the job's own limit.
+  globalTimeout: process.env['CI'] ? 3 * 60_000 : 0,
+  // A part's list of what it ran, for scripts/e2e-parts.mjs, where the workflow names a file for it.
+  reporter: process.env['CI'] ? [['list'], ['html', { open: 'never' }], ...(process.env['PLAYWRIGHT_JSON_OUTPUT_FILE'] ? [['json'] as const] : [])] : 'list',
   use: { baseURL: REDACTION.siteUrl, ignoreHTTPSErrors: true },
   webServer: [
     {
@@ -50,6 +53,8 @@ export default defineConfig({
         PENDING_SUBS: ACCOUNTS['enrolee-pending'],
         // W-SIGNUP fix 1: a sign-up an approver rejected (the account removed with it, never checked).
         REJECTED_SUBS: ACCOUNTS['turned-down'],
+        // A picture nobody published, whose address must be a 404.
+        DRAFT_PICTURE: 'yes',
       },
       timeout: 180_000,
       // Lets it stop the API and drop its database.

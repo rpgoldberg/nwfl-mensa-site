@@ -26,7 +26,9 @@ import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, re
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type pg from 'pg';
-import { createPool, type Env } from '../db/pool.js';
+import { notKnown } from '../db/errors.js';
+import { DatabaseSettingsError, createPool, type Env } from '../db/pool.js';
+import { type TxClient, inTransaction } from '../db/tx.js';
 import { RecurrenceError, parseRule } from '../events/recurrence.js';
 import { isoDate } from '../events/zone.js';
 
@@ -232,14 +234,14 @@ export interface SeedSummary {
 
 const or = <T>(value: T | undefined, fallback: T | null = null): T | null => (value === undefined ? fallback : value);
 
-async function audit(client: pg.PoolClient, subjectKind: string, subjectId: string): Promise<void> {
+async function audit(client: TxClient, subjectKind: string, subjectId: string): Promise<void> {
   await client.query(
     `INSERT INTO audit_event (actor_kind, action, subject_kind, subject_id) VALUES ('system', 'seed', $1, $2)`,
     [subjectKind, subjectId],
   );
 }
 
-async function idOf(client: pg.PoolClient, text: string, values: unknown[]): Promise<string | undefined> {
+async function idOf(client: TxClient, text: string, values: unknown[]): Promise<string | undefined> {
   return (await client.query<{ id: string }>(text, values)).rows[0]?.id;
 }
 
@@ -251,9 +253,7 @@ function lookup(map: Map<string, string>, key: Row[string], what: string): strin
 }
 
 export async function applySeed(pool: Pick<pg.Pool, 'connect'>, seed: Seed): Promise<SeedSummary> {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
+  return inTransaction(pool, async (client) => {
     const offices = new Map<string, string>();
     for (const office of seed.offices) {
       const id = (await idOf(
@@ -381,7 +381,6 @@ export async function applySeed(pool: Pick<pg.Pool, 'connect'>, seed: Seed): Pro
             );
       await audit(client, 'event_occurrence', id as string);
     }
-    await client.query('COMMIT');
     return {
       offices: seed.offices.length,
       terms: seed.terms.length,
@@ -389,12 +388,7 @@ export async function applySeed(pool: Pick<pg.Pool, 'connect'>, seed: Seed): Pro
       series: seed.series.length,
       occurrences: seed.occurrences.length,
     };
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally {
-    client.release();
-  }
+  });
 }
 
 /** The command: exit 0 on success, 2 on a usage or file problem, 1 when the database refuses. */
@@ -419,17 +413,24 @@ export async function runSeed(argv: string[], env: Env, say: (line: string) => v
     say(`seed: ${(error as Error).message}`);
     return 2;
   }
-  const pool = createPool(env);
+  let pool: ReturnType<typeof createPool> | undefined;
   try {
+    // Inside the try: refused connection settings end the run like any failure, never as a crash.
+    pool = createPool(env);
     const summary = await applySeed(pool, seed);
     say(`seeded: ${Object.entries(summary).map(([key, value]) => `${key}=${value}`).join(' ')}`);
     return 0;
   } catch (error) {
+    const open = notKnown('seed', error);
+    if (open !== undefined) {
+      say(open);
+      return 1;
+    }
     // The driver's code only: its message can echo the row it refused.
     const code = (error as { code?: unknown }).code;
-    say(`seed failed, nothing applied: ${error instanceof SeedError ? error.message : typeof code === 'string' ? code : 'error'}`);
+    say(`seed failed, nothing applied: ${error instanceof SeedError || error instanceof DatabaseSettingsError ? error.message : typeof code === 'string' ? code : 'error'}`);
     return 1;
   } finally {
-    await pool.end();
+    await pool?.end();
   }
 }

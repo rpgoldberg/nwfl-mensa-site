@@ -18,6 +18,7 @@ import type pg from 'pg';
 import pgLib from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { APP, APP_PW, dockerExec, dropDatabase, freshDatabase, live, migrate, MIGRATOR, MIGRATOR_PW, sqlstate, urlFor, withClient } from '../helpers/pg.js';
+import { numberFor } from '../helpers/standing.js';
 
 const CHECK_VIOLATION = '23514';
 const NOT_IN_PREREQUISITE_STATE = '55000';
@@ -28,8 +29,8 @@ describe.skipIf(!live)('schema after OFFICER-VERIFY (0033)', () => {
 
   const signup = async (sub: string): Promise<string> => {
     const { rows } = await app.query<{ id: string }>(
-      `INSERT INTO signup_request (sub, display_name, email, first_name, last_name, membership_number) VALUES ($1, 'Pat Example', 'pat@example.org', 'Pat', 'Example', '1234567') RETURNING id`,
-      [sub],
+      `INSERT INTO signup_request (sub, display_name, email, first_name, last_name, membership_number) VALUES ($1, 'Pat Example', 'pat@example.org', 'Pat', 'Example', $2) RETURNING id`,
+      [sub, numberFor(sub)],
     );
     return (rows[0] as { id: string }).id;
   };

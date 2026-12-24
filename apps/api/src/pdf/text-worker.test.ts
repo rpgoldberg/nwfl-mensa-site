@@ -52,14 +52,14 @@ describe('the regenerator and the index job', () => {
   /** A database with one queued file that makes no copy: the claim, no targets, the ledger, the finish. */
   const oneFile = (done: boolean) => {
     let claimed = false;
-    const query = (sql: string): Promise<{ rows: unknown[] }> => {
+    const query = (sql: string): Promise<{ rows: unknown[]; command?: string }> => {
       if (sql.includes('pdf_regen_claim')) {
         const rows = claimed ? [] : [{ file_id: 'file-1', claim: 'claim-1', attempts: 1 }];
         claimed = true;
         return Promise.resolve({ rows });
       }
       if (sql.includes('pdf_regen_finish')) return Promise.resolve({ rows: [{ done }] });
-      return Promise.resolve({ rows: [] });
+      return Promise.resolve({ rows: [], command: sql });
     };
     const client = { query, release: () => {} };
     return { query, connect: () => Promise.resolve(client) } as unknown as Db;

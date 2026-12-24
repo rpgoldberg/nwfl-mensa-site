@@ -11,22 +11,32 @@
 //       - any other word holding pdf_original appears only in src/pdf/ or as frozen in PDF_ORIGINAL_SEEN;
 //       - pdf/store is imported (statically, dynamically, by require, or named in any string) only by
 //         the frozen STORE_IMPORTERS, never as a namespace or default import;
+//       - the picture code and src/pdf/ import nothing from each other. Read from each file's own imports: a way over a
+//         third module, such as src/content, is not seen here;
+//       - the picture store's generated code is imported by PICTURE_STORE_CLIENTS alone, which register no service;
 //       - no import() or require() takes anything but a plain string, so no path is built at run time.
 //   (b) the migrations, read as text with nothing blanked: EXECUTE on pdf_original_put, any write on
 //       pdf_original, or membership in nwfl, granted to a role beyond today's; an owner change on
 //       either. A grant built at run time, or one the text misses, fails the catalog test instead.
 //   (c) the protos: no RPC request carries a bytes field, nested or not, but the frozen exemptions;
+//       the store's messages are exempt because this api only sends them, so what the server's own routes register
+//       is of nwfl.mensa.v1 or the health service, and nothing else. However a file is written, the server does not start
+//       with a service that is not on its list (test/grpc/served-services.test.ts);
 //       and every RPC's request tree (each field's name, number, type and label, recursively) matches
 //       the committed snapshot untrusted-pdf.requests.json, so any new RPC or request field is reviewed.
 //   (d) the lift: UNTRUSTED_PDF_READY (src/pdf/untrusted.ts) may be true only when both LIFT_TESTS
 //       exist, each with a real, unskipped test under its pinned title. Then (a), (b) and the bytes
 //       rule are lifted; the snapshot and the catalog are not (a change there is still reviewed).
 // ============================================================================
+import { type ConnectRouter, createConnectRouter } from '@connectrpc/connect';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { PictureStoreService } from '../../src/gen/media/pictures/v1/picture_store_pb.js';
+import { SERVED_SERVICES, apiRoutes } from '../../src/grpc/routes.js';
+import { createStructuredLogger } from '../../src/platform/logger.js';
 import { UNTRUSTED_PDF_READY } from '../../src/pdf/untrusted.js';
 
 const API = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -57,6 +67,14 @@ const REQUEST_BYTES_EXEMPT: ReadonlyMap<string, string> = new Map([
   ['nwfl.mensa.v1.PublishRequest.content_hash', 'the sha256 the publisher saw; the handler compares it with the stored hash (content/workflow.ts)'],
   // EDITOR A3b: the same kind of check on the link list.
   ['nwfl.mensa.v1.ConfirmLinksRequest.links_sha256', 'the sha256 of the link list the reviewer read; the handler compares it with the list as it stands (content/link-gate.ts)'],
+  // Event pictures: the picture store's messages. This api sends them and serves none of them, so they bring no bytes in:
+  // servedProblems and pictureProblems below hold that, and these two entries stand only as long as they do.
+  ['media.pictures.v1.PutPictureRequest.Head.sha256', 'the sha256 of the picture this api sends on to the store; it is the caller here, never the server'],
+  ['media.pictures.v1.PutPictureRequest.chunk', "a picture on its way out to the store, which decodes it in its own process; this api is the caller, never the server, and keeps none of it"],
+  // PictureService: what an officer sends, and what a reader has already.
+  ['nwfl.mensa.v1.AddPictureRequest.Head.sha256', 'the sha256 of the picture being sent; compared with the pictures already in the set, recorded, and passed to the store (pictures/officers.ts)'],
+  ['nwfl.mensa.v1.AddPictureRequest.chunk', 'a picture on its way in: passed on to the store as it comes and never gathered, saved or read here (pictures/upload.ts, store.ts); the picture code cannot reach the parser (pictureProblems)'],
+  ['nwfl.mensa.v1.ReadPictureRequest.known_sha256', 'the sha256 of the copy the reader has; compared with the recorded one (pictures/reader.ts)'],
 ]);
 /** The two tests that lift the gate, pinned HERE (not in untrusted.ts), each with the title one real test must start with. */
 export const LIFT_TESTS = [
@@ -135,6 +153,43 @@ export function sourceProblems(files: ReadonlyArray<{ file: string; source: stri
     }
   }
   return found;
+}
+
+/** The one file that calls the picture store. Frozen. */
+const PICTURE_STORE_CLIENTS: ReadonlySet<string> = new Set(['src/pictures/store.ts']);
+
+/** Where a picture's bytes may be: the picture code, and the generated code of the picture store. */
+const PICTURES = /^src\/(?:pictures\/|gen\/media\/pictures\/)/;
+
+/** Pictures and PDFs share no code: neither side imports the other, so a picture's bytes have no way to the parser. */
+export function pictureProblems(files: ReadonlyArray<{ file: string; source: string }>): string[] {
+  const found: string[] = [];
+  for (const { file, source } of files) {
+    if (!file.startsWith('src/gen/')) {
+      for (const match of source.matchAll(/(['"`])[^'"`\n]*gen\/media\/pictures\/[^'"`\n]*\1/g)) {
+        if (!PICTURE_STORE_CLIENTS.has(file)) found.push(violation(`${file} imports the picture store's code, and only PICTURE_STORE_CLIENTS may`, `${file}:${lineOf(source, match.index)}`));
+      }
+      if (PICTURE_STORE_CLIENTS.has(file)) {
+        for (const match of source.matchAll(/\.(?:service|rpc)\s*\(/g)) found.push(violation(`${file} calls the picture store and registers a service: it is a client only`, `${file}:${lineOf(source, match.index)}`));
+      }
+    }
+    const from = PICTURES.test(file) ? 'pictures' : file.startsWith('src/pdf/') ? 'pdf' : undefined;
+    if (from === undefined) continue;
+    for (const match of source.matchAll(/(['"`])(\.[^'"`\n]*)\1/g)) {
+      const to = target(file, match[2] as string) ?? '';
+      if (from === 'pictures' ? /^src\/pdf(?:\/|$)/.test(to) : PICTURES.test(`${to}/`)) found.push(violation(`${file} names ${to}: the picture code and the PDF code import nothing from each other`, `${file}:${lineOf(source, match.index)}`));
+    }
+  }
+  return found;
+}
+
+/** What a server with these routes answers for: every service must be our own or the health check. */
+export function servedProblems(routes: (router: ConnectRouter) => void): string[] {
+  const router = createConnectRouter();
+  routes(router);
+  return [...new Set(router.handlers.map((handler) => handler.service.typeName))]
+    .filter((name) => !/^nwfl\.mensa\.v1\.\w+$/.test(name) && name !== 'grpc.health.v1.Health')
+    .map((name) => violation(`the api serves ${name}, which is neither ours nor the health check: its requests may carry bytes the exemptions let through`, 'src/grpc/routes.ts'));
 }
 
 // --- (b) the migrations, as text ---------------------------------------------
@@ -337,6 +392,13 @@ function failOn(problems: string[]): void {
 
 const readIfThere = (file: string): string | undefined => (existsSync(path.join(API, file)) ? readFileSync(path.join(API, file), 'utf8') : undefined);
 
+/** The routes the server runs with (src/server.ts), over a database no route asks while it is registered. */
+const OUR_ROUTES = apiRoutes({
+  db: { query: () => Promise.reject(new Error('not asked')) } as never,
+  logger: createStructuredLogger({ sink: () => {} }),
+  readiness: { draining: false, startDraining: () => {}, check: () => Promise.resolve({ ready: true, db: 'ok', draining: false }) },
+});
+
 describe('UNTRUSTED-PDF-GATE', () => {
   it('no untrusted PDF can reach the parser until the engine sidecar and the out-of-child gate re-run exist', () => {
     const lift = liftState(readFileSync(path.join(API, READY_FILE), 'utf8'), readIfThere);
@@ -344,7 +406,8 @@ describe('UNTRUSTED-PDF-GATE', () => {
     const set = descriptors();
     const problems = [...lift.problems];
     if (!lift.lifted) {
-      problems.push(...sourceProblems(readTree('src', isSource)));
+      problems.push(...sourceProblems(readTree('src', isSource)), ...pictureProblems(readTree('src', isSource)));
+      problems.push(...servedProblems(OUR_ROUTES));
       problems.push(...migrationProblems(readTree('migrations', (name) => name.endsWith('.sql'))));
       problems.push(...requestBytes(set));
     }
@@ -391,6 +454,51 @@ describe('UNTRUSTED-PDF-GATE: each check catches what it guards', () => {
       violation('pdf/store is imported whole (a namespace, default, dynamic or require import), which hands out storeOriginal under another name', 'src/content/files.ts:1'),
     ]);
     expect(sourceProblems([{ file: 'src/content/files.ts', source: "import store from '../pdf/store.js';\nconst s = await import('../pdf/store.js');" }])).toHaveLength(2);
+  });
+
+  it('(a) flags an import between the picture code and the PDF code, either way, and no other', () => {
+    expect(
+      pictureProblems([
+        { file: 'src/pictures/upload.ts', source: "import { x } from './store.js';\nimport { readPdf } from '../pdf/store.js';" },
+        { file: 'src/pictures/deep/a.ts', source: "const m = await import('../../pdf/engine.js');" },
+        { file: 'src/gen/media/pictures/v1/picture_store_pb.ts', source: "export * from '../../../../pdf/pages.js';" },
+        { file: 'src/pdf/engine.ts', source: "import { y } from '../pictures/store.js';\nimport z from '../gen/media/pictures/v1/picture_store_pb.js';\nimport { i } from './images.js';" },
+        { file: 'src/content/files.ts', source: "import { a } from '../pdf/store.js';\nimport { b } from '../pictures/set.js';" },
+        { file: 'src/pictures/reader.ts', source: "import { b } from '../content/redact.js';\nconst words = 'a pdf/ in a sentence';" },
+      ]).filter((line) => !line.includes('PICTURE_STORE_CLIENTS')),
+    ).toEqual(
+      [
+        ['src/pictures/upload.ts', 'src/pdf/store', 2],
+        ['src/pictures/deep/a.ts', 'src/pdf/engine', 1],
+        ['src/gen/media/pictures/v1/picture_store_pb.ts', 'src/pdf/pages', 1],
+        ['src/pdf/engine.ts', 'src/pictures/store', 1],
+        ['src/pdf/engine.ts', 'src/gen/media/pictures/v1/picture_store_pb', 2],
+      ].map(([file, to, line]) => violation(`${file} names ${to}: the picture code and the PDF code import nothing from each other`, `${file}:${line}`)),
+    );
+  });
+
+  it('(a) flags any file but its clients that imports the picture store\'s code, whatever it does with it', () => {
+    const file = 'src/grpc/store-server.ts';
+    const source = "import { PictureStoreService } from '../gen/media/pictures/v1/picture_store_pb.js';\nexport const routes = (router) => router.service(PictureStoreService, keepChunks);";
+    expect(pictureProblems([{ file, source }])).toEqual([violation(`${file} imports the picture store's code, and only PICTURE_STORE_CLIENTS may`, `${file}:1`)]);
+    // Its client may import it, and serve nothing.
+    const client = 'src/pictures/store.ts';
+    expect(pictureProblems([{ file: client, source }])).toEqual([violation(`${client} calls the picture store and registers a service: it is a client only`, `${client}:2`)]);
+  });
+
+  it('(c) flags a server that answers for a service that is not ours', () => {
+    expect(servedProblems(OUR_ROUTES)).toEqual([]);
+    const said = (name: string) => violation(`the api serves ${name}, which is neither ours nor the health check: its requests may carry bytes the exemptions let through`, 'src/grpc/routes.ts');
+    expect(
+      servedProblems((router) => {
+        OUR_ROUTES(router);
+        router.service(PictureStoreService, {});
+      }),
+    ).toEqual([said('media.pictures.v1.PictureStoreService')]);
+    // The list the canary and the leak contract sweep is what the routes register, no more and no less.
+    const router = createConnectRouter();
+    OUR_ROUTES(router);
+    expect([...new Set(router.handlers.map((handler) => handler.service.typeName))].sort()).toEqual(SERVED_SERVICES.map((service) => service.typeName).sort());
   });
 
   it('(b) flags grants, writes, memberships and owner changes for any role but today\'s, with nothing blanked', () => {

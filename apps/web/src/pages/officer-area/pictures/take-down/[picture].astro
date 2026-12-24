@@ -1,0 +1,99 @@
+---
+// One picture taken down from the site, at once and for good: the one page that asks, with the reason. Any officer may, for
+// the three reasons about a person; the set's own office (?set=<id>, when they came from it), the Admin and the Webmaster for any.
+// The API decides. Not signed in: sign in first. Not an officer: not found.
+import NotSavedNote from '../../../../components/NotSavedNote.astro';
+import Base from '../../../../layouts/Base.astro';
+import { ApiNotFound } from '../../../../lib/api/client';
+import { EditorRefused, NotAllowed, SignInAgain, editorAdmits, editorApi, editorReader } from '../../../../lib/api/editor';
+import { officerPicturesApi } from '../../../../lib/api/officer-pictures';
+import { signInFirst } from '../../../../lib/api/page';
+import { runtimeDeps } from '../../../../lib/auth/flow';
+import { PICTURE_LINKS } from '../../../../lib/editor/picture-links';
+import { type NotSaved, hadRunOut, openSet } from '../../../../lib/editor/picture-page';
+import { reasonsFor, runsTheSite } from '../../../../lib/editor/picture-removal';
+import { readForm } from '../../../../lib/form';
+import { unconfirmed } from '../../../../lib/not-confirmed';
+
+export const prerender = false;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const id = Astro.params.picture ?? '';
+const asked = Astro.url.searchParams.get('set') ?? '';
+const setId = UUID.test(asked) ? asked : undefined;
+const HERE = PICTURE_LINKS.takeDown(id, setId);
+const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
+const session = Astro.locals.session;
+// A button pressed after the session ended: the page says on the way back that nothing came of it.
+if (!session) return signInFirst(Astro.request.method === 'POST' ? `/sign-in?return=${encodeURIComponent(`${HERE}${setId === undefined ? '?' : '&'}done=not`)}` : SIGN_IN);
+const pictures = officerPicturesApi();
+if (!editorAdmits(session) || !UUID.test(id) || pictures === undefined) return Astro.rewrite('/404');
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+const { reader } = editorReader(session, runtimeDeps());
+/** The set it is in, when this officer's office has it: read, as an address is no right to anything. */
+const theirs = setId === undefined ? undefined : await openSet({ editor: editorApi(), pictures, reader }, session, setId);
+const inTheirs = theirs?.view === 'set' && theirs.version.pictures.some((p) => p.pictureId === id && !p.removed);
+const reasons = reasonsFor(runsTheSite(session) || inTheirs);
+
+let chosen: string | undefined;
+let error: string | undefined;
+let failed: NotSaved | undefined;
+if (Astro.request.method === 'POST') {
+  const read = await readForm(Astro.request, 2 * 1024);
+  if (!read.ok) return new Response(read.status === 413 ? 'Too large.' : 'Send the form.', { status: read.status, headers: read.status === 413 ? { Connection: 'close' } : {} });
+  const reason = reasons.find(({ value }) => value === read.field('reason'))?.value;
+  chosen = reason;
+  if (reason === undefined) {
+    error = 'Say why it is taken down.';
+    Astro.response.status = 400;
+  } else {
+    try {
+      if (!reader) throw new SignInAgain('TakeDownPicture');
+      await pictures.takeDown(reader, id, reason);
+      return Astro.redirect(`${HERE}${setId === undefined ? '?' : '&'}done=1`, 303);
+    } catch (thrown) {
+      const lost = unconfirmed(thrown, setId === undefined ? { href: '/', label: 'Look at the site', note: 'If the picture is still there, press the button again.' } : { href: PICTURE_LINKS.set(setId), label: 'Look at the set', note: 'If the picture is still there, press the button again.' }, 'taken down');
+      if (lost) failed = { status: lost.status, text: lost.notice, look: lost.look };
+      else if (thrown instanceof SignInAgain) failed = { status: 401, text: 'Your sign-in has run out. It was not taken down.', signIn: true };
+      else if (thrown instanceof ApiNotFound) failed = { status: 404, text: 'There is no such picture that you can take down. It may be gone already.' };
+      else if (thrown instanceof NotAllowed) failed = { status: 403, text: 'You cannot take this picture down. Write to the Webmaster.' };
+      else if (thrown instanceof EditorRefused) failed = { status: 400, text: `It was not taken down: ${thrown.reason}` };
+      else failed = { status: 503, text: 'It was not taken down: the site could not reach its records just now. Try again in a few minutes.' };
+      Astro.response.status = failed.status;
+    }
+  }
+}
+const done = Astro.request.method === 'GET' && Astro.url.searchParams.get('done') === '1';
+---
+<Base path={HERE} title={done ? 'Taken down' : 'Take this picture down?'} description="Take one event picture off the site for good.">
+  <h1>{done ? 'Taken down' : 'Take this picture down?'}</h1>
+  {done && <p class="notice" role="status">It is taken down. Nobody sees it any more. Copies that people saved themselves stay with them.</p>}
+  {!done && (
+    <>
+      <NotSavedNote what={failed} here={HERE} />
+      {!failed && Astro.url.searchParams.get('done') === 'not' && <p class="notice" role="status">{hadRunOut('it was not taken down')}</p>}
+      <img class="ask__shot" src={inTheirs && setId ? PICTURE_LINKS.copy(setId, id, '512') : `/pictures/${id}/512`} alt="The one you are about to take down" />
+      <p>It goes from the site at once, for everybody.</p>
+      <p><b>This cannot be undone. To put it back, upload it again.</b></p>
+      <form method="post" action={HERE} class="rule-form editor-form" novalidate>
+        <fieldset aria-describedby={error ? 'reason-error' : undefined}>
+          <legend>Why?</legend>
+          {error && <p class="error" id="reason-error" role="alert">Problem: {error}</p>}
+          {reasons.map(({ value, label }) => (
+            <div class="choice">
+              <input type="radio" id={`reason-${value}`} name="reason" value={value} checked={chosen === value} />
+              <label for={`reason-${value}`}>{label}</label>
+            </div>
+          ))}
+        </fieldset>
+        <div class="btns">
+          <button class="button button--wide" type="submit">Take it down for good</button>
+          <a class="button button--secondary button--wide" href={setId === undefined ? '/' : PICTURE_LINKS.set(setId)}>No, leave it</a>
+        </div>
+      </form>
+    </>
+  )}
+  {setId !== undefined && <p><a href={PICTURE_LINKS.set(setId)}>Back to the set</a></p>}
+  <p><a href={PICTURE_LINKS.list}>Event pictures</a></p>
+</Base>

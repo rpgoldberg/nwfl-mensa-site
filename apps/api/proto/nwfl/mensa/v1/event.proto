@@ -195,10 +195,17 @@ message SaveSeriesRequest {
   // Present: switch the series on or off. Absent: keep it as it is (a new
   // series is active).
   optional bool active = 2;
+  // For a new one only: the id it gets, a version 4 UUID made by the page that
+  // holds the form. Sent again with the same id, nothing is written and the
+  // answer is what is stored (already). An id in use that is not the caller's
+  // own is FAILED_PRECONDITION. Empty: the database gives one.
+  string new_id = 3;
 }
 
 message SaveSeriesResponse {
   EventSeries series = 1;
+  // The id of new_id was used by this caller before: nothing was written now.
+  bool already = 2;
 }
 
 message SaveOccurrenceRequest {
@@ -208,10 +215,17 @@ message SaveOccurrenceRequest {
   // venue_id must be empty. Without it, an empty venue_id on the first change
   // of a series date keeps the series' default venue (EDITOR E6).
   bool venue_decided_later = 2;
+  // For a new one only: the id it gets, a version 4 UUID made by the page that
+  // holds the form. Sent again with the same id, nothing is written and the
+  // answer is what is stored (already). An id in use that is not the caller's
+  // own is FAILED_PRECONDITION. Empty: the database gives one.
+  string new_id = 3;
 }
 
 message SaveOccurrenceResponse {
   EventOccurrence occurrence = 1;
+  // The id of new_id was used by this caller before: nothing was written now.
+  bool already = 2;
 }
 
 message SaveVenueRequest {

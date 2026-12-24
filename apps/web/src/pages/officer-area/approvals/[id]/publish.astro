@@ -9,6 +9,7 @@
 // Not signed in: sign in first. Not an officer, the Admin or the Webmaster, an id that is not one, or no
 // such item: the plain not-found page.
 import ItemHeader from '../../../../components/ItemHeader.astro';
+import LookFirst from '../../../../components/LookFirst.astro';
 import PasswordNote from '../../../../components/PasswordNote.astro';
 import Unavailable from '../../../../components/Unavailable.astro';
 import Base from '../../../../layouts/Base.astro';
@@ -84,7 +85,7 @@ const errors = outcome?.errors ?? {};
     </>
   )}
   {problem === 'unavailable' && <Unavailable what="This piece" />}
-  {outcome?.notice && !outcome.signIn && <p class="notice" role="alert">{outcome.notice}</p>}
+  {outcome?.notice && !outcome.signIn && <p class="notice" role="alert">{outcome.notice} <LookFirst look={outcome.look} /></p>}
   {outcome?.frozen && <p class="notice" role="note">This piece is for {outcome.frozen}, which is now frozen for print. <a href={`${REVIEW_LINKS.review(id)}#send-back`}>Send it back</a> so the author can pick another edition.</p>}
   {errors['republish'] && (
     <>

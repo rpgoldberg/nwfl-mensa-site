@@ -31,7 +31,11 @@ export type TextField =
   // NEWS-RENDER R3a: the period of the Treasurer's report or the membership figures.
   | 'period'
   // NEWS-RENDER R5b-2: a sign-off's send-back note (A26 S4).
-  | 'signoffNote';
+  | 'signoffNote'
+  // Event pictures.
+  | 'caption'
+  | 'altText'
+  | 'credit';
 
 const NAMES: Record<TextField, string> = {
   title: 'The title',
@@ -48,6 +52,9 @@ const NAMES: Record<TextField, string> = {
   venuePhone: 'The venue phone',
   period: 'The period',
   signoffNote: 'The note',
+  caption: 'The caption',
+  altText: 'The description of the picture',
+  credit: 'The name of who took it',
 };
 
 /** The fields of several lines: their message names the line. */

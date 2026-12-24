@@ -135,10 +135,10 @@ describe.skipIf(!live)('schema after PROFILE-ID (0028)', () => {
       sqlstate(app, `UPDATE signup_request SET first_name = $2, last_name = $3 WHERE id = $1`, [id, first, last]);
 
     it('change on an approved sign-up, the member\'s profile', async () => {
-      const id = await signup('p-approved');
+      const id = await signup('p-approved', '1234560');
       await decide(id, 'approved');
       expect(await rename(id, 'Patricia', 'Example-Smith')).toBe('ok');
-      expect(await typed(id)).toEqual({ first_name: 'Patricia', last_name: 'Example-Smith', membership_number: '1234567' });
+      expect(await typed(id)).toEqual({ first_name: 'Patricia', last_name: 'Example-Smith', membership_number: '1234560' });
     });
 
     it('stay as typed on a pending, a rejected and a reopened sign-up', async () => {

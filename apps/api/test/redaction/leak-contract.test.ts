@@ -45,10 +45,14 @@ import {
   RedactionCategory,
   RedactionPolicyService,
 } from '../../src/gen/nwfl/mensa/v1/redaction_pb.js';
+import { PicturePlace, PictureSize } from '../../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { SERVED_SERVICES } from '../../src/grpc/routes.js';
-import { type Api, MEMBER, OFFICER, as, dump, insertId, startApi } from '../helpers/api.js';
+import { MembershipService } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
+import { MembershipVerifierService, VerificationOutcome } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
+import { type Api, MEMBER, OFFICER, PEOPLE, as, dump, insertId, seenOf, startApi } from '../helpers/api.js';
 import { paragraph, publishItem, text } from '../helpers/content.js';
 import { live, url, withClient } from '../helpers/pg.js';
+import { seedAccount } from '../helpers/standing.js';
 import { type Redact, drain } from '../../src/pdf/regenerate.js';
 import { redactPdf } from '../../src/pdf/redact.js';
 import { textReply } from '../../src/pdf/gate-text.js';
@@ -74,6 +78,9 @@ const RANGE = { from: { year: 2026, month: 11, day: 1 }, to: { year: 2026, month
 const AGENT = as('agent-token');
 /** LINKS L4: links on the public PDF, in every copy of it: one plain, and two whose targets hold marked canaries. */
 const LINK = { plain: 'leaklinkplainqqqqqqqqqqqqq', phone: 'leaklinkphoneqqqqqqqqqqqqq', name: 'leaklinknameqqqqqqqqqqqqqq' };
+
+/** A member who changed their name after the check, on a database of its own (the last test). */
+const RENAMED = { sub: 'sub-leak-renamed', token: 'leak-renamed-token' };
 
 type Requests = Record<string, () => Array<MessageInitShape<DescMessage>>>;
 
@@ -139,7 +146,7 @@ describe.skipIf(!live)('the redaction leak contract', () => {
       GetSignupRequest: () => [{ requestId: '6a1f0c8e-0000-4000-8000-0000000000aa' }],
       ListMembers: () => [{}],
       // MEMBERS-PAGE: one member by id; this database's one member (startApi's sub-member), by the API's id for it.
-      GetMember: () => [{ id: createHash('sha256').update('nwfl-member:sub-member', 'utf8').digest('hex') }],
+      GetMember: () => ['sub-member', RENAMED.sub].map((sub) => ({ id: createHash('sha256').update(`nwfl-member:${sub}`, 'utf8').digest('hex') })),
       ListRejectedSignups: () => [{}],
       // PROFILE-ERASE: the Admin's decided sign-ups.
       ListSignupRecords: () => [{}],
@@ -162,6 +169,14 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     'nwfl.mensa.v1.ApprovalRuleService': {
       GetApprovalRules: () => [{}],
       ListApprovalRuleChanges: () => [{}],
+    },
+    'nwfl.mensa.v1.PictureService': {
+      GetPictureRule: () => [{}],
+      // No picture here: test/pictures/pictures.test.ts holds their own canaries, with a store.
+      GetPictureSet: () => [{ itemId: '00000000-0000-4000-8000-00000000abcd' }],
+      PreviewPicture: () => [{ pictureId: '00000000-0000-4000-8000-00000000abcd', size: PictureSize.WEBP_512 }],
+      GetPlacedPicture: () => [{ place: PicturePlace.HOME }],
+      ReadPicture: () => [{ pictureId: '00000000-0000-4000-8000-00000000abcd', size: PictureSize.WEBP_512 }],
     },
     'nwfl.mensa.v1.RedactionPolicyService': {
       GetRedactionPolicy: () => [{}],
@@ -242,6 +257,8 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     'MembershipService.SubmitSignup',
     'MembershipService.ApproveSignup',
     'MembershipService.RejectSignup',
+    // Takes a late answer off the approvers' list; its answer is empty.
+    'MembershipService.MarkLateCheckSeen',
     'MembershipService.RemoveMember',
     'MembershipService.ConfirmMember',
     'MembershipService.GrantAffiliate',
@@ -252,6 +269,7 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     'MembershipService.UpdateMyProfile',
     // PROFILE-ERASE: the Admin's erasure (two counts back) and number correction (an empty answer); no content.
     'MembershipService.EraseSignup',
+    'MembershipService.GiveOfficerToolsBack',
     'MembershipService.CorrectMembershipNumber',
     'MembershipVerifierService.ReportVerification',
     // L-ITEM: the link checker's verdicts; its answer is counts and the addresses it sent, no content.
@@ -263,6 +281,13 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     'RedactionPolicyService.ApproveMarkRemoval',
     // SOLO-APPROVE: the Admin's switch; it carries a rule and a reason, no content.
     'ApprovalRuleService.SetApprovalRule',
+    // Event pictures: the Admin's switch; two fixed words, no content.
+    'PictureService.SetPictureRule',
+    // The officers' own words, back to the officer who wrote them; read through the lens (test/pictures/pictures.test.ts).
+    'PictureService.AddPicture',
+    'PictureService.SavePictureSet',
+    // Its answer is empty; that no word of the picture is in its errors or the log either: test/pictures/pictures.test.ts.
+    'PictureService.TakeDownPicture',
   ]);
   const rpcName = (method: DescMethod): string => `${method.parent.name}.${method.name}`;
   const allMethods = (): DescMethod[] => SERVED_SERVICES.flatMap((service) => service.methods);
@@ -286,10 +311,10 @@ describe.skipIf(!live)('the redaction leak contract', () => {
   };
 
   /** Every read (or those of one service), every request: the serialized responses and the errors, by RPC. */
-  async function sweep(options: { headers?: Record<string, string> }, only?: string): Promise<Map<string, Buffer>> {
+  async function sweep(options: { headers?: Record<string, string> }, only?: string, from: Api = api): Promise<Map<string, Buffer>> {
     const out = new Map<string, Buffer>();
     for (const method of readMethods().filter((m) => only === undefined || m.parent.typeName === only)) {
-      const client = api.client(method.parent) as unknown as Record<string, (request: unknown, options: unknown) => Promise<unknown>>;
+      const client = from.client(method.parent) as unknown as Record<string, (request: unknown, options: unknown) => Promise<unknown>>;
       const call = client[method.localName] as (request: unknown, options: unknown) => Promise<unknown>;
       const parts: Buffer[] = [];
       for (const request of reads[method.parent.typeName]?.[method.name]?.() ?? []) {
@@ -641,4 +666,51 @@ describe.skipIf(!live)('the redaction leak contract', () => {
     const exported = await api.client(NewsletterService).exportEdition({ editionId: ids['edition'] as string, audience: Audience.PUBLIC }, AGENT);
     expect(exported.contentJson).toContain(`(contact ${ALIAS})`);
   });
+
+  // The answers about sign-ups, filled: the other tests' database has none. The officer check is on, so all of them are given.
+  it('gives a sign-up\'s earlier name, its late answer and the email of an earlier claim to those they are for, and to no one else', async () => {
+    const M = { earlier: canary('Earlier'), late: canary('late'), claimEmail: canary('claim'), typed: canary('Typed') };
+    const people = await startApi('nwfl_leak_people', { officerVerify: true });
+    try {
+      const CHAPTER = 'Northwest Florida Mensa';
+      for (const sub of ['sub-admin', 'sub-approver', 'sub-leak-approver']) await seedAccount(people.pool, { sub, check: { localGroup: CHAPTER } });
+      PEOPLE['leak-approver-token'] = { client: 'site', subject: 'sub-leak-approver', groups: ['nwfl-members', 'nwfl-membership-approvers'], scopes: [] };
+      const membership = people.client(MembershipService);
+      const verifier = people.client(MembershipVerifierService);
+      const signUp = async (token: string, subject: string, firstName: string, email: string, number: string) => {
+        PEOPLE[token] = { client: 'site', subject, groups: ['nwfl-users'], scopes: [], name: 'Signin Sample', email };
+        return (await membership.submitSignup({ firstName, lastName: 'Sample', membershipNumber: number }, as(token))).requestId;
+      };
+      const approver = as('approver-token');
+      const first = await signUp(RENAMED.token, RENAMED.sub, M.earlier, `${M.claimEmail}@example.org`, '440001');
+      await verifier.reportVerification({ requestId: first, outcome: VerificationOutcome.VERIFIED_LOCAL, localGroup: CHAPTER, firstNameMatched: true }, as('verifier-token'));
+      await membership.approveSignup({ requestId: first }, approver);
+      await membership.updateMyProfile({ firstName: 'Plain', lastName: 'Sample' }, as(RENAMED.token));
+      const second = await signUp('leak-second-token', 'sub-leak-second', M.typed, 'second@example.org', '440001');
+      await verifier.reportVerification({ requestId: second, outcome: VerificationOutcome.DUPLICATE_CLAIM, conflictingRequestId: first }, as('verifier-token'));
+      const third = await signUp('leak-third-token', 'sub-leak-third', 'Tess', 'third@example.org', '440003');
+      await people.pool.query(`UPDATE signup_request SET created_at = created_at - interval '25 hours' WHERE id = $1`, [third]);
+      await membership.approveSignup({ requestId: third, confirmedWarning: true, seen: await seenOf(people, third) }, approver);
+      await verifier.reportVerification({ requestId: third, outcome: VerificationOutcome.VERIFIED_OTHER_GROUP, localGroup: `${M.late} Mensa` }, as('verifier-token'));
+
+      const got = async (options: { headers?: Record<string, string> }) => found(await sweep(options, MembershipService.typeName, people), M);
+      const queue = 'MembershipService.ListSignupRequests';
+      const members = ['MembershipService.ListMembers', 'MembershipService.GetMember'];
+      const records = 'MembershipService.ListSignupRecords';
+      expect(await got({})).toEqual({});
+      expect(await got(MEMBER)).toEqual({});
+      expect(await got(OFFICER)).toEqual({});
+      // Their own: what they typed, never a later answer about them, nor that an earlier name is kept.
+      expect(await got(as(RENAMED.token))).toEqual({});
+      expect(await got(as('leak-third-token'))).toEqual({});
+      // An approver: the queue whole, but for the earlier name.
+      expect(await got(as('leak-approver-token'))).toEqual({ late: [queue], claimEmail: [queue, ...members], typed: [queue] });
+      // The Membership Officer and the Admin: that too, on the queue and on the member; the records are the Admin's alone.
+      expect(await got(approver)).toEqual({ earlier: [queue, 'MembershipService.GetMember'], late: [queue], claimEmail: [queue, ...members], typed: [queue] });
+      expect(await got(as('admin-token'))).toEqual({ earlier: [queue, 'MembershipService.GetMember', records], late: [queue], claimEmail: [queue, ...members, records], typed: [queue] });
+    } finally {
+      for (const token of Object.keys(PEOPLE).filter((t) => t.startsWith('leak-'))) delete PEOPLE[token];
+      await people.close();
+    }
+  }, 60_000);
 });
