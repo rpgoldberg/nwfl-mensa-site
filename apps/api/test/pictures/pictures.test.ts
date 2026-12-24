@@ -962,6 +962,24 @@ describe.skipIf(!live)('PictureService: pictures', () => {
       expect(await count(`picture WHERE id = $1 AND store_erased_at IS NULL`, id)).toBe(1);
     });
 
+    it('says no word of the picture, nor who took it down, in its answers, its refusals or the log', async () => {
+      const words = { caption: 'Zebrafish at the bay', altText: 'Quokkas around a long table', credit: 'Robin Madeup' };
+      const { id } = await shown({ ...words, rights: PictureRights.AGREED });
+      expect((await api.pool.query(`SELECT caption, alt_text AS "altText", credit FROM picture_entry WHERE picture_id = $1`, [id])).rows).toEqual([words]);
+      const from = api.logs.length;
+      instead = { delete: () => Promise.reject(new StoreError('UNAVAILABLE', false)) };
+      const said: string[] = [];
+      for (const [who, reason] of [[NOBODY, REASON.ASKED], [MEMBER, REASON.ASKED], [OFFICER, REASON.ASKED], [TREASURER, REASON.OTHER], [PUB, REASON.UNSPECIFIED]] as const) {
+        const { rawMessage, details } = await refusal(down(id, who, reason));
+        said.push(rawMessage, dump(details));
+      }
+      said.push(dump(await down(id)), dump(await down(id, ADMIN)));
+      const logged = () => api.logs.slice(from);
+      await vi.waitFor(() => expect(logged().some((line) => line['msg'] === 'a removed picture is still in the store')).toBe(true));
+      expect(logged().filter((line) => String(line['rpc']).endsWith('/TakeDownPicture'))).toHaveLength(7);
+      for (const word of [...Object.values(words), 'sub-pub', 'sub-treasurer']) expect(said.join('\n') + dump(logged())).not.toContain(word);
+    });
+
     it('does not keep the officer waiting for the store', async () => {
       const { id } = await shown();
       let open = (): void => {};
