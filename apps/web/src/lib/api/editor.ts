@@ -676,13 +676,15 @@ export interface EditorApi {
   /**
    * No states: drafts and ready ones (by the working version); published and withdrawn: items in that state (E3).
    * `versionStatuses` (E4): by the working version's status, draft, ready or cleared; then states are not read.
+   * A piece of a kind the site does not know is left out, and counted; so too in officerList.
    */
-  listWorkingItems(as: Reader, filter?: { states?: readonly StateName[]; officeId?: string; editionId?: string; versionStatuses?: readonly ('draft' | 'ready' | 'cleared')[] }): Promise<EditorItem[]>;
+  listWorkingItems(as: Reader, filter?: { states?: readonly StateName[]; officeId?: string; editionId?: string; versionStatuses?: readonly ('draft' | 'ready' | 'cleared')[] }): Promise<Pick<OfficerList, 'items' | 'leftOut'>>;
   /**
    * ARCH-SCALE: one page of one of the officers' lists (src/lib/editor/lists.ts), of the offices the person may write for.
    * From an API that does not know the lists, the whole list on one page, of every office.
    */
   officerList(as: Reader, list: ListName, page: number): Promise<OfficerList>;
+  /** One of a kind the site does not know is not found. */
   getWorkingItem(as: Reader, itemId: string): Promise<EditorItem>;
   /** Oldest first, as the API gives it. */
   listItemHistory(as: Reader, itemId: string): Promise<HistoryStep[]>;
@@ -886,6 +888,12 @@ function linkOf(link: ItemLink): PieceLink {
     accepted: link.accepted,
   };
 }
+
+/**
+ * Whether a piece is of a kind that came to the API after this site was built: the API is released first, so that is no
+ * fault. A list goes on without it, and by its address it is not found. A piece with no kind at all is a fault.
+ */
+const isLater = (item: ContentItem): boolean => item.kind !== ContentKind.UNSPECIFIED && !Object.values(KINDS).includes(item.kind);
 
 function itemOf(item: ContentItem | undefined): EditorItem {
   if (item === undefined) throw new ConnectError('no item in the answer', Code.DataLoss);
@@ -1129,6 +1137,14 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
     }
   };
 
+  /** The pieces of each answer of a list, without those of a later kind, which are counted, here and in the log. */
+  const known = (rpc: string, ...answers: { items: ContentItem[] }[]): { read: EditorItem[][]; leftOut: number } => {
+    const read = answers.map(({ items }) => items.filter((item) => !isLater(item)).map(itemOf));
+    const leftOut = answers.reduce((sum, { items }, i) => sum + items.length - read[i]!.length, 0);
+    if (leftOut > 0) log(JSON.stringify({ level: 'warn', msg: 'pieces of a kind the site does not know were left out', rpc, count: leftOut }));
+    return { read, leftOut };
+  };
+
   /** A call that may make something new: AlreadyMade when its form made it before (new_id). */
   const once = async <T extends EditorItem | EventOccurrence | EventSeries>(rpc: string, as: Reader, run: (options: { headers: { authorization: string } }) => Promise<{ made: T; already: boolean }>): Promise<T> => {
     const { made, already } = await call(rpc, as, run);
@@ -1236,29 +1252,43 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
       ),
     withdraw: (as, itemId) => call('Withdraw', as, async (o) => itemOf((await content.withdraw({ itemId }, o)).item), itemId),
     listWorkingItems: (as, filter = {}) =>
-      call('ListWorkingItems', as, async (o) =>
-        (
-          await content.listWorkingItems(
-            {
-              states: (filter.states ?? []).map((s) => STATES[s]),
-              officeId: filter.officeId ?? '',
-              editionId: filter.editionId ?? '',
-              versionStatuses: (filter.versionStatuses ?? []).map((s) => STATUSES[s]),
-            },
-            o,
-          )
-        ).items.map(itemOf),
-      ),
+      call('ListWorkingItems', as, async (o) => {
+        const answer = await content.listWorkingItems(
+          {
+            states: (filter.states ?? []).map((s) => STATES[s]),
+            officeId: filter.officeId ?? '',
+            editionId: filter.editionId ?? '',
+            versionStatuses: (filter.versionStatuses ?? []).map((s) => STATUSES[s]),
+          },
+          o,
+        );
+        const { read, leftOut } = known('ListWorkingItems', answer);
+        return { items: read[0]!, leftOut };
+      }),
     officerList: (as, list, page) =>
       call('OfficerList', as, async (o) => {
         const asked = list === 'issues' ? WorkingItemList.ISSUES : WorkingItemList.NEWS;
         const answer = await content.listWorkingItems({ list: asked, mine: true, pageSize: LIST_PAGE, page }, o);
-        if (answer.list === asked) return { items: answer.items.map(itemOf), total: answer.total, pages: pagesOf(answer.total) };
+        if (answer.list === asked) {
+          const { read, leftOut } = known('OfficerList', answer);
+          return { items: read[0]!, total: answer.total, pages: pagesOf(answer.total), leftOut };
+        }
         // An API from before the lists read none of that, and gave the items being written.
         const published = await content.listWorkingItems({ states: [ItemState.PUBLISHED, ItemState.WITHDRAWN] }, o);
-        return bothInOne(list, answer.items.map(itemOf), published.items.map(itemOf));
+        const { read, leftOut } = known('OfficerList', answer, published);
+        return { ...bothInOne(list, read[0]!, read[1]!), leftOut };
       }),
-    getWorkingItem: (as, itemId) => call('GetWorkingItem', as, async (o) => itemOf((await content.getWorkingItem({ itemId }, o)).item), itemId),
+    getWorkingItem: (as, itemId) =>
+      call(
+        'GetWorkingItem',
+        as,
+        async (o) => {
+          const { item } = await content.getWorkingItem({ itemId }, o);
+          if (item !== undefined && isLater(item)) throw new ConnectError('of a kind the site does not know', Code.NotFound);
+          return itemOf(item);
+        },
+        itemId,
+      ),
     listItemHistory: (as, itemId) => call('ListItemHistory', as, async (o) => (await content.listItemHistory({ itemId }, o)).entries.map(stepOf), itemId),
     previewWorkingItem: (as, itemId) =>
       call(

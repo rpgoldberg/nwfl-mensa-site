@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EditorItem } from '../api/editor';
-import { LIST_PAGE, askedList, bothInOne, isLoadedIssue, listHref, pagesOf } from './lists';
+import { LIST_PAGE, askedList, bothInOne, isLoadedIssue, leftOutText, listHref, pagesOf } from './lists';
 
 const item = (id: string, more: Partial<EditorItem> = {}): EditorItem => ({ id, slug: id, kind: 'announcement', officeId: 'o1', state: 'published', ...more });
 const issue = (period: string, more: Partial<EditorItem> = {}) => item(`i-${period}`, { slug: `pensa-mensa-${period}`, kind: 'document', ...more });
@@ -49,5 +49,11 @@ describe('the lists from an API that has none (its two older reads)', () => {
     const { items, total, pages } = bothInOne('issues', writing, published);
     expect(items.map((i) => i.slug)).toEqual(['pensa-mensa-2021-01', 'pensa-mensa-2020-05', 'pensa-mensa-2018-01']);
     expect([total, pages]).toEqual([3, 1]);
+  });
+});
+
+describe('the pieces of a kind the page cannot show', () => {
+  it('are said in one line, by their number', () => {
+    expect([0, 1, 2].map(leftOutText)).toEqual([undefined, '1 piece of a kind this page cannot show yet.', '2 pieces of a kind this page cannot show yet.']);
   });
 });

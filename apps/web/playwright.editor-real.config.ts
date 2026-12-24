@@ -50,6 +50,8 @@ export default defineConfig({
         IDP_CA_FILE: tls.caFile,
         // A member reads the members passage; the officers need no member account.
         MEMBER_SUBS: ACCOUNTS.member,
+        // A picture set in draft: the lists of a site that knows no picture sets go on without it.
+        DRAFT_PICTURE: 'yes',
       },
       timeout: 180_000,
       gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },
