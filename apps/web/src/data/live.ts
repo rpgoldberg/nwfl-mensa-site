@@ -29,7 +29,7 @@ import { type Timestamp, timestampDate } from '@bufbuild/protobuf/wkt';
 import { type ContentItem, ContentKind, FileAudience, FileRole, ItemState, ItemVisibility, type StoredFile } from '../gen/nwfl/mensa/v1/content_pb.js';
 import { Area, EventCategory, type EventOccurrence, EventVisibility, OccurrenceStatus, type Venue, VenueKind } from '../gen/nwfl/mensa/v1/event_pb.js';
 import { TermStatus } from '../gen/nwfl/mensa/v1/roster_pb.js';
-import { ApiNotFound, type ApiReads, ApiTokenRefused, ApiUnavailable, type FileRead, type LinkRead, type Reader, type SearchRead, type Years, sendable } from '../lib/api/client';
+import { ApiNotFound, type ApiReads, ApiTokenRefused, ApiUnavailable, type FileRead, type LinkRead, type PictureOptions, type PictureRead, type PictureSizeName, type Reader, type SearchRead, type Years, sendable } from '../lib/api/client';
 import { type CalendarEvent, type CalendarVenue, type EventCategoryName, type EventStatus, centralParts, eventPath, todayCentral } from '../lib/calendar';
 import { type View, documentHtml, hasMembers, hasRedacted, withheldHtml } from '../lib/document';
 import { LINK_ID } from '../lib/out';
@@ -150,6 +150,8 @@ export interface LiveData {
    * decides which index answers; nothing here reads, keeps or filters the text. `page` is 1-based.
    */
   search(query: string, page: number, as?: Reader): Promise<SearchAnswer>;
+  /** An event picture's copy, as the API answers for this reader (src/lib/pictures.ts asks again as a visitor when their token is refused). */
+  picture(id: string, size: PictureSizeName, as: Reader | undefined, options: PictureOptions): Promise<PictureRead>;
 }
 
 /** search()'s answer: the API's, marked tokenRefused when the API refused the reader's token and the public's answer is given instead (as news()). */
@@ -569,5 +571,7 @@ export function liveData(reads: ApiReads, { membersTeasers = false }: LiveOption
         return { ...(await reads.search(query, page)), tokenRefused: true };
       }
     },
+
+    picture: (id, size, given, options) => reads.readPicture(id, size, withEnroleeClaim(sendable(given)), options),
   };
 }

@@ -46,6 +46,8 @@ describe('routeClass', () => {
     ['/calendar.ics', 'calendar-feed'],
     ['/events.ics', 'calendar-feed'],
     [`/documents/${U}.pdf`, 'document'],
+    [`/pictures/${U}/1024`, 'picture'],
+    ['/pictures', 'other'],
     [`/read/${U}`, 'read'],
     ['/out/abcdefghijklmnopqrstuvwxyz', 'out'],
     ['/sign-in', 'sign-in'],

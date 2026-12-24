@@ -163,6 +163,17 @@ const SHARED = [
   /^\/(fonts|icons|licences|scripts)\/[\w-][\w.-]*$/,
 ];
 
+/** A picture's address (src/pages/pictures), as it is written on the pages. */
+const PICTURE = /^\/pictures\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/(?:512|1024|1600|1024-jpeg)$/;
+
+/**
+ * Whether this answer is a picture for everyone, whole or unchanged, by its handler's own word. It says nothing of its
+ * reader, so a signed-in reader's browser keeps it a minute too, and does not fetch it anew on every page.
+ *
+ * @param {{ path: string, status: number, setsCookie: boolean, handler?: string | number | string[] | undefined }} r
+ */
+const isPublicPicture = (r) => PICTURE.test(r.path) && (r.status === 200 || r.status === 304) && !r.setsCookie && r.handler === PRIVATE_CACHE;
+
 /**
  * The Cache-Control for one response. What no cookie changes is public,
  * briefly; anything else, every page, is private, as briefly (CACHEPREF); a
@@ -174,12 +185,14 @@ const SHARED = [
  * The leaving page (LINKS L4) depends on the reader's cookie and token, so every
  * answer under it, the 301 of a trailing slash too, is private. So is every answer
  * of the machine route (MACHINE-ROUTE): it is a caller's own, by its token.
+ * One answer to a session cookie is kept, by the reader's own browser: a picture for everyone (isPublicPicture).
  *
  * @param {{ path: string, served?: ReadonlyArray<string | undefined>, cookieHeader: string | undefined, status: number, setsCookie: boolean, handler?: string | number | string[] | undefined }} r
  *   served: the other forms of the path the handler may serve it as (decoded, or as the request
  *   target wrote it); handler: the Cache-Control the handler set, if any
  */
 export function cacheControl(r) {
+  if (isPublicPicture(r)) return PRIVATE_CACHE;
   const handlerPrivate = r.handler !== undefined && /(^|,)\s*private\s*(,|$)/i.test(String(r.handler));
   const machine = [r.path, ...(r.served ?? [])].some(isMachinePath);
   if (r.setsCookie || handlerPrivate || machine || hasCookie(r.cookieHeader, SESSION_COOKIE) || isLeavingPage(r.path, ...(r.served ?? []))) return 'private, no-store';

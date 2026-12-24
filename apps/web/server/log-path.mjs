@@ -14,7 +14,7 @@ export const ROUTE_WORDS = new Set([
   '404', '500', '500.html', 'about', 'account', 'approval-rules', 'approvals', 'auth', 'autosave', 'calendar',
   'calendar.ics', 'callback', 'choices', 'documents', 'download', 'event', 'events', 'events.ics', 'figures', 'finals', 'finances', 'freeze', 'gone', 'governance',
   'healthz', 'help', 'home-screen', 'issues', 'join', 'keep', 'layout', 'member-records', 'membership', 'minutes', 'more', 'new', 'news', 'newsletter',
-  'officer-area', 'officers', 'out', 'prefs', 'preview', 'privacy', 'proof', 'publish', 'read', 'robots.txt', 'search',
+  'officer-area', 'officers', 'out', 'pictures', 'prefs', 'preview', 'privacy', 'proof', 'publish', 'read', 'robots.txt', 'search',
   'series', 'sign', 'sign-in', 'sign-out', 'sign-ups', 'signed-out', 'sitemap.xml', 'take-down', 'tick', 'treasurer',
   '_astro', 'fonts', 'icons', 'licences', 'manifest.webmanifest', 'scripts',
   'nwfl.mensa.v1.LinkCheckService', 'nwfl.mensa.v1.NewsletterService',
@@ -60,6 +60,8 @@ export const PARAM_ROUTES = Object.freeze({
   // The newsletter's issues of one year.
   '/news/[year]': 'year',
   '/out/[id]': 'link',
+  // Its size is one of four words of the site's own (PICTURE_SIZE), kept there and nowhere else.
+  '/pictures/[id]/[size]': 'uuid',
   '/read/[id]': 'uuid',
 });
 
@@ -81,6 +83,9 @@ const LINK_ROUTES = Object.entries(PARAM_ROUTES)
 /** The folders of the site's own files, kept by name on an answer that served one. */
 const FILE_FOLDERS = new Set(['_astro', 'fonts', 'icons', 'licences', 'scripts']);
 const FILE_NAME = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:css|js|mjs|map|woff2?|png|svg|ico|webp|avif|jpe?g|txt)$/;
+
+/** A picture's size, after its id. */
+const PICTURE_SIZE = /^(?:512|1024|1600|1024-jpeg)$/;
 
 const MASK = '*';
 /** The longest path a line holds (SIGNIN-SLOW); a longer one is cut, and the line says so. */
@@ -158,6 +163,7 @@ export function accessPath(pathname, status, oldKey) {
         if (segment === undefined) return idsOnly(raw);
         if (ROUTE_WORDS.has(segment)) return segment;
         if (served && segments.length === 3 && i === 2 && FILE_FOLDERS.has(String(segments[1])) && FILE_NAME.test(segment) && !/\d{5}/.test(segment)) return segment;
+        if (segments.length === 4 && i === 3 && segments[1] === 'pictures' && PICTURE_SIZE.test(segment)) return segment;
         if (found && i === 2 && YEAR_PATH.test(original)) return segment;
         if (found && LINK_ID.test(segment) && linkPosition(segments, i)) return segment;
         return idsOnly(segment);

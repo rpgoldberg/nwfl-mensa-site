@@ -1,13 +1,15 @@
-import { create } from '@bufbuild/protobuf';
+import { type MessageInitShape, create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, type ConnectRouter } from '@connectrpc/connect';
 import { connectNodeAdapter } from '@connectrpc/connect-node';
+import { createHash } from 'node:crypto';
 import http2 from 'node:http2';
 import net from 'node:net';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ContentKind, ContentService, LinkTargetKind, LinkTargetStatus, PublishedItemOrder } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { EventOccurrenceSchema, EventService, EventVisibility } from '../../gen/nwfl/mensa/v1/event_pb.js';
+import { PictureService, PictureSize, type ReadPictureRequest, type ReadPictureResponseSchema } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
 import { SearchService } from '../../gen/nwfl/mensa/v1/search_pb.js';
 import { ApiNotFound, ApiTokenRefused, ApiUnavailable, type ApiReads, type Reader, apiSetup, grpcReads, unavailableReads } from './client';
 
@@ -718,5 +720,130 @@ describe('grpcReads.search (ARCHIVE-SEARCH S4)', () => {
 
   it('is unavailable when the API is set up wrongly', async () => {
     await expect(unavailableReads().search(SECRET, 1)).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+});
+
+describe('grpcReads.readPicture', () => {
+  const PICTURE = '3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7';
+  const BYTES = Buffer.from('made-up picture bytes');
+  const SHA = createHash('sha256').update(BYTES).digest();
+  const head = (over: Record<string, unknown> = {}) => ({ part: { case: 'info' as const, value: { mimeType: 'image/webp', width: 1024, height: 683, sizeBytes: BigInt(BYTES.length), sha256: SHA, membersOnly: false, unchanged: false, ...over } } });
+  const chunk = (bytes: Uint8Array) => ({ part: { case: 'chunk' as const, value: bytes } });
+  const INFO = { type: 'image/webp', size: BYTES.length, sha256: SHA.toString('hex'), membersOnly: false };
+  const open = () => true;
+  const reading = async (run: (req: ReadPictureRequest, ctx: { signal: AbortSignal }) => AsyncIterable<MessageInitShape<typeof ReadPictureResponseSchema>>) => {
+    const api = await grpcServer((router) => router.service(PictureService, { readPicture: run }));
+    const { lines, log } = logs();
+    return { api, lines, reads: grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, log) };
+  };
+
+  it('gives the whole copy, asked for by size, as the public or the reader', async () => {
+    const asked: ReadPictureRequest[] = [];
+    const { api, reads } = await reading(async function* (req) {
+      asked.push(req);
+      yield head();
+      yield chunk(BYTES.subarray(0, 5));
+      yield chunk(BYTES.subarray(5));
+    });
+    expect(await reads.readPicture(PICTURE, '1024', undefined, { room: open })).toEqual({ kind: 'picture', info: INFO, bytes: BYTES });
+    await reads.readPicture(PICTURE, '1024-jpeg', { bearer: 'abc' }, { room: open, known: SHA.toString('hex') });
+    await reads.readPicture(PICTURE, '512', undefined, { room: open });
+    await reads.readPicture(PICTURE, '1600', undefined, { room: open });
+    expect(asked.map((req) => [req.pictureId, req.size, Buffer.from(req.knownSha256).toString('hex')])).toEqual([[PICTURE, PictureSize.WEBP_1024, ''], [PICTURE, PictureSize.JPEG_1024, SHA.toString('hex')], [PICTURE, PictureSize.WEBP_512, ''], [PICTURE, PictureSize.WEBP_1600, '']]);
+    expect(api.seen.map((s) => s.headers['authorization'])).toEqual([undefined, 'Bearer abc', undefined, undefined]);
+  });
+
+  it('says unchanged, not found and busy as the api does, and logs none of them as a failure', async () => {
+    const { reads, lines } = await reading(async function* (req) {
+      if (req.size === PictureSize.WEBP_512) throw new ConnectError('picture not found', Code.NotFound);
+      if (req.size === PictureSize.WEBP_1600) throw new ConnectError('too many', Code.ResourceExhausted);
+      yield head({ unchanged: true });
+    });
+    expect(await reads.readPicture(PICTURE, '1024', undefined, { room: open, known: SHA.toString('hex') })).toEqual({ kind: 'unchanged', info: INFO });
+    expect(await reads.readPicture(PICTURE, '512', undefined, { room: open })).toEqual({ kind: 'not_found' });
+    expect(await reads.readPicture(PICTURE, '1600', undefined, { room: open })).toEqual({ kind: 'busy' });
+    expect(lines).toEqual([]);
+  });
+
+  it('lets the call go before its bytes when there is no room for them', async () => {
+    let ended = false;
+    const { reads, lines } = await reading(async function* (_req, ctx) {
+      ctx.signal.addEventListener('abort', () => (ended = true));
+      yield head();
+      await new Promise((resolve) => ctx.signal.addEventListener('abort', resolve));
+    });
+    const sizes: number[] = [];
+    expect(await reads.readPicture(PICTURE, '1024', undefined, { room: (size) => (sizes.push(size), false) })).toEqual({ kind: 'no_room', info: INFO });
+    expect(sizes).toEqual([BYTES.length]);
+    await vi.waitFor(() => expect(ended).toBe(true));
+    expect(lines).toEqual([]);
+  });
+
+  it('ends quietly for a reader who has left', async () => {
+    const { reads, lines } = await reading(async function* (_req, ctx) {
+      yield head();
+      await new Promise((resolve) => ctx.signal.addEventListener('abort', resolve));
+    });
+    const away = new AbortController();
+    const read = reads.readPicture(PICTURE, '1024', undefined, { signal: away.signal, room: () => (setTimeout(() => away.abort(), 10), true) });
+    expect(await read).toEqual({ kind: 'left' });
+    expect(lines).toEqual([]);
+  });
+
+  it.each<[string, unknown[]]>([
+    ['nothing at all', []],
+    ['no info first', [chunk(BYTES)]],
+    ['too few bytes', [head(), chunk(BYTES.subarray(1))]],
+    ['too many bytes', [head(), chunk(BYTES), chunk(BYTES)]],
+    ['another kind of file', [head({ mimeType: 'text/html' }), chunk(BYTES)]],
+    ['a size over the limit', [head({ sizeBytes: 4n * 1024n * 1024n + 1n })]],
+    ['no size', [head({ sizeBytes: 0n })]],
+    ['no real mark', [head({ sha256: new Uint8Array(3) }), chunk(BYTES)]],
+    ['two infos', [head(), head()]],
+    ['unchanged, though nothing was said to be known', [head({ unchanged: true })]],
+  ])('is unavailable, with one line, for an answer of %s', async (_what, parts) => {
+    const { reads, lines } = await reading(async function* () {
+      yield* parts as never[];
+    });
+    await expect(reads.readPicture(PICTURE, '1024', undefined, { room: open })).rejects.toBeInstanceOf(ApiUnavailable);
+    expect(lines).toEqual([expect.objectContaining({ level: 'error', msg: 'api call failed', rpc: 'ReadPicture', code: 'data_loss' })]);
+  });
+
+  it('says that a token was refused', async () => {
+    // eslint-disable-next-line require-yield
+    const { reads } = await reading(async function* () {
+      throw new ConnectError('no', Code.Unauthenticated);
+    });
+    await expect(reads.readPicture(PICTURE, '1024', { bearer: 'abc' }, { room: open })).rejects.toBeInstanceOf(ApiTokenRefused);
+    await expect(unavailableReads().readPicture(PICTURE, '1024', undefined, { room: open })).rejects.toBeInstanceOf(ApiUnavailable);
+  });
+});
+
+describe('the connection of pictures', () => {
+  it('is their own, and a page is read on another', async () => {
+    let pending: (() => void) | undefined;
+    const sessions: Record<'page' | 'picture', Set<unknown>> = { page: new Set(), picture: new Set() };
+    const adapter = connectNodeAdapter({
+      grpc: true, grpcWeb: false, connect: false,
+      routes: (router) => {
+        router.service(ContentService, { getRoster: async () => (await new Promise<void>((resolve) => (pending = resolve)), { offices: [] }) });
+        router.service(PictureService, { async *readPicture() { yield* []; await new Promise(() => {}); } });
+      },
+    });
+    const server = http2.createServer((req, res) => {
+      const { session } = req.stream;
+      sessions[req.url.includes('PictureService') ? 'picture' : 'page'].add(session);
+      void adapter(req, res);
+      if (req.url.includes('PictureService')) setTimeout(() => session!.destroy(), 20);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    closers.push(() => new Promise((resolve) => (server.close(() => resolve()), [...sessions.page, ...sessions.picture].forEach((session) => (session as http2.ServerHttp2Session).destroy()))));
+    const reads = grpcReads({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, timeoutMs: 5000 }, () => {});
+    const page = reads.getRoster();
+    await vi.waitFor(() => expect(pending).toBeDefined());
+    await expect(reads.readPicture(SERIES, '1024', undefined, { room: () => true })).rejects.toBeInstanceOf(ApiUnavailable);
+    pending!();
+    expect(await page).toEqual([]);
+    expect([...sessions.picture].some((session) => sessions.page.has(session))).toBe(false);
   });
 });

@@ -36,6 +36,11 @@ describe('accessPath: the path an access line holds', () => {
     [`/read/${LINK}`, 200, { path: '/read/*', path_len: 32 }],
     [`/out/${LINK}x`, 200, { path: '/out/*', path_len: 32 }],
     [`/out/${LINK.toUpperCase()}`, 200, { path: '/out/*', path_len: 31 }],
+    // A picture's size after its id, one of four words, and nowhere else.
+    [`/pictures/${U}/1024`, 200, { path: `/pictures/${U}/1024` }],
+    [`/pictures/${U}/1024-jpeg`, 503, { path: `/pictures/${U}/1024-jpeg` }],
+    [`/pictures/${U}/2048`, 404, { path: `/pictures/${U}/*`, path_len: 51 }],
+    [`/news/${U}/1024`, 404, { path: `/news/${U}/*`, path_len: 47 }],
     // A UUID in capitals is a UUID.
     [`/news/${U.toUpperCase()}`, 200, { path: `/news/${U.toUpperCase()}` }],
     // An occurrence is a UUID and a calendar date; anything else after the UUID is masked.

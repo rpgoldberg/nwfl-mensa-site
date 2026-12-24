@@ -22,6 +22,8 @@ export interface RouteContext {
   fileIds?: readonly string[];
   /** LINKS L4: link ids in the PDF copies, for the leaving page. */
   linkIds?: readonly string[];
+  /** Ids of pictures the public may not have: a draft's. */
+  pictureIds?: readonly string[];
 }
 
 export const LIVE: Readonly<Record<string, (c: RouteContext) => string[]>> = {
@@ -36,6 +38,8 @@ export const LIVE: Readonly<Record<string, (c: RouteContext) => string[]>> = {
   '/read/[id]': (c) => (c.fileIds ?? []).map((id) => `/read/${id}`),
   // LINKS L4: the leaving page, for each link id the test knows, and one that is no link.
   '/out/[id]': (c) => ['/out/aaaaaaaaaaaaaaaaaaaaaaaaaa', ...(c.linkIds ?? []).map((id) => `/out/${id}`)],
+  // A picture's address: one that is no picture, and each the test knows; the picture tests read published ones.
+  '/pictures/[id]/[size]': (c) => ['0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20', ...(c.pictureIds ?? [])].map((id) => `/pictures/${id}/1024`),
   '/finances': () => ['/finances'],
   '/minutes': () => ['/minutes'],
   // The newsletter's issues, once the issue loader has published one; the bundled sample until then.

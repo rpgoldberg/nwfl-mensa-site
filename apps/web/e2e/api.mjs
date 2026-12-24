@@ -74,6 +74,7 @@ import { ContentItemSchema, ContentKind, ContentService, ContentVersionSchema, S
 import { AccountRoute, CorrectionReason, HandApproval, LocalGroupStanding, MemberStatus, MembershipService, NameLock, OfficerCheck, OfficerTools, SignupDecision, SignupTryState, Verification } from '../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { Area, EventCategory, EventOccurrenceSchema, EventService, EventVisibility, OccurrenceStatus, VenueKind } from '../src/gen/nwfl/mensa/v1/event_pb.js';
 import { OfficeKind, TermStatus } from '../src/gen/nwfl/mensa/v1/roster_pb.js';
+import { PictureService } from '../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { SearchService } from '../src/gen/nwfl/mensa/v1/search_pb.js';
 import { createEventModel } from './events-model.mjs';
 import { createWorkflow } from './workflow.mjs';
@@ -1039,6 +1040,14 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       const place = { fileId: LINK_FILE, page: link.page ?? 1, statusAt: LINK_AT };
       if (link.disabled) return { status: LinkTargetStatus.DISABLED, url: link.url, host: link.host, ...place };
       return { status: LinkTargetStatus.ACTIVE, url: link.url, host: link.host, kind: link.kind, confirm: link.confirm ?? false, ...place };
+    },
+  });
+  // Event pictures: none, for the public and for a member, whose token is read as for the other reads.
+  router.service(PictureService, {
+    // eslint-disable-next-line require-yield -- there is nothing to give.
+    readPicture: async function* (_req, ctx) {
+      await audienceOf(ctx);
+      throw new ConnectError('picture not found', Code.NotFound);
     },
   });
   // ARCHIVE-SEARCH S4: the archive search, as the caller's audience (a reader's token is taken, never a
