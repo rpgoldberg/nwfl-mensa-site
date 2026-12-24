@@ -25,8 +25,11 @@
 //               whose membership check confirmed number, last name and first
 //               name; a guest by the one guest policy; a partly checked,
 //               unconfirmed or absent standing never); the powers ride apart
-//               in `withheld`, read only for the sign-up route and
-//               GetMyAccount. This is the ONE gate: every role check
+//               in `withheld`, which is no officer power to anyone. Three read
+//               it: SubmitSignup, for the invite route and a fresh check of the
+//               person's own details; GetMyAccount, to say that tools wait; and
+//               the sign-off (content/signoff.ts), only to refuse whoever holds
+//               a seat that may not sign. This is the ONE gate: every role check
 //               (roles.ts) and every SQL function handed caller.groups (0014,
 //               0015, 0016, 0020, 0023) sees no power. Off (the default),
 //               everything is as before: the groups pass, and any standing
