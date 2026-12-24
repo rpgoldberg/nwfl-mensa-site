@@ -46,7 +46,11 @@ async function rowOf(page: Page, title: string) {
     // The tests share the list: what others wrote since may have moved the item to a later page (ARCH-SCALE).
     const older = page.getByRole('link', { name: 'Older changes' });
     if ((await row.count()) > 0 || (await older.count()) === 0) return row;
+    const at = Number(/^Page (\d+) of/.exec((await page.getByText(/^Page \d+ of \d+\.$/).textContent())!)![1]);
     await older.click();
+    // Nothing is counted before the next page is there, and all of it: this link stands below the list.
+    await expect(page.getByText(new RegExp(`^Page ${at + 1} of \\d+\\.$`))).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Back to the officer area' })).toBeVisible();
   }
 }
 

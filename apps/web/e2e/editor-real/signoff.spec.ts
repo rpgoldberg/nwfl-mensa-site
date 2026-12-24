@@ -307,9 +307,15 @@ test('send back, sign and publish each work with script off and refuse a cross-s
   await web.context.close();
 });
 
-test('the sign page and the publish page are accessible at 360 and 1280 px', async ({ browser }) => {
+test('the sign page, the copy to read there and the publish page are accessible at 360 and 1280 px', async ({ browser }) => {
   const mal = await person(browser, 'two-seats');
   await accessible(mal.page, `${ISSUES}/${ids['b']}/sign`);
+  const copy = (await mal.page.getByRole('link', { name: 'Read the members copy' }).getAttribute('href')) as string;
+  expect(copy).toMatch(new RegExp(`^${ISSUES}/${ids['b']}/sign/[0-9a-f-]{36}$`));
+  await accessible(mal.page, copy);
+  // It was the copy itself, not a page it led on to.
+  await expect(mal.page).toHaveURL(`${EDITOR_REAL.siteUrl}${copy}`);
+  await expect(mal.page.getByRole('region', { name: 'Pages of the issue' }).locator('canvas').first()).toBeVisible({ timeout: 30_000 });
   await mal.context.close();
   const web = await person(browser, 'webmaster');
   await accessible(web.page, `${ISSUES}/${ids['e']}/publish`);
