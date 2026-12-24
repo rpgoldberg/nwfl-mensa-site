@@ -6,6 +6,10 @@ import { setPrefs } from './prefs';
 import { type Login, signIn } from './signin';
 import { addDays, centralToday, LUNCH_SERIES } from './stand-in';
 import { brokenWords, tooNarrow } from './words';
+import { OWN_VISITOR } from './visitor';
+
+// It searches.
+test.use(OWN_VISITOR);
 
 const SURNAME = 'Featherstonehaughwaytons';
 const TITLE = 'Sommerfestvorbereitungsausschusssitzung at https://club.example/how-to-find-the-picnic-by-the-water';
