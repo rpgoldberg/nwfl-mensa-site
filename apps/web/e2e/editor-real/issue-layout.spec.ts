@@ -141,9 +141,11 @@ test('the layout page: 303 for the public, 403 for a plain officer and the Webma
 
 test('the Editor places the pieces by section and size, and moves one with its button; the API holds it', async ({ browser }) => {
   const e = ids['e'] as string;
-  ids['a'] = await published(`Lunch notes ${marker('a')}`, e);
+  ids['a'] = await published(`Announcement of the summer lunch ${marker('a')}`, e);
   ids['b'] = await published(`Puzzle corner ${marker('b')}`, e);
   ids['c'] = await published(`Treasurer's words ${marker('c')}`, e);
+  // A page that can be added, its label an ordinary long word and one longer than a phone is wide.
+  await published(`Announcement of the Sommerfestvorbereitungsausschuss ${marker('p')}`, undefined, ContentKind.PAGE);
   const titles = Object.fromEntries((await layoutOf(e)).pieces.map((p) => [p.item?.id, p.item?.live?.title as string]));
   const editor = await person(browser, 'editor');
   const p = editor.page;

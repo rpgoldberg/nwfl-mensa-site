@@ -1444,6 +1444,8 @@ span.members-note { padding: 0 var(--space-1); border-left-width: 0.1875rem; }
 .event-form .choice > div { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
 /* SERIES-UI-2: a choice's own label too ("Wednesday" at 200 % browser text on a 320 px screen). */
 .event-form .choice > label { min-width: 0; overflow-wrap: anywhere; }
+/* An issue's layout: a page that can be added, by its title. */
+.layout-form .choice > label { min-width: 0; overflow-wrap: anywhere; }
 .event-form .field-text { margin: 0; }
 
 /* COMPOSE C2: the saved choices, one to a bordered row with its Remove; and what a choice does to an issue, each
@@ -2159,6 +2161,9 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
   .rule-form fieldset { padding-inline: var(--space-1); }
   .rule-form .choice, .confirm-warning { gap: var(--space-2); }
   .out-go .button { padding-inline: var(--space-2); }
+  .rule-form legend { padding-inline: var(--space-1); }
+  /* The browser's own indent of a list is as wide at every size; as little as this keeps the dots off the bar at the side. */
+  .notice ul { margin-right: calc(-1 * var(--space-1)); padding-left: 0.625rem; }
   /* Beside a box to tick, the longest words need most of the page's own margin too. */
   main > .rule-form > fieldset, main > :is(.signup-card, .rejected-card, .record-card, .late-card) { margin-inline: calc(-1 * var(--space-3)); }
 }

@@ -249,7 +249,7 @@ test('the issue page and the freeze: opening the confirm page changes nothing; o
 
   // FIX-PR2A-1 (N2): a piece picked for X, approved but not published: the confirm page names it before the freeze.
   const treasurer = await person(browser, 'treasurer');
-  const left = `Left out ${marker('l')}`;
+  const left = `Announcement of the summer lunch ${marker('l')}`;
   const leftId = await draftAtSend(treasurer.page, left);
   await picker(treasurer.page).getByRole('radio', { name: 'Issue 2031-02 (Volume 41, Issue 1)' }).check();
   await treasurer.page.getByRole('button', { name: 'Send for approval' }).click();
