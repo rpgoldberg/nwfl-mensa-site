@@ -12,7 +12,7 @@ import { officerPicturesApi } from '../../../lib/api/officer-pictures';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
 import { PICTURE_LINKS, SETS_SOON } from '../../../lib/editor/picture-links';
-import type { NotSaved } from '../../../lib/editor/picture-page';
+import { type NotSaved, hadRunOut } from '../../../lib/editor/picture-page';
 import { readForm } from '../../../lib/form';
 import { unconfirmed } from '../../../lib/not-confirmed';
 import { page } from '../../../lib/site';
@@ -32,7 +32,8 @@ const NAMES = [
 const HERE = PICTURE_LINKS.rule;
 const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
 const session = Astro.locals.session;
-if (!session) return signInFirst(SIGN_IN);
+// Pressed after the session ended: the page says on the way back that nothing came of it.
+if (!session) return signInFirst(Astro.request.method === 'POST' ? `/sign-in?return=${encodeURIComponent(`${HERE}?done=not`)}` : SIGN_IN);
 const admin = isAdmin(session);
 const post = Astro.request.method === 'POST';
 if (!editorAdmits(session) || (post && !admin)) return Astro.rewrite('/404');
@@ -80,6 +81,7 @@ const done = !post && Astro.url.searchParams.get('done') === '1' && rule !== und
   {signIn && !failed && <p class="notice" role="note">Your sign-in has run out for this page. <a href={`${SIGN_IN}&again=1`}>Sign in again</a>.</p>}
   {signIn && !failed && <PasswordNote />}
   {rule === undefined && !signIn && <Unavailable what="This setting" />}
+  {admin && !post && Astro.url.searchParams.get('done') === 'not' && <p class="notice" role="status">{hadRunOut('nothing was changed')}</p>}
   {done && <p class="notice" role="status">Saved. This is how it is now.</p>}
   {rule && (
     <>

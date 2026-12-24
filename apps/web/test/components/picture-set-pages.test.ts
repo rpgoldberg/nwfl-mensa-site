@@ -400,6 +400,17 @@ describe('the list and a new set', () => {
     expect((await ask(New, `/officer-area/pictures/new?form=${FORM}`)).text).not.toContain('For which office?');
     expect((await make({ title: 'x'.repeat(300) })).status).toBe(400);
   });
+  it('says on the way back that no set was made, when the button was pressed after the session ended', async () => {
+    const sent = await ask(New, `/officer-area/pictures/new?form=${FORM}`, { form: { title: 'Lunch in October' }, session: null });
+    const back = new URL(sent.location, 'http://localhost').searchParams.get('return')!;
+    expect(back).toBe(`/officer-area/pictures/new?form=${FORM}&done=not`);
+    const got = await ask(New, back);
+    expect(got.status).toBe(200);
+    expect(got.text).toContain('Your sign-in had run out, so no set was made. If you still want it, press the button again.');
+    expect(got.html).toContain(`action="/officer-area/pictures/new?form=${FORM}"`);
+    expect(site.created).toEqual([]);
+    expect((await ask(New, `/officer-area/pictures/new?form=${FORM}`)).text).not.toContain('had run out');
+  });
   it('is for officers who hold an office, signed in', async () => {
     const open = (session: object | null) => ask(New, `/officer-area/pictures/new?form=${FORM}`, { session });
     expect((await open(null)).status).toBe(303);

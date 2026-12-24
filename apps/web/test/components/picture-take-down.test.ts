@@ -192,6 +192,14 @@ describe('what pictures may show', () => {
     expect(got.text).toContain(words);
     expect(got.html).toMatch(/id="people-not_needed"[^>]*checked/);
   });
+  it('says on the way back that nothing was changed, when Save was pressed after the session ended', async () => {
+    expect((await rule({ session: null, form: { people: 'not_needed', names: 'none' } })).location).toBe(`/sign-in?return=${encodeURIComponent(`${PATH}?done=not`)}`);
+    expect((await rule({ session: null })).location).toBe(`/sign-in?return=${encodeURIComponent(PATH)}`);
+    const got = await rule({ session: ADMIN }, '?done=not');
+    expect(got.text).toContain('Your sign-in had run out, so nothing was changed.');
+    expect(got.text).not.toContain('Saved.');
+    expect(site.rules).toEqual([]);
+  });
   it('says when it cannot be read', async () => {
     site.rule = new ApiUnavailable('x');
     expect((await rule({ session: ADMIN })).status).toBe(503);

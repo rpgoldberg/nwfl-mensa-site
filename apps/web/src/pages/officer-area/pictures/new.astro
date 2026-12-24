@@ -12,6 +12,7 @@ import { runtimeDeps } from '../../../lib/auth/flow';
 import { todayCentral } from '../../../lib/calendar';
 import { TITLE_MAX } from '../../../lib/editor/form';
 import { PICTURE_LINKS, SETS_SOON } from '../../../lib/editor/picture-links';
+import { hadRunOut } from '../../../lib/editor/picture-page';
 import { createWithSlug } from '../../../lib/editor/slug';
 import { type PostingOffice, officeName, postingOffices } from '../../../lib/editor/writer';
 import { readForm } from '../../../lib/form';
@@ -25,7 +26,8 @@ const HERE = PICTURE_LINKS.create;
 const SIGN_IN = `/sign-in?return=${encodeURIComponent(HERE)}`;
 const MAX_FORM_BYTES = 8 * 1024;
 const session = Astro.locals.session;
-if (!session) return signInFirst(SIGN_IN);
+// Pressed after the session ended: the page says on the way back that nothing came of it.
+if (!session) return signInFirst(Astro.request.method === 'POST' ? `/sign-in?return=${encodeURIComponent(`${formAt(HERE, idIn(Astro.url) ?? freshId())}&done=not`)}` : SIGN_IN);
 if (!editorAdmits(session)) return Astro.rewrite('/404');
 const post = Astro.request.method === 'POST';
 if (!post && idIn(Astro.url) === undefined) return openForm(HERE);
@@ -91,6 +93,7 @@ else if (notice) Astro.response.status = notice.status;
   {offices === undefined && <Unavailable what="Event pictures" />}
   {notice && <p class="notice" role="alert">{notice.text} <LookFirst look={notice.look} />{notice.signIn && <a href={`${SIGN_IN}&again=1`} target="_blank" rel="noopener">Sign in again (opens a new tab)</a>}</p>}
   {notice?.signIn && <PasswordNote />}
+  {!post && open !== false && Astro.url.searchParams.get('done') === 'not' && <p class="notice" role="status">{hadRunOut('no set was made')}</p>}
   {offices?.length === 0 && <p class="lead">You hold no office that adds pictures. If you think you should, ask the Webmaster.</p>}
   {offices && offices.length > 0 && open === false && <p class="notice" role="note">{SETS_SOON}</p>}
   {offices && offices.length > 0 && open !== false && (
