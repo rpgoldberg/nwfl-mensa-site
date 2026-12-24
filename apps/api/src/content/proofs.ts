@@ -51,7 +51,7 @@ import type { StructuredLogger } from '../platform/logger.js';
 import { type ImageReader, NO_PICTURE_STORE } from '../render/issue-input.js';
 import { frozenFingerprint, isFrozen, proofOf } from '../render/proof.js';
 import { planFinals, queueFinals } from '../render/finals.js';
-import { type ProofRow, isAgain, latestFinals, outOfDate, proofMessage, proofPdf, proofRow, queuedProofs } from '../render/proof-jobs.js';
+import { MAX_PROOF_BYTES, type ProofRow, isAgain, latestFinals, outOfDate, proofMessage, proofPdf, proofRow, queuedProofs } from '../render/proof-jobs.js';
 import { encodeRenderRequest } from '../render/protocol.js';
 import { CHUNK_BYTES } from './files.js';
 import { EDITION_SELECT, type EditionRow, requireEditor } from './editions.js';
@@ -200,7 +200,7 @@ export function proofHandlers(deps: { db: Db; logger: StructuredLogger; readImag
     async *readProof(request, ctx): AsyncGenerator<Part> {
       const caller = callerIn(ctx);
       const row = await job(caller, request.editionId, request.jobId);
-      const pdf = await proofPdf(db, row.id);
+      const pdf = await proofPdf(db, row.id, MAX_PROOF_BYTES);
       const edition = (await editionOf(row.edition_id)) as EditionRow;
       const final = row.kind === 'final';
       // Checked with the bytes in hand, last before they are given. Out of date: a proof's bytes are let go (A23 N-4), and

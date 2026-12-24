@@ -47,7 +47,7 @@ describe('copyHash', () => {
     expect(asked).toEqual(['ledger file-2', 'hash copy-2']);
   });
 
-  it('hashes thirty different copies one after another, one that fails included', async () => {
+  it('hashes different copies one after another, one that fails included', async () => {
     const { hashing, db } = database();
     const all = Array.from({ length: 30 }, (_, n) => copyHash(db, copy(n)).catch(() => 'failed'));
     for (let n = 0; n < 30; n++) {
@@ -82,7 +82,7 @@ describe('copyHash', () => {
     expect(await copyHash(db, copy(5))).toEqual(HASH(5));
   });
 
-  it('keeps the last five thousand', async () => {
+  it('keeps the latest, up to a number', async () => {
     const { asked, db } = database();
     for (let n = 0; n <= 5_000; n++) keep(`copy-${n}`, HASH(1));
     expect(await copyHash(db, copy(1))).toEqual(HASH(1));

@@ -24,7 +24,7 @@ export interface CopyRow {
   inputHash: Buffer;
 }
 
-/** The most hashes kept: each is a few dozen bytes, and the archive holds a few hundred copies. */
+/** The most hashes kept; each is a few dozen bytes. */
 const KEPT = 5_000;
 const known = new Map<string, Buffer>();
 const looking = new Map<string, Promise<Buffer | undefined>>();
