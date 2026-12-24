@@ -16,6 +16,7 @@ export const KIND_WORDS: Record<KindName, string> = {
   treasurer_summary: "Treasurer's summary",
   document: 'Document',
   page: 'Page',
+  picture_set: 'Event pictures',
 };
 
 export type StatusKey = 'draft' | 'ready' | 'cleared' | 'sent_back' | 'published' | 'published_change_waiting' | 'published_change_cleared' | 'taken_down';

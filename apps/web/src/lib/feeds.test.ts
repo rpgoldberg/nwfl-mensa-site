@@ -36,11 +36,14 @@ const live = (over: Partial<LiveData> = {}): LiveData => ({
   presidentReport: () => Promise.resolve(undefined),
   announcements: () => Promise.resolve([]),
   issues: () => Promise.resolve([]),
+  issuesOf: () => Promise.resolve({ issues: [], member: false, tokenRefused: false }),
   news: () => Promise.reject(new Error('a feed never reads the news')),
   file: () => Promise.resolve({ kind: 'not_found' }),
   fileHead: () => Promise.resolve({ kind: 'not_found' }),
   link: () => Promise.resolve({ kind: 'not_found' }),
   search: () => Promise.reject(new Error('a feed never searches')),
+  picture: () => Promise.resolve({ kind: 'not_found' }),
+  pagePictures: () => Promise.resolve([]),
   ...over,
 });
 

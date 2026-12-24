@@ -1,7 +1,17 @@
 // scripts/migrate.sh against a real Postgres: it applies, records, re-runs as a
-// no-op, and refuses the six unsafe cases before it touches anything.
+// no-op, and refuses the six unsafe cases before it touches anything. It runs
+// here in the migration image's own base (Dockerfile.migrate), whose shell and
+// tools are Alpine's, not in the database's Debian container.
+import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { container, dockerExec, dropDatabase, freshDatabase, live, migrate, MIGRATOR, MIGRATOR_PW, url, urlFor, withClient } from '../helpers/pg.js';
+import { container, dockerExec as execIn, dropDatabase, freshDatabase, live, migrate as migrateIn, MIGRATOR, MIGRATOR_PW, url, urlFor, withClient } from '../helpers/pg.js';
+
+const API = fileURLToPath(new URL('../../', import.meta.url));
+const JOB_BASE = /^FROM (\S+)$/m.exec(readFileSync(`${API}Dockerfile.migrate`, 'utf8'))![1]!;
+const docker = async (...args: string[]): Promise<string> => (await promisify(execFile)('docker', args)).stdout.trim();
 
 describe('live migration runner', () => {
   it.runIf(process.env['CI'] === 'true')('has a database and its container in CI', () => {
@@ -11,6 +21,10 @@ describe('live migration runner', () => {
 
   describe.skipIf(!live)('scripts/migrate.sh', () => {
     let db: string;
+    /** The migration image's base, on the database container's network, with the repo at /repo as there. */
+    let job: string;
+    const dockerExec = (args: string[]) => execIn(args, {}, job);
+    const migrate = (database: string, dir?: string, env?: Record<string, string>) => migrateIn(database, dir, env, job);
     // A scratch copy of the migrations inside the container, for the cases
     // that need an edited or extra file. /repo is mounted read-only.
     const scratch = (name: string): string => `/tmp/${db}-${name}`;
@@ -21,12 +35,17 @@ describe('live migration runner', () => {
     };
 
     beforeAll(async () => {
+      job = await docker('run', '-d', '--network', `container:${container}`, '--memory=512m', '-v', `${API}:/repo:ro`, JOB_BASE, 'sleep', '3600');
       db = await freshDatabase('nwfl_runner');
+    }, 180_000);
+
+    it('runs on the shell and tools of the migration image', async () => {
+      expect((await dockerExec(['cat', '/etc/os-release'])).stdout).toMatch(/^ID=alpine$/m);
     });
 
     afterAll(async () => {
-      await dockerExec(['sh', '-c', `rm -rf /tmp/${db}-*`]);
-      await dropDatabase(db);
+      if (job !== undefined) await docker('rm', '-f', '-v', job);
+      if (db !== undefined) await dropDatabase(db);
     });
 
     it('applies every migration in one run and records each in the ledger', async () => {

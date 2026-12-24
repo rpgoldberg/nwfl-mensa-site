@@ -14,6 +14,7 @@ import {
   stdinKind,
 } from '../../src/load/load.js';
 import { MAX_ORIGINAL_BYTES } from '../../src/pdf/store.js';
+import { DATABASE_TLS_NEEDED } from '../../src/db/pool.js';
 import { MARKS, NAME, PHONE, bundleJson, membersPdf, sha256, stdinOf } from './bundle.js';
 
 const NO_DB = { DATABASE_URL: 'postgres://nobody:nothing@127.0.0.1:1/none' };
@@ -36,23 +37,13 @@ function withPath(json: Record<string, unknown>, path: string[], value: unknown)
   return copy;
 }
 
-describe('a bundle that replaces a loaded issue (approval.revises)', () => {
+describe('a bundle of the earlier formats that replaced an issue (approval.revises)', () => {
   const REVISES = 'a'.repeat(64);
 
-  it('refuses one that names its own public PDF, and takes one that names another', async () => {
+  it('is read as it was approved, so the live issue it made is still found unchanged', async () => {
     const json = await bundleJson({ goneMarks: {} });
-    const own = sha256(Buffer.from((json['pdfs'] as { public: string }).public, 'base64')).toString('hex');
-    expect(() => parseBundle(withPath(json, ['approval', 'revises'], own))).toThrow(/approval\.revises names the bundle's own public PDF/);
     expect(parseBundle(withPath(json, ['approval', 'revises'], REVISES)).approval).toMatchObject({ revises: REVISES, goneMarks: {}, notInPublic: {} });
     expect(Object.hasOwn(parseBundle(await bundleJson()).approval, 'revises')).toBe(false);
-  });
-
-  it('refuses the members PDF as its public one; a first load takes it as it always did', async () => {
-    const same = await membersPdf('same');
-    const files = { publicPdf: same, membersPdf: same };
-    const json = await bundleJson({ ...files, revises: REVISES, goneMarks: {} });
-    expect(() => parseBundle(json)).toThrow(/public PDF is the members PDF/);
-    expect(parseBundle(await bundleJson(files)).approval.membersSha256).toBe(sha256(same).toString('hex'));
   });
 
   it.each([
@@ -154,7 +145,7 @@ describe('parseBundle', () => {
     expect(bundle.office).toBe('editor');
     expect(bundle.approval.reference).toBe('PUBCOPY');
     expect(bundle.approval.membersSha256).toBe(sha256(bundle.pdfs.members).toString('hex'));
-    expect(Buffer.from(bundle.pdfs.public).subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    expect(Buffer.from(bundle.pdfs.public as Uint8Array).subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(Buffer.from(bundle.pdfs.members).subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(bundle.marks).toEqual(MARKS);
   });
@@ -168,7 +159,7 @@ describe('parseBundle', () => {
     ['not an object', () => [], /the bundle must be a JSON object/],
     ['an unknown field', (j: Record<string, unknown>) => ({ ...j, notes: 'x' }), /unknown field notes/],
     ['a __proto__ field', (j: Record<string, unknown>) => ({ ...j, ...(JSON.parse('{"__proto__": {"x": 1}}') as object) }), /unknown field __proto__/],
-    ['another format', (j: Record<string, unknown>) => withPath(j, ['format'], 'nwfl-issue/3'), /format/],
+    ['another format', (j: Record<string, unknown>) => withPath(j, ['format'], 'nwfl-issue/4'), /format must be nwfl-issue\/1, nwfl-issue\/2 or nwfl-issue\/3/],
     ['an unknown issue field', (j: Record<string, unknown>) => withPath(j, ['issue', 'title'], 'Free text'), /issue: unknown field title/],
     ['a period that is not YYYY-MM', (j: Record<string, unknown>) => withPath(j, ['issue', 'period'], '2026-1'), /issue\.period/],
     ['a volume that is not a whole number', (j: Record<string, unknown>) => withPath(j, ['issue', 'volume'], 30.5), /issue\.volume/],
@@ -339,5 +330,12 @@ describe('runLoad before the database', () => {
     const { code, lines } = await run(['-'], { ...NO_DB, PGSSLMODE: 'prefer' }, stdinOf(JSON.stringify(json)));
     expect(code).toBe(1);
     expect(lines).toEqual(['load failed, nothing applied: error']);
+  });
+
+  it('exits 1 in production mode, saying what it needs, when the connection would not be verified', async () => {
+    const json = await bundleJson({ period: '2025-04' });
+    const { code, lines } = await run(['-'], { ...PRODUCTION, PGSSLMODE: 'require' }, stdinOf(JSON.stringify(json)));
+    expect(code).toBe(1);
+    expect(lines).toEqual([`load failed, nothing applied: ${DATABASE_TLS_NEEDED}`]);
   });
 });

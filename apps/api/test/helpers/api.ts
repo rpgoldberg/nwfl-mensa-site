@@ -11,15 +11,19 @@ import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import type { OfficerVerify } from '../../src/auth/config.js';
 import { dbStanding } from '../../src/auth/standing.js';
 import { loginWalled } from '../../src/content/item-links.js';
+import { MembershipService } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MachineVerdict } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { LinkCheckService } from '../../src/gen/nwfl/mensa/v1/link_check_pb.js';
 import { apiRoutes } from '../../src/grpc/routes.js';
 import { apiInterceptors } from '../../src/grpc/interceptors.js';
 import { createGrpcServer } from '../../src/grpc/server.js';
+import type { PictureStore } from '../../src/pictures/store.js';
 import { createStructuredLogger } from '../../src/platform/logger.js';
 import type { SearchLimits } from '../../src/search/limits.js';
+import { type Forwarder, by } from './forwarder.js';
 import { APP, APP_PW, WORKER, WORKER_PW, dockerExec, dropDatabase, freshDatabase, migrate, treeBelow, urlFor, testPool } from './pg.js';
 import { captureLogs, closeHard, listen } from './servers.js';
+import { accountId } from './standing.js';
 
 export const MEMBER = { headers: { authorization: 'Bearer member-token' } };
 export const OFFICER = { headers: { authorization: 'Bearer officer-token' } };
@@ -57,7 +61,7 @@ export const PEOPLE: Record<string, VerifiedToken> = {
   'joiner-token': { client: 'site', subject: 'sub-joiner', groups: ['nwfl-pending'], scopes: [], name: 'Jamie Example', email: 'jamie@example.org' },
   'joiner2-token': { client: 'site', subject: 'sub-joiner2', groups: ['nwfl-pending'], scopes: [], name: 'Robin Sample', email: 'robin@example.org' },
   'joiner3-token': { client: 'site', subject: 'sub-joiner3', groups: ['nwfl-pending'], scopes: [], name: 'Morgan Fictional', email: 'morgan@example.org' },
-  'affiliate-token': { client: 'site', subject: 'sub-affiliate', groups: ['nwfl-affiliates', 'nwfl-role-rvc'], scopes: [], name: 'Avery Madeup', email: 'avery@example.org' },
+  'affiliate-token': { client: 'site', subject: accountId('sub-affiliate'), groups: ['nwfl-affiliates', 'nwfl-role-rvc'], scopes: [], name: 'Avery Madeup', email: 'avery@example.org' },
   'noprofile-token': { client: 'site', subject: 'sub-noprofile', groups: ['nwfl-pending'], scopes: [] },
   'bademail-token': { client: 'site', subject: 'sub-bademail', groups: ['nwfl-pending'], scopes: [], name: 'Lee Example', email: 'not an address' },
   // W-SIGNUP D2: invited by an officer (fc INVITE1): the enrolee groups and <prefix>invited; still signs up.
@@ -137,32 +141,43 @@ export async function startApi(prefix: string, options: {
     groupPrefix?: string;
     /** OFFICER_VERIFY=on; default off. */
     officerVerify?: boolean;
+    /** CHECK_ID_REQUIRED=on; default off. */
+    checkIdRequired?: boolean;
+    /** Another API over the database of this one, which stays its owner: for two releases of the API after one another. */
+    beside?: Pick<Api, 'db'>;
     /** CHAPTER_GROUP_NAME; default the chapter's own. Read only when switched on, as the API reads it. */
     chapterGroup?: string | null;
     /** The search limits to run with, where a suite searches faster than production allows (ARCHIVE-SEARCH S3). */
     search?: Partial<SearchLimits>;
     /** COMPOSE C1-8: migrate only the files numbered below this one (the suite migrates the rest itself, by `api.db`). */
     below?: number;
+    /** The picture store; none, as in the API, when absent. */
+    pictures?: PictureStore;
+    /** The API reaches the database by way of this, not directly. */
+    through?: Forwarder;
   } = {},): Promise<Api> {
   const now = options.now ?? ((): Date => NOW);
   // As auth/config.ts: switched on, with the chapter's group (it refuses to start without one); off, none.
   const chapterGroup = options.chapterGroup === undefined ? 'Northwest Florida Mensa' : options.chapterGroup;
   if (options.officerVerify === true && chapterGroup === null) throw new Error('switched on needs a chapter group, as the API does');
   const mode: OfficerVerify | null = options.officerVerify === true ? { chapterGroup: chapterGroup as string } : null;
-  const db = await freshDatabase(prefix);
-  registerDatabase(db);
-  const run = await migrate(db, options.below === undefined ? undefined : await treeBelow(`${db}-tree`, options.below));
-  if (run.code !== 0) throw new Error(`migrate failed: ${run.stderr}`);
-  const pool = testPool({ connectionString: urlFor(APP, APP_PW, db), max: 4 });
+  const db = options.beside?.db ?? (await freshDatabase(prefix));
+  if (options.beside === undefined) {
+    registerDatabase(db);
+    const run = await migrate(db, options.below === undefined ? undefined : await treeBelow(`${db}-tree`, options.below));
+    if (run.code !== 0) throw new Error(`migrate failed: ${run.stderr}`);
+  }
+  const { lines, sink } = captureLogs();
+  const logger = createStructuredLogger({ sink });
+  const direct = urlFor(APP, APP_PW, db);
+  const pool = testPool({ connectionString: options.through === undefined ? direct : by(options.through, direct), max: 4 }, (fields, message) => logger.warn(fields, message));
   const worker = testPool({ connectionString: urlFor(WORKER, WORKER_PW, db), max: 2 });
   // The member reads at member level because member_account says so (AC6 b), not because of its token groups.
   await pool.query(
-    `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ('sub-member', 'member', 'signup', 'sub-approver', now(), '2026-10-01')`,
+    `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ('sub-member', 'member', 'signup', 'sub-approver', now(), '2026-10-01') ON CONFLICT (sub) DO NOTHING`,
   );
-  const { lines, sink } = captureLogs();
-  const logger = createStructuredLogger({ sink });
   const server: http2.Http2Server = createGrpcServer({
-    routes: apiRoutes({ db: pool, logger, now, officerVerify: mode, ...(options.search === undefined ? {} : { search: options.search }), readiness: { draining: false, startDraining: () => {}, check: () => Promise.resolve({ ready: true, db: 'ok', draining: false }) } }),
+    routes: apiRoutes({ db: pool, logger, now, officerVerify: mode, checkIdRequired: options.checkIdRequired === true, ...(options.search === undefined ? {} : { search: options.search }), ...(options.pictures === undefined ? {} : { pictures: options.pictures }), readiness: { draining: false, startDraining: () => {}, check: () => Promise.resolve({ ready: true, db: 'ok', draining: false }) } }),
     interceptors: apiInterceptors({ logger, verifier: options.verifier ?? fakeVerifier, standing: dbStanding(pool, now, mode?.chapterGroup ?? null), groupPrefix: options.groupPrefix, officerVerify: mode !== null }),
     // As in production: the gate's verifier also admits edge streams.
     verifier: options.verifier ?? fakeVerifier,
@@ -180,7 +195,7 @@ export async function startApi(prefix: string, options: {
       await closeHard(server);
       await pool.end();
       await worker.end();
-      await dropDatabase(db);
+      if (options.beside === undefined) await dropDatabase(db);
       if (options.below !== undefined) await dockerExec(['sh', '-c', `rm -rf /tmp/${db}-tree`]);
     },
   };
@@ -199,6 +214,23 @@ export function dump(value: unknown): string {
   );
 }
 
+/** A UUID; hex of 16 digits or more (a hash, a trace or span id); an ISO time. */
+const BY_CHANCE = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?<![0-9a-z])[0-9a-f]{16,}(?![0-9a-z])|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g;
+
+/**
+ * dump() without random ids, hashes and times, for "this short number appears nowhere" checks: their digits
+ * spell any four given ones now and then (a UUID, one time in about 2,200). All else stays, so a leak shows.
+ */
+export function dumpSteady(value: unknown): string {
+  const timeless = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(timeless);
+    if (typeof v !== 'object' || v === null || v instanceof Uint8Array || v instanceof Date) return v;
+    if ((v as { $typeName?: unknown }).$typeName === 'google.protobuf.Timestamp') return '<time>';
+    return Object.fromEntries(Object.entries(v).map(([key, inner]) => [key, timeless(inner)]));
+  };
+  return dump(timeless(value)).replace(BY_CHANCE, '<by chance>');
+}
+
 /**
  * L-ITEM: the link checker's OK on every address waiting that needs no sign-in, as its run would give
  * (a stand-in for the check): Approve then waits only for a yes on a link that needs a sign-in.
@@ -213,4 +245,21 @@ export async function linksCheckedOk(api: Pick<Api, 'client'>): Promise<void> {
     await checker.recordLinkVerdicts({ verdicts: ok.map((url) => ({ url, verdict: MachineVerdict.OK })) }, token);
     if (!more) return;
   }
+}
+
+/** SignupRequest `seen` of one open sign-up, as the approver `who` is shown it; empty when it is not on the queue. */
+export async function seenOf(api: Pick<Api, 'client'>, requestId: string, who = as('approver-token')): Promise<string> {
+  return (await api.client(MembershipService).listSignupRequests({}, who)).requests.find((r) => r.requestId === requestId)?.seen ?? '';
+}
+
+/**
+ * The checker is given a sign-up whose fresh check was asked for, as ListPendingVerifications records it: an answer
+ * belongs to a fresh check only after that. Nothing is written for any other sign-up.
+ */
+export async function givenToChecker(api: Pick<Api, 'pool'>, requestId: string): Promise<void> {
+  await api.pool.query(
+    `INSERT INTO audit_event (actor_kind, actor_sub, actor_groups, action, subject_kind, subject_id)
+     SELECT 'verifier', 'svc-nwfl-verifier', '{}', 'verification_listed', 'signup_request', id::text FROM signup_request WHERE id = $1 AND recheck_requested_at IS NOT NULL`,
+    [requestId],
+  );
 }

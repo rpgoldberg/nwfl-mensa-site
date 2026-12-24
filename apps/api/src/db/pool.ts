@@ -2,11 +2,15 @@
 // The ONE place Postgres connections are configured. Production sets
 // DATABASE_URL (or the discrete PG* variables) plus PGSSLMODE=verify-full and
 // PGSSLROOTCERT, the mounted CNPG CA. TLS is a deployment setting, never a code
-// change.
+// change; but with NODE_ENV=production, as the image sets it, nothing less is
+// taken: every program that opens the database (the server, the PDF worker,
+// the issue loader, the links command, the seed) refuses to start.
 // ============================================================================
+import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { ConnectionOptions } from 'node:tls';
 import pg from 'pg';
+import { type CanConnect, type Checkout, checkout, lostCode } from './checkout.js';
 
 export type Env = Record<string, string | undefined>;
 
@@ -51,7 +55,43 @@ export function sslFromEnv(env: Env = process.env): ConnectionOptions | undefine
   throw new Error(`unsupported PGSSLMODE '${mode}' (supported: disable | require | verify-full)`);
 }
 
+/** What a production program needs of its database connection. Fixed words: never a value of a setting. */
+export const DATABASE_TLS_NEEDED =
+  "in production the database connection is verified: set PGSSLMODE=verify-full and PGSSLROOTCERT to the CA's certificate file, and leave ssl settings out of DATABASE_URL";
+
+/** The connection settings are not what production needs; the message is DATABASE_TLS_NEEDED. */
+export class DatabaseSettingsError extends Error {
+  override name = 'DatabaseSettingsError';
+}
+
+/** Whether the file holds a certificate: an empty or wrong one would be found out only at the first connection, or never. */
+function isCertificateFile(file: string | undefined): boolean {
+  if (file === undefined || file === '') return false;
+  try {
+    return new X509Certificate(readFileSync(file)).subject !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether an address says anything about TLS: pg reads the address last, so that would replace the settings here. */
+function setsTls(url: string): boolean {
+  try {
+    return [...new URL(url).searchParams.keys()].some((key) => /^(?:ssl|uselibpqcompat)/i.test(key));
+  } catch {
+    return true;
+  }
+}
+
+function requireVerifiedTls(env: Env): void {
+  const url = env['DATABASE_URL'];
+  if (env['PGSSLMODE'] !== 'verify-full' || !isCertificateFile(env['PGSSLROOTCERT']) || (url !== undefined && setsTls(url))) {
+    throw new DatabaseSettingsError(DATABASE_TLS_NEEDED);
+  }
+}
+
 export function poolConfigFromEnv(env: Env = process.env): pg.PoolConfig {
+  if (env['NODE_ENV'] === 'production') requireVerifiedTls(env);
   const url = env['DATABASE_URL'];
   const ssl = sslFromEnv(env);
   return {
@@ -64,7 +104,7 @@ export function poolConfigFromEnv(env: Env = process.env): pg.PoolConfig {
           password: env['PGPASSWORD'] ?? '',
           database: env['PGDATABASE'] ?? 'nwfl',
         }),
-    // After the URL, so PGSSLMODE beats any sslmode inside it.
+    // An sslmode inside the URL replaces this (pg reads the URL last); in production there is none (requireVerifiedTls).
     ...(ssl !== undefined ? { ssl } : {}),
     max: positive(env['PG_POOL_MAX'], DEFAULT_POOL_MAX),
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
@@ -99,23 +139,32 @@ export type Warn = (fields: Record<string, unknown>, message: string) => void;
  * An IDLE client the server ends (a restart, a failover, idle_in_transaction_session_timeout)
  * emits 'error' on its pool; with no listener that would crash the process. The pool drops the
  * client and opens a new one for the next query, so this only logs: the error's code, never its
- * message or client, which carry the connection's details and password. Checked-out clients
- * surface their errors per query.
+ * message or client, which carry the connection's details and password.
+ *
+ * A client IN USE fails its call (checkout.ts; pool.query for a single statement) and is released
+ * with the error that ended it: that is the one line logged for it, by its code again. Every client
+ * also gets a listener of its own as it is opened, for the instant between the pool's listener and
+ * a checkout's.
  */
-export function onIdleError(pool: pg.Pool, warn: Warn = () => {}): pg.Pool {
+export function guardPool(pool: pg.Pool, warn: Warn = () => {}): pg.Pool {
+  pool.on('connect', (client) => void client.on('error', () => {}));
   pool.on('error', (error) => warn({ error_code: (error as { code?: string }).code ?? 'UNKNOWN' }, 'an idle database connection was dropped; the pool opens a new one'));
+  pool.on('release', (error) => {
+    const code = lostCode(error);
+    if (code !== undefined) warn({ error_code: code }, 'a database connection was lost while in use; its call failed and the pool opens a new one');
+  });
   return pool;
 }
 
 export function createPool(env: Env = process.env, warn?: Warn): pg.Pool {
-  return onIdleError(new pg.Pool(poolConfigFromEnv(env)), warn);
+  return guardPool(new pg.Pool(poolConfigFromEnv(env)), warn);
 }
 
 /** The slice of pg.Pool a probe needs, so readiness is testable without a database. */
 export interface QueryableDb {
   query(text: string): Promise<unknown>;
   /** A pool's checkout. When present the probe uses its own client, and destroys it on a timeout. */
-  connect?(): Promise<{ query(text: string): Promise<unknown>; release(destroy?: boolean): void }>;
+  connect?: CanConnect['connect'];
 }
 
 /** The slice of pg.Pool the RPC handlers need: parameterised queries that return rows. */
@@ -141,12 +190,12 @@ export async function probeDatabase(db: QueryableDb, timeoutMs = DEFAULT_PROBE_T
   // normally, a client stuck on a black-holed connection would go back to the pool and the
   // next probe would hang on it; kept checked out, hung clients fill the pool until readiness
   // never recovers. release(true) drops the connection and lets the pool open a new one.
-  let client: Awaited<ReturnType<NonNullable<QueryableDb['connect']>>> | undefined;
+  let client: Checkout | undefined;
   let abandoned = false;
   const attempt =
     db.connect === undefined
       ? db.query('SELECT 1')
-      : db.connect().then(async (checkedOut) => {
+      : checkout(db as Required<CanConnect>).then(async (checkedOut) => {
           if (abandoned) {
             checkedOut.release(true);
             return;

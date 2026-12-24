@@ -72,6 +72,8 @@ const reads: ApiReads = {
   fileHead: () => Promise.resolve({ kind: 'unnamed' }),
   getLinkTarget: () => Promise.resolve({ kind: 'not_found' }),
   search: () => Promise.resolve({ kind: 'ok', hits: [], hasMore: false }),
+  readPicture: () => Promise.resolve({ kind: 'not_found' }),
+  getPlacedPicture: () => Promise.resolve(undefined),
 };
 
 /** The pieces without the members-only mark the public's never carries (PUBLISH-TRUTH), so the pin is the one taken before. */

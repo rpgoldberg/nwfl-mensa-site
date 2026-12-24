@@ -1,8 +1,8 @@
 // SIGNUP-RETRY: a person whose sign-up the check did not confirm sends their details again, three tries in all.
 //   SR-1  The owner is told one thing whatever was wrong: not confirmed, and how many tries are left.
 //   SR-2  Tries are counted from the stored rows; an approver's reopening gives three more.
-//   SR-3  Not a try, and no form: a check still running, one that could not be completed, an email mismatch,
-//         another local group, and anything a person decided.
+//   SR-3  Not a try, and no form: a check still running, one that could not be completed, another local group,
+//         and anything a person decided.
 //   SR-4  The API alone enforces it, races included: one wins, the other gets the one answer, one try is used.
 //   SR-5  The verifier sees a new sign-up like any other, the old one never again, and its claim released.
 //   SR-6  The approvers see one open sign-up with its try; a replaced try is never an officer's rejection.
@@ -11,11 +11,11 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
-import { MemberStatus, MembershipService, OfficerTools, SignupDecision, SignupTryState as S } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
+import { MemberStatus, MembershipService, OfficerTools, SignupDecision, SignupTryState as S, Verification } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { ClaimReleaseKind, MembershipVerifierService, VerificationOutcome as O } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
 import { type Api, dump, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
-import { seedAccount } from '../helpers/standing.js';
+import { accountId, seedAccount } from '../helpers/standing.js';
 
 const CHAPTER = 'Northwest Florida Mensa';
 const ACTOR = 'system:signup-retry';
@@ -23,18 +23,18 @@ const ON_FILE = { code: Code.AlreadyExists, rawMessage: 'a sign-up is already on
 const person = (subject: string, groups: string[]): VerifiedToken => ({ client: 'site', subject, groups, scopes: [], name: `Sam ${subject}`, email: `${subject}@example.org` });
 const PEOPLE: Record<string, VerifiedToken> = {
   verifier: { client: 'verifier', subject: 'svc-nwfl-verifier', groups: [], scopes: ['membership.verify'] },
-  approver: person('sub-sr-approver', ['nwfl-members', 'nwfl-officers', 'nwfl-office-membership', 'nwfl-membership-approvers']),
-  admin: person('sub-sr-admin', ['nwfl-members', 'nwfl-officers', 'nwfl-admin']),
+  approver: person(accountId('sub-sr-approver'), ['nwfl-members', 'nwfl-officers', 'nwfl-office-membership', 'nwfl-membership-approvers']),
+  admin: person(accountId('sub-sr-admin'), ['nwfl-members', 'nwfl-officers', 'nwfl-admin']),
 };
 const verifier: TokenVerifier = {
   verify: (token) => {
     const known = PEOPLE[token];
     if (known !== undefined) return Promise.resolve(known);
     const [kind, n] = token.split('.');
-    if (kind === 'joiner') return Promise.resolve(person(`sub-sr-joiner-${n}`, ['nwfl-pending']));
-    if (kind === 'promoted') return Promise.resolve(person(`sub-sr-joiner-${n}`, ['nwfl-members', 'nwfl-officers']));
-    if (kind === 'invitee') return Promise.resolve(person(`sub-sr-invitee-${n}`, ['nwfl-users', 'nwfl-invited']));
-    if (kind === 'officer') return Promise.resolve(person(`sub-sr-officer-${n}`, ['nwfl-members', 'nwfl-officers']));
+    if (kind === 'joiner') return Promise.resolve(person(accountId(`sub-sr-joiner-${n}`), ['nwfl-pending']));
+    if (kind === 'promoted') return Promise.resolve(person(accountId(`sub-sr-joiner-${n}`), ['nwfl-members', 'nwfl-officers']));
+    if (kind === 'invitee') return Promise.resolve(person(accountId(`sub-sr-invitee-${n}`), ['nwfl-users', 'nwfl-invited']));
+    if (kind === 'officer') return Promise.resolve(person(accountId(`sub-sr-officer-${n}`), ['nwfl-members', 'nwfl-officers']));
     return Promise.reject(new Error('unknown token'));
   },
 };
@@ -57,7 +57,7 @@ describe.skipIf(!live).each([
 
   beforeAll(async () => {
     api = await startApi(`nwfl_sr_${label}`, { verifier, officerVerify });
-    for (const sub of ['sub-sr-approver', 'sub-sr-admin']) await seedAccount(api.pool, { sub, route: 'invite', check: { localGroup: CHAPTER } });
+    for (const sub of [accountId('sub-sr-approver'), accountId('sub-sr-admin')]) await seedAccount(api.pool, { sub, route: 'invite', check: { localGroup: CHAPTER } });
   });
   afterAll(async () => {
     await api?.close();
@@ -74,7 +74,7 @@ describe.skipIf(!live).each([
     const i = (n += 1);
     const token = `${kind}.${i}`;
     const { requestId } = await m().submitSignup(details(i), as(token));
-    return { i, token, id: requestId, sub: `sub-sr-${kind}-${i}` };
+    return { i, token, id: requestId, sub: accountId(`sub-sr-${kind}-${i}`) };
   };
   const report = (requestId: string, outcome: O, extra: Extra = {}) => v().reportVerification({ requestId, outcome, ...extra }, as('verifier'));
   const tryOf = async (token: string) => (await m().getMyAccount({}, as(token))).signupTry;
@@ -105,7 +105,7 @@ describe.skipIf(!live).each([
     ).rows;
 
   describe('SR-1: what the owner is told', () => {
-    it('says not confirmed, with the tries left and the sign-up to replace, and the very same for a person not found and a claimed number', async () => {
+    it('says not confirmed, with the tries left and the sign-up to replace, and the very same for a person not found, a claimed number and another email', async () => {
       const other = await signUp();
       const missing = await signUp();
       const claimed = await signUp();
@@ -113,11 +113,14 @@ describe.skipIf(!live).each([
       await report(missing.id, O.NOT_FOUND);
       await report(claimed.id, O.DUPLICATE_CLAIM);
       await report(named.id, O.DUPLICATE_CLAIM, { conflictingRequestId: other.id });
-      for (const p of [missing, claimed, named]) {
+      // The same words whatever the check did not confirm, an email among it.
+      const otherEmail = await signUp();
+      await report(otherEmail.id, O.EMAIL_MISMATCH, { firstNameMatched: true, localGroup: CHAPTER });
+      for (const p of [missing, claimed, named, otherEmail]) {
         const mine = await m().getMyAccount({}, as(p.token));
         expect(mine.account?.status).toBe(MemberStatus.PENDING);
         expect(mine.signupTry).toMatchObject({ state: S.NOT_CONFIRMED, requestId: p.id, triesLeft: 2 });
-        // Nothing but the id differs between the three, whole answers compared.
+        // Nothing but the id differs between the four, whole answers compared.
         expect(dump(mine).replaceAll(p.id, 'ID')).toBe(dump(await m().getMyAccount({}, as(missing.token))).replaceAll(missing.id, 'ID'));
       }
     });
@@ -199,6 +202,23 @@ describe.skipIf(!live).each([
       expect(await rows(p.sub)).toHaveLength(1);
     });
 
+    it('With every try used, another email reads as any other; the approvers see why throughout, and may approve it', async () => {
+      const p = await signUp();
+      const open = [p.id];
+      for (let used = 1; used <= 3; used += 1) {
+        await report(open.at(-1) as string, O.EMAIL_MISMATCH, { firstNameMatched: true, localGroup: CHAPTER });
+        const seen = (await m().listSignupRequests({}, as('approver'))).requests.find((r) => r.requestId === open.at(-1));
+        expect(seen).toMatchObject({ verification: Verification.EMAIL_MISMATCH, tryNumber: used });
+        if (used < 3) open.push(await retry(p, open.at(-1) as string));
+      }
+      const missing = await refused(3);
+      const answer = async (token: string) => dump(await m().getMyAccount({}, as(token)));
+      expect(await answer(p.token)).toBe(await answer(missing.token));
+      expect(await tryOf(p.token)).toMatchObject({ state: S.NO_TRIES_LEFT });
+      await m().approveSignup({ requestId: open.at(-1) as string, confirmedWarning: true }, as('approver'));
+      expect((await account(p.sub))?.status).toBe('member');
+    });
+
     it('a check that could not be completed: said so, with nothing to send', async () => {
       const p = await signUp();
       await report(p.id, O.ERROR);
@@ -207,7 +227,6 @@ describe.skipIf(!live).each([
     });
 
     it.each<[string, O, Extra]>([
-      ['an email mismatch', O.EMAIL_MISMATCH, { firstNameMatched: false, localGroup: CHAPTER }],
       ['another local group', O.VERIFIED_OTHER_GROUP, { firstNameMatched: false, localGroup: 'Boston Mensa' }],
       ['a local match naming another group', O.VERIFIED_LOCAL, { firstNameMatched: false, localGroup: 'Boston Mensa' }],
       ['a local match that says nothing of the first name', O.VERIFIED_LOCAL, { localGroup: CHAPTER }],
@@ -252,8 +271,8 @@ describe.skipIf(!live).each([
       const other = await refused(1);
       const token = `joiner.${(n += 1)}`;
       await expect(m().submitSignup(details(n, { retryOf: other.open }), as(token))).rejects.toMatchObject(ON_FILE);
-      expect(await rows(`sub-sr-joiner-${n}`)).toEqual([]);
-      expect(await account(`sub-sr-joiner-${n}`)).toBeUndefined();
+      expect(await rows(accountId(`sub-sr-joiner-${n}`))).toEqual([]);
+      expect(await account(accountId(`sub-sr-joiner-${n}`))).toBeUndefined();
     });
 
     it.runIf(officerVerify)('refuses any retry_of on an approved account whose officer tools wait: no name changes, no fresh check is asked for', async () => {
@@ -344,7 +363,12 @@ describe.skipIf(!live).each([
   describe('SR-5: the verifier', () => {
     it('is given the new sign-up like any other and the old one never again; the claim is released; a late report is refused', async () => {
       const p = await refused(1);
-      const { nextCursor } = await v().listReleasedClaims({}, as('verifier'));
+      let nextCursor = '';
+      for (;;) {
+        const page = await v().listReleasedClaims({ after: nextCursor }, as('verifier'));
+        if (page.nextCursor === nextCursor) break;
+        nextCursor = page.nextCursor;
+      }
       const second = await retry(p, p.open);
       const pending = [];
       for (;;) {

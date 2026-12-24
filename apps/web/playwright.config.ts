@@ -21,6 +21,7 @@ import {
   SIGN_IN_OFF_PORT,
   SIGN_IN_OFF_URL,
   SITE_URL,
+  TLS_CERT_FILE,
   TLS_PORT,
 } from './e2e/servers';
 
@@ -35,7 +36,13 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env['CI'],
   retries: process.env['CI'] ? 1 : 0,
-  reporter: process.env['CI'] ? [['list'], ['html', { open: 'never' }]] : 'list',
+  // On CI two, half of the runner's four cores: said here, so that another machine does not change it.
+  ...(process.env['CI'] ? { workers: 2 } : {}),
+  // On CI, where the suite runs in parts (web.yml, job e2e-part): a hang ends here, with its test named and
+  // the report written, before the job's own limit cuts it off.
+  globalTimeout: process.env['CI'] ? 25 * 60_000 : 0,
+  // A part's list of what it ran, for scripts/e2e-parts.mjs, where the workflow names a file for it.
+  reporter: process.env['CI'] ? [['list'], ['html', { open: 'never' }], ...(process.env['PLAYWRIGHT_JSON_OUTPUT_FILE'] ? [['json'] as const] : [])] : 'list',
   // Over https, as readers arrive: the site's cookies are __Host- and Secure.
   use: { baseURL: SITE_URL, ignoreHTTPSErrors: true, trace: 'retain-on-failure' },
   // The built server, behind the same wrapper the container runs, so every
@@ -98,7 +105,7 @@ export default defineConfig({
       command: 'node e2e/tls-proxy.mjs',
       url: `${SITE_URL}/healthz`,
       ignoreHTTPSErrors: true,
-      env: { TLS_PORT: String(TLS_PORT), UPSTREAM: BACKEND_URL },
+      env: { TLS_PORT: String(TLS_PORT), TLS_CERT_FILE, UPSTREAM: BACKEND_URL },
       reuseExistingServer: false,
     },
     // The same site with an API that has published no issue of the newsletter, behind its own TLS edge.
@@ -118,9 +125,9 @@ export default defineConfig({
   ],
   projects: [
     // Headers and cache rules: plain HTTP, no browser needed.
-    { name: 'http', testMatch: /(headers|redirects|feeds|editor-http)\.spec\.ts/ },
-    { name: 'chromium-desktop', testIgnore: [/(headers|redirects|feeds|editor-http)\.spec\.ts/, /(public-only|redaction|editor-real)\//], use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } } },
-    { name: 'chromium-phone', testIgnore: [/(headers|redirects|feeds|editor-http)\.spec\.ts/, /(public-only|redaction|editor-real)\//], use: { ...devices['Pixel 7'] } },
-    { name: 'webkit-iphone', testIgnore: [/(headers|redirects|feeds|editor-http)\.spec\.ts/, /(public-only|redaction|editor-real)\//], use: { ...devices['iPhone 17'] } },
+    { name: 'http', testMatch: /(headers|redirects|feeds|editor-http|paths)\.spec\.ts/ },
+    { name: 'chromium-desktop', testIgnore: [/(headers|redirects|feeds|editor-http|paths)\.spec\.ts/, /(public-only|redaction|editor-real)\//], use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } } },
+    { name: 'chromium-phone', testIgnore: [/(headers|redirects|feeds|editor-http|paths)\.spec\.ts/, /(public-only|redaction|editor-real)\//], use: { ...devices['Pixel 7'] } },
+    { name: 'webkit-iphone', testIgnore: [/(headers|redirects|feeds|editor-http|paths)\.spec\.ts/, /(public-only|redaction|editor-real)\//], use: { ...devices['iPhone 17'] } },
   ],
 });

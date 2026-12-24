@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { routeOf } from '../../e2e/routes';
-import { PARAM_ROUTES, ROUTE_WORDS, accessPath } from '../log-path.mjs';
+import { PARAM_ROUTES, ROUTE_WORDS, accessPath, sentPath } from '../log-path.mjs';
 
 const U = '3f2b6c1e-8d4a-4b7f-9c2e-5a1d0e7b9f64';
 const AT = '@';
@@ -15,6 +15,11 @@ describe('accessPath: the path an access line holds', () => {
   const rows: [string, number | undefined, { path: string; path_len?: number; path_cut?: true }][] = [
     // A route's words and its ids, as they were.
     [`/news/${U}`, 200, { path: `/news/${U}` }],
+    // A year of the newsletter, on an answer that found it, and nowhere else.
+    ['/news/2015', 200, { path: '/news/2015' }],
+    ['/news/2015', 404, { path: '/news/*', path_len: 10 }],
+    ['/news/4321', 200, { path: '/news/*', path_len: 10 }],
+    ['/read/2015', 200, { path: '/read/*', path_len: 10 }],
     [`/officer-area/approvals/${U}/publish`, 303, { path: `/officer-area/approvals/${U}/publish` }],
     [`/officer-area/events/${U}_2026-12-15`, 200, { path: `/officer-area/events/${U}_2026-12-15` }],
     [`/events/${U}.ics`, 200, { path: `/events/${U}.ics` }],
@@ -31,6 +36,11 @@ describe('accessPath: the path an access line holds', () => {
     [`/read/${LINK}`, 200, { path: '/read/*', path_len: 32 }],
     [`/out/${LINK}x`, 200, { path: '/out/*', path_len: 32 }],
     [`/out/${LINK.toUpperCase()}`, 200, { path: '/out/*', path_len: 31 }],
+    // A picture's size after its id, one of four words, and nowhere else.
+    [`/pictures/${U}/1024`, 200, { path: `/pictures/${U}/1024` }],
+    [`/pictures/${U}/1024-jpeg`, 503, { path: `/pictures/${U}/1024-jpeg` }],
+    [`/pictures/${U}/2048`, 404, { path: `/pictures/${U}/*`, path_len: 51 }],
+    [`/news/${U}/1024`, 404, { path: `/news/${U}/*`, path_len: 47 }],
     // A UUID in capitals is a UUID.
     [`/news/${U.toUpperCase()}`, 200, { path: `/news/${U.toUpperCase()}` }],
     // An occurrence is a UUID and a calendar date; anything else after the UUID is masked.
@@ -109,6 +119,30 @@ describe('accessPath: the path an access line holds', () => {
   });
 });
 
+describe('sentPath: the path as it was asked for, where the URL reads it as another', () => {
+  it.each<[string, string, number, object]>([
+    // [as sent, as the URL resolves it, the status, what the line adds]
+    ['/x/../officer-area', '/officer-area', 404, { sent: '/*/../officer-area' }],
+    ['/news/./x/%2E%2e/more?code=SECRET', '/news/more', 200, { sent: '/news/./*/../more' }],
+    [`/jane.fakename%40example.com/../news/${U}#SECRET`, `/news/${U}`, 200, { sent: `/*/../news/${U}` }],
+    ['/news/..', '/', 200, { sent: '/news/..' }],
+    // Nothing to add: the same path, or one that is masked to the same.
+    ['/news?q=1', '/news', 200, {}],
+    ['/a\\b', '/a%5Cb', 400, {}],
+    ['//ok/news', '//ok/news', 404, {}],
+    // No path on this site: the line for that says no more (siteServer.mjs).
+    ['*', '', 400, {}],
+    ['http://example.org/robin.fakename', '', 400, {}],
+  ])('%s', (target, pathname, status, expected) => {
+    expect(sentPath(target, pathname, status)).toEqual(expected);
+  });
+
+  it('cuts it as the path itself is cut', () => {
+    const { sent } = sentPath(`/x/..${'/news'.repeat(200)}`, '/news'.repeat(200), 404);
+    expect(sent).toBe(`/*/..${'/news'.repeat(200)}`.slice(0, 512));
+  });
+});
+
 describe('the corpus: every access line LOGSHAPE-1130 captured', () => {
   const corpus = JSON.parse(readFileSync(new URL('./fixtures/access-paths.json', import.meta.url), 'utf8')) as { lines: [string, string, number][] };
   const routes = new Set(
@@ -161,7 +195,7 @@ describe('ROUTE_WORDS: the words a logged path may keep', () => {
       .filter((r) => r.includes('['));
     expect(params.length).toBeGreaterThan(10);
     expect(Object.keys(PARAM_ROUTES).sort()).toEqual([...new Set(params)].sort());
-    for (const shape of Object.values(PARAM_ROUTES)) expect(['uuid', 'occurrence', 'link']).toContain(shape);
+    for (const shape of Object.values(PARAM_ROUTES)) expect(['uuid', 'occurrence', 'link', 'year']).toContain(shape);
   });
 
   it('holds no word that is an address, a run of five digits or a space', () => {

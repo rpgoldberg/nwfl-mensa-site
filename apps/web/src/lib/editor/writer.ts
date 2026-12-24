@@ -149,8 +149,11 @@ export function submitTargets(visibility: VisibilityName): { newsletter: boolean
 /** R13: shown above the text box, always. */
 export const ROSTER_WARNING = "Never paste birthday, new-member or Mensaversary lists, or anything from Mensa's roster.";
 
-/** The tab's unsent copy of an item (sessionStorage, never localStorage): public/scripts/editor.js keeps it. */
-export const draftKey = (itemId: string): string => `nwfl-draft:${itemId}`;
+/** The tab's unsent copy of an item, by its writer's tag (server/person.mjs) (sessionStorage, never localStorage): public/scripts/editor.js keeps it. */
+export const draftKey = (itemId: string, person: string): string => `nwfl-draft:${person}:${itemId}`;
+
+/** As draftKey, for the review page's notes and answers on one version (public/scripts/review.js); `hash` its content hash in hex. */
+export const reviewKey = (itemId: string, hash: string, person: string): string => `nwfl-review:${person}:${itemId}:${hash.slice(0, 16)}`;
 
 /** S1's "Our events": E6's events pages (src/lib/editor/events.ts EVENTS_PATH), linked for whom they admit (mayUseEvents). */
 export const OUR_EVENTS: string | undefined = '/officer-area/events';

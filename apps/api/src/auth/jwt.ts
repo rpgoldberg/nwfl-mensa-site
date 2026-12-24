@@ -14,8 +14,11 @@
 //
 // A token is matched to exactly one client by its (unverified) issuer and
 // audience, then verified for real against that client only: signature by a
-// key in that client's set, an allowed algorithm (RS256, ES256; never none or
-// HMAC), the issuer, the audience, a subject, an issue time and an expiry. A
+// key in that client's set, an allowed algorithm (RS256, ES256, ES384; never
+// none or HMAC), the issuer, the audience, a subject, an issue time and an
+// expiry. The algorithm belongs to the key: jose picks a key only when its type
+// and curve, and its own "alg" if it has one, fit the token's header (RSA for
+// RS256, P-256 for ES256, P-384 for ES384; jwt-algorithms.test.ts). A
 // token's lifetime (exp - iat), and its age, is at most MAX_LIFETIME_SECONDS
 // for its kind: 1 h for a site token and for the link checker's (its provider
 // issues 1 h tokens), 24 h for the agent's and the verifier's, so a leaked
@@ -53,7 +56,7 @@ export interface ClientConfig {
   subject?: string;
 }
 
-export const ALGORITHMS = ['RS256', 'ES256'];
+export const ALGORITHMS = ['RS256', 'ES256', 'ES384'];
 const CLOCK_TOLERANCE_SECONDS = 30;
 export const MAX_LIFETIME_SECONDS: Record<ClientKind, number> = { site: 3600, agent: 86_400, verifier: 86_400, linkcheck: 3600 };
 const SITE_SUBJECT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

@@ -14,6 +14,7 @@
 //            function 0037 rewrote, member_account_delete_only_reopened, whose message keeps no sub) and its leaks.
 //   LOCK     0037 waits 5 s at most for any lock, then fails whole and applies nothing.
 //   PLAN     the search read's plan is the same before and after.
+//   TYPED ADDRESS  through the API at the head: a taken or malformed web address is refused before the insert.
 // Every subject and value here is made up. Each case's fake values carry its own tag (LGN4L1x, ...), and every value
 // is bound as $n, so the statement text the log keeps never holds one.
 import { createHash, randomBytes } from 'node:crypto';
@@ -21,8 +22,11 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { Code } from '@connectrpc/connect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ContentKind, ContentService } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { searchSql } from '../../src/search/sql.js';
+import { type Api, as as callerFor, insertId, startApi } from '../helpers/api.js';
 import { paragraph, publishItem, text } from '../helpers/content.js';
 import { APP, APP_PW, MIGRATOR, MIGRATOR_PW, WORKER, WORKER_PW, asSuper, dockerExec, dropDatabase, freshDatabase, live, migrate, url, urlFor } from '../helpers/pg.js';
 
@@ -68,7 +72,9 @@ export const LISTED = [
  * migration) or here, with the reason.
  */
 const NOT_LISTED = [
-  'content_item', // slug, kind and state; the title lives on content_version
+  // Slug, kind and state; the title lives on content_version. CreateItem checks the
+  // slug first (TYPED ADDRESS, below).
+  'content_item',
   'edition', // an issue's slug and title, printed in the newsletter
   'edition_calendar_range',
   'edition_item',
@@ -1368,4 +1374,68 @@ describe.skipIf(!live)('LOCK: 0037 waits 5 s at most, then fails whole (H6)', ()
       await root.end();
     }
   }, 60_000);
+});
+
+describe.skipIf(!live)('TYPED ADDRESS: CreateItem checks a web address', () => {
+  const PUB = callerFor('pub-token');
+  let api: Api;
+  let office: string;
+  const address = (label: string): string => `farewell-to-made-up-person-${label}-${RUN}`;
+  const make = (slug: string) =>
+    api
+      .client(ContentService)
+      .createItem({ kind: ContentKind.ARTICLE, officeId: office, slug, title: 'A made-up piece' }, PUB)
+      .then(
+        () => 'ok',
+        (error: { code: Code; rawMessage: string }) => `${Code[error.code]}: ${error.rawMessage}`,
+      );
+  /** Every log file the server wrote, the csv ones and the others. */
+  const logged = (): Promise<string> =>
+    asSuper(async (client) => {
+      const { rows } = await client.query<{ t: string }>(
+        `SELECT pg_read_file(current_setting('log_directory') || '/' || name) AS t FROM pg_ls_logdir() WHERE name LIKE '%.csv' OR name LIKE '%.log'`,
+      );
+      return rows.map((row) => row.t).join('\n');
+    });
+  /** Waits for a line the test caused last, so everything before it has been written. */
+  const loggedAfter = async (marker: string): Promise<string> => {
+    for (let tries = 0; tries < 40; tries += 1) {
+      const text = await logged();
+      if (text.includes(marker)) return text;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    throw new Error('the marker never reached the log');
+  };
+
+  beforeAll(async () => {
+    api = await startApi('nwfl_typed_address');
+    office = await insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('publications', 'Publications Officer', 'appointed') RETURNING id`);
+  });
+
+  afterAll(async () => {
+    await api?.close();
+  });
+
+  it('answers that a taken address is taken and a malformed one is not allowed, one at a time or together', async () => {
+    const taken = address('taken');
+    expect(await make(taken)).toBe('ok');
+    expect(await make(taken)).toBe('AlreadyExists: already exists');
+    const raced = address('raced');
+    const answers = await Promise.all(Array.from({ length: 8 }, () => make(raced)));
+    expect(answers.filter((answer) => answer === 'ok')).toHaveLength(1);
+    expect(answers.filter((answer) => answer === 'AlreadyExists: already exists')).toHaveLength(7);
+    const bad = address('bad');
+    for (const slug of [`${bad} Smith`, `-${bad}`, bad.toUpperCase(), `${bad}\n`, `${bad}-${'x'.repeat(100)}`]) expect(await make(slug)).toMatch(/^InvalidArgument: /);
+    expect((await api.pool.query(`SELECT 1 FROM content_item WHERE slug ILIKE '%' || $1 || '%'`, [RUN])).rows).toHaveLength(2);
+    // A refused address leaves nothing else behind either.
+    expect((await api.pool.query(`SELECT 1 FROM content_version`)).rows).toHaveLength(2);
+
+    // The table's own rule still has the last word.
+    const direct = address('direct');
+    const insert = `INSERT INTO content_item (slug, kind, office_id) VALUES ($1, 'article', $2)`;
+    await api.pool.query(insert, [direct, office]);
+    await expect(api.pool.query(insert, [direct, office])).rejects.toMatchObject({ code: '23505', constraint: 'content_item_slug_key' });
+    const log = (await loggedAfter(direct)).toLowerCase();
+    for (const slug of [taken, raced, bad]) expect(log.includes(slug), slug).toBe(false);
+  });
 });

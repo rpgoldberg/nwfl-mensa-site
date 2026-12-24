@@ -18,6 +18,8 @@ enum ContentKind {
   CONTENT_KIND_TREASURER_SUMMARY = 5;
   CONTENT_KIND_DOCUMENT = 6;
   CONTENT_KIND_PAGE = 7;
+  // Event pictures: 1 to 20 pictures approved together. Its body stays empty.
+  CONTENT_KIND_PICTURE_SET = 8;
 }
 
 enum ItemState {
@@ -238,6 +240,13 @@ message ContentItem {
   // When the item last changed: its latest audited step (a read is no
   // change). Officer reads only.
   google.protobuf.Timestamp last_changed_at = 9;
+  // Of a loaded newsletter issue, or an extra of one: the first month it covers,
+  // "2015-03", as the issue loader recorded it, whatever the title says since.
+  // Set only by ListPublishedItems in PUBLISHED_ITEM_ORDER_ISSUE_DATE; empty on
+  // any other item.
+  string issue_month = 10;
+  // The item is an extra of that month, such as a flyer, not the issue itself.
+  bool issue_extra = 11;
 }
 
 // The pinned (frozen edition) or live version of an item in an edition.
@@ -520,6 +529,21 @@ message ListPublishedItemsRequest {
   string office_id = 2;
   int32 page_size = 3;
   string page_token = 4;
+  PublishedItemOrder order = 5;
+  // Only the newsletter's loaded issues, and their extras, whose first month is
+  // in these years, both included; 0 leaves that end open, and both 0 (the
+  // default) name no issue and leave nothing out. From 1 to 9999.
+  int32 issue_year_from = 6;
+  int32 issue_year_to = 7;
+}
+
+enum PublishedItemOrder {
+  // The latest published first.
+  PUBLISHED_ITEM_ORDER_UNSPECIFIED = 0;
+  // The newsletter's loaded issues first, newest issue first by the month each
+  // is of (an older issue is loaded long after it was printed); then the rest,
+  // the latest published first. A page token is good for its own order only.
+  PUBLISHED_ITEM_ORDER_ISSUE_DATE = 1;
 }
 
 message ListPublishedItemsResponse {
@@ -560,10 +584,37 @@ message ListWorkingItemsRequest {
   string edition_id = 3;
   // The working version's status: DRAFT, READY or CLEARED; empty means all three.
   repeated VersionStatus version_statuses = 4;
+  // One of the officers' two lists. With it, and neither states nor
+  // version_statuses, items of every state are listed: being written,
+  // published and taken down. An issue the loader replaced by a newer copy is
+  // in neither.
+  WorkingItemList list = 5;
+  // Only the items of active offices the caller may write for: the ones they
+  // hold, or every one for the Admin.
+  bool mine = 6;
+  // 0 lists everything in one answer; at most 100.
+  int32 page_size = 7;
+  // 1-based; 0 is the first. Read only with a page_size.
+  int32 page = 8;
+}
+
+enum WorkingItemList {
+  // Whatever states and version_statuses name.
+  WORKING_ITEM_LIST_UNSPECIFIED = 0;
+  // Everything but the newsletter's loaded issues, and an issue only while a
+  // change to it is being written. Newest change first.
+  WORKING_ITEM_LIST_NEWS = 1;
+  // The newsletter's loaded issues, newest issue first by the month it is of.
+  WORKING_ITEM_LIST_ISSUES = 2;
 }
 
 message ListWorkingItemsResponse {
   repeated ContentItem items = 1;
+  // How many of the items the request names this caller is given, on every page together; set only with a list.
+  int32 total = 2;
+  // The list answered. Unspecified from an API that does not know the lists:
+  // it read states and version_statuses alone.
+  WorkingItemList list = 3;
 }
 
 message GetWorkingItemRequest {
@@ -581,10 +632,17 @@ message CreateItemRequest {
   string slug = 3;
   string title = 4;
   string on_behalf_of = 5;
+  // The id the item gets, a version 4 UUID made by the page that
+  // holds the form. Sent again with the same id, nothing is written and the
+  // answer is what is stored (already). An id in use that is not the caller's
+  // own is FAILED_PRECONDITION. Empty: the database gives one.
+  string new_id = 6;
 }
 
 message CreateItemResponse {
   ContentItem item = 1;
+  // The id of new_id was used by this caller before: nothing was written now.
+  bool already = 2;
 }
 
 message SaveDraftRequest {

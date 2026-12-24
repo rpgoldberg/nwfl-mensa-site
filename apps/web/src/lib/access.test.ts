@@ -52,7 +52,7 @@ describe('makeGate (the public-only build flag)', () => {
     }
   });
 
-  it('with no route known, gates on the path decoded, its slashes collapsed and .html dropped', async () => {
+  it('with no route known, reads the clean address of the path', async () => {
     for (const path of ['/sign-in.html', '/%73ign-in.html', '/sign-in%2ehtml', '//sign-in.html', '/SIGN-OUT', '/%2fsigned-out', '/officer-area/index.html', '/auth//callback', '/officer-area/%E0%A4%A']) {
       const { result, next } = call(true, path);
       expect((await result).status, path).toBe(404);

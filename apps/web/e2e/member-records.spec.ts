@@ -20,6 +20,10 @@ const REASON = 'card_differs';
 const REASON_WORDS = 'The member’s card shows a different number';
 const CHOICES = ['Typed wrong at sign-up', 'The member’s card shows a different number', 'Mensa issued a new number'] as const;
 const NEW_NUMBER = '000044009';
+/** What is left to do after an erasure, and by whom. */
+const SIGN_IN_ACCOUNT = ' One step is left, and it is yours, in the sign-in service: delete their sign-in account. It still holds their name and email address. If they keep it for something else, take its officer groups away there.';
+/** What stays, in the page's one sentence. */
+const KEEPS = 'We keep the dates, the decisions and who made them, the result of the check, and a record of changes made from the account. They are stored under an id that holds no name or address.';
 
 async function axe(page: Page): Promise<string[]> {
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
@@ -114,6 +118,9 @@ test.describe('PROFILE-ERASE: the records, as the Admin reads them', () => {
       await expect(fact(c, 'Decision')).toHaveText(record.decision);
       await expect(fact(c, 'Account')).toHaveText(record.account);
     }
+    // NAME-HISTORY: an approved member's earlier names, on that card alone.
+    await expect(card(page, RECORDS.member.name).getByRole('listitem')).toHaveText([...RECORDS.member.earlier]);
+    await expect(page.getByRole('heading', { level: 3, name: 'Earlier names' })).toHaveCount(1);
     // A removed member: the removal erased the profile, so there is none to show.
     const removed = card(page, RECORDS.removed.name);
     await expect(removed.locator('dt')).toHaveText(['Decision', 'Account']);
@@ -148,9 +155,12 @@ test.describe('PROFILE-ERASE: erasing a record', () => {
     await expect(page.getByRole('list', { name: 'This will be erased:' }).getByRole('listitem')).toHaveText([
       `The name and email address from their sign-in: ${RECORDS.member.name}, ${RECORDS.member.email}.`,
       `Their first name and last name: ${RECORDS.member.first} ${RECORDS.member.last}.`,
+      `Their earlier names: ${RECORDS.member.earlierNames}.`,
       `Their membership number: ${RECORDS.member.number}.`,
     ]);
-    await expect(main).toContainText('This cannot be undone. Only the date and the decision are kept. Their member access ends as well.');
+    await expect(main).toContainText(`This cannot be undone. ${KEEPS} Their member access ends as well.`);
+    await expect(main).toContainText('Before you erase: Did somebody ask for this from a new sign-in or a new email address? Ask the member first, at the email address on the old record and not at a new one: somebody else could be asking.');
+    await expect(main).toContainText(`Their sign-in account is kept apart from this record. After this, in the sign-in service, delete their sign-in account. It still holds their name and email address. If they keep it for something else, take its officer groups away there. Write down their email address now, to find it there: ${RECORDS.member.email}`);
     expect((await page.getByRole('button', { name: 'Yes, erase it' }).boundingBox())?.height).toBeGreaterThanOrEqual(48);
     expect(await axe(page)).toEqual([]);
     await fits(page);
@@ -165,7 +175,7 @@ test.describe('PROFILE-ERASE: erasing a record', () => {
     await expect(page.getByRole('list', { name: 'This will be erased:' }).getByRole('listitem')).toHaveText([
       `The name and email address from their sign-in: ${RECORDS.removed.name}, ${RECORDS.removed.email}.`,
     ]);
-    await expect(page.locator('main')).toContainText('This cannot be undone. Only the date and the decision are kept.');
+    await expect(page.locator('main')).toContainText(`This cannot be undone. ${KEEPS}`);
     await expect(page.locator('main')).not.toContainText('member access ends');
   });
 
@@ -179,7 +189,7 @@ test.describe('PROFILE-ERASE: erasing a record', () => {
     await tabTo(page, page.getByRole('button', { name: 'Yes, erase it' }));
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(`${SITE_URL}${HERE}?done=erased`);
-    await expect(page.getByRole('status')).toHaveText('Erased. Only the date and the decision are kept.');
+    await expect(page.getByRole('status')).toHaveText(`Erased here. ${KEEPS}${SIGN_IN_ACCOUNT}`);
     await expect(card(page, RECORDS.rejected.name)).toHaveCount(0);
     expect(await page.content()).not.toContain(RECORDS.rejected.number);
     expect(await axe(page)).toEqual([]);
@@ -194,7 +204,7 @@ test.describe('PROFILE-ERASE: erasing a record', () => {
     await card(page, RECORDS.member.name).getByRole('button', { name: 'Erase this record' }).click();
     await page.getByRole('button', { name: 'Yes, erase it' }).click();
     await expect(page).toHaveURL(`${SITE_URL}${HERE}?done=erased-access`);
-    await expect(page.getByRole('status')).toHaveText('Erased. Only the date and the decision are kept, and the person’s member access has ended.');
+    await expect(page.getByRole('status')).toHaveText(`Erased here. The person’s member access has ended. ${KEEPS}${SIGN_IN_ACCOUNT}`);
     await expect(card(page, RECORDS.member.name)).toHaveCount(0);
   });
 
@@ -362,7 +372,7 @@ test.describe('PROFILE-ERASE: large text', () => {
     await card(page, RECORDS.reopened.name).getByRole('button', { name: 'Erase this record' }).click();
     await expect(page.getByRole('heading', { level: 2, name: 'Erase this record?' })).toBeVisible();
     await page.getByRole('button', { name: 'Yes, erase it' }).click();
-    await expect(page.getByRole('status')).toHaveText('Erased. Only the date and the decision are kept.');
+    await expect(page.getByRole('status')).toHaveText(`Erased here. ${KEEPS}${SIGN_IN_ACCOUNT}`);
     await context.close();
   });
 });

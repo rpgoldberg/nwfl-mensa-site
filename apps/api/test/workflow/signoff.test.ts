@@ -676,7 +676,16 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
       expect((await codeOf(() => content().publishEdition({ editionId: id }, ADMIN))).code).toBe(Code.FailedPrecondition);
     });
 
+    /** What ReadFile answers; and GetFileHead must say the same, by hash and size. */
     const readFile = async (fileId: string, who?: ReturnType<typeof as>): Promise<{ code: Code | 'ok' | 'not_ready'; bytes: Buffer }> => {
+      const read = await readBytes(fileId, who);
+      const head = await content()
+        .getFileHead({ fileId }, who)
+        .then(({ answer }) => (answer.case === 'head' ? { code: 'ok', sha256: Buffer.from(answer.value.sha256).toString('hex'), size: Number(answer.value.sizeBytes) } : { code: 'not_ready' }), (error: unknown) => ({ code: ConnectError.from(error).code }));
+      expect(head).toEqual(read.code === 'ok' ? { code: 'ok', sha256: createHash('sha256').update(read.bytes).digest('hex'), size: read.bytes.length } : { code: read.code });
+      return read;
+    };
+    const readBytes = async (fileId: string, who?: ReturnType<typeof as>): Promise<{ code: Code | 'ok' | 'not_ready'; bytes: Buffer }> => {
       const chunks: Buffer[] = [];
       try {
         for await (const m of content().readFile({ fileId }, who)) {
@@ -721,6 +730,20 @@ describe.skipIf(!live)('the Member at Large sign-off and Publish (NEWS-RENDER R5
       expect(await readFile(files.public, MEMBER)).toEqual({ code: 'ok', bytes: await stored(files.public) });
       expect((await readFile(files.members)).code).toBe(Code.NotFound);
       expect(await readFile(files.members, MEMBER)).toEqual({ code: 'ok', bytes: await stored(files.members) });
+      // A recorded hash that is not that of the bytes: the first reading puts it right.
+      const change = async (sha: string) => {
+        await owner.query('ALTER TABLE render_job DISABLE TRIGGER USER');
+        await owner.query(`UPDATE render_job SET sha256 = ${sha} WHERE file_id = $1`, [files.public]);
+        await owner.query('ALTER TABLE render_job ENABLE TRIGGER USER');
+      };
+      await change(`sha256('another file')`);
+      const { bytes } = await readBytes(files.public);
+      expect(bytes).toEqual(await stored(files.public));
+      expect(await readFile(files.public)).toEqual({ code: 'ok', bytes });
+      await change(`sha256('another file, once more')`);
+      const { answer } = await content().getFileHead({ fileId: files.public });
+      // The control: until it is read again, the head can only say what is recorded.
+      expect(answer.case === 'head' && Buffer.from(answer.value.sha256).equals(createHash('sha256').update('another file, once more').digest())).toBe(true);
       // A mark after the sign-off: the hosted copies would change, so they are withheld until made again.
       await owner.query(`INSERT INTO redaction_mark (content_item_id, field, quote, category, created_by_sub) VALUES ($1, 'body', 'Curlew Dock', 'member_address', 'sub-officer')`, [itemId]);
       expect((await readFile(files.public)).code).toBe('not_ready');

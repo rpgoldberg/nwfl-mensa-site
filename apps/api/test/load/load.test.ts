@@ -9,7 +9,7 @@
 // nothing behind. Every person here is made up.
 import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
 import { Code, ConnectError } from '@connectrpc/connect';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { ContentService, ItemVisibility, type ReadFileResponse } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { LOADER, LoadError, type LoadResult, type Mark, applyBundle, marksSha256, parseBundle, runLoad } from '../../src/load/load.js';
 import { redactPdf } from '../../src/pdf/redact.js';
@@ -18,9 +18,11 @@ import { loadLens } from '../../src/redaction/lens.js';
 import { subjectKey } from '../../src/redaction/render.js';
 import { drain } from '../../src/pdf/regenerate.js';
 import { type Api, MEMBER, OFFICER, as, insertId, startApi } from '../helpers/api.js';
-import { APP, APP_PW, live, testPool, urlFor } from '../helpers/pg.js';
+import { COMMIT, by, forwarder } from '../helpers/forwarder.js';
+import { APP, APP_PW, live, testPool, urlFor, url } from '../helpers/pg.js';
+import { tlsPg } from '../helpers/tls-pg.js';
 import { extractAll } from '../pdf/extract.js';
-import { ADDRESS, EMAIL, KEPT, MARKS, MEMBERS_ONLY, NAME, PHONE, bundleJson, membersPdf, publicInputHash, publicPdf, sha256, stdinOf } from './bundle.js';
+import { ADDRESS, EMAIL, KEPT, MARKS, MEMBERS_ONLY, NAME, PHONE, issueJson, cutsHash, linesCut, membersPdf, publicInputHash, publicPdf, repeated, resaved, sha256, stdinOf } from './bundle.js';
 
 type Read = { bytes: Buffer } | { error: { code: Code; message: string } };
 
@@ -55,7 +57,7 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
     for (const table of tables) out[table] = Number((await api.pool.query<{ n: string }>(`SELECT count(*) AS n FROM ${table}`)).rows[0]!.n);
     return out;
   };
-  const load = async (options: Parameters<typeof bundleJson>[0] = {}) => applyBundle(api.pool, parseBundle(await bundleJson(options)));
+  const load = async (options: Parameters<typeof issueJson>[0] = {}) => applyBundle(api.pool, parseBundle(await issueJson(options)));
 
   beforeAll(async () => {
     api = await startApi('nwfl_loader');
@@ -63,7 +65,7 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
     office = await insertId(api.pool, `INSERT INTO office (slug, title, kind) VALUES ('editor', 'Newsletter Editor', 'appointed') RETURNING id`);
     pub = await publicPdf('2026-10');
     members = await membersPdf('2026-10');
-    loading = bundleJson({ publicPdf: pub, membersPdf: members }).then((json) => applyBundle(api.pool, parseBundle(json)));
+    loading = issueJson({ publicPdf: pub, membersPdf: members }).then((json) => applyBundle(api.pool, parseBundle(json)));
     await loading.catch(() => undefined);
   }, 60_000);
 
@@ -130,7 +132,8 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
       expect(row.approval_reason).toContain('PUBCOPY');
       expect(row.approval_reason).toContain(marksSha256(MARKS));
       expect(row.approval_reason).toBe(
-        `Issue loader, approved as PUBCOPY: marks sha256 ${marksSha256(MARKS)}, public inputHash ${publicInputHash(pub, MARKS)}, members sha256 ${sha256(members).toString('hex')}`,
+        `Issue loader, approved as PUBCOPY for everyone: Pensa Mensa, October-November 2026 (Volume 30, Number 5), posted as editor: marks sha256 ${marksSha256(MARKS)}, ` +
+          `public inputHash ${publicInputHash(pub, MARKS)}, members sha256 ${sha256(members).toString('hex')}, cuts sha256 ${cutsHash(await linesCut(members))} (ranges of words 1, pictures 0, pictures painted over 0, pages with no word 0), captions 0`,
       );
       expect(row.public_ast).toEqual({ blocks: [] });
       expect(row.content_hash?.length).toBe(32);
@@ -327,35 +330,35 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
     it('changes nothing: the same item and files are found by slug and sha256', async () => {
       const loaded = await loading;
       const before = await counts();
-      const again = await applyBundle(api.pool, parseBundle(await bundleJson({ publicPdf: pub, membersPdf: members })));
-      expect(again).toEqual({ ...loaded, status: 'unchanged' });
+      const again = await applyBundle(api.pool, parseBundle(await issueJson({ publicPdf: pub, membersPdf: members })));
+      expect(again).toEqual(repeated(loaded));
       expect(await counts()).toEqual(before);
     });
 
     it('loads a December-January issue under its two-year title, then finds it unchanged (LOAD-DEC)', async () => {
       const options = { period: '2026-12', volume: 30, number: 6 };
-      const first = await applyBundle(api.pool, parseBundle(await bundleJson(options)));
+      const first = await applyBundle(api.pool, parseBundle(await issueJson(options)));
       expect(first.status).toBe('loaded');
       const version = (
         await api.pool.query(`SELECT i.slug, v.title, v.summary FROM content_item i JOIN content_version v ON v.id = i.live_version_id WHERE i.id = $1`, [first.itemId])
       ).rows;
       expect(version).toEqual([{ slug: 'pensa-mensa-2026-12', title: 'Pensa Mensa, December 2026-January 2027', summary: 'Volume 30, Number 6' }]);
       const before = await counts();
-      const again = await applyBundle(api.pool, parseBundle(await bundleJson(options)));
-      expect(again).toEqual({ ...first, status: 'unchanged' });
+      const again = await applyBundle(api.pool, parseBundle(await issueJson(options)));
+      expect(again).toEqual(repeated(first));
       expect(await counts()).toEqual(before);
     });
 
     it('changes nothing when the marks arrive in another order', async () => {
       const before = await counts();
-      const again = await applyBundle(api.pool, parseBundle(await bundleJson({ publicPdf: pub, membersPdf: members, marks: [...MARKS].reverse() })));
+      const again = await applyBundle(api.pool, parseBundle(await issueJson({ publicPdf: pub, membersPdf: members, marks: [...MARKS].reverse() })));
       expect(again.status).toBe('unchanged');
       expect(await counts()).toEqual(before);
     });
   });
 
   describe('the database-side refusals, each leaving nothing behind', () => {
-    const refused = async (options: Parameters<typeof bundleJson>[0], message: RegExp): Promise<void> => {
+    const refused = async (options: Parameters<typeof issueJson>[0], message: RegExp): Promise<void> => {
       const before = await counts();
       await expect(load(options)).rejects.toThrow(LoadError);
       await expect(load(options)).rejects.toThrow(message);
@@ -375,8 +378,8 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
 
     it('refuses an issue already loaded with other files, and never revises it', async () => {
       await loading;
-      await refused({ publicPdf: await publicPdf('another render') }, /pensa-mensa-2026-10 is already loaded.*differ/);
-      await refused({ publicPdf: pub, membersPdf: await membersPdf('another render') }, /already loaded.*differ/);
+      await refused({ publicPdf: resaved(pub), membersPdf: members }, /pensa-mensa-2026-10 is already loaded.*differ/);
+      await refused({ publicPdf: pub, membersPdf: resaved(members) }, /already loaded.*differ/);
     });
 
     it('refuses an issue already loaded with other marks', async () => {
@@ -387,7 +390,7 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
     it('refuses a mark whose quote is in the text layer of neither PDF (fail closed), without repeating the quote', async () => {
       const marks = [...MARKS, { quote: 'Ysolde Pemberton', category: 'member_name' as const }];
       await refused({ period: '2026-04', marks }, /marks\[4\]: the quote is not in the text layer of any of the item's PDFs/);
-      const error = await applyBundle(api.pool, parseBundle(await bundleJson({ period: '2026-04', marks }))).catch((caught: Error) => caught);
+      const error = await applyBundle(api.pool, parseBundle(await issueJson({ period: '2026-04', marks }))).catch((caught: Error) => caught);
       expect(error).toBeInstanceOf(LoadError);
       expect((error as Error).message).not.toContain('Ysolde');
       expect((await api.pool.query(`SELECT 1 FROM content_item WHERE slug = 'pensa-mensa-2026-04'`)).rowCount).toBe(0);
@@ -407,21 +410,37 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
 
   describe('the command', () => {
     it('loads from a pipe in production mode, prints ids and counts only, then finds the issue unchanged', async () => {
-      const env = { NODE_ENV: 'production', DATABASE_URL: urlFor(APP, APP_PW, database) };
-      const json = JSON.stringify(await bundleJson({ period: '2025-10', volume: 29, number: 5 }));
+      // The database behind TLS, as a production program needs it (db/pool.ts).
+      const server = await tlsPg(url as string);
+      onTestFinished(() => server.close());
+      const env = server.production(urlFor(APP, APP_PW, database));
+      const json = JSON.stringify(await issueJson({ period: '2025-10', volume: 29, number: 5 }));
       const lines: string[] = [];
       expect(await runLoad(['-'], env, stdinOf(json, 'pipe'), (line) => lines.push(line))).toBe(0);
       expect(await runLoad(['-'], env, stdinOf(json, 'socket'), (line) => lines.push(line))).toBe(0);
       expect(lines).toHaveLength(2);
-      expect(lines[0]).toMatch(/^loaded: item [0-9a-f-]{36}, public file [0-9a-f-]{36}, members file [0-9a-f-]{36}, 4 marks$/);
-      expect(lines[1]).toBe(lines[0]!.replace(/^loaded/, 'unchanged'));
+      expect(lines[0]).toMatch(/^loaded: item [0-9a-f-]{36}, public file [0-9a-f-]{36}, members file [0-9a-f-]{36}, 4 marks, cuts: ranges of words 1, pictures 0, pictures painted over 0, pages with no word 0$/);
+      expect(lines[1]).toBe(lines[0]!.replace(/^loaded/, 'unchanged').replace(/, cuts: .*$/, ''));
       for (const quote of [NAME, PHONE, ADDRESS, EMAIL]) expect(lines.join('\n')).not.toContain(quote);
+    });
+
+    it('exits 1 and says it is not known, when COMMIT got no answer: here the issue is loaded', async () => {
+      const through = await forwarder();
+      onTestFinished(() => through.close());
+      through.loseAnswerTo = COMMIT;
+      const json = JSON.stringify(await issueJson({ period: '2025-12', volume: 29, number: 6 }));
+      const lines: string[] = [];
+      const say = (line: string): void => void lines.push(line);
+      expect(await runLoad(['-'], { DATABASE_URL: by(through, urlFor(APP, APP_PW, database)) }, stdinOf(json), say)).toBe(1);
+      expect(lines).toEqual([expect.stringMatching(/^load: the database gave no answer to COMMIT: the change may have been made or not \([A-Z_]+\); look before you run it again$/)]);
+      expect(await runLoad(['-'], { DATABASE_URL: urlFor(APP, APP_PW, database) }, stdinOf(json), say)).toBe(0);
+      expect(lines[1]).toMatch(/^unchanged: /);
     });
 
     it('exits 1, nothing applied, on a database-side refusal', async () => {
       const env = { DATABASE_URL: urlFor(APP, APP_PW, database) };
       const lines: string[] = [];
-      const json = JSON.stringify(await bundleJson({ period: '2025-06', publicInputHash: 'c'.repeat(64) }));
+      const json = JSON.stringify(await issueJson({ period: '2025-06', publicInputHash: 'c'.repeat(64) }));
       expect(await runLoad(['-'], env, stdinOf(json), (line) => lines.push(line))).toBe(1);
       expect(lines).toHaveLength(1);
       expect(lines[0]).toMatch(/^load refused, nothing applied: the public copy's inputs are not the approved ones/);
@@ -453,7 +472,7 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
     it('loads: the load lifts the timeout for its own transaction only', async () => {
       const pool = testPool({ connectionString: urlFor(APP, APP_PW, database), max: 1, options: '-c idle_in_transaction_session_timeout=250' });
       try {
-        const bundle = parseBundle(await bundleJson({ period: '2024-08', publicPdf: await issuePdf('Pensa Mensa 2024-08'), membersPdf: await issuePdf('Pensa Mensa 2024-08, members'), marks }));
+        const bundle = parseBundle(await issueJson({ period: '2024-08', publicPdf: await issuePdf('Pensa Mensa 2024-08'), membersPdf: await issuePdf('Pensa Mensa 2024-08, members'), marks, cuts: Array.from({ length: 8 }, (_v, n) => ({ page: n + 1, start: 4, words: 1 })) }));
         const started = Date.now();
         const result = await applyBundle(pool, bundle);
         expect(result).toMatchObject({ status: 'loaded', marks: 60 });
@@ -469,7 +488,7 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
   describe('a repeated run after the issue was changed by hand', () => {
     const ADMIN = as('admin-token');
     const WEBMASTER = as('webmaster-token');
-    const loadPeriod = async (period: string) => applyBundle(api.pool, parseBundle(await bundleJson({ period })));
+    const loadPeriod = async (period: string) => applyBundle(api.pool, parseBundle(await issueJson({ period })));
     const rerun = async (period: string): Promise<string> => {
       const before = await counts();
       const outcome = await loadPeriod(period).then(
@@ -522,7 +541,7 @@ describe.skipIf(!live)('the issue loader, on the database', () => {
       await api.pool.query(`SELECT redaction_propose('nwflorida', 'officers', 'member_phone', 'redact', 'sub-officer', ARRAY['nwfl-officers'], NULL)`);
       const before = await counts();
       const lines: string[] = [];
-      const json = JSON.stringify(await bundleJson({ period: '2026-03' }));
+      const json = JSON.stringify(await issueJson({ period: '2026-03' }));
       expect(await runLoad(['-'], { DATABASE_URL: urlFor(APP, APP_PW, database) }, stdinOf(json), (line) => lines.push(line))).toBe(1);
       expect(lines).toEqual(['load failed, nothing applied: 42501']);
       expect(await counts()).toEqual(before);

@@ -5,13 +5,15 @@
 // Prerendered pages are served from memory with the reader's text size and
 // theme stamped on <html>, as the layout does for on-request pages.
 import { AsyncResource } from 'node:async_hooks';
-import http from 'node:http';
+/** @import http from 'node:http' */
 import { performance } from 'node:perf_hooks';
 import { stampAccount } from './account.mjs';
 import { runWithAnswer } from './answer.mjs';
 import { logEntry } from './log.mjs';
-import { accessPath } from './log-path.mjs';
+import { accessPath, sentPath } from './log-path.mjs';
+import { limitedServer } from './connection-limit.mjs';
 import { cacheControl, cdnCacheControl, isHostOnlyCookie, isLeavingPage, isMachinePath, referrerPolicy, securityHeaders } from './policy.mjs';
+import { readPath } from './path.mjs';
 import { isCanonicalHost } from './public-hosts.mjs';
 import { readPrefs, stampHtml } from './prefs.mjs';
 import { matchOldUrl, renamedPath } from './redirects.mjs';
@@ -102,14 +104,13 @@ function keepOwnSiteData(res, path) {
  * @param {http.ServerResponse} res
  * @param {string} path
  * @param {Readonly<Record<string, string>>} headers the security headers
- * @param {string | undefined} [decoded] the path as the handler reads it
+ * @param {string | undefined} [decoded] the path as the site reads it (path.mjs); none for one refused
  */
 function applyPolicy(req, res, path, headers, decoded) {
   const handlerReferrer = res.getHeader('referrer-policy');
   for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
-  // LINKS L4: the leaving page by the raw path, the one the handler serves, or the request target
-  // as written: new URL reads //out/<id> as host "out", and the handler serves it as the page.
-  const served = [decoded, normalisePath(String(req.url).replace(/[?#][\s\S]*$/, ''))];
+  // LINKS L4: the leaving page by the path as written, and decoded: the 301 to its clean address is its answer too.
+  const served = [decoded];
   // No referrer from it, and a handler's own no-referrer is never loosened, on any path.
   if (isLeavingPage(path, ...served) || referrerPolicy(path, handlerReferrer) === 'no-referrer') res.setHeader('Referrer-Policy', 'no-referrer');
   // HOST-NOINDEX: only the site's own address may be listed, never the staging copy or another name for it.
@@ -154,12 +155,13 @@ function servePrerendered(req, res, html, key) {
 }
 
 /**
- * LAUNCH-FIX-1: the paths of the site's own error page (src/pages/500.astro, built at deploy time).
+ * LAUNCH-FIX-1: the address of the site's own error page (src/pages/500.astro, built at deploy time).
  * Asked for by name it answers 500, as it does when a request fails: never 200, so nothing stores it
  * or lists it as a page.
  */
 const ERROR_PAGE = '/500';
-const ERROR_PATHS = new Set([ERROR_PAGE, `${ERROR_PAGE}.html`]);
+/** The site's own "Page not found" (src/pages/404.astro), which a refused address is answered with. */
+const NOT_FOUND_PAGE = '/404';
 
 /**
  * MACHINE-ROUTE: a fault on a call under the machine route's prefixes, as a Connect error with the
@@ -226,25 +228,6 @@ function originUnknown(req) {
 }
 
 /**
- * The path as the static handler will read it: percent-decoded. undefined when
- * decoding would make it another path (an encoded / or \\, which the handler
- * would follow out of a folder), when it holds an encoded NUL, or when the
- * encoding is broken. The policy then decides on the very path served.
- *
- * @param {string} raw the URL's pathname, dot segments already resolved
- * @returns {string | undefined}
- */
-export function normalisePath(raw) {
-  if (/%(2f|5c|00)/i.test(raw)) return undefined;
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return undefined;
-  }
-}
-
-
-/**
  * The class name of a failure, safe to log: a bounded identifier or a fixed word, never free text.
  *
  * @param {unknown} err
@@ -258,7 +241,8 @@ function errorName(err) {
 /**
  * SIGNIN-SLOW: one line per request, once its response closes, so a slow page (the sign-in callback
  * among them) can be measured at the origin: the method, the path without its query, masked to the
- * site's own words and ids with its original length (LOGPATH-MASK, accessPath; cut to 512 characters),
+ * site's own words and ids with its original length (LOGPATH-MASK, accessPath; cut to 512 characters), and
+ * as it was sent where the URL resolved it to another (sentPath),
  * the status and the milliseconds taken. A request the client gave up on before the
  * answer was sent logs 499 (nginx's "client closed request"), never the status it did not get; an answer
  * cut short by a fault on the site's side (fail ran after the headers went out, or Astro's writer destroyed
@@ -277,6 +261,8 @@ function errorName(err) {
  */
 function logAccess(req, res, raw, started, call) {
   const method = req.method;
+  // As it came in: a later step may give the handler another (the gone page).
+  const target = String(req.url);
   res.once('close', AsyncResource.bind(() => {
     if (call.logged) return;
     // An answer that ended has its status. One cut short by a fault is ours, never the reader's: 500, or
@@ -284,7 +270,7 @@ function logAccess(req, res, raw, started, call) {
     // Astro's writer does when a streamed page fails partway (it catches the error, so fail never runs);
     // a reader leaving (a close or a reset) sets no error on the answer. Only a reader who left first is 499.
     const status = closedStatus(res, call);
-    console.log(logEntry({ level: 'info', msg: 'request', method, ...accessPath(raw, status, call.oldKey), status, ms: Math.round(performance.now() - started) }));
+    console.log(logEntry({ level: 'info', msg: 'request', method, ...accessPath(raw, status, call.oldKey), ...sentPath(target, raw, status), status, ms: Math.round(performance.now() - started) }));
   }));
 }
 
@@ -340,7 +326,7 @@ function logFeedFetch(req, res, path) {
  * The request's URL, read as a path on this site and never as an authority: only an origin-form
  * target (one that starts with "/") is read, after a fixed authority, so //host/x is the path
  * //host/x and nothing in a target can make the URL unreadable. A backslash in the path is kept
- * as one (%5C, which normalisePath refuses), never read as a "/". null for anything else: an
+ * as one (%5C), never read as a "/". null for anything else: an
  * absolute-form target, the asterisk form.
  *
  * @param {string | undefined} target
@@ -353,13 +339,14 @@ export function originFormUrl(target) {
 }
 
 /**
- * A decoded path as a Location value: each segment percent-encoded again, so a renamed page whose
- * path decodes to a non-ASCII or reserved character redirects to that same path.
+ * A plain "Not found", for what is no page's reader.
  *
- * @param {string} path
+ * @param {http.ServerResponse} res
  */
-function encodePath(path) {
-  return path.split('/').map(encodeURIComponent).join('/');
+function plainNotFound(res) {
+  res.statusCode = 404;
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.end('Not found');
 }
 
 /**
@@ -375,7 +362,7 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
   const headers = securityHeaders({ formAction });
   // LG-N3: each request is served inside a trace minted here (trace.mjs: never a browser's).
   // LOGVIEWS-M3: and recorded as one span with that trace's own ids.
-  // The answer goes along (answer.mjs), for the one page that writes at its reader's pace (a PDF).
+  // The answer goes along (answer.mjs), for a page that writes at its reader's pace or must know when its reader has it.
   return (req, res) => {
     const trace = newTrace();
     runWithTrace(trace, () => runWithAnswer(res, () => serve(req, res, trace)));
@@ -456,12 +443,18 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
       call.logged = true;
       console.log(logEntry({ level: 'warn', msg: 'bad request target', reason: 'not a path on this site' }));
     }
-    const path = url ? normalisePath(raw) : undefined;
+    // The path is decoded here, once, as it was written (never as the URL above resolved it).
+    const written = String(req.url).replace(/\?[\s\S]*$/, '');
+    const read = url ? readPath(written) : undefined;
+    const path = read?.path;
+    const reads = req.method === 'GET' || req.method === 'HEAD';
     // MACHINE-ROUTE: by the decoded path, exactly the two prefixes; no old URL or renamed page is under them.
     const machinePath = isMachinePath(path);
     call.machine = machinePath;
-    const renamed = path === undefined || machinePath ? undefined : renamedPath(path);
-    const matched = redirects && path !== undefined && !renamed && !machinePath ? matchOldUrl(path, redirects) : undefined;
+    const renamed = read === undefined || machinePath ? undefined : renamedPath(read.address);
+    const table = redirects && path !== undefined && !renamed && !machinePath ? matchOldUrl(path, redirects) : undefined;
+    // An old name that is only another way to write its new address goes there as any other does, its query kept.
+    const matched = table && 'location' in table.answer && table.answer.location === read?.address && read.address !== written ? undefined : table;
     const old = matched?.answer;
     // LOGPATH-MASK: an exact old-site table hit is logged by its key (the table holds no names).
     call.oldKey = matched?.key;
@@ -476,10 +469,20 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
       call.logged = true;
       logFeedFetch(req, res, path);
     }
-    if (path === undefined) {
+    if (!url) {
       res.statusCode = 400;
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       res.end('Bad request');
+      return;
+    }
+    // Refused: no page is asked for the path. A machine client writes its two services' paths exactly.
+    if (read === undefined || (machinePath && path !== written)) {
+      if (!reads || machinePath) {
+        plainNotFound(res);
+        return;
+      }
+      req.url = NOT_FOUND_PAGE;
+      askHandler(req, res, fail);
       return;
     }
     if (req.url === '/healthz') {
@@ -491,7 +494,7 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
     }
     if (renamed) {
       // The query goes along: a month of the calendar is still that month.
-      res.writeHead(301, { Location: `${encodePath(renamed)}${/** @type {URL} */ (url).search}` });
+      res.writeHead(301, { Location: `${renamed}${url.search}` });
       res.end();
       return;
     }
@@ -502,11 +505,19 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
     }
     if (old) {
       // GET and HEAD get the site's own gone page; anything else a bare 410.
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
+      if (!reads) {
         res.end();
         return;
       }
       req.url = '/gone';
+    }
+    // A page has one address. The answer is the same whether anything is there or not.
+    if (!old && !machinePath && read.address !== written) {
+      if (reads) {
+        res.writeHead(301, { Location: `${read.address}${url.search}` });
+        res.end();
+      } else plainNotFound(res);
+      return;
     }
     if (originUnknown(req) && !(machinePath && req.method === 'POST')) {
       res.statusCode = 403;
@@ -521,19 +532,24 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
       if (machine) {
         call.logged = true;
         Promise.resolve(machine(req, res, /** @type {string} */ (path))).catch(fail);
-      } else {
-        res.statusCode = 404;
-        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-        res.end('Not found');
-      }
+      } else plainNotFound(res);
       return;
     }
-    const html = pages.get(path);
-    if (html !== undefined && (req.method === 'GET' || req.method === 'HEAD')) {
-      if (ERROR_PATHS.has(path)) serveErrorPage(req, res, html);
+    const html = pages.get(read.path);
+    if (html !== undefined && reads) {
+      if (path === ERROR_PAGE) serveErrorPage(req, res, html);
       else servePrerendered(req, res, html, sessionKey);
       return;
     }
+    askHandler(req, res, fail);
+  }
+
+  /**
+   * @param {http.IncomingMessage} req
+   * @param {http.ServerResponse} res
+   * @param {(err: unknown) => void} fail
+   */
+  function askHandler(req, res, fail) {
     try {
       Promise.resolve(handler(req, res)).catch(fail);
     } catch (err) {
@@ -543,9 +559,11 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
 }
 
 /**
+ * The site's server: the policy above behind the limit on open connections (connection-limit.mjs).
+ *
  * @param {Handler} handler
- * @param {SiteOptions} [opts]
+ * @param {SiteOptions & { connections?: import('./connection-limit.mjs').Limits }} [opts]
  */
-export function createSiteServer(handler, opts) {
-  return http.createServer(withSitePolicy(handler, opts));
+export function createSiteServer(handler, { connections, ...opts } = {}) {
+  return limitedServer(withSitePolicy(handler, opts), connections);
 }

@@ -13,10 +13,13 @@
 // same file as an attachment under the same name; nothing else changes.
 // person: who is signed in, whether or not `as` is there to send: they have the signed-in readers' places
 // (file-places.ts, file-room.ts), and what they are served is the same. visitor: the address of one who is not.
+// An issue whose first month is a year ago or more says noindex, so search engines leave it out.
+import { oldIssueFile } from '../data/issues';
 import type { LiveData } from '../data/live';
 import { logEntry } from '../../server/log.mjs';
 import { UNNAMED_VISITOR } from '../../server/visitor.mjs';
 import { ApiBusy, ApiUnavailable, type HeadRead, type Reader } from './api/client';
+import { todayCentral } from './calendar';
 import type { Asker } from './file-room';
 import { BUSY_HEADERS, BUSY_TEXT, headOnly, pdfAnswer, readerGone } from './pdf-answer';
 import { type Opened, openFile, openOwn } from './shared-files';
@@ -80,13 +83,14 @@ export async function serveFile(live: Pick<LiveData, 'file' | 'fileHead'> | unde
     // Always the whole file: each part of one would be a request of its own.
     'Accept-Ranges': 'none',
     'X-Content-Type-Options': 'nosniff',
+    ...(oldIssueFile(file.filename, todayCentral(new Date())) ? { 'X-Robots-Tag': 'noindex' } : {}),
     ...(as === undefined ? {} : { 'Cache-Control': 'private, no-store' }),
   });
-  const read = () => live.file(id, as, person !== undefined);
+  const read = () => live.file(id, as, { signedIn: person !== undefined });
   try {
     let unnamed = false;
     const head = async (): Promise<HeadRead> => {
-      const named = await live.fileHead(id, as, person !== undefined);
+      const named = await live.fileHead(id, as, { signedIn: person !== undefined });
       if (named.kind !== 'unnamed') return named;
       unnamed = true;
       return { kind: 'not_ready' };

@@ -23,7 +23,7 @@ describe('ROUTE_CLASSES', () => {
       .filter((f) => /\.(astro|ts)$/.test(f));
     expect(files.length).toBeGreaterThan(50);
     for (const file of files) {
-      const path = routeOf(file).replaceAll('[id]', U).replaceAll('[job]', U);
+      const path = routeOf(file).replaceAll('[id]', U).replaceAll('[job]', U).replaceAll('[year]', '2015');
       expect(routeClass(path), file).not.toBe('other');
     }
   });
@@ -36,6 +36,9 @@ describe('routeClass', () => {
     ['/about', 'about'],
     ['/about.html', 'about'],
     ['/news', 'news'],
+    ['/news/2015', 'news'],
+    ['/news/20150', 'other'],
+    ['/news/jane', 'other'],
     [`/news/${U}`, 'other'],
     ['/events', 'events'],
     [`/events/${U}_2026-12-15`, 'event'],
@@ -43,6 +46,8 @@ describe('routeClass', () => {
     ['/calendar.ics', 'calendar-feed'],
     ['/events.ics', 'calendar-feed'],
     [`/documents/${U}.pdf`, 'document'],
+    [`/pictures/${U}/1024`, 'picture'],
+    ['/pictures', 'other'],
     [`/read/${U}`, 'read'],
     ['/out/abcdefghijklmnopqrstuvwxyz', 'out'],
     ['/sign-in', 'sign-in'],

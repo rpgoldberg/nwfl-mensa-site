@@ -6,9 +6,9 @@
 import { CONTROLS } from '../links/urls.js';
 
 // Something a reader sees: not a mark with no letter under it, a space, a control or format character,
-// one that is ignored when shown, a blank braille cell, or one of two symbols that draw nothing (the
-// object replacement character and the musical null notehead).
-const VISIBLE = /[^\p{M}\p{Z}\p{C}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{1d159}]/u;
+// one that is ignored when shown, a blank braille cell, or one of four that draw nothing (the object
+// replacement character, the musical null notehead, and the Egyptian full and half blank).
+const VISIBLE = /[^\p{M}\p{Z}\p{C}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{1d159}\u{13441}\u{13442}]/u;
 
 /**
  * A text as kept: the control and format characters (links/urls.ts CONTROL: zero-width, direction

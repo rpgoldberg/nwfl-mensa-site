@@ -7,6 +7,8 @@
 // The local test identity provider (e2e/idp.mjs) stands in for the club's own,
 // on 127.0.0.1: WebKit applies the site's HSTS to "localhost", whatever the
 // port, and an IP address is never an HSTS host.
+import { fileURLToPath } from 'node:url';
+
 export const BACKEND_PORT = Number(process.env['E2E_PORT'] ?? 8087);
 export const TLS_PORT = Number(process.env['E2E_TLS_PORT'] ?? 8443);
 export const IDP_PORT = Number(process.env['E2E_IDP_PORT'] ?? 9090);
@@ -18,6 +20,8 @@ export const NO_ISSUES_PORT = Number(process.env['E2E_NO_ISSUES_PORT'] ?? 8089);
 export const NO_ISSUES_TLS_PORT = Number(process.env['E2E_NO_ISSUES_TLS_PORT'] ?? 8444);
 export const BACKEND_URL = `http://127.0.0.1:${BACKEND_PORT}`;
 export const SITE_URL = `https://localhost:${TLS_PORT}`;
+/** The certificate the main site's TLS edge made at its start, which it writes here. */
+export const TLS_CERT_FILE = fileURLToPath(new URL(`../node_modules/.cache/nwfl-e2e/edge-${TLS_PORT}.pem`, import.meta.url));
 export const IDP_ORIGIN = `http://127.0.0.1:${IDP_PORT}`;
 export const API_URL = `http://127.0.0.1:${API_PORT}`;
 /** The site whose API accepts connections and never answers. */

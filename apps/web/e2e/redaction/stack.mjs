@@ -11,8 +11,8 @@
 // A14: the members view. Each of MEMBER_SUBS (comma separated) has member
 // standing (a member_account row, verified today); each of PENDING_SUBS a
 // pending row (AC6 b: standing lives here, not in the token's groups); each of
-// REJECTED_SUBS the removed, never-checked row RejectSignup leaves (W-SIGNUP
-// fix 1); the provider's pending account has no row. A public
+// REJECTED_SUBS the rejected sign-up and the removed, never-checked row
+// RejectSignup leaves (W-SIGNUP fix 1); the provider's pending account has no row. A public
 // article carries a members passage, a members article and an officers
 // article carry canaries of their own: the public, and the pending account,
 // must see none of them, a member the first two, and /news shows nobody the
@@ -196,6 +196,8 @@ const ids = {
   officersArticle: randomUUID(),
   openMinutes: randomUUID(),
   membersMinutes: randomUUID(),
+  draftSet: randomUUID(),
+  draftPicture: randomUUID(),
 };
 /** P6: what the public minutes say to everyone, beside their members passage: the crawl's sign it read /minutes. */
 const MINUTES_PLAIN = 'The committee met at the library';
@@ -290,6 +292,23 @@ UPDATE content_item SET state = 'published', live_version_id = ${q(v)} WHERE id 
 const mark = (kind, subject, field, quote, category) =>
   `SELECT 1 FROM redaction_mark_add(${q(kind)}, ${q(subject)}, ${field ? q(field) : 'NULL'}, ${quote ? q(quote) : 'NULL'}, ${q(category)}, 'sub-officer', ARRAY['nwfl-members', 'nwfl-officers'], '0af7651916cd43dd8448eb211c80319c');`;
 
+/** DRAFT_PICTURE=yes: a picture set in draft with one stored picture, as the API writes them (apps/api/test/helpers/picture-sets.ts). */
+function draftPictureSet() {
+  const v = randomUUID();
+  const copies = [['webp', 512], ['webp', 1024], ['webp', 1600], ['jpeg', 1024], ['jpeg', 2048]];
+  return `
+INSERT INTO content_item (id, kind, slug, office_id, state) VALUES (${q(ids.draftSet)}, 'picture_set', 'made-up-pictures', ${q(ids.president)}, 'draft');
+INSERT INTO content_version (id, item_id, n, title, status, visibility, target_newsletter, target_email, created_by_sub, acting_office_id)
+  VALUES (${q(v)}, ${q(ids.draftSet)}, 1, 'Made-up set', 'draft', 'public', false, false, 'sub-author', ${q(ids.president)});
+UPDATE content_item SET working_version_id = ${q(v)} WHERE id = ${q(ids.draftSet)};
+INSERT INTO picture (id, item_id, upload_sha256, upload_bytes, created_by_sub) VALUES (${q(ids.draftPicture)}, ${q(ids.draftSet)}, sha256('upload'::bytea), 1000, 'sub-author');
+INSERT INTO picture_rendition (picture_id, rendition, mime_type, width, height, size_bytes, sha256) VALUES
+  ${copies.map(([type, edge]) => `(${q(ids.draftPicture)}, '${type}_${edge}', 'image/${type}', ${edge}, ${Number(edge) * 0.75}, 900, sha256('${type}_${edge}'::bytea))`).join(',\n  ')};
+UPDATE picture SET stored_at = now(), pipeline_version = 'made-up-1' WHERE id = ${q(ids.draftPicture)};
+INSERT INTO picture_entry (version_id, picture_id, item_id, position, caption, alt_text, taken_month, people, names_in_text, child, taken_at_home, private_details, rights, audience)
+  VALUES (${q(v)}, ${q(ids.draftPicture)}, ${q(ids.draftSet)}, 1, 'A made-up lunch', 'Six people around a long table', '2026-10-01', 'nobody', 'none', 'no', 'no', 'none', 'own', 'public');`;
+}
+
 const SEED = `
 BEGIN;
 INSERT INTO office (id, slug, title, kind, sort_order, role_alias, role_alias_verified_on) VALUES
@@ -343,7 +362,10 @@ ${item({
 ${item({ id: ids.membersMinutes, slug: 'minutes-members', kind: 'minutes', office: ids.president, title: `Members meeting ${C.minutesTitle}`, summary: `Dues and ${C.minutesTitle}`, visibility: 'members', body: [para(`Agreed: ${C.minutesBody}.`)], publicBody: [{ type: 'redacted' }], daysAgo: 3 })}
 ${memberSubs.map((sub) => `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES (${q(sub)}, 'member', 'invite', 'sub-officer', now(), current_date);`).join('\n')}
 ${pendingSubs.map((sub) => `INSERT INTO member_account (sub, status, route) VALUES (${q(sub)}, 'pending', 'signup');`).join('\n')}
-${rejectedSubs.map((sub) => `INSERT INTO member_account (sub, status, route, removed_at) VALUES (${q(sub)}, 'removed', 'signup', now());`).join('\n')}
+${rejectedSubs.map((sub, i) => `INSERT INTO signup_request (sub, display_name, email, first_name, last_name, membership_number) VALUES (${q(sub)}, 'Dana Sample', 'dana.sample@example.org', 'Dana', 'Sample', '${990_000_001 + i}');
+INSERT INTO member_account (sub, status, route) VALUES (${q(sub)}, 'pending', 'signup');
+UPDATE signup_request SET decision = 'rejected', decided_at = now(), decided_by_sub = 'sub-officer' WHERE sub = ${q(sub)};
+UPDATE member_account SET status = 'removed', removed_at = now(), updated_at = now() WHERE sub = ${q(sub)};`).join('\n')}
 INSERT INTO venue (id, kind, name, business_address, city, area) VALUES (${q(ids.bistro)}, 'business', 'Sample Bistro', '100 Example Way', 'Destin', 'okaloosa');
 INSERT INTO venue (id, kind, name, area, url, host_office_id) VALUES (${q(ids.room)}, 'virtual', ${q(`Room ${C.venueName}`)}, 'virtual', ${q(`https://example.org/${C.venueUrl}`)}, ${q(ids.president)});
 INSERT INTO venue (id, kind, name, area, host_office_id) VALUES (${q(ids.home)}, 'member_home', ${q(`The ${C.homeName} home`)}, 'okaloosa', ${q(ids.president)});
@@ -374,6 +396,7 @@ ${mark('event_occurrence', ids.games, 'detail', C.detail, 'member_phone')}
 ${mark('event_occurrence', ids.games, 'url', C.eventUrl, 'member_address')}
 ${mark('event_series', ids.series, 'title', C.seriesTitle, 'member_phone')}
 ${mark('event_series', ids.series, 'description', C.description, 'member_phone')}
+${process.env['DRAFT_PICTURE'] === 'yes' ? draftPictureSet() : ''}
 -- A tightening applies at once: the public no longer gets an item with a marked email at all.
 SELECT 1 FROM redaction_propose('nwflorida', 'public', 'member_email', 'hide', 'sub-officer', ARRAY['nwfl-members', 'nwfl-officers'], '0af7651916cd43dd8448eb211c80319c');
 COMMIT;

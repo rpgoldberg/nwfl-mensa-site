@@ -33,6 +33,20 @@ Postgres hangs during the drain, closing the pool can hang too; a backstop
 then exits with code 1, 5 s after the drain deadline and before the kubelet's
 SIGKILL. That exit code is accepted: the pod is going away either way.
 
+## The database connection
+
+`DATABASE_URL`, or `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and
+`PGPASSWORD`; `PGSSLMODE` and `PGSSLROOTCERT` say how it is encrypted
+(`src/db/pool.ts`).
+
+With `NODE_ENV=production`, which the image sets, the connection is verified:
+`PGSSLMODE` must be `verify-full` and `PGSSLROOTCERT` a file that holds the
+CA's certificate, and `DATABASE_URL` carries no `ssl` setting of its own. The
+server, the PDF worker, the issue loader, the links command and the seed each
+refuse to start otherwise and say so. Outside production `disable` and
+`require` work too, for tests and local runs: to run the image against a plain
+local database, pass `-e NODE_ENV=test`.
+
 ## Trace export
 
 Off by default. The API always makes a span per call, so that log lines carry
@@ -106,8 +120,10 @@ sampled flag off gets no exported span.
 Coverage is gated at 85 % lines, branches, functions and statements, per file
 (`vitest.config.ts`).
 
-The live suites need a throwaway Postgres. Start one, run, then remove it by
-the id the script printed:
+The live suites need a throwaway Postgres. It is the image the site's cluster
+runs, made with the cluster's locale (`scripts/live-pg.sh`, which also names
+the live major in one place). Start one, run, then remove it by the id the
+script printed:
 
     sh scripts/test-db.sh start > .testdb.env   # or anywhere outside the repo
     set -a; . ./.testdb.env; set +a
@@ -170,9 +186,40 @@ This repository's whole history is meant to be publishable.
 
 ## Contract
 
+A kind of piece the API does not know is on no list, page, search, issue or
+officers' screen of it: the reads take only the kinds on one list
+(`src/content/readable.ts` `LISTED_KINDS`), so rolling the API back past the
+release that brought a kind shows nothing of it
+(`test/content/unknown-kinds.test.ts`).
+
+`proto/media/pictures/v1/picture_store.proto` is the picture store's contract,
+vendored as agreed with its service: never edited here, and pinned by its hash
+in `test/pictures/store-contract.test.ts`. The tests use a store in memory in
+its place (`test/helpers/picture-store.ts`).
+
+`PICTURE_STORE_ADDRESS` (`http://host:port`; the mesh adds mTLS) says where that
+store answers. Without it the site shows no picture and takes none. The calls
+that carry a picture have places of their own beside those of every other call
+(`src/grpc/picture-calls.ts`). `ReadPicture` asks the database at every read
+whether this reader may have the picture, and answers one they may not have like
+one that does not exist.
+
+`TakeDownPicture` takes one picture away from every reader at once and for good,
+and its texts out of every version; who may, and for which reasons, is decided in
+the database (`picture_take_down`). Its file is deleted in the store right after.
+Whatever is still there is found by the nightly clearing
+(`src/pictures/clearing.ts`), which this process runs from three in the morning
+on, Central. The file of every removed or never used picture is deleted each
+night. Then the store's list is compared with the database, and what the
+database does not know is deleted on the third night. When the list cannot be
+right, only the comparison stops, with one line at `error`, "the picture store
+was not compared", and the reason in `why`: `list`, `strangers`, `missing` or
+`shorter`. Then somebody has to look; with `strangers` the line says how many and
+since which night.
+
 `proto/nwfl/mensa/v1` holds the API: `EventService`, `ContentService`,
-`MembershipService`, `NewsletterService`, `MembershipVerifierService` and
-`SearchService`. The
+`MembershipService`, `NewsletterService`, `MembershipVerifierService`,
+`PictureService` and `SearchService`. The
 generated code under `src/gen` is committed; CI regenerates it and fails on a
 diff. `test/proto/contract.test.ts` walks the generated descriptors and holds
 the rules a handler cannot be trusted to keep:
@@ -227,6 +274,16 @@ plain line and retries, waiting 1 s at first and doubling up to 15 s. Only a
 positive mismatch (another tenant's row, no row, or several rows) logs the
 reason and exits 1.
 
+CHECK_ID_REQUIRED: each question `ListPendingVerifications` gives out has an
+id (`check_id`, migration `0052`), and `ReportVerification` answers the question
+it names (`src/membership/check-question.ts`). `on`, a report without one is
+refused with INVALID_ARGUMENT, nothing is recorded and the sign-up is still
+listed; the log line `a report without check_id is refused` counts them in
+`refused_without_id`. Default off: a report without one is taken as before.
+Any other value refuses to start; the start-up line `check_id_required` names
+the state. The API is released first, then the membership verification service,
+then the switch goes on; before a service without ids comes back, it goes off.
+
 OFFICER-VERIFY: an officer power (officers, a seat, Admin, Webmaster,
 membership approvers) needs member standing as well as its group once
 `OFFICER_VERIFY=on` (default off; unset or empty is off; any other value
@@ -244,8 +301,8 @@ grant. `CHAPTER_GROUP_NAME` (e.g. `Northwest Florida Mensa`, one of
 when off) tells a chapter member from a guest by the local group the
 membership check reported, compared each time a standing is read
 (`src/auth/standing.ts`): only the reported group is stored. Guests follow one
-policy (`guestPolicy`): the public's pages, events as members see them, no
-officer power but by that grant. Every rule of the unit (the invite route for officers, the first
+policy (`guestPolicy`): they read what members read, and hold no officer
+power but by that grant. Every rule of the unit (the invite route for officers, the first
 name, the hand-approval rule, guest approval, approval by the report) applies
 only with the switch on; off, the API behaves as before. One startup line
 names the mode.
@@ -316,6 +373,26 @@ by the handler for a precise answer, and by the database (`0007`).
   changes no group or account there. The list holds the latest 50 rejections,
   with no paging (`MAX_REJECTED_LISTED`); when it is full the site says
   "Showing the latest 50", so an older one is never hidden without a word.
+- **A sign-up the check has not answered** (`src/membership/late-check.ts`,
+  migration `0048`), while `OFFICER_VERIFY` is on: for its first 24 hours no
+  one approves or grants it by hand (`awaiting_check`; FAILED_PRECONDITION);
+  after that an approver may, with `confirmed_warning`. A report that arrives
+  after such an approval is kept in `signup_late_check` and listed for the
+  approvers (`late_checks`) until one of them has seen it
+  (`MarkLateCheckSeen`). It changes neither the sign-up nor the account, and
+  goes with the person's record. When the name was changed after the approval,
+  the list says so (`name_changed`): the answer is about the name before.
+  A report names the sign-up, not the question it answers. So while that first
+  answer may still come, a fresh check is taken for the names of the sign-up
+  only (`openQuestion`), and a report answers a fresh check only once the
+  checker was given it (`givenSinceAsked`).
+- **A decision is on what its card showed** (`src/membership/seen-card.ts`):
+  each open sign-up is listed with `seen`, a digest of the whole card and of
+  what its decision rests on. ApproveSignup, RejectSignup and GrantAffiliate
+  send it back; it is compared under the sign-up's lock, and one that has
+  changed since is refused (ABORTED), with nothing written. Without `seen` (an
+  earlier site) all is as before, but an unanswered sign-up is then never
+  approved or granted while `OFFICER_VERIFY` is on.
 - **Erasing a sign-up record, and correcting a number** (PROFILE-ERASE,
   `src/membership/service.ts`, migration `0036`): the Admin alone, never on
   their own sign-up. `ListSignupRecords` lists the decided sign-ups not yet
@@ -341,6 +418,16 @@ by the handler for a precise answer, and by the database (`0007`).
   `0036` itself erased the members removed before it. Each erasure analyses
   the table again, so `pg_stats` holds no erased value (and since `0037`
   only a superuser is shown that table's statistics at all).
+- **Earlier names** (NAME-HISTORY, `src/membership/name-history.ts`, migration
+  `0047`): when a member changes their name, a trigger keeps the names before
+  the change in `member_name_history`, in the same transaction, with whether
+  the check had confirmed them (`signup_request.names_confirmed` says it of the
+  names on file). The app role can only read the table. The Admin and the
+  Membership Officer read it (`GetMember`, and the Admin's `ListSignupRecords`);
+  where two sign-ups claim one number, every approver is told that the earlier
+  name was changed after the check, and those two are told which name it
+  confirmed. Both erasures empty it. The same names again change nothing, and a
+  person makes at most five changes a day (RESOURCE_EXHAUSTED).
 
 ## Seeding the calendar and roster
 
@@ -365,18 +452,39 @@ approves and publishes in its one transaction, the only way `0029` lets an
 approver publish their own break-glass approval. No token may carry a
 `system:` subject.
 
-The bundle is JSON: `format` (`nwfl-issue/1`), `issue` (`period` YYYY-MM,
-`volume`, `number`), `office` (a slug), `approval` (`reference` such as
-`PUBCOPY`, `marksSha256`, `publicInputHash`, `membersSha256`), `pdfs`
-(`public`, `members`, base64, 10 MiB each at most) and `marks` (`quote`,
-`category`). It is refused, with nothing applied, when:
+The bundle is JSON, in the format `nwfl-issue/3`:
 
-- it has no marks, or a mark's category is not a personal-data category;
-- the marks' hash is not `approval.marksSha256` (`marksSha256` in
-  `src/load/load.ts`), or the members PDF's sha256 is not
-  `approval.membersSha256`;
-- a mark's quote is in the text layer of neither PDF (named by its place in
-  the list, never its text);
+- `issue`: `period` (the first month, YYYY-MM), `months` (1 or 2), and only
+  where the issue prints them `volume` and `number`, as printed. `extra`
+  (`{"kind": "flyer", "n": 2}`) is a second document of the same period:
+  `calendar`, `errata`, `flyer`, `party-notice`, `proposed-bylaws` or
+  `special-edition`, with `n` from the second of its kind on. `Pensa Mensa,
+  March 2015` is at `pensa-mensa-2015-03` and `Pensa Mensa, March 2015: Flyer 2`
+  at `pensa-mensa-2015-03-flyer-2`: every address starts with the period.
+- `audience`: `everyone`, or `members`. For members only, leave out
+  `pdfs.public`, `approval.publicInputHash`, `cuts` and `links`. The public is
+  told nothing of such an issue; its address answers as one that never existed.
+- `office` (a slug), `pdfs` (`public`, `members`, base64, 10 MiB each at most)
+  and `marks` (`quote`, `category`).
+- `cuts`: what was cut from the public PDF (next section).
+- `links`, with `approval.linksSha256`: both or neither.
+- `approval`: `reference` such as `PUBCOPY`, `marksSha256`, `publicInputHash`,
+  `membersSha256`, and with cuts `cutsSha256` and `captions`. With no marks,
+  `nothingToMark` must be `every page was read and nothing needs a mark`.
+  `notInPublic` gives how many marks the public policy withholds the public PDF
+  does not hold, by category (`{"member_phone": 1}`); left out, there are none.
+
+It is refused, with nothing applied, when:
+
+- it has no marks and does not say so, or a mark's category is not a
+  personal-data category;
+- a hash is not the approved one, or a count is not the one the loader finds;
+- a mark's quote is not in the text layer of the members PDF (named by its place
+  in the list, never its text);
+- a PDF does not open, the two have different numbers of pages, or a page breaks
+  the rule of the next section;
+- an item at another address already holds one of the PDFs, live or taken down,
+  or the loader stored one there with the same words;
 - the public copy's input hash, computed in the database, is not
   `approval.publicInputHash`. The refusal prints the computed hash.
 
@@ -386,23 +494,114 @@ same one under another approval, is refused for an issue already loaded, and
 so is any run once the issue was edited or withdrawn after loading. The
 command prints ids and counts only.
 
-To replace a loaded issue's files, the bundle names the live public original
-it replaces: `approval.revises`, its sha256. The members PDF stays the live
-one, and every active mark on the live issue must be in the bundle. In one
-transaction the old item is withdrawn, under the slug
-`pensa-mensa-2026-10-replaced-<its id>`, and the issue is loaded as a new
-item at its usual slug. The old item cannot be restored, edited or published
-again. Refused, with the live issue untouched: a `revises` that is not the
-live public original; an issue that was edited or withdrawn; a mark missing
-from the bundle or from the members PDF; a mark the public policy withholds
-that the old public PDF held and the new one's text does not; a bundle with
-no links for a file that has some (fewer links are not refused: count them),
-or with one that was turned off; and a public PDF that is the members PDF. Marks in a category the public is shown may be gone
-from the public PDF, if `approval.goneMarks` gives how many, by category
-(`{"member_name": 4}`, or `{}`). An added mark in a category the policy
-withholds must be in the new public PDF, or be counted the same way in
-`approval.notInPublic`. Other counts are refused, naming both. The new files are "not ready" until the worker has made
-their copies.
+The earlier formats, `nwfl-issue/1` and `/2`, are no longer loaded: such a
+bundle is `unchanged` when it is exactly what is live, and refused otherwise.
+Images up to the build of commit `bc3d347c` still load them; every image with
+this section does not.
+
+### What was cut from the public PDF
+
+On every page, the public words must be the members words without exactly the
+claimed cuts: nothing else missing, nothing new. The loader reads both PDFs and
+compares each page's words by how often they occur, in any order, and its
+pictures by their content in the same way. `cuts` holds:
+
+- `{"page": 3, "start": 57, "words": 120}`: that many words of the members page,
+  from that word on. Pages count from 1, words from 0. A word is a run of letters
+  and digits. `readPages` in `src/load/files.ts` gives each page's words and
+  pictures in the order they count in, with their places on the page. Ranges do
+  not overlap.
+- `{"page": 5, "picture": 0}`: that picture of the members page, from 0. With
+  `"painted": [[40, 140, 540, 260]]` it was not taken out but painted over in
+  these areas, in its own pixels (left, top, right, bottom, the last two not in
+  it). One new picture then stands for it: as large, one colour in every area,
+  and the same everywhere else. An area may vary by 2 steps a channel, the rest by
+  8, because decoders of one JPEG differ by a few. So a painted picture is stored
+  without loss: packed as a JPEG again, it is refused.
+  An area that was one colour before proves nothing and is refused. The area must
+  be one colour on the page as it is drawn too, apart from words there. The
+  picture as it was may stand on no page of the public PDF. A picture with a mask
+  of any kind, its own or one the page sets, cannot be claimed so, nor any picture
+  on a page with one in an annotation: take it out whole.
+- `{"page": 9, "noWords": true}`: that page has no word in one of the PDFs, or in
+  both, and a person has looked at it. Every such page needs this. Where both
+  pages are one picture and the members page has no word, it may be another one: a
+  scan that had to be painted over.
+
+The claims come from the cutting tool's own list, never from comparing the two
+files: a claim made from the difference proves nothing.
+
+`approval.cutsSha256` is the SHA-256 of `{"cuts":[...],"v":1}` with sorted keys
+and no spaces, the cuts sorted by page, then ranges by `start`, then pictures
+by number, then `noWords`. `approval.captions` is how many of the cutting tool's own lines
+("For members only." and the others in `src/load/files.ts`) the public PDF has.
+With nothing cut, in one PDF for both or in two, `approval.nothingCut` must be
+`the public PDF is the whole issue: nothing was cut from it`.
+
+A marked passage that is not claimed must still be readable as that passage in
+the public PDF, not only as the same words.
+
+The same holds for what the public PDF only stores, whether a page shows it or
+not: a form, a pattern, an annotation, an object nothing refers to. Every picture
+in it is one the members PDF has, or the new one of a painted claim or a painted
+scan. A picture that was taken out or painted is stored nowhere, nor is anything
+it brings along: its masks, its alternates, the soft mask it is drawn under. It
+may stay where the members PDF draws it and nobody claims it, as a logo does on
+another page (`src/load/pictures.ts`).
+
+A picture is compared by its pixels' data, not by its packing: a JPEG without its
+notes is the same picture, and so is a fax written as plain dots. Notes that the
+members picture does not have are refused.
+
+What the loader cannot see, so people look at the pages before a bundle is made:
+
+- whether a painted area covers all it should, and what a painted scan shows;
+- words drawn as lines and shapes, or as a shading;
+- a passage nobody claimed and nobody cut, and a picture that stays on one page
+  though it was taken out of another.
+
+### Replacing an issue
+
+`approval.replaces` names the issue the bundle replaces: `state` (`live` or
+`withdrawn`), and the sha256 of its originals, `members` and, where it has one,
+`public`. It loads the full issue in place of one for members only, other PDFs,
+or a correction. The title, number and office stay, and every active mark stays.
+In one transaction the old item is withdrawn, under the slug
+`pensa-mensa-2026-10-replaced-<its id>`, and the issue is loaded as a new item
+at its usual slug. The old item cannot be restored, edited or published again.
+
+A mark the public policy withholds that the old public PDF held must be in the
+new one. Marks the public may see can be gone from it, if `approval.goneMarks`
+gives how many, by category (`{"member_name": 4}`, or `{}`). A bundle with no
+links for a file that has some is refused (fewer links are not: count them), and
+so is one with a link that was turned off. The new files are "not ready" until
+the worker has made their copies.
+
+To correct an issue:
+
+1. An officer takes it down in the app, and does not press Restore: a restored
+   draft stops the correction.
+2. Make the new bundle, with `replaces.state` `withdrawn` and the sha256 of the
+   originals taken down. A file or a mark must differ.
+3. Load it. The issue is back at its address as a new item. The old item says in
+   its history that it was replaced, and can never be restored.
+
+A bundle is loaded once. After what it loaded was taken down or replaced, it is
+refused, so running an old bundle again puts nothing back.
+
+Limits, all on purpose:
+
+- A correction that cuts out a section holding a marked passage the public
+  policy withholds (a phone number, an email, an address) is refused. Two
+  officers take that mark off first; the bundle then marks the passage again and
+  counts it in `approval.notInPublic`.
+- Once an officer edited an issue, or pressed Restore on one taken down, the
+  loader never replaces it. A withdrawn issue stays down until a person deals
+  with it by hand.
+- An issue that had approved links cannot be loaded for members only after it
+  was taken down: links are approved for two files. Correct it as a full issue.
+- PDFs loaded under a wrong month stay tied to that address. Make the files
+  again to load them under the right one; the same words saved anew are refused too.
 
 The marks are file marks (`0020_file_marks.sql`): each is anchored in the
 PDFs whose text layer holds its quote, so the issue is listed for everyone
@@ -414,7 +613,7 @@ redacts any category.
 
 ### Approved links (LINKS)
 
-An `nwfl-issue/2` bundle is `nwfl-issue/1` plus `links` (`public` and
+A bundle may carry `links` (`public` and
 `members`, each a list of the checker's approved links: `id`, `page`, `rect`,
 `url`, `kind`, `confirm`) and `approval.linksSha256`. The links' hash covers
 the links and both PDFs' sha256, so links approved for one issue never attach
@@ -430,14 +629,14 @@ anywhere, base64 and base64url, NFKC-folded, with any separator; `targetHolds`
 lists them). One still decoding after eight passes, or decoding to more than
 256 forms, is refused too. The links are attached as the loader in the same
 transaction, before the public input hash is checked. A repeated run compares
-the links too. `nwfl-issue/1` bundles load and repeat as before.
+the links too.
 
 For an issue already loaded, the links command attaches its links and
 nothing else:
 
     node dist/load/links-cli.js -   # nwfl-links/1 on stdin, never a path
 
-Its bundle names the issue by slug (`pensa-mensa-YYYY-MM`), both files by
+Its bundle names the issue by slug (`pensa-mensa-YYYY-MM`, or an extra's), both files by
 `sha256`, the `links`, and `approval` (`reference`, `linksSha256`,
 `publicInputHash`). It runs in one transaction and prints ids and counts
 only. A second run of the same bundle reports `unchanged`. It is refused,
@@ -739,7 +938,9 @@ At start it empties its socket directory (its own emptyDir) and logs each
 entry it removed (fix round 4): a socket a dead sidecar left, and whatever
 else is there, so a directory left at the socket's path cannot keep it from
 starting. SIGTERM and SIGINT kill the copy in flight, close the
-listener, remove the socket and exit 0. Arguments: `--socket <path>`,
+listener, remove the socket and exit 0; one that comes while the sidecar's code
+still loads exits 0 before it listens (`src/pdf/sidecar-entry.ts`, all three
+sidecars). Arguments: `--socket <path>`,
 `--timeout-ms <ms>` (per copy, default 300000) and `--engine <module>`
 (another engine child; tests use it, and production accepts it). Three more are
 for tests and refused when `NODE_ENV=production`: `--socket-dir <dir>` (bind
@@ -1191,6 +1392,18 @@ answers a query with ten hits a page: pages of issues and published items.
   item only while a render of its version now is the row's own sha. This
   check reads no re-record stamp, so a reset `rerecord_seq` makes no row a
   hit.
+- **Two hundred issues** (`sql.ts`, `copy-shas.ts`). What makes a page a hit
+  is asked once a file, not once a page, and the live checks are asked for
+  all the files of a page of hits together. A stored copy's bytes are hashed
+  once: the hash is kept in the process under the row's id, its `xmin` and
+  the time the database server started. Any write to the row changes the
+  `xmin`, and a restore or a failover changes the start, so
+  a copy that changed is hashed again.
+  `startCopyWarmer` hashes the copies served now after a start, and new ones
+  each minute, ahead of the first search.
+- **Order.** Best match first; equal matches newest first, a loaded
+  newsletter issue by the month in its slug (`content/issue-order.ts`), as an
+  older issue is loaded long after it was printed.
 - **Stale rows cost nothing to refuse** (`sql.ts`). A row is no row of the
   statement while its item has an active mark, in a category the audience is
   not shown, written after the row (after the version's last re-record for
@@ -1273,6 +1486,21 @@ The rules the database itself enforces:
   and times each event, and its payload never holds a membership number or a
   last name under any spelling; `content_version_editor` is append-only and a
   version is never deleted;
+- a picture set (0049, event pictures) goes to ready, approval and publishing
+  only while every question about each picture is answered, in texts a reader
+  can see, and only at READ COMMITTED; from ready on its
+  pictures, texts and places are frozen; it is never for the newsletter, an
+  edition (a pin, its layout, every issue) or email; a picture that is taken down is refused to everyone at
+  once and for good, and its id is never used again; a version made from the
+  live one keeps its pictures but a removed one. Two open questions of the
+  group (may a picture show people who were not asked; may a public text name
+  anyone) are one row, `picture_rule`, which only the Admin changes
+  (`picture_rule_set`, audited); it starts at the stricter answers. Sets start
+  CLOSED: none becomes ready, approved or published and no picture is given out
+  until the app role may call `picture_take_down` (a later migration, with the
+  API's own call) and the schema's owner runs `SELECT picture_sets_open(true,
+  'system:<the release>', NULL)`, a step taken once the API that shows sets is
+  live; the app role cannot run it;
 - a member's home has no street address, city or link; a `.docx` is
   officers-only; an edition's hosted PDF is a public file of that edition;
 - a sign-up keeps the first name, last name and membership number it typed
@@ -1326,7 +1554,8 @@ Ops notes:
   --inserts`. As the owner, pg_dump (row_security = off) errors on these
   tables, and `COPY ... FROM` is refused for a role under RLS. CNPG's
   backups and the restore drill are physical and not affected.
-- After a roll, this lists exactly the tables of `0037`:
+- After a roll, this lists exactly the tables of `0037` and those a later
+  migration forces it on (the last is `0048`, `signup_late_check`):
   `SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relrowsecurity AND relforcerowsecurity ORDER BY 1`.
 - The rollback is `rollback/lgn4_rls_off.sql`, outside `migrations/` so the
   Job never applies it by itself; its header gives the steps (copy it in as
@@ -1357,6 +1586,32 @@ Ops notes:
   value in the MESSAGE, and a statement with literals instead of `$n` logs
   them in STATEMENT.
 
+### A change of the redaction policy by decision
+
+On the site, only an officer changes what an audience is shown, and the
+database holds that too: `redaction_propose` and `redaction_approve` refuse
+any caller without the officers group, and any caller named `system:`.
+
+A change the group has decided and an operator carries out has a function of
+its own, which only `nwfl_migrator` may run:
+
+    SELECT id, status FROM redaction_system_change(
+      'nwflorida', 'members', 'member_address', 'show',
+      'name-of-the-decision', 'Who decided it, when and why, in words.')
+
+- Run it as `nwfl_migrator`, never as `postgres` (see above) and never by
+  giving the function to `nwfl`.
+- In the same transaction call `recordAll` (`src/ledger/ledger.ts`), as
+  ProposeRedactionChange does, so that the ledger says what each audience is
+  given. A script does both: it takes `createPool` with `nwfl_migrator`'s
+  login in its environment, then `inTransaction`
+  (test/redaction/system-change.test.ts runs exactly that).
+- It records the change as proposed by `system:<decision>` and adds an audit
+  row of its own, `redaction_system_change`, with the reason. The caller adds
+  none.
+- A change that shows the public more still waits for an officer's approval
+  while the rule is two people.
+
 ## Versions
 
 - Node 24 LTS (`.nvmrc`, the Dockerfile base, and the fc-shared engines floor).
@@ -1368,7 +1623,8 @@ Ops notes:
   same version.
 - yaml 2.9.1, a dev dependency, parses the workflows in the api-gate
   self-check.
-- jose 6.2.13 verifies tokens (RS256 and ES256 only).
+- jose 6.3.1 verifies tokens: RS256 with an RSA key, ES256 with a P-256 key,
+  ES384 with a P-384 key, and nothing else.
 - `@opentelemetry/exporter-trace-otlp-grpc` 0.300.0 is the release built on
   sdk-trace 3.0.0 and core 3.0.0, the versions pinned here; 0.301.x needs
   sdk-trace 3.1.x, so the four move together or not at all.

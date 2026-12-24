@@ -4,7 +4,7 @@
 // a while, or takes far too long, is let go; a closed connection gives its place back at once. The connection closes
 // with the answer: its closing says that the reader has taken the end of the file.
 import type { ServerResponse } from 'node:http';
-import { currentAnswer, takeBytes } from '../../server/answer.mjs';
+import { currentAnswer, headersOnly, readersConnection, takeBytes } from '../../server/answer.mjs';
 import { logEntry } from '../../server/log.mjs';
 import { ROOM } from './file-room';
 import { type OpenFile, countLetGo } from './shared-files';
@@ -32,7 +32,8 @@ export const BUSY_HEADERS = { 'Retry-After': '30' };
 
 /** Aborted when the reader of the request being served leaves, whatever it is still waiting for; undefined with no request. */
 export function readerGone(): AbortSignal | undefined {
-  const socket = currentAnswer()?.req.socket;
+  const answer = currentAnswer();
+  const socket = answer && readersConnection(answer);
   if (socket === undefined) return undefined;
   const gone = new AbortController();
   if (socket.destroyed) gone.abort();
@@ -54,13 +55,16 @@ function taken(answer: ServerResponse): Promise<void> {
 }
 
 /** Whether the request being served asks for the headers alone. */
-export const headOnly = () => currentAnswer()?.req.method === 'HEAD';
+export function headOnly(): boolean {
+  const answer = currentAnswer();
+  return answer !== undefined && headersOnly(answer);
+}
 
 /** The 200 answer for the open file with `headers`. It leaves the file when the connection closes. */
 export function pdfAnswer(file: OpenFile, headers: Record<string, string>): Response {
   const { size, bytes } = file;
   const answer = currentAnswer();
-  const socket = answer?.req.socket;
+  const socket = answer && readersConnection(answer);
   let over = false;
   let idle: NodeJS.Timeout | undefined;
   const done = () => {

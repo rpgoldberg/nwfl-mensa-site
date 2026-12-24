@@ -105,6 +105,10 @@ describe.skipIf(!live)('event writes', () => {
       const noStart = { ...lunch(), slug: 'no-start' };
       delete (noStart as { startsOn?: unknown }).startsOn;
       await expect(events.saveSeries({ series: noStart }, PUB)).rejects.toMatchObject({ code: Code.InvalidArgument });
+      await expect(events.saveSeries({ series: { ...lunch(), slug: 'twice', recurrence: 'FREQ=WEEKLY;BYDAY=WE,WE' } }, PUB)).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage: 'recurrence: BYDAY has the same day twice',
+      });
       await expect(events.saveSeries({ series: { ...lunch(), slug: 'member' } }, MEMBER)).rejects.toMatchObject({ code: Code.PermissionDenied });
       await expect(events.saveSeries({ series: { ...lunch(), slug: 'Bad Slug' } }, PUB)).rejects.toMatchObject({ code: Code.InvalidArgument });
       const mine = (await events.listSeries({})).series.find((s) => s.slug === 'wednesday-lunch');
@@ -198,6 +202,60 @@ describe.skipIf(!live)('event writes', () => {
 
     it('audits every occurrence write', async () => {
       expect(await audits('event_occurrence')).toEqual(['create', 'save', 'create', 'save', 'create', 'save']);
+    });
+  });
+
+  describe('a date saved without saying who can see it', () => {
+    const { PUBLIC, MEMBERS } = EventVisibility;
+    const DATES = ['2026-12-07', '2026-12-14', '2026-12-21'] as const;
+    const made: Record<string, string> = {};
+    const mondays = (slug: string, visibility: EventVisibility, id = '') =>
+      create(EventSeriesSchema, {
+        id,
+        slug,
+        title: 'Made-up Mondays',
+        category: EventCategory.OTHER,
+        recurrence: 'FREQ=WEEKLY;BYDAY=MO',
+        defaultStart: { hours: 18, minutes: 0 },
+        area: Area.BAY,
+        hostOfficeId: offices['publications'] as string,
+        visibility,
+        startsOn: { year: 2026, month: 1, day: 5 },
+      });
+    const save = async (id: string, visibility = EventVisibility.UNSPECIFIED) =>
+      must((await events.saveOccurrence({ occurrence: { id, status: OccurrenceStatus.TENTATIVE, statusNote: 'Made-up note', visibility } }, PUB)).occurrence);
+    const publicView = async (series: string, date: string) => must((await events.getOccurrence({ id: `${series}:${date}` })).occurrence);
+
+    beforeAll(async () => {
+      made['public'] = must((await events.saveSeries({ series: mondays('public-mondays', PUBLIC) }, PUB)).series).id;
+      made['members'] = must((await events.saveSeries({ series: mondays('members-mondays', MEMBERS) }, PUB)).series).id;
+    });
+
+    it("keeps a members' date of a public series the members', by its own id and by its series' date", async () => {
+      const series = made['public'] as string;
+      const first = await save(`${series}:${DATES[0]}`, MEMBERS);
+      expect(first.visibility).toBe(MEMBERS);
+      for (const id of [first.id, `${series}:${DATES[0]}`]) {
+        expect(await save(id)).toMatchObject({ id: first.id, visibility: MEMBERS });
+        const seen = await publicView(series, DATES[0]);
+        expect(seen).toMatchObject({ detailsWithheld: true, title: '', statusNote: '' });
+      }
+      // Said out loud, it changes.
+      expect((await save(first.id, PUBLIC)).visibility).toBe(PUBLIC);
+    });
+
+    it("takes the series' own on a date's first save", async () => {
+      expect((await save(`${made['public'] as string}:${DATES[1]}`)).visibility).toBe(PUBLIC);
+      expect((await save(`${made['members'] as string}:${DATES[1]}`)).visibility).toBe(MEMBERS);
+      expect(await publicView(made['members'] as string, DATES[1])).toMatchObject({ detailsWithheld: true });
+    });
+
+    it("keeps a date's own when its series is opened to the public later", async () => {
+      const series = made['members'] as string;
+      const stored = await save(`${series}:${DATES[2]}`);
+      await events.saveSeries({ series: mondays('members-mondays', PUBLIC, series) }, PUB);
+      expect((await save(stored.id)).visibility).toBe(MEMBERS);
+      expect(await publicView(series, DATES[2])).toMatchObject({ detailsWithheld: true, title: '' });
     });
   });
 

@@ -7,6 +7,7 @@ import { ApiNotFound, type Reader } from '../api/client';
 import { type EditionIssue, type EditionSummary, type EditorApi, type EditorItem, EditorRefused, type IssueAudience, NotAllowed, SignInAgain, type Targets, VersionChanged } from '../api/editor';
 import { freezeHashes } from './figures';
 import { parseSubmit } from './form';
+import { type Look, unconfirmed } from '../not-confirmed';
 
 type Field = (name: string) => string | undefined;
 
@@ -140,7 +141,7 @@ export async function runDownload(api: EditorApi, reader: Reader | undefined, ed
 
 export type FreezeOutcome =
   | { redirect: string }
-  | { status: number; notice?: string; signIn?: true; gone?: true; unavailable?: true };
+  | { status: number; notice?: string; look?: Look; signIn?: true; gone?: true; unavailable?: true };
 
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
@@ -161,7 +162,7 @@ export async function runFreeze(api: EditorApi, reader: Reader | undefined, edit
     if (error instanceof ApiNotFound) return { status: 404, gone: true };
     if (error instanceof NotAllowed) return { status: 403, notice: 'Nothing was frozen: only the Newsletter Editor or the Admin can freeze an issue.' };
     if (error instanceof EditorRefused) return { status: 409, notice: `Nothing was frozen: ${sentence(error.reason)}` };
-    return { status: 503, unavailable: true, notice: 'Nothing was frozen: the site could not reach its records just now. Try again in a few minutes.' };
+    return unconfirmed(error, { href: ISSUE_LINKS.issue(editionId), label: 'Look at the issue' }, 'frozen') ?? { status: 503, unavailable: true, notice: 'Nothing was frozen: the site could not reach its records just now. Try again in a few minutes.' };
   }
 }
 

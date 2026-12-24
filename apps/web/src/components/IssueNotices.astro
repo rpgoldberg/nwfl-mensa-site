@@ -1,0 +1,17 @@
+---
+// What /news and /news/<year> say above the issues of who is reading: that a sign-in has run out (its token's time is
+// over, or the API refused it), and which password to use wherever a sign-in is offered.
+import PasswordNote from './PasswordNote.astro';
+import SignInRunOut from './SignInRunOut.astro';
+
+interface Props {
+  runOut: boolean;
+  /** Where "Sign in again" leads. */
+  signIn: string | undefined;
+  /** Where a signed-out reader's notice says to sign in: the same for all of them. */
+  membersSignIn: string | undefined;
+}
+const { runOut, signIn, membersSignIn } = Astro.props;
+---
+{runOut && <SignInRunOut signIn={signIn} />}
+{(membersSignIn || (runOut && signIn)) && <PasswordNote />}

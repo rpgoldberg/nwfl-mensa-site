@@ -10,6 +10,7 @@ import { connectNodeAdapter } from '@connectrpc/connect-node';
 import { writeResponse } from 'astro/app/node';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSiteServer } from '../../server/siteServer.mjs';
+import { visitorOf } from '../../server/visitor.mjs';
 import { ContentService, FileAudience } from '../gen/nwfl/mensa/v1/content_pb.js';
 
 const FILE = '00000000-0000-4000-8000-000000000001';
@@ -67,7 +68,7 @@ async function api({ most = 8, refuse = 0, full = false } = {}) {
 }
 
 /** A site of its own on that API: who asks is in the address, /person/<n> or /visitor/<address>. */
-async function site(url: string) {
+async function site(url: string, connections?: object) {
   vi.resetModules();
   const { grpcReads } = await import('./api/client');
   const { liveData } = await import('../data/live');
@@ -77,8 +78,8 @@ async function site(url: string) {
   const server = createSiteServer(async (req, res) => {
     const [, kind, who] = (req.url as string).split('/') as [string, string, string];
     const signedIn = kind === 'person';
-    await writeResponse(await serveFile(live, FILE, signedIn ? { bearer: 'sample.token', enrolee: true } : undefined, signedIn ? { person: who } : who === 'unnamed' ? {} : { visitor: who }), res);
-  });
+    await writeResponse(await serveFile(live, FILE, signedIn ? { bearer: 'sample.token', enrolee: true } : undefined, signedIn ? { person: who } : { visitor: visitorOf(req.headers) }), res);
+  }, connections ? { connections } : {});
   await once(server.listen(0, '127.0.0.1'), 'listening');
   closers.push(() => {
     server.closeAllConnections();
@@ -89,7 +90,9 @@ async function site(url: string) {
 
 /** One reader, at `rate` bytes a second (as fast as it comes when not given): the status, and whether the file came whole. */
 async function reader(port: number, path: string, rate?: number): Promise<{ status: number; whole: boolean }> {
-  const req = http.get({ host: '127.0.0.1', port, path, agent: false });
+  const address = path.split('/')[2] as string;
+  const headers: Record<string, string> = path.startsWith('/visitor/') && address !== 'unnamed' ? { 'l5d-client-id': 'cloudflared.nwfl-edge.serviceaccount.identity.linkerd.mesh.example', 'cf-connecting-ip': address } : {};
+  const req = http.get({ host: '127.0.0.1', port, path, agent: false, headers });
   const [res] = (await once(req, 'response')) as [http.IncomingMessage];
   const hash = createHash('sha256');
   try {
@@ -219,4 +222,24 @@ describe('an API that says it is busy', () => {
     expect(seen.reads).toBe(0);
     expect(sharedFiles.held()).toEqual({ bytes: 0, copies: 0, readers: 0, waiting: 0 });
   }, 20_000);
+});
+
+describe('with the limits on connections in front', () => {
+  it('thirty visitors read the 9.5 MB file, each from an address of their own', async () => {
+    const { url } = await api();
+    const { port } = await site(url, { shares: true });
+    expect(await Promise.all(times(30, (n) => reader(port, `/visitor/192.0.2.${n + 1}`, 3_000_000)))).toEqual(times(30, () => GOOD));
+  }, 60_000);
+
+  it('thirty visitors read it when no request names its visitor', async () => {
+    const { url } = await api();
+    const { port } = await site(url, { shares: true });
+    expect(await Promise.all(times(30, () => reader(port, '/visitor/unnamed', 3_000_000)))).toEqual(times(30, () => GOOD));
+  }, 60_000);
+
+  it('ten people at one address read it at the same time as other large files do not count against it', async () => {
+    const { url } = await api();
+    const { port } = await site(url, { shares: true });
+    expect(await Promise.all(times(10, () => reader(port, '/visitor/192.0.2.1', 6_000_000)))).toEqual(times(10, () => GOOD));
+  }, 60_000);
 });

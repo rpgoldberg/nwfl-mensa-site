@@ -468,11 +468,11 @@ describe('the stand-in workflow: reading', () => {
     const draft = await create('officer', 'Listed draft');
     const ready = await readyItem('Listed ready');
     const social = await create('admin', 'Social draft', SOCIAL.id);
-    const all = await api.listWorkingItems(as('lone-webmaster'));
+    const all = (await api.listWorkingItems(as('lone-webmaster'))).items;
     expect(all.map((i) => i.id)).toEqual([social.id, ready.id, draft.id]);
-    expect((await api.listWorkingItems(as('officer-only'), { states: ['ready'] })).map((i) => i.id)).toEqual([ready.id]);
-    expect((await api.listWorkingItems(as('admin'), { officeId: SOCIAL.id })).map((i) => i.id)).toEqual([social.id]);
-    expect(await api.listWorkingItems(as('admin'), { editionId: 'e0000000-0000-4000-8000-000000000009' })).toEqual([]);
+    expect((await api.listWorkingItems(as('officer-only'), { states: ['ready'] })).items.map((i) => i.id)).toEqual([ready.id]);
+    expect((await api.listWorkingItems(as('admin'), { officeId: SOCIAL.id })).items.map((i) => i.id)).toEqual([social.id]);
+    expect(await api.listWorkingItems(as('admin'), { editionId: 'e0000000-0000-4000-8000-000000000009' })).toEqual({ items: [], leftOut: 0 });
     expect(await refusal(api.listWorkingItems(as('member')))).toBeInstanceOf(NotAllowed);
     expect(await refusal(api.getWorkingItem(as('member'), draft.id))).toBeInstanceOf(NotAllowed);
     expect(await refusal(api.getWorkingItem(as('officer'), '00000000-0000-4000-8000-000000000000'))).toBeInstanceOf(ApiNotFound);
@@ -764,8 +764,8 @@ describe('the stand-in workflow: approved, ready to publish (A1\'s VERSION_STATU
     expect(read).toMatchObject({ state: 'ready', working: { status: 'cleared' } });
     expect(read.working?.contentHash).toHaveLength(32);
     expect(statusOf(read).label).toBe('Approved, ready to publish');
-    expect((await api.listWorkingItems(as('officer'))).map((i) => i.id)).toContain(cleared.id);
-    expect((await api.listWorkingItems(as('officer'), { states: ['draft'] })).map((i) => i.id)).not.toContain(cleared.id);
+    expect((await api.listWorkingItems(as('officer'))).items.map((i) => i.id)).toContain(cleared.id);
+    expect((await api.listWorkingItems(as('officer'), { states: ['draft'] })).items.map((i) => i.id)).not.toContain(cleared.id);
   });
 
   it('takes an edit of a cleared version back to a draft: the approval no longer counts', async () => {
@@ -783,15 +783,34 @@ describe('the stand-in workflow: the writers\' list (E3 fix 1)', () => {
     const changing = model.seed({ slug: 'seed-fix1-changing', kind: 'announcement', officeId: PRESIDENT.id, state: 'published', title: 'Live, changing', change: 'ready' });
     const down = model.seed({ slug: 'seed-fix1-down', kind: 'announcement', officeId: PRESIDENT.id, state: 'withdrawn', title: 'Down' });
     const writing = await create('officer', 'Being written');
-    const listed = await api.listWorkingItems(as('officer'), { states: ['published', 'withdrawn'] });
+    const listed = (await api.listWorkingItems(as('officer'), { states: ['published', 'withdrawn'] })).items;
     expect(listed.map((i) => i.id)).toEqual(expect.arrayContaining([published.id, changing.id, down.id]));
     expect(listed.map((i) => i.id)).not.toContain(writing.id);
     expect(statusOf(listed.find((i) => i.id === changing.id) as EditorItem).label).toBe('Published – a change is waiting for approval');
-    expect((await api.listWorkingItems(as('officer'))).map((i) => i.id)).toEqual(expect.arrayContaining([writing.id, changing.id]));
-    expect((await api.listWorkingItems(as('officer'))).map((i) => i.id)).not.toContain(published.id);
+    expect((await api.listWorkingItems(as('officer'))).items.map((i) => i.id)).toEqual(expect.arrayContaining([writing.id, changing.id]));
+    expect((await api.listWorkingItems(as('officer'))).items.map((i) => i.id)).not.toContain(published.id);
     for (const item of [...listed, writing]) expect(item.lastChangedAt).toBeInstanceOf(Date);
     const saved = await save('officer', writing, 'Changed.');
     expect(saved.item.lastChangedAt!.getTime()).toBeGreaterThan(writing.lastChangedAt!.getTime());
+  });
+});
+
+describe('the stand-in workflow: the officers\' two lists (ARCH-SCALE)', () => {
+  it('keeps the loaded issues in a list of their own, by their own date, a page at a time, and to the offices held', async () => {
+    const issues = Array.from({ length: 55 }, (_unused, n) =>
+      model.seed({ slug: `pensa-mensa-${2010 + Math.floor(n / 12)}-${String(1 + (n % 12)).padStart(2, '0')}`, kind: 'document', officeId: PRESIDENT.id, state: 'published', title: `Issue ${n}` }),
+    );
+    const other = model.seed({ slug: 'seed-lists-social', kind: 'announcement', officeId: SOCIAL.id, state: 'published', title: 'Another office' });
+    const writing = await create('officer', 'Being written');
+    const first = await api.officerList(as('officer'), 'issues', 1);
+    expect([first.total, first.pages, first.items.length]).toEqual([55, 2, 50]);
+    expect(first.items[0]?.id).toBe(issues.at(-1)!.id);
+    const second = await api.officerList(as('officer'), 'issues', 2);
+    expect(second.items.map((i) => i.id)).toEqual(issues.slice(0, 5).reverse().map((i) => i.id));
+    const news = (await api.officerList(as('officer'), 'news', 1)).items.map((i) => i.id);
+    expect(news[0]).toBe(writing.id);
+    for (const { id } of [...issues, other]) expect(news).not.toContain(id);
+    expect((await api.officerList(as('admin'), 'news', 1)).items.map((i) => i.id)).toContain(other.id);
   });
 });
 

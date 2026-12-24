@@ -22,6 +22,8 @@ export interface RouteContext {
   fileIds?: readonly string[];
   /** LINKS L4: link ids in the PDF copies, for the leaving page. */
   linkIds?: readonly string[];
+  /** Ids of pictures the public may not have: a draft's. */
+  pictureIds?: readonly string[];
 }
 
 export const LIVE: Readonly<Record<string, (c: RouteContext) => string[]>> = {
@@ -36,10 +38,17 @@ export const LIVE: Readonly<Record<string, (c: RouteContext) => string[]>> = {
   '/read/[id]': (c) => (c.fileIds ?? []).map((id) => `/read/${id}`),
   // LINKS L4: the leaving page, for each link id the test knows, and one that is no link.
   '/out/[id]': (c) => ['/out/aaaaaaaaaaaaaaaaaaaaaaaaaa', ...(c.linkIds ?? []).map((id) => `/out/${id}`)],
+  // A picture's address: one that is no picture, and each the test knows; the picture tests read published ones.
+  '/pictures/[id]/[size]': (c) => ['0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20', ...(c.pictureIds ?? [])].map((id) => `/pictures/${id}/1024`),
+  // The site's own words, with the pictures the API gives for them.
+  '/about': () => ['/about'],
+  '/join': () => ['/join'],
   '/finances': () => ['/finances'],
   '/minutes': () => ['/minutes'],
   // The newsletter's issues, once the issue loader has published one; the bundled sample until then.
   '/news': () => ['/news'],
+  // A year with issues, one with another, and one with none.
+  '/news/[year]': () => ['/news/2026', '/news/2025', '/news/2007'],
   '/officers': () => ['/officers'],
   // ARCHIVE-SEARCH S4: the form, and a search; test/search-contract.test.ts holds what the page may read.
   '/search': () => ['/search', '/search?q=picnic'],
@@ -63,6 +72,16 @@ export const OFFICER: Readonly<Record<string, readonly string[]>> = {
   // PROFILE-ERASE: the Admin's member records, read with their own token (src/lib/api/membership.ts).
   '/officer-area/member-records': ['/officer-area/member-records'],
   // EDITOR E3: the writer screens, read with the officer's own token (src/lib/api/editor.ts), at a seeded item's id.
+  // The officers' event picture sets.
+  '/officer-area/pictures': ['/officer-area/pictures'],
+  '/officer-area/pictures/new': ['/officer-area/pictures/new'],
+  '/officer-area/pictures/rule': ['/officer-area/pictures/rule'],
+  '/officer-area/pictures/take-down/[picture]': ['/officer-area/pictures/take-down/c0e20000-0000-4000-8000-000000000004'],
+  '/officer-area/pictures/[id]': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003'],
+  '/officer-area/pictures/[id]/[picture]': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003/c0e20000-0000-4000-8000-000000000004'],
+  '/officer-area/pictures/[id]/[picture]/[size]': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003/c0e20000-0000-4000-8000-000000000004/512'],
+  '/officer-area/pictures/[id]/preview': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003/preview'],
+  '/officer-area/pictures/[id]/add': ['/officer-area/pictures/c0e20000-0000-4000-8000-000000000003/add'],
   '/officer-area/news': ['/officer-area/news'],
   '/officer-area/news/new': ['/officer-area/news/new'],
   '/officer-area/news/[id]': ['/officer-area/news/c0e20000-0000-4000-8000-000000000003'],
@@ -120,13 +139,11 @@ export const STATIC: Readonly<Record<string, readonly string[]>> = {
   '/404': ['/404', '/no-such-page'],
   // LAUNCH-FIX-1: the error page, built at deploy time; the server answers its own address 500.
   '/500': ['/500'],
-  '/about': ['/about'],
   '/auth/callback': ['/auth/callback', '/auth/callback?code=x&state=y'],
   '/gone': ['/gone'],
   '/governance': ['/governance'],
   '/help': ['/help'],
   '/home-screen': ['/home-screen'],
-  '/join': ['/join'],
   '/more': ['/more'],
   '/prefs': ['/prefs'],
   '/privacy': ['/privacy'],
@@ -151,10 +168,11 @@ export function patternOf(pathname: string): string | undefined {
   const all = [...Object.keys(LIVE), ...Object.keys(STATIC), ...Object.keys(OFFICER), ...Object.keys(SIGNED_IN)];
   const exact = all.find((p) => p === pathname);
   if (exact) return exact;
-  // The longest pattern first: /events/x.ics is /events/[id].ics, not /events/[id].
+  // As Astro has it, a fixed word before a placeholder: <set>/add is that page, not a picture called add. Then the
+  // longest pattern: /events/x.ics is /events/[id].ics, not /events/[id].
   return all
     .filter((p) => p.includes('[') && new RegExp(`^${p.split(/\[[^\]]+\]/).map((piece) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^/]+')}$`).test(pathname))
-    .sort((a, b) => b.length - a.length)[0];
+    .sort((a, b) => a.split('[').length - b.split('[').length || b.length - a.length)[0];
 }
 
 /** Every URL to start a crawl from. */

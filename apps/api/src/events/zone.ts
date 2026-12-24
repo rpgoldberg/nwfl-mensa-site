@@ -21,7 +21,8 @@ const parts = new Intl.DateTimeFormat('en-US', {
 });
 
 function wallClock(instant: number): { y: number; m: number; d: number; h: number; mi: number; s: number } {
-  const get = (type: Intl.DateTimeFormatPartTypes): number => Number(parts.formatToParts(instant).find((p) => p.type === type)?.value);
+  const all = parts.formatToParts(instant);
+  const get = (type: Intl.DateTimeFormatPartTypes): number => Number(all.find((p) => p.type === type)?.value);
   return { y: get('year'), m: get('month'), d: get('day'), h: get('hour'), mi: get('minute'), s: get('second') };
 }
 

@@ -17,6 +17,7 @@ import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_
 import { as, content, freezeChecked, tokenFor } from './api';
 import { UUID, marker, person } from './helpers';
 import { EDITOR_REAL } from './servers';
+import { largestText } from '../words';
 
 type PdfJs = typeof import('pdfjs-dist/legacy/build/pdf.mjs');
 let pdfjs: Promise<PdfJs> | undefined;
@@ -206,6 +207,7 @@ test('Make the final PDFs again: 303 for the public, 403 for a plain officer, ba
 test('the issue page with its final PDFs is accessible at 360 and 1280 px', async ({ browser }) => {
   const editor = await person(browser, 'editor');
   const p = editor.page;
+  expect.soft(await largestText(p, `${ISSUES}/${ids['e']}`)).toEqual([]);
   for (const width of [360, 1280]) {
     await p.setViewportSize({ width, height: 900 });
     await p.goto(`${ISSUES}/${ids['e']}`);

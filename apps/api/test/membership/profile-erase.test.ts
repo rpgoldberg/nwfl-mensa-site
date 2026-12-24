@@ -25,7 +25,7 @@ const ADMIN = as('admin-token');
 const VERIFIER = as('verifier-token');
 const NO_ID = '00000000-0000-4000-8000-000000000000';
 /** The privacy page's sentence on a removal (apps/web src/pages/privacy.astro). */
-const REMOVAL_SENTENCE = "If an officer removes a member's account, we erase their typed names, membership number and local group.";
+const REMOVAL_SENTENCE = "If an officer removes a member's account, we erase their typed names, the earlier ones too, their membership number and local group.";
 
 type Token = Parameters<typeof as>[0];
 
@@ -242,8 +242,8 @@ describe.skipIf(!live)('PROFILE-ERASE: erase on request, correct a number, erase
       await heldNowhere(typed);
       expect(await stored(typed.id)).toEqual({ ...ERASED, decision: 'rejected' });
       expect((await membership.listRejectedSignups({}, ADMIN)).requests.map((r) => r.requestId)).not.toContain(typed.id);
-      // Erased, the same sign-in still has a sign-up on file, until the Admin reopens it.
-      await expect(membership.submitSignup({ firstName: 'Quinn', lastName: 'Example', membershipNumber: newNumber() }, as(typed.token))).rejects.toMatchObject({ code: Code.AlreadyExists });
+      // They may sign up again without it too (sign-up-again.test.ts).
+      expect((await membership.getMyAccount({}, as(typed.token))).maySignUpAgain).toBe(true);
       await membership.reopenSignup({ requestId: typed.id }, ADMIN);
       expect(await stored(typed.id)).toEqual({ ...ERASED, decision: 'rejected' });
       const again = await signUp(typed.token);
@@ -473,16 +473,14 @@ describe.skipIf(!live)('PROFILE-ERASE: erase on request, correct a number, erase
       expect(await stored(typed.id)).toMatchObject({ membership_number: null });
     });
 
-    it('takes no second sign-up from that person, and has no reopening for it', async () => {
-      await expect(membership.submitSignup({ firstName: 'Blake', lastName: 'Example', membershipNumber: newNumber() }, as(typed.token))).rejects.toMatchObject({
-        code: Code.AlreadyExists,
-        rawMessage: 'a sign-up is already on file for this account',
-      });
+    it('has no reopening for that person: they may sign up again themselves (sign-up-again.test.ts)', async () => {
+      const maySignUpAgain = async () => (await membership.getMyAccount({}, as(typed.token))).maySignUpAgain;
+      expect(await maySignUpAgain()).toBe(true);
       await expect(membership.reopenSignup({ requestId: typed.id }, ADMIN)).rejects.toMatchObject({ code: Code.FailedPrecondition });
       expect((await membership.listRejectedSignups({}, ADMIN)).requests.map((r) => r.requestId)).not.toContain(typed.id);
       // Erased on request as well, it is the same: the account id stays on file, removed.
       await membership.eraseSignup({ requestId: typed.id }, ADMIN);
-      await expect(membership.submitSignup({ firstName: 'Blake', lastName: 'Example', membershipNumber: newNumber() }, as(typed.token))).rejects.toMatchObject({ code: Code.AlreadyExists });
+      expect(await maySignUpAgain()).toBe(true);
       await expect(membership.reopenSignup({ requestId: typed.id }, ADMIN)).rejects.toMatchObject({ code: Code.FailedPrecondition });
     });
 
@@ -534,6 +532,8 @@ describe.skipIf(!live)('PROFILE-ERASE: erase on request, correct a number, erase
       // Removed members, by RemoveMember and by EraseSignup, from the tests above: each holds nothing typed.
       expect(rows.map((r) => r.sub)).toEqual(expect.arrayContaining(['sub-leaver', 'sub-returner', 'sub-invitee']));
       for (const row of rows) expect(row, row.sub).toEqual({ sub: row.sub, held: 0 });
+      // Nor an earlier name.
+      expect((await api.pool.query(`SELECT 1 FROM member_name_history WHERE sub = ANY ($1)`, [rows.map((r) => r.sub)])).rows).toEqual([]);
     });
 
     it('audits nothing more when the account had no profile to erase', async () => {

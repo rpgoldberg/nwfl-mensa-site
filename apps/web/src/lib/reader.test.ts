@@ -46,7 +46,7 @@ function api(mine: FileRead['kind'], publics: FileRead['kind'], log: string[] = 
 
 describe('the notices', () => {
   it('say what the copy is, in plain words', () => {
-    expect(PUBLIC_COPY).toBe('Public copy: some personal details are hidden for privacy. Members can sign in for the full issue.');
+    expect(PUBLIC_COPY).toBe('Public copies: some personal details are hidden for privacy. Members who sign in see the full issues, and may find more here.');
     expect(MEMBERS_COPY).toBe('Members copy');
     expect(NEEDS_SCRIPT).toBe('Reading the issue on this page needs JavaScript, which is off or blocked. You can still open it in another app, or download it.');
   });
@@ -93,7 +93,7 @@ describe('readView', () => {
     const pdf = (...call: unknown[]): Promise<FileRead> => (asked.push(call.slice(1)), Promise.resolve({ kind: 'pdf', filename: 'x.pdf', size: 1, body: new ReadableStream() }));
     await readView({ file: pdf, fileHead: unnamed }, FILE, member);
     await readView({ file, fileHead: unnamed }, FILE, undefined);
-    expect(asked).toEqual([[member, true], [undefined, true], [undefined, false]]);
+    expect(asked).toEqual([[member, { signedIn: true }], [undefined, { signedIn: true }], [undefined, { signedIn: false }]]);
   });
 
   it('a signed-in reader with a file the public may not have, or not yet: a members copy', async () => {
@@ -181,10 +181,10 @@ describe('readView with an API that names its copies', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0);
     expect(await readView(live, FILE, undefined)).toMatchObject({ kind: 'ok', copy: 'public' });
     busy = 99;
-    await expect(readView(live, FILE, undefined, false, 600)).rejects.toBeInstanceOf(ApiBusy);
+    await expect(readView(live, FILE, undefined, { signedIn: false }, 600)).rejects.toBeInstanceOf(ApiBusy);
     // Somebody who has left is not asked for again.
     const before = busy;
-    await expect(readView(live, FILE, undefined, false, 5_000, AbortSignal.abort())).rejects.toBeInstanceOf(ApiBusy);
+    await expect(readView(live, FILE, undefined, { signedIn: false }, 5_000, AbortSignal.abort())).rejects.toBeInstanceOf(ApiBusy);
     expect(before - busy).toBe(1);
     vi.restoreAllMocks();
   }, 10_000);

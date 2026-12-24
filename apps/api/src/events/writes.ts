@@ -10,7 +10,8 @@
 //                 writing a stored occurrence over it (a cancellation, a move).
 // A new venue or series starts active. A series date's first change takes the
 // series' venue when it sends none, unless the request says the venue is
-// decided later (EDITOR E6): then it has none, in the same write.
+// decided later (EDITOR E6): then it has none, in the same write. A save that
+// does not say who can see a date keeps the stored date's own answer.
 //
 // URLs (EDITOR A3a): a venue's or an occurrence's url, and every bare URL in an
 // occurrence's detail, must pass the strict URL rule (links/rule.ts), or the
@@ -22,6 +23,8 @@
 // name, address and city, a series' title and description, and an
 // occurrence's title, details and calendar note: line breaks saved as LF, and
 // a hidden control or direction character refused with the officer's message.
+// A new event or series may carry the id it gets (new_id, db/new-id.ts): sent
+// twice, it is made once.
 // NEWS-RENDER R2: a business venue's phone, the same rule, then events/phone.ts.
 // ============================================================================
 import { timestampDate } from '@bufbuild/protobuf/wkt';
@@ -33,6 +36,7 @@ import { dbError } from '../db/errors.js';
 import { refuseLongText } from '../grpc/text-limit.js';
 import { asLf, refuseHidden } from '../content/save-text.js';
 import { shownUrl, textUrlProblems, urlMessage, urlProblem } from '../links/rule.js';
+import { madeBefore, newIdOf } from '../db/new-id.js';
 import type { Db } from '../db/pool.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
 import {
@@ -149,6 +153,13 @@ async function requireOwner(client: TxClient, caller: Caller, officeId: string |
   requireOffice(caller, await officeSlug(client, officeId));
 }
 
+/** new_id, for a new event only. */
+function newEventId(value: string, storedId: string): string | null {
+  const id = newIdOf(value);
+  if (id !== null && storedId !== '') throw invalid('new_id is for a new event only');
+  return id;
+}
+
 export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof EventService>> {
   const callerIn = (ctx: HandlerContext): Caller => callerOf(ctx.values);
   const tx = async <T>(fn: (client: TxClient) => Promise<T>): Promise<T> => {
@@ -247,6 +258,7 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
       }
       const hostOfficeId = idOrNull(series.hostOfficeId, 'host_office_id');
       if (hostOfficeId === null) throw invalid('host_office_id is required');
+      const newId = newEventId(request.newId, series.id);
       const start = series.defaultStart;
       const values = [
         series.slug,
@@ -272,12 +284,17 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
           await requireOwner(client, caller, existing.host_office_id);
         }
         await requireOwner(client, caller, hostOfficeId);
+        if (newId !== null && (await madeBefore(client, caller, 'event_series', newId))) {
+          const stored = await client.query<SeriesRow>(`SELECT ${SERIES_COLUMNS} FROM event_series WHERE id = $1`, [newId]);
+          return { series: seriesMessage(stored.rows[0] as SeriesRow), already: true };
+        }
         const { rows } =
           id === null
             ? await client.query<SeriesRow>(
                 `INSERT INTO event_series (slug, title, category, recurrence, cadence_label, starts_on, default_start, default_duration_minutes, default_venue_id,
-                   area, host_office_id, description, visibility, active) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING ${SERIES_COLUMNS}`,
-                [...values, request.active ?? true],
+                   area, host_office_id, description, visibility, active, id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, coalesce($15::uuid, gen_random_uuid())) RETURNING ${SERIES_COLUMNS}`,
+                [...values, request.active ?? true, newId],
               )
             : await client.query<SeriesRow>(
                 // Without the request's own active field, the series keeps what it has.
@@ -307,6 +324,7 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
       ]);
       const match = occurrence.id === '' ? null : OCCURRENCE_ID.exec(occurrence.id);
       if (occurrence.id !== '' && match === null) throw invalid('malformed occurrence id');
+      const newId = newEventId(request.newId, occurrence.id);
       return tx(async (client) => {
         let existing: OccurrenceRow | undefined;
         let series: SeriesRow | undefined;
@@ -345,6 +363,11 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
         const ownerOfficeId =
           series !== undefined ? series.host_office_id : existing !== undefined ? existing.owner_office_id : idOrNull(occurrence.ownerOfficeId, 'owner_office_id');
         await requireOwner(client, caller, ownerOfficeId);
+        if (newId !== null && (await madeBefore(client, caller, 'event_occurrence', newId))) {
+          const stored = (await client.query<OccurrenceRow>(`SELECT ${OCCURRENCE_COLUMNS} FROM event_occurrence WHERE id = $1`, [newId])).rows[0] as OccurrenceRow;
+          const its = stored.series_id === null ? undefined : (await client.query<SeriesRow>(`SELECT ${SERIES_COLUMNS} FROM event_series WHERE id = $1`, [stored.series_id])).rows[0];
+          return { occurrence: occurrenceMessage(storedEntry(stored, its, await venuesById(client, stored.venue_id)), 'officers'), already: true };
+        }
         if (existing !== undefined || date !== undefined) {
           const keptSeries = occurrence.seriesId === '' || occurrence.seriesId === (seriesId ?? '');
           const keptOwner = occurrence.ownerOfficeId === '' || occurrence.ownerOfficeId === (ownerOfficeId ?? '');
@@ -355,7 +378,8 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
         if (request.venueDecidedLater && occurrence.venueId !== '') throw invalid('venue_id must be empty when the venue is decided later');
         const startsAt = occurrence.startsAt !== undefined ? timestampDate(occurrence.startsAt) : (existing?.starts_at ?? generatedStart);
         if (startsAt === null) throw invalid('starts_at is required');
-        const visibility = VISIBILITY_NAMES.get(occurrence.visibility) ?? series?.visibility ?? existing?.visibility;
+        // Not said: who could see the stored date still can, and no one else; a date's first save takes the series'.
+        const visibility = VISIBILITY_NAMES.get(occurrence.visibility) ?? existing?.visibility ?? series?.visibility;
         if (visibility === undefined) throw invalid('visibility is required');
         checkUrls(orNull(occurrence.url), detail);
         const values = [
@@ -374,9 +398,9 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
         const { rows } =
           existing === undefined
             ? await client.query<OccurrenceRow>(
-                `INSERT INTO event_occurrence (series_id, title, starts_at, ends_at, venue_id, status, status_note, detail, url, visibility, owner_office_id)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING ${OCCURRENCE_COLUMNS}`,
-                values,
+                `INSERT INTO event_occurrence (series_id, title, starts_at, ends_at, venue_id, status, status_note, detail, url, visibility, owner_office_id, id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, coalesce($12::uuid, gen_random_uuid())) RETURNING ${OCCURRENCE_COLUMNS}`,
+                [...values, newId],
               )
             : await client.query<OccurrenceRow>(
                 `UPDATE event_occurrence SET series_id = $1, title = $2, starts_at = $3, ends_at = $4, venue_id = $5, status = $6, status_note = $7, detail = $8,

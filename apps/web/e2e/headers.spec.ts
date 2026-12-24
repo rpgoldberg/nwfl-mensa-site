@@ -37,7 +37,7 @@ test('a request with the session cookie gets private, no-store, on prerendered a
   }
 });
 
-test('About, Join and Governance are the files built at deploy time; the rest render on request', async ({ request }) => {
+test('Governance and Privacy are the files built at deploy time; the rest render on request', async ({ request }) => {
   for (const path of PRERENDERED) {
     const res = await request.get(path);
     expect(await res.text(), path).toBe(readFileSync(`dist/client${path}.html`, 'utf8'));
@@ -48,9 +48,9 @@ test('About, Join and Governance are the files built at deploy time; the rest re
 });
 
 test("a prerendered page differs from the built file only in the reader's html tag and size slider", async ({ request }) => {
-  const built = readFileSync('dist/client/about.html', 'utf8');
+  const built = readFileSync('dist/client/governance.html', 'utf8');
   // Old cookies, read in the new terms: size 5 is 175 %, and the old high contrast is warm white.
-  const res = await request.get('/about', { headers: { cookie: `${SIZE_COOKIE}=5; ${THEME_COOKIE}=contrast` } });
+  const res = await request.get('/governance', { headers: { cookie: `${SIZE_COOKIE}=5; ${THEME_COOKIE}=contrast` } });
   expect(built).toContain(sizeSlider(SIZES[3]));
   expect(await res.text()).toBe(built.replace(/<html[^>]*>/, `<html lang="en" data-size="${SIZES[6]}" data-theme="contrast-white">`).replace(sizeSlider(SIZES[3]), sizeSlider(SIZES[6])));
   expect(res.headers()['cache-control']).toBe('private, max-age=60, stale-while-revalidate=60');
@@ -270,12 +270,12 @@ test('a reader-control post bigger than the form is refused with 413, declared o
   expect(await bigPost(100 * 1024, true)).toBe(413);
 });
 
-test('an encoded path out of /_astro/ is refused, never served as a page cached for a year', async ({ request }) => {
-  for (const path of ['/_astro/..%2fabout', '/_astro/..%2fabout.html', '/_astro/%2e%2e%2fjoin.html']) {
+test('an encoded path out of /_astro/ is not found, never served as a page cached for a year', async ({ request }) => {
+  for (const path of ['/_astro/..%2fabout', '/_astro/..%2fgovernance.html', '/_astro/%2e%2e%2fprivacy.html']) {
     const res = await request.get(path);
-    expect(res.status(), path).toBe(400);
-    expect(res.headers()['cache-control'], path).not.toMatch(/immutable/);
-    expect(await res.text(), path).not.toContain('<h1>About us</h1>');
+    expect(res.status(), path).toBe(404);
+    expect(res.headers()['cache-control'], path).toBe('no-store');
+    expect(await res.text(), path).not.toMatch(/<h1>(?:About us|Governance|Privacy)<\/h1>/);
   }
 });
 
@@ -396,15 +396,15 @@ test.describe('the leaving page (LINKS L4)', () => {
     });
   }
 
-  test('a path variant that serves the leaving page keeps its no-referrer and is never stored, the 303 included', async () => {
+  test('the leaving page answers at its one address, never stored', async () => {
     const id = LINKS.web.id;
-    for (const [cookie, status] of [['', 200], [`${LINKS_COOKIE}=direct`, 303]] as const) {
-      for (const path of [`//out/${id}`, `///out/${id}`, `/./out/${id}`, `/%6Fut/${id}`, `//%6Fut/${id}`]) {
+    for (const cookie of ['', `${LINKS_COOKIE}=direct`]) {
+      for (const [path, status] of [[`//out/${id}`, 404], [`///out/${id}`, 404], [`/./out/${id}`, 404], [`/%6Fut/${id}`, 301], [`/out/${id}.html`, 301], [`//%6Fut/${id}`, 404]] as const) {
         const res = await rawGet(path, cookie ? { cookie } : {});
         expect(res.statusCode, `${cookie} ${path}`).toBe(status);
-        expect(res.headers['referrer-policy'], `${cookie} ${path}`).toBe('no-referrer');
-        expect(res.headers['cache-control'], `${cookie} ${path}`).toBe('private, no-store');
-        if (status === 303) expect(res.headers['location'], path).toBe(LINKS.web.url);
+        expect(res.headers['cache-control'], `${cookie} ${path}`).toMatch(/no-store/);
+        expect(res.headers['location'], path).toBe(status === 301 ? out(id) : undefined);
+        if (status === 301) expect(res.headers['referrer-policy'], `${cookie} ${path}`).toBe('no-referrer');
       }
     }
   });

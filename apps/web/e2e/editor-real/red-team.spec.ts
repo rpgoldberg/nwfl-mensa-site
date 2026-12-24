@@ -173,7 +173,7 @@ test.describe('two tabs and a double submit', () => {
 
     await textBox(b).fill('Text from tab B, typed at length.');
     await saveTop(b).click();
-    await expect(b.getByRole('alert')).toContainText('Nothing was saved: someone else changed this draft since you opened it.');
+    await expect(b.getByRole('alert')).toContainText('Nothing was saved: this draft changed since you opened it, by someone else or by a save of yours that we could not confirm.');
     await expect(textBox(b)).toHaveValue('Text from tab B, typed at length.');
     expect(await markupOf(id)).toBe('Text from tab A.');
 
@@ -200,7 +200,7 @@ test.describe('two tabs and a double submit', () => {
     await expect(a.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
     await textBox(b).pressSequentially('Tab B types.');
     await b.clock.runFor(61_000);
-    await expect(b.locator('[data-autosave-status]')).toHaveText('Not saved: someone else changed this draft. Your text is kept here.');
+    await expect(b.locator('[data-autosave-status]')).toHaveText('Not saved: this draft changed since you opened it, by someone else or by a save of yours that we could not confirm. Your text is kept here.');
     await expect(b.locator('[data-autosave-conflict]')).toBeVisible();
     await textBox(b).pressSequentially(' More.');
     await b.clock.runFor(5 * 61_000);
@@ -355,7 +355,7 @@ test.describe('markup injection', () => {
     for (const url of ['javascript:window.__e7a=22', 'data:text/html,<script>window.__e7a=23</script>', 'JAVASCRIPT:window.__e7a=24', 'https://club.example/night?a="><script>window.__e7a=25</script>']) {
       await page.getByLabel(/web address/i).fill(url);
       await page.getByRole('button', { name: 'Add the event' }).click();
-      await expect(page).toHaveURL(/\/officer-area\/events\/new$/);
+      await expect(page).toHaveURL(/\/officer-area\/events\/new\?form=[0-9a-f-]{36}$/);
       await expect(page.getByRole('heading', { name: /There is a problem/ })).toBeVisible();
       expect(await injected(page)).toEqual([]);
     }

@@ -6,7 +6,7 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
-import { onIdleError } from '../../src/db/pool.js';
+import { type Warn, guardPool } from '../../src/db/pool.js';
 
 export const url = process.env['NWFL_TEST_DATABASE_URL'];
 export const container = process.env['NWFL_TEST_PG_CONTAINER'];
@@ -32,25 +32,26 @@ export interface ExecResult {
   stderr: string;
 }
 
-export function dockerExec(args: string[], env: Record<string, string> = {}): Promise<ExecResult> {
+/** Runs a command in the database's container, or in `target`. */
+export function dockerExec(args: string[], env: Record<string, string> = {}, target = container as string): Promise<ExecResult> {
   const envArgs = Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
   return new Promise((resolve) => {
-    execFile('docker', ['exec', ...envArgs, container as string, ...args], (error, stdout, stderr) => {
+    execFile('docker', ['exec', ...envArgs, target, ...args], (error, stdout, stderr) => {
       const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1;
       resolve({ code, stdout, stderr });
     });
   });
 }
 
-/** sh /repo/scripts/migrate.sh <dir> as the migrator (or as `env` overrides it). */
-export function migrate(database: string, dir = '/repo/migrations', env: Record<string, string> = {}): Promise<ExecResult> {
+/** sh /repo/scripts/migrate.sh <dir> as the migrator (or as `env` overrides it), in the database's container or in `target`. */
+export function migrate(database: string, dir = '/repo/migrations', env: Record<string, string> = {}, target?: string): Promise<ExecResult> {
   return dockerExec(['sh', '/repo/scripts/migrate.sh', dir], {
     PGHOST: '127.0.0.1',
     PGUSER: MIGRATOR,
     PGPASSWORD: MIGRATOR_PW,
     PGDATABASE: database,
     ...env,
-  });
+  }, target);
 }
 
 /** A temp copy, inside the database's container, of the migrations numbered below `below` (a database left before a later file). */
@@ -147,4 +148,4 @@ export async function failure(client: pg.Client, text: string, values: unknown[]
  * A pool for a test's database. Dropping the database (WITH FORCE) ends any connection still idle in
  * it, and without a listener that 'error' would surface as an unhandled error and fail the run.
  */
-export const testPool = (config: pg.PoolConfig): pg.Pool => onIdleError(new pg.Pool(config));
+export const testPool = (config: pg.PoolConfig, warn?: Warn): pg.Pool => guardPool(new pg.Pool(config), warn);

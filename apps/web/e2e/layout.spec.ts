@@ -418,9 +418,8 @@ test('the header, the breadcrumbs and the Aa panel stay the same size at every t
   const seen = [];
   for (const size of [SIZES[0], SIZES[3], SIZES[6]]) {
     await setPrefs(context, baseURL!, { size });
-    // From a blank page, so the same URL with a #fragment is loaded again, not just scrolled to.
-    await page.goto('about:blank');
-    await page.goto('/officers#reader-menu');
+    // An address of its own, so the page is loaded again, not just scrolled to its #fragment (reader.spec.ts openPanel).
+    await page.goto(`/officers?size=${size}#reader-menu`);
     seen.push(await measure());
   }
   const [small, , large] = seen;

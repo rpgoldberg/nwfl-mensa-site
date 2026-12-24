@@ -17,23 +17,24 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TokenVerifier, VerifiedToken } from '../../src/auth/caller.js';
 import { AccountRoute, LocalGroupStanding, MemberFilter, MemberStatus, MembershipService } from '../../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { MembershipVerifierService, VerificationOutcome } from '../../src/gen/nwfl/mensa/v1/membership_verifier_pb.js';
-import { type Api, dump, startApi } from '../helpers/api.js';
+import { type Api, dump, startApi, givenToChecker } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
+import { accountId } from '../helpers/standing.js';
 
 const CHAPTER = 'Northwest Florida Mensa';
 const OTHER = 'Boston Mensa';
 const person = (subject: string, groups: string[]): VerifiedToken => ({ client: 'site', subject, groups, scopes: [], name: `Sam ${subject}`, email: `${subject}@example.org` });
 const STAFF = {
-  admin: person('sub-mp-admin', ['nwfl-members', 'nwfl-officers', 'nwfl-admin']),
+  admin: person(accountId('sub-mp-admin'), ['nwfl-members', 'nwfl-officers', 'nwfl-admin']),
   // The Membership Officer's seat, who also approves (as the seat does today).
-  seat: person('sub-mp-seat', ['nwfl-members', 'nwfl-officers', 'nwfl-office-membership', 'nwfl-membership-approvers']),
-  approver: person('sub-mp-approver', ['nwfl-members', 'nwfl-membership-approvers']),
+  seat: person(accountId('sub-mp-seat'), ['nwfl-members', 'nwfl-officers', 'nwfl-office-membership', 'nwfl-membership-approvers']),
+  approver: person(accountId('sub-mp-approver'), ['nwfl-members', 'nwfl-membership-approvers']),
   // The seat without the approvers' group: not one ListMembers admits.
-  seatonly: person('sub-mp-seatonly', ['nwfl-members', 'nwfl-officers', 'nwfl-office-membership']),
-  officer: person('sub-mp-officer', ['nwfl-members', 'nwfl-officers', 'nwfl-office-treasurer']),
-  webmaster: person('sub-mp-webmaster', ['nwfl-members', 'nwfl-officers', 'nwfl-webmaster']),
-  member: person('sub-mp-member', ['nwfl-members']),
-  guest: person('sub-mp-guest', ['nwfl-members']),
+  seatonly: person(accountId('sub-mp-seatonly'), ['nwfl-members', 'nwfl-officers', 'nwfl-office-membership']),
+  officer: person(accountId('sub-mp-officer'), ['nwfl-members', 'nwfl-officers', 'nwfl-office-treasurer']),
+  webmaster: person(accountId('sub-mp-webmaster'), ['nwfl-members', 'nwfl-officers', 'nwfl-webmaster']),
+  member: person(accountId('sub-mp-member'), ['nwfl-members']),
+  guest: person(accountId('sub-mp-guest'), ['nwfl-members']),
 } as const;
 type Who = keyof typeof STAFF | 'anonymous' | 'machine';
 const MACHINE: VerifiedToken = { client: 'verifier', subject: 'svc-nwfl-verifier', groups: [], scopes: ['membership.verify'] };
@@ -43,7 +44,7 @@ const verifier: TokenVerifier = {
     // joiner.<n> signs up plainly, invitee.<n> by an officer's invitation, officerx.<n> holds an officer power: a fresh person per test.
     const fresh = /^(joiner|invitee|officerx)\.(\d+)$/.exec(token);
     const groups = { joiner: ['nwfl-pending'], invitee: ['nwfl-users', 'nwfl-invited'], officerx: ['nwfl-members', 'nwfl-officers'] };
-    if (fresh !== null) return Promise.resolve(person(`sub-mp-${token}`, groups[fresh[1] as keyof typeof groups]));
+    if (fresh !== null) return Promise.resolve(person(accountId(`sub-mp-${token}`), groups[fresh[1] as keyof typeof groups]));
     const known = (STAFF as Record<string, VerifiedToken>)[token];
     return known === undefined ? Promise.reject(new Error('unknown token')) : Promise.resolve(known);
   },
@@ -75,7 +76,7 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
   /** A made-up account of the kind asked, its approved sign-up as the check left it; a number of its own. */
   const seed = async (api: Api, kind: Kind, options: { verifiedOn?: string | null; first?: string; last?: string; display?: string; sub?: string } = {}): Promise<Seed> => {
     const i = next();
-    const sub = options.sub ?? `sub-mp-${kind}-${i}`;
+    const sub = options.sub ?? accountId(`sub-mp-${kind}-${i}`);
     const number = String(81_000_000 + i);
     const verifiedOn = options.verifiedOn === undefined ? '2026-10-01' : options.verifiedOn;
     const status = { rvc: 'affiliate', chapter: 'member', guest: 'member', unlisted: 'member', granted: 'affiliate', invited_affiliate: 'affiliate', lapsed: 'lapsed', pending: 'pending', removed: 'removed', unchecked: 'member' }[kind];
@@ -85,7 +86,7 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
       `INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on, affiliate_granted_by_sub, affiliate_granted_at, removed_at)
        VALUES ($1, $2, $3, $4, CASE WHEN $4::text IS NULL THEN NULL ELSE now() END, $5::date, $6, CASE WHEN $6::text IS NULL THEN NULL ELSE now() END,
                CASE WHEN $2 = 'removed' THEN now() END)`,
-      [sub, status, kind === 'invited_affiliate' ? 'invite' : kind === 'rvc' ? 'admin_grant' : 'signup', approved ? 'sub-mp-seat' : null, kind === 'pending' ? null : verifiedOn, granted ? 'sub-mp-admin' : null],
+      [sub, status, kind === 'invited_affiliate' ? 'invite' : kind === 'rvc' ? 'admin_grant' : 'signup', approved ? accountId('sub-mp-seat') : null, kind === 'pending' ? null : verifiedOn, granted ? accountId('sub-mp-admin') : null],
     );
     // An affiliated officer granted with no sign-up at all (the RVC): no profile.
     if (kind === 'rvc') return { sub, id: idOf(sub), number: '' };
@@ -98,7 +99,7 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
       `INSERT INTO signup_request (sub, display_name, email, first_name, last_name, membership_number, verification, verified_on, local_group, first_name_matched,
          decision, decided_at, decided_by_sub)
        VALUES ($1, $2, $1 || '@example.org', $3, $4, $5, $6, CASE WHEN $6 <> 'unchecked' THEN '2026-10-01'::date END, $7, CASE WHEN $6 <> 'unchecked' THEN true END,
-               $8, CASE WHEN $8 <> 'pending' THEN now() END, CASE WHEN $8 <> 'pending' THEN 'sub-mp-seat' END)`,
+               $8, CASE WHEN $8 <> 'pending' THEN now() END, CASE WHEN $8 <> 'pending' THEN '${accountId('sub-mp-seat')}' END)`,
       [sub, options.display ?? `${first} ${last}`, first, last, number, verification, localGroup, kind === 'pending' ? 'pending' : 'approved'],
     );
     return { sub, id: idOf(sub), number };
@@ -319,8 +320,8 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
     });
 
     it('a member with no profile (never signed up): the member, no profile, no audit row', async () => {
-      const sub = `sub-mp-nosignup-${next()}`;
-      await on.pool.query(`INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ($1, 'member', 'invite', 'sub-mp-seat', now(), '2026-10-01')`, [sub]);
+      const sub = accountId(`sub-mp-nosignup-${next()}`);
+      await on.pool.query(`INSERT INTO member_account (sub, status, route, approved_by_sub, approved_at, verified_on) VALUES ($1, 'member', 'invite', '${accountId('sub-mp-seat')}', now(), '2026-10-01')`, [sub]);
       const got = await m(on).getMember({ id: idOf(sub) }, as('admin'));
       expect(got.member).toMatchObject({ subject: sub, displayName: '', email: '' });
       expect(got.profile).toBeUndefined();
@@ -338,7 +339,7 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
       const pending = await seed(on, 'pending');
       const removed = await seed(on, 'removed');
       const errors = [];
-      for (const id of [idOf('sub-mp-nobody'), pending.id, removed.id]) {
+      for (const id of [idOf(accountId('sub-mp-nobody')), pending.id, removed.id]) {
         errors.push(await m(on).getMember({ id }, as('admin')).then(() => 'ok', (error: unknown) => {
           const e = ConnectError.from(error);
           return `${Code[e.code]}: ${e.rawMessage}`;
@@ -390,7 +391,7 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
       // Approved before the grant: that approval stays, its time too.
       expect((await approvedAt()).toISOString()).toBe('2026-09-15T15:00:00.000Z');
       expect(account).toMatchObject({ status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP, verifiedOn: { year: 2026, month: 9, day: 15 }, localGroupStanding: LocalGroupStanding.GUEST });
-      expect(await accountOf(on, target.sub)).toEqual({ status: 'member', affiliate_granted_by_sub: null, affiliate_granted_at: null, approved_by_sub: 'sub-mp-seat', verified_on: '2026-09-15' });
+      expect(await accountOf(on, target.sub)).toEqual({ status: 'member', affiliate_granted_by_sub: null, affiliate_granted_at: null, approved_by_sub: accountId('sub-mp-seat'), verified_on: '2026-09-15' });
       expect(await audits(on, target.sub, 'affiliate_revoked')).toEqual([
         { actor_sub: STAFF.admin.subject, subject_kind: 'member_account', subject_id: target.sub, from_state: 'affiliate', to_state: 'member' },
       ]);
@@ -428,13 +429,13 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
         [target.sub],
       )).rows[0];
       // The Admin whose grant answered the sign-up, at the grant's time.
-      expect(row).toEqual({ status: 'member', approved_by_sub: 'sub-mp-admin', approved_at: grantedAt, g: null });
+      expect(row).toEqual({ status: 'member', approved_by_sub: accountId('sub-mp-admin'), approved_at: grantedAt, g: null });
       expect(await audits(on, target.sub, 'affiliate_revoked')).toHaveLength(1);
     });
 
     it('the real path: a guest the Admin granted from waiting is granted, revoked, and a guest member after', async () => {
       const token = `joiner.${next()}` as const;
-      const sub = `sub-mp-${token}`;
+      const sub = accountId(`sub-mp-${token}`);
       const { requestId } = await m(on).submitSignup({ membershipNumber: String(82_000_000 + next()), lastName: 'Madeup', firstName: 'Pat' }, as(token));
       await on.client(MembershipVerifierService).reportVerification({ requestId, outcome: VerificationOutcome.VERIFIED_OTHER_GROUP, firstNameMatched: true, localGroup: OTHER }, as('machine'));
       expect(await code(m(on).grantAffiliate({ subject: sub }, as('admin')))).toBe('ok');
@@ -447,7 +448,7 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
 
     it('refuses one granted from waiting whom no approver could approve by hand: an invitation whose first name did not match', async () => {
       const token = `invitee.${next()}` as const;
-      const sub = `sub-mp-${token}`;
+      const sub = accountId(`sub-mp-${token}`);
       const { requestId } = await m(on).submitSignup({ membershipNumber: String(82_000_000 + next()), lastName: 'Madeup', firstName: 'Pat' }, as(token));
       await on.client(MembershipVerifierService).reportVerification({ requestId, outcome: VerificationOutcome.VERIFIED_OTHER_GROUP, firstNameMatched: false, localGroup: OTHER }, as('machine'));
       expect(await code(m(on).grantAffiliate({ subject: sub }, as('admin')))).toBe('ok');
@@ -459,7 +460,7 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
 
     it('refuses one granted from waiting whom the check did not confirm (not found): no guest standing', async () => {
       const token = `joiner.${next()}` as const;
-      const sub = `sub-mp-${token}`;
+      const sub = accountId(`sub-mp-${token}`);
       const { requestId } = await m(on).submitSignup({ membershipNumber: String(82_000_000 + next()), lastName: 'Madeup', firstName: 'Pat' }, as(token));
       await on.client(MembershipVerifierService).reportVerification({ requestId, outcome: VerificationOutcome.NOT_FOUND }, as('machine'));
       expect(await code(m(on).grantAffiliate({ subject: sub }, as('admin')))).toBe('ok');
@@ -471,7 +472,7 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
       // Real calls: an officer confirmed in another group, but not in full (no first-name answer), approved as a guest and
       // granted; their fresh check then places them in the chapter's own group.
       const token = `officerx.${next()}` as const;
-      const sub = `sub-mp-${token}`;
+      const sub = accountId(`sub-mp-${token}`);
       const number = String(82_000_000 + next());
       const verify = on.client(MembershipVerifierService);
       const { requestId } = await m(on).submitSignup({ membershipNumber: number, lastName: 'Madeup', firstName: 'Pat' }, as(token));
@@ -480,6 +481,7 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
       expect(await code(m(on).grantAffiliate({ subject: sub }, as('admin')))).toBe('ok');
       expect((await m(on).getMember({ id: idOf(sub) }, as('admin'))).member?.granted).toBe(true);
       expect(await code(m(on).submitSignup({ membershipNumber: number, lastName: 'Madeup', firstName: 'Pat' }, as(token)))).toBe('ok');
+      await givenToChecker(on, requestId);
       expect(await code(verify.reportVerification({ requestId, outcome: VerificationOutcome.VERIFIED_LOCAL, firstNameMatched: true, localGroup: CHAPTER }, as('machine')))).toBe('ok');
       const got = (await m(on).getMember({ id: idOf(sub) }, as('admin'))).member;
       expect(got).toMatchObject({ granted: false, localGroupStanding: LocalGroupStanding.CHAPTER });
@@ -507,7 +509,7 @@ describe.skipIf(!live)('MEMBERS-PAGE: the API', () => {
     it('the Admin never revokes themselves; a missing or removed account is NOT_FOUND; a malformed id INVALID_ARGUMENT', async () => {
       await expect(m(on).revokeAffiliate({ id: idOf(STAFF.admin.subject) }, as('admin'))).rejects.toMatchObject({ code: Code.PermissionDenied, rawMessage: 'no one revokes their own officer tools' });
       const removed = await seed(on, 'removed');
-      expect(await code(m(on).revokeAffiliate({ id: idOf('sub-mp-nobody') }, as('admin')))).toBe('NotFound');
+      expect(await code(m(on).revokeAffiliate({ id: idOf(accountId('sub-mp-nobody')) }, as('admin')))).toBe('NotFound');
       expect(await code(m(on).revokeAffiliate({ id: removed.id }, as('admin')))).toBe('NotFound');
       expect(await code(m(on).revokeAffiliate({ id: removed.sub }, as('admin')))).toBe('InvalidArgument');
     });

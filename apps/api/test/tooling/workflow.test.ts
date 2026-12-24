@@ -1,8 +1,8 @@
 // The API's CI: .github/workflows/api.yml at the repository root, the only
-// place GitHub reads workflows from. It runs when apps/api, the workflow
-// itself, or a linkcheck file the API copies changes, inside apps/api. The secret scan, MT-06 and the made-up
+// place GitHub reads workflows from, inside apps/api. When its jobs run, and how they report, is in
+// test/gates/api-required-workflow.test.ts. The secret scan, MT-06 and the made-up
 // people guard run once for the whole repository (secrets.yml).
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,9 @@ function job(name: string): string {
 }
 
 interface Step {
+  id?: string;
+  uses?: string;
+  with?: Record<string, unknown>;
   if?: unknown;
   run?: string;
   env?: Record<string, string>;
@@ -35,28 +38,10 @@ function parsed(name: string): { name?: string; if?: unknown; needs?: unknown; s
 }
 
 describe('api workflow', () => {
-  it('runs only for changes to the API, to itself, or to the linkcheck files the API copies or drives (EDITOR A3a, L-ITEM)', () => {
-    const on = (parse(ci) as { on: Record<string, { paths?: unknown }> }).on;
-    for (const event of ['push', 'pull_request']) {
-      expect(on[event]?.paths, event).toEqual([
-        'apps/api/**',
-        '.github/workflows/api.yml',
-        'apps/linkcheck/src/urls.ts',
-        'apps/linkcheck/src/extract.ts',
-        'apps/linkcheck/src/items.ts',
-        'apps/linkcheck/test/urls.test.ts',
-        'apps/linkcheck/test/url-rules.test.ts',
-        'apps/linkcheck/test/fixtures/url-rules.json',
-        'apps/linkcheck/package.json',
-        'apps/linkcheck/package-lock.json',
-      ]);
-    }
-  });
-
   it('runs every step inside apps/api, with Node from its .nvmrc and npm cached by its lockfile', () => {
     expect(ci).toMatch(/^defaults:\n {2}run:\n {4}working-directory: apps\/api$/m);
     const setups = ci.match(/uses: actions\/setup-node@\S+.*\n(?: {8}.*\n)+/g) ?? [];
-    // lint, shard, test, proto, image and publish (NEWS-RENDER R0: the last two run the render tests on the Typst their own build made).
+    // lint, shard, test, proto, image and publish, not changes, which installs nothing (NEWS-RENDER R0: the last two run the render tests on the Typst their own build made).
     expect(setups.length).toBe(6);
     for (const setup of setups) {
       expect(setup).toMatch(/node-version-file: apps\/api\/\.nvmrc$/m);
@@ -112,7 +97,7 @@ describe('api workflow', () => {
   });
 
   it('keeps its jobs, with the repository-wide checks moved out', () => {
-    expect([...ci.matchAll(/^ {2}([\w-]+):$/gm)].map((m) => m[1]).filter((name) => !['push', 'pull_request', 'run'].includes(name!))).toEqual(['lint', 'shard', 'test', 'proto', 'image', 'migrate-image', 'publish']);
+    expect([...ci.matchAll(/^ {2}([\w-]+):$/gm)].map((m) => m[1]).filter((name) => !['push', 'pull_request', 'run'].includes(name!))).toEqual(['changes', 'lint', 'shard', 'test', 'proto', 'image', 'migrate-image', 'built', 'publish']);
     expect(ci).not.toMatch(/gitleaks|no-fc-credentials/);
   });
 
@@ -139,24 +124,12 @@ describe('api workflow', () => {
     expect(steps.find((step) => step.env?.['SHARD'] !== undefined)?.env).toEqual({ SHARD: '${{ matrix.shard }}', SHARDS: '${{ strategy.job-total }}' });
   });
 
-  it('ends in one job of the old name that always reports, and fails first unless lint and every shard succeeded', () => {
-    const test = parsed('test');
-    expect(test.name).toBe('Lint, typecheck, test');
-    expect(test.needs).toEqual(['lint', 'shard']);
-    // Without always() a failed or cancelled shard would leave this job skipped, and a skipped check counts as passed.
-    expect(test.if).toBe('always()');
-    const first = test.steps[0]!;
-    expect(first.env).toEqual({ LINT: '${{ needs.lint.result }}', SHARDS: '${{ needs.shard.result }}' });
-    const run = (LINT: string, SHARDS: string): number | null => spawnSync('bash', ['-e', '-c', first.run!], { env: { PATH: process.env['PATH'], LINT, SHARDS } }).status;
-    expect(run('success', 'success')).toBe(0);
-    for (const bad of ['failure', 'cancelled', 'skipped', '']) {
-      expect(run('success', bad), `shards ${bad}`).toBe(1);
-      expect(run(bad, 'success'), `lint ${bad}`).toBe(1);
-    }
-    for (const step of test.steps) {
-      expect(step.if).toBeUndefined();
-      expect(step['continue-on-error']).toBeUndefined();
-    }
+  it('tries the hand-over of a shard\u2019s report twice, and only the second failure fails the shard', () => {
+    const [first, again, ...rest] = parsed('shard').steps.filter((step) => step.uses?.startsWith('actions/upload-artifact@'));
+    expect(rest).toEqual([]);
+    expect([first!.id, first!['continue-on-error'], first!.if]).toEqual(['report', true, undefined]);
+    expect([again!['continue-on-error'], again!.if]).toEqual([undefined, "steps.report.outcome == 'failure'"]);
+    expect(again!.with).toEqual(first!.with);
   });
 
   it('holds the merged coverage to vitest.config.ts, relaxed only inside a shard, and checks that no test file was lost', () => {
@@ -224,9 +197,9 @@ describe('api workflow', () => {
 
   it('publishes to ghcr.io/rpgoldberg/nwfl-mensa-site/api on a push to develop or main only, once every check passed', () => {
     const publish = job('publish');
-    expect(publish).toMatch(/^ {4}if: github\.event_name == 'push' && \(github\.ref == 'refs\/heads\/develop' \|\| github\.ref == 'refs\/heads\/main'\)$/m);
+    expect(publish).toMatch(/^ {4}if: github\.event_name == 'push' && \(github\.ref == 'refs\/heads\/develop' \|\| github\.ref == 'refs\/heads\/main'\) && /m);
     expect(publish).toMatch(/^ {4}name: Publish the image \(develop and main\)$/m);
-    expect(ci).toMatch(/^ {2}push:\n {4}branches: \[develop, main\]$/m);
+    expect(ci).toMatch(/^ {2}push:\n {4}branches: \[develop, main, 'release\/api-\*'\]$/m);
     expect(ci).toMatch(/^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened\]\n {4}branches: \[develop, main\]$/m);
     expect(publish).toMatch(/^ {4}needs: \[test, proto, image, migrate-image\]$/m);
     expect(publish).toMatch(/^ {4}permissions:\n {6}contents: read\n {6}packages: write$/m);

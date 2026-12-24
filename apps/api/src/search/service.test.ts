@@ -23,7 +23,7 @@ const verifier: TokenVerifier = {
     if (token === 'member') return Promise.resolve({ client: 'site', subject: 'sub-member', groups: ['nwfl-members'], scopes: [] });
     if (token === 'officer') return Promise.resolve({ client: 'site', subject: 'sub-officer', groups: ['nwfl-members', 'nwfl-officers'], scopes: [] });
     if (token === 'lapsed') return Promise.resolve({ client: 'site', subject: 'sub-lapsed', groups: ['nwfl-members'], scopes: [] });
-    // OFFICER-VERIFY (merged): a member another local group confirmed, who reads as the public but for events.
+    // A member another local group confirmed: a guest member.
     if (token === 'guest') return Promise.resolve({ client: 'site', subject: 'sub-guest', groups: ['nwfl-members'], scopes: [] });
     return Promise.reject(new Error('unknown token'));
   },
@@ -32,16 +32,16 @@ const verifier: TokenVerifier = {
 type Answer = { rows: unknown[] } | Error;
 
 /** The live code's answer stood in for (the real one, against a real Postgres: test/search/search-handoffs.test.ts): every hit current. */
-const CURRENT: Currency = { page: () => Promise.resolve(true), item: () => Promise.resolve(true) };
+const CURRENT: Currency = { pages: (_db, _audience, rows) => Promise.resolve(rows.map(() => true)), items: (_db, _audience, rows) => Promise.resolve(rows.map(() => true)) };
 
 function harness(answer: (text: string, values: unknown[] | undefined) => Answer = () => ({ rows: [] }), limits?: Partial<SearchLimits>, clock?: () => number, current: Currency = CURRENT) {
   const statements: Array<{ text: string; values: unknown[] | undefined }> = [];
   const logs: Array<{ level: string; fields: Record<string, unknown>; message: string }> = [];
   let released = 0;
-  const query = (text: string, values?: unknown[]): Promise<{ rows: unknown[]; rowCount: number }> => {
+  const query = (text: string, values?: unknown[]): Promise<{ rows: unknown[]; rowCount: number; command: string }> => {
     statements.push({ text, values });
     const said = answer(text, values);
-    return said instanceof Error ? Promise.reject(said) : Promise.resolve({ rows: said.rows, rowCount: said.rows.length });
+    return said instanceof Error ? Promise.reject(said) : Promise.resolve({ rows: said.rows, rowCount: said.rows.length, command: text });
   };
   const db = { query, connect: () => Promise.resolve({ query, release: () => void released++ }) } as unknown as Db;
   const logger = {
@@ -49,7 +49,7 @@ function harness(answer: (text: string, values: unknown[] | undefined) => Answer
     warn: (fields: Record<string, unknown>, message: string) => void logs.push({ level: 'warn', fields, message }),
   } as unknown as StructuredLogger;
   const transport = createRouterTransport(searchRoutes({ db, logger, current, ...(limits === undefined ? {} : { limits }), ...(clock === undefined ? {} : { clock }) }), {
-    router: { interceptors: [authInterceptor({ verifier, standing: { standingOf: (subject) => Promise.resolve(subject === 'sub-lapsed' ? 'none' : subject === 'sub-guest' ? 'guest' : 'chapter') } })] },
+    router: { interceptors: [authInterceptor({ verifier, standing: { officerToolsHeld: () => Promise.resolve(false), standingOf: (subject) => Promise.resolve(subject === 'sub-lapsed' ? 'none' : subject === 'sub-guest' ? 'guest' : 'chapter') } })] },
   });
   const client = createClient(SearchService, transport);
   const search = (query_: string, token?: string, page = 0) => client.search({ query: query_, page }, token === undefined ? {} : { headers: { authorization: `Bearer ${token}` } });
@@ -98,19 +98,20 @@ describe('search: the handler', () => {
     expect(searchSql('public')).not.toBe(searchSql('members'));
   });
 
-  it('reads the public\'s index for a guest member once OFFICER_VERIFY is on, as caller.ts decides (merged rule), and the members\' for a chapter member', async () => {
+  it('reads the members\' index for a guest member too once OFFICER_VERIFY is on, as caller.ts decides, and the public\'s with no standing', async () => {
     const read = async (token: string): Promise<string | undefined> => {
       const statements: string[] = [];
-      const query = (text: string): Promise<{ rows: unknown[]; rowCount: number }> => (statements.push(text), Promise.resolve({ rows: [], rowCount: 0 }));
+      const query = (text: string): Promise<{ rows: unknown[]; rowCount: number; command: string }> => (statements.push(text), Promise.resolve({ rows: [], rowCount: 0, command: text }));
       const db = { query, connect: () => Promise.resolve({ query, release: () => undefined }) } as unknown as Db;
       const logger = { info: () => undefined, warn: () => undefined } as unknown as StructuredLogger;
-      const standing = { standingOf: (subject: string) => Promise.resolve(subject === 'sub-guest' ? ('guest' as const) : ('chapter' as const)) };
+      const standing = { officerToolsHeld: () => Promise.resolve(false), standingOf: (subject: string) => Promise.resolve(subject === 'sub-guest' ? ('guest' as const) : subject === 'sub-lapsed' ? ('none' as const) : ('chapter' as const)) };
       const transport = createRouterTransport(searchRoutes({ db, logger }), { router: { interceptors: [authInterceptor({ verifier, standing, officerVerify: true })] } });
       await createClient(SearchService, transport).search({ query: 'picnic', page: 0 }, { headers: { authorization: `Bearer ${token}` } });
       return statements.find((text) => text.includes('websearch_to_tsquery'));
     };
-    expect(await read('guest')).toBe(searchSql('public'));
+    expect(await read('guest')).toBe(searchSql('members'));
     expect(await read('member')).toBe(searchSql('members'));
+    expect(await read('lapsed')).toBe(searchSql('public'));
   });
 
   it('refuses a token it cannot verify rather than searching as the public', async () => {
@@ -127,7 +128,7 @@ describe('search: the handler', () => {
     const h = harness((text) => {
       if (text === searchSql('public')) return { rows };
       // An edition's file, and one whose title is not set.
-      if (text.includes('FROM stored_file f')) return { rows: [{ item_id: null, version_id: null, title: null, on_behalf_of: null, edition_title: null }] };
+      if (text.includes('FROM stored_file f')) return { rows: [{ file_id: FILE, item_id: null, version_id: null, title: null, on_behalf_of: null, edition_title: null }] };
       if (text === snippetSql('public')) return { rows: [{ kind: 'item', id: ITEM, page: 0, snippet: 'a \uE000picnic\uE001' }] };
       return { rows: [] };
     });
@@ -162,12 +163,12 @@ describe('search: the handler', () => {
     const rows = [...Array.from({ length: 12 }, (_unused, n) => item(n + 1)), page(1), page(2), page(3)];
     const asked: unknown[] = [];
     const current: Currency = {
-      page: (_db, fileId, audience, sha) => (asked.push(['page', fileId, audience, sha]), Promise.resolve(true)),
-      item: (_db, versionId, audience, sha) => (asked.push(['item', versionId, audience, sha]), Promise.resolve(Number(versionId.slice(0, 8)) % 2 === 0)),
+      pages: (_db, audience, rows) => (asked.push(...rows.map((row) => ['page', row.fileId, audience, row.sha])), Promise.resolve(rows.map(() => true))),
+      items: (_db, audience, rows) => (asked.push(...rows.map((row) => ['item', row.versionId, audience, row.sha])), Promise.resolve(rows.map((row) => Number(row.versionId.slice(0, 8)) % 2 === 0))),
     };
     const answer = (text: string): Answer => {
       if (text === searchSql('members')) return { rows };
-      if (text.includes('FROM stored_file f')) return { rows: [{ item_id: null, version_id: null, title: 'An edition', on_behalf_of: null, edition_title: 'An edition' }] };
+      if (text.includes('FROM stored_file f')) return { rows: [{ file_id: FILE, item_id: null, version_id: null, title: 'An edition', on_behalf_of: null, edition_title: 'An edition' }] };
       return { rows: [] };
     };
     const first = await harness(answer, undefined, undefined, current).search('item', 'member');
@@ -181,7 +182,7 @@ describe('search: the handler', () => {
     expect(asked).toContainEqual(['item', item(1).version_id, 'members', SHA]);
     expect(asked.filter((call) => (call as unknown[])[0] === 'page')).toEqual([['page', FILE, 'members', PAGE_SHA]]);
     // A file whose copy is not current: none of its pages.
-    const stale = await harness(answer, undefined, undefined, { ...current, page: () => Promise.resolve(false) }).search('item', 'member');
+    const stale = await harness(answer, undefined, undefined, { ...current, pages: (_db, _audience, rows) => Promise.resolve(rows.map(() => false)) }).search('item', 'member');
     expect(stale.hits.some((hit) => hit.hit.case === 'issuePage')).toBe(false);
   });
 
@@ -227,30 +228,30 @@ describe('search: the handler', () => {
     let now = 0;
     const file = (n: number) => ({ kind: 'page', id: `${String(n).padStart(8, '0')}-3333-4333-8333-333333333333`, page: 1, slug: null, title: null, item_kind: null, version_id: null, on_behalf_of: null, published_at: null, sha: PAGE_SHA });
     const answer = (text: string): Answer => {
-      if (text === searchSql('public')) return { rows: Array.from({ length: 40 }, (_unused, n) => file(n)) };
-      // Each look at a file takes 300 ms, and finds a file the public may not have.
-      if (text.includes('FROM stored_file f')) now += 300;
+      if (text === searchSql('public')) return { rows: Array.from({ length: 300 }, (_unused, n) => file(n)) };
+      // Each look at a group of files takes 900 ms, and finds files the public may not have.
+      if (text.includes('FROM stored_file f')) now += 900;
       return { rows: [] };
     };
     const h = harness(answer, undefined, () => now);
     const error = await h.refusal(() => h.search('picnic'));
     expect(error.code).toBe(Code.DeadlineExceeded);
-    // 2000 ms at 300 ms a file: the seventh look ends at 2100 ms, and no eighth begins.
-    expect(h.statements.filter((statement) => statement.text.includes('FROM stored_file f'))).toHaveLength(7);
+    // 2000 ms at 900 ms a look: the third ends at 2700 ms, and no fourth begins. Each look is at twice as many files as the last.
+    expect(h.statements.filter((statement) => statement.text.includes('FROM stored_file f')).map((statement) => (statement.values?.[0] as string[]).length)).toEqual([11, 22, 44]);
     expect(h.statements.at(-1)?.text).toBe('ROLLBACK');
-    expect(h.logs).toEqual([{ level: 'warn', fields: { audience: 'public', query_chars: 6, words: 1, ms: 2100 }, message: 'search timed out' }]);
+    expect(h.logs).toEqual([{ level: 'warn', fields: { audience: 'public', query_chars: 6, words: 1, ms: 2700 }, message: 'search timed out' }]);
   });
 
   it('renders no further item once its two seconds have gone: DEADLINE_EXCEEDED', async () => {
     let now = 0;
-    let renders = 0;
+    const renders: number[] = [];
     const item = (n: number) => ({ kind: 'item', id: `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`, page: 0, slug: `item-${n}`, title: `Item ${n}`, item_kind: 'article', version_id: VERSION, on_behalf_of: null, published_at: new Date('2026-01-01T12:00:00Z'), sha: Buffer.alloc(32) });
-    // Each render takes 300 ms and finds the row no longer current.
-    const slow: Currency = { page: () => Promise.resolve(true), item: () => ((now += 300), renders++, Promise.resolve(false)) };
-    const h = harness((text) => (text === searchSql('public') ? { rows: Array.from({ length: 40 }, (_unused, n) => item(n)) } : { rows: [] }), undefined, () => now, slow);
+    // Each group rendered takes 900 ms and is found no longer current.
+    const slow: Currency = { ...CURRENT, items: (_db, _audience, rows) => ((now += 900), renders.push(rows.length), Promise.resolve(rows.map(() => false))) };
+    const h = harness((text) => (text === searchSql('public') ? { rows: Array.from({ length: 300 }, (_unused, n) => item(n)) } : { rows: [] }), undefined, () => now, slow);
     expect((await h.refusal(() => h.search('item'))).code).toBe(Code.DeadlineExceeded);
-    // 2000 ms at 300 ms a render: the seventh ends at 2100 ms, and no eighth begins.
-    expect(renders).toBe(7);
+    // 2000 ms at 900 ms a group: the third ends at 2700 ms, and no fourth begins.
+    expect(renders).toEqual([11, 22, 44]);
   });
 
   it('makes no snippets once its time has gone', async () => {

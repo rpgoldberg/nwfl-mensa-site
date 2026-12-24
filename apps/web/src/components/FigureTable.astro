@@ -1,0 +1,21 @@
+---
+// An issue's figures as they print: what each is, and beside it its amount or count. On a phone at large text the site's
+// style sets each above its amount; the roles are in the markup, as a table shown in blocks can lose its own.
+interface Props {
+  caption: string;
+  /** What the second column holds. */
+  column: 'Amount' | 'Count';
+  rows: readonly (readonly [label: string, value: string])[];
+}
+const { caption, column, rows } = Astro.props;
+---
+<table class="figures" role="table">
+  <caption>{caption}</caption>
+  <thead><tr role="row"><th scope="col" role="columnheader">Item</th><th scope="col" role="columnheader">{column}</th></tr></thead>
+  <tbody>
+    {/* jsx-a11y counts a td as interactive (a grid cell); here it is a plain cell. */}
+    {/* eslint-disable astro/jsx-a11y/no-interactive-element-to-noninteractive-role */}
+    {rows.map(([label, value]) => <tr role="row"><th scope="row" role="rowheader">{label}</th><td role="cell">{value}</td></tr>)}
+    {/* eslint-enable astro/jsx-a11y/no-interactive-element-to-noninteractive-role */}
+  </tbody>
+</table>

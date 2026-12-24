@@ -11,8 +11,16 @@ updates:
     target-branch: develop
     schedule:
       interval: weekly
+    # A new version is proposed once it is seven days old. This is for version updates only: security
+    # updates come at once.
+    cooldown:
+      default-days: 7
     groups:
       npm-minor-patch:
+        # apps/web/scripts/make-icons.mjs names Playwright's version by hand, so its update is never ready as
+        # it comes: it gets a pull request of its own and does not hold up the others.
+        exclude-patterns:
+          - "@playwright/test"
         update-types:
           - minor
           - patch
@@ -37,6 +45,9 @@ updates:
     target-branch: develop
     schedule:
       interval: weekly
+    # Seven days, as for npm.
+    cooldown:
+      default-days: 7
     groups:
       actions-minor-patch:
         update-types:
@@ -57,6 +68,6 @@ updates:
           - minor
           - patch
     ignore:
-      # The tests' Postgres stays on production's major, 17.
+      # The migration image's Postgres stays on the live major (LIVE_PG_MAJOR in apps/api/scripts/live-pg.sh).
       - dependency-name: "postgres"
         update-types: ["version-update:semver-major"]

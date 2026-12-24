@@ -8,8 +8,8 @@
 // and an event with no status. A call that carries a token, or a cookie, is
 // refused, so a page that sent one would fail; the one exception (A14) is a
 // signed-in reader's token on ReadFile and on /news's two ListPublishedItems
-// reads (documents, page 50; articles, page 10), which /news and its PDFs
-// forward. That token is verified against the test identity provider
+// reads (documents, page 24, or 49 on /news/<year>; articles, page 10), which /news
+// and its PDFs forward. That token is verified against the test identity provider
 // (e2e/idp.mjs, IDP_ISSUER and IDP_JWKS_URL) and answered as the API answers
 // it: the officers' view for the officers group, the members' view for an
 // account with member standing (MEMBER_SUBJECTS, as member_account would say),
@@ -63,6 +63,7 @@ import { clone, create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { connectNodeAdapter } from '@connectrpc/connect-node';
+import { drawing } from './drawings.mjs';
 import { LOOKS_ID, LOOKS_PDF } from './picture-pdf.mjs';
 import { LONG_ID, LONG_PAGES, ORIGINAL_ID, ORIGINAL_PDF, PICTURE_ID, PICTURE_PDF, PUBLIC_ISSUE_PDF, REPEAT_ID, REPEAT_PDF, SPREAD_ID, SPREAD_PDF, longPdf, membersIssuePdf } from './synthetic-pdf.mjs';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
@@ -74,8 +75,10 @@ import { ContentItemSchema, ContentKind, ContentService, ContentVersionSchema, S
 import { AccountRoute, CorrectionReason, HandApproval, LocalGroupStanding, MemberStatus, MembershipService, NameLock, OfficerCheck, OfficerTools, SignupDecision, SignupTryState, Verification } from '../src/gen/nwfl/mensa/v1/membership_pb.js';
 import { Area, EventCategory, EventOccurrenceSchema, EventService, EventVisibility, OccurrenceStatus, VenueKind } from '../src/gen/nwfl/mensa/v1/event_pb.js';
 import { OfficeKind, TermStatus } from '../src/gen/nwfl/mensa/v1/roster_pb.js';
+import { PictureService } from '../src/gen/nwfl/mensa/v1/pictures_pb.js';
 import { SearchService } from '../src/gen/nwfl/mensa/v1/search_pb.js';
 import { createEventModel } from './events-model.mjs';
+import { OPEN_FOR, pictureSets } from './picture-sets.mjs';
 import { createWorkflow } from './workflow.mjs';
 
 const port = Number(process.env['API_PORT'] ?? 9091);
@@ -334,6 +337,50 @@ const DOCUMENTS = NEWSLETTER.map((d) =>
     },
   }),
 ).sort((a, b) => Number(b.live?.approvedAt?.seconds) - Number(a.live?.approvedAt?.seconds));
+
+/**
+ * Older issues, as in e2e/stand-in.ts (OLDER): given only to a read that names years (/news/<year>), so
+ * the pages the other specs count keep their four. 2010: one-month issues, extras, a month with extras alone, and an
+ * issue and an extra for members only; no January or July. As the real API, it tells the public nothing of those two.
+ */
+const OLDER = [
+  ...[['February', '14/2'], ['April', ''], ['May', '14/5'], ['June', '14/6'], ['August', '14/8'], ['October', '14/10'], ['December', '14/12']].map(([month = '', number = ''], n) => ({ title: `Pensa Mensa, ${month} 2010`, number, n, forMembers: false })),
+  { title: 'Pensa Mensa, March 2010', number: '14/3', n: 20, forMembers: true },
+  { title: 'Pensa Mensa, March 2010: Flyer', number: '', n: 21, forMembers: true },
+  { title: 'Pensa Mensa, December 2010: Party notice', number: '', n: 22, forMembers: false },
+  { title: 'Pensa Mensa, September 2010: Calendar', number: '', n: 23, forMembers: false },
+].map(({ title, number, n, forMembers }) => {
+  const at = (/** @type {string} */ kind) => `${kind}-0000-4000-8000-${String(201000 + n).padStart(12, '0')}`;
+  const [volume, issue] = number.split('/');
+  return create(ContentItemSchema, {
+    id: at('d0c00000'),
+    slug: `older-${n}`,
+    kind: ContentKind.DOCUMENT,
+    officeId: OFFICE.president,
+    state: ItemState.PUBLISHED,
+    live: {
+      title,
+      summary: number === '' ? '' : `Volume ${volume}, Number ${issue}`,
+      visibility: forMembers ? ItemVisibility.MEMBERS : ItemVisibility.PUBLIC,
+      approvedAt: timestampFromDate(new Date(Date.now() - 86_400_000)),
+      files: [storedFile(at('f1000000'), FileAudience.MEMBERS), ...(forMembers ? [] : [storedFile(at('f0000000'), FileAudience.PUBLIC)])],
+    },
+  });
+});
+/** The older issues as the API gives them to one audience. @param {string} audience */
+const olderFor = (audience) =>
+  audience === 'members' || audience === 'officers'
+    ? OLDER
+    : OLDER.filter((d) => d.live?.visibility === ItemVisibility.PUBLIC).map((d) => {
+        const copy = clone(ContentItemSchema, d);
+        if (copy.live) copy.live.files = copy.live.files.filter((f) => f.audience === FileAudience.PUBLIC);
+        return copy;
+      });
+/** Whether a document's title names a year in the range asked for (0: open). @param {{ issueYearFrom: number, issueYearTo: number }} req */
+const inYears = (req) => (/** @type {(typeof OLDER)[number]} */ d) => {
+  const year = Number(/^Pensa Mensa, .*?([0-9]{4})/.exec(d.live?.title ?? '')?.[1]);
+  return year >= req.issueYearFrom && year <= (req.issueYearTo || 9999);
+};
 
 /** A one-page PDF with no text: what ReadFile streams for a public file. */
 const PDF = Buffer.from(
@@ -605,6 +652,7 @@ const WORKFLOW = createWorkflow({
   offices: ROSTER.map((o) => ({ id: o.id, slug: o.slug, title: o.title })),
   // EDITOR E4: an edition frozen for print, as e2e/stand-in.ts REVIEW.frozen names it.
   frozenEditions: [{ id: 'e0000000-0000-4000-8000-0000000000f0', title: 'October–November 2026' }],
+  picturesOpenFor: (sub) => OPEN_FOR.includes(sub),
   ruleFor: (sub) => (/** @type {{ rule: number }} */ (rulesFor(sub).get(ApprovalScope.CONTENT)).rule === ApprovalRule.ONE_APPROVER ? 'one_approver' : 'two_person'),
 });
 WORKFLOW.seed({ id: 'c0e20000-0000-4000-8000-000000000001', slug: 'seeded-withheld', kind: 'article', officeId: OFFICE.president, state: 'draft', title: 'Seeded: part held back', markup: 'Open words and :members[HELD BACK CANARY]', withheld: true });
@@ -615,6 +663,11 @@ WORKFLOW.seed({ id: 'c0e20000-0000-4000-8000-000000000004', slug: 'seeded-cleare
 // EDITOR E3 fix 1: the President's published item with a change waiting, and one taken down, for "Our news".
 WORKFLOW.seed({ id: 'c0e20000-0000-4000-8000-000000000005', slug: 'seeded-changing', kind: 'president_report', officeId: OFFICE.president, state: 'published', title: 'Seeded: published, change waiting', markup: 'Our fall so far.', change: 'ready' });
 WORKFLOW.seed({ id: 'c0e20000-0000-4000-8000-000000000006', slug: 'seeded-taken-down', kind: 'announcement', officeId: OFFICE.president, state: 'withdrawn', title: 'Seeded: taken down', markup: 'Gone.' });
+// ARCH-SCALE: the newsletter's loaded issues, a list of their own on "Our news", more than a page of them.
+for (let n = 0; n < 60; n++) {
+  const [year, month] = [2014 + Math.floor(n / 12), String(1 + (n % 12)).padStart(2, '0')];
+  WORKFLOW.seed({ id: `c0e50000-0000-4000-8000-${String(n).padStart(12, '0')}`, slug: `pensa-mensa-${year}-${month}`, kind: 'document', officeId: OFFICE.president, state: 'published', title: `Seeded issue ${year}-${month}`, markup: '' });
+}
 
 // EDITOR E4: the approver's and publisher's screens (e2e/stand-in.ts REVIEW). Shared and only ever refused
 // (so never changed): a piece with links the President wrote; one the Admin wrote; one approved for an
@@ -671,6 +724,12 @@ WORKFLOW.seed({ id: review(5), slug: 'review-taken-down-shared', kind: 'announce
 // W-SIGNUP: as in e2e/stand-in.ts (ACCOUNTS, SIGNUP_QUEUE). Every member account was last checked on October 20, 2026.
 const ENROLEE_PENDING_SUBJECT = '00000000-0000-4000-8000-0000000000c2';
 /** W-SIGNUP fix 1: a sign-up an approver rejected; the API removed the account with it, never checked. */
+const RETURNED_SUBJECT = '00000000-0000-4000-8000-0000000000dc';
+/** The one Admin who is shown a person that came back; the "admin" sign-in's list stays as its tests count it. */
+const LONE_ADMIN_SUBJECT = '00000000-0000-4000-8000-0000000000ae';
+/** @type {Set<string>} the sign-ins that gave the officer tools back, by the token's jti */
+const GIVEN_BACK = new Set();
+const ENDED_SUBJECT = '00000000-0000-4000-8000-0000000000d9';
 const TURNED_DOWN_SUBJECT = '00000000-0000-4000-8000-0000000000d5';
 const APPROVER_SUBJECT = '00000000-0000-4000-8000-0000000000d3';
 /** OFFICER-VERIFY: an officer whose tools wait for the membership check (e2e/idp.mjs officer-unverified). */
@@ -707,9 +766,10 @@ const signupTryOf = ({ sub, session }) => {
   if (open.running) return undefined;
   return open.number >= MAX_TRIES ? { state: SignupTryState.NO_TRIES_LEFT } : { state: SignupTryState.NOT_CONFIRMED, requestId: open.id, triesLeft: MAX_TRIES - open.number };
 };
-const WAITING_OFFICERS = new Set([UNVERIFIED_OFFICER_SUBJECT, RECHECK_OFFICER_SUBJECT, GUEST_OFFICER_SUBJECT, CONFIRMED_OFFICER_SUBJECT]);
+const WAITING_OFFICERS = new Set([UNVERIFIED_OFFICER_SUBJECT, RECHECK_OFFICER_SUBJECT, GUEST_OFFICER_SUBJECT, CONFIRMED_OFFICER_SUBJECT, RETURNED_SUBJECT]);
 /** @type {Record<string, { firstName: string, lastName: string, membershipNumber: string, localGroup: string, nameLock?: number }>} their profiles, as approved */
 const WAITING_PROFILES = {
+  [RETURNED_SUBJECT]: { firstName: 'Casey', lastName: 'Returned', membershipNumber: '000033016', localGroup: CHAPTER },
   [RECHECK_OFFICER_SUBJECT]: { firstName: 'Robbie', lastName: 'Placeholder', membershipNumber: '000033011', localGroup: CHAPTER },
   [GUEST_OFFICER_SUBJECT]: { firstName: 'Gale', lastName: 'Placeholder', membershipNumber: '000033012', localGroup: 'Boston Mensa' },
   [NAME_CONFIRMED_SUBJECT]: { firstName: 'Marley', lastName: 'Madeup', membershipNumber: '000033013', localGroup: CHAPTER },
@@ -728,7 +788,7 @@ const SIGNUP_QUEUE = [
   { requestId: 'b1000000-0000-4000-8000-000000000004', firstName: 'Blair', lastName: 'Example', membershipNumber: '000011004', sub: APPROVER_SUBJECT, displayName: 'Blair Example', email: 'blair@example.org', route: AccountRoute.SIGNUP, verification: Verification.UNCHECKED, createdAt: new Date('2026-11-03T15:00:00Z') },
   // VET: an email the membership verification service did not confirm, and a number an earlier sign-up (Jordan Firstclaim, approved, no longer queued) claimed first.
   { requestId: 'b1000000-0000-4000-8000-000000000005', firstName: 'Dana', lastName: 'Mismatch', membershipNumber: '000011005', sub: '00000000-0000-4000-8000-0000000001e5', displayName: 'Dana Mismatch', email: 'dana@example.org', route: AccountRoute.SIGNUP, verification: Verification.EMAIL_MISMATCH, verifiedOn: { year: 2026, month: 11, day: 4 }, createdAt: new Date('2026-11-04T15:00:00Z') },
-  { requestId: 'b1000000-0000-4000-8000-000000000006', firstName: 'Drew', lastName: 'Secondclaim', membershipNumber: '000011006', sub: '00000000-0000-4000-8000-0000000001e6', displayName: 'Drew Secondclaim', email: 'drew@example.org', route: AccountRoute.SIGNUP, verification: Verification.DUPLICATE_CLAIM, verifiedOn: { year: 2026, month: 11, day: 4 }, createdAt: new Date('2026-11-04T16:00:00Z'), earlierClaim: { displayName: 'Jordan Firstclaim', signedUpAt: new Date('2026-10-28T15:00:00Z'), firstName: 'Jordan', lastName: 'Firstclaim', membershipNumber: '000011006' } },
+  { requestId: 'b1000000-0000-4000-8000-000000000006', firstName: 'Drew', lastName: 'Secondclaim', membershipNumber: '000011006', sub: '00000000-0000-4000-8000-0000000001e6', displayName: 'Drew Secondclaim', email: 'drew@example.org', route: AccountRoute.SIGNUP, verification: Verification.DUPLICATE_CLAIM, verifiedOn: { year: 2026, month: 11, day: 4 }, createdAt: new Date('2026-11-04T16:00:00Z'), earlierClaim: { displayName: 'Jordan Firstclaim', email: 'jordan.first@example.org', signedUpAt: new Date('2026-10-28T15:00:00Z'), firstName: 'Jordie', lastName: 'Firstclaim', membershipNumber: '000011006', confirmed: { firstName: 'Jordan', lastName: 'Firstclaim' }, verification: Verification.VERIFIED_LOCAL, verifiedOn: { year: 2026, month: 10, day: 29 }, approved: true }, numberTaken: true },
   // VET fix 1 (N2): a number an earlier sign-up claimed, since rejected: the API sends no name, only that it is closed.
   { requestId: 'b1000000-0000-4000-8000-000000000007', firstName: 'Eli', lastName: 'Thirdclaim', membershipNumber: '000011007', sub: '00000000-0000-4000-8000-0000000001e7', displayName: 'Eli Thirdclaim', email: 'eli@example.org', route: AccountRoute.SIGNUP, verification: Verification.DUPLICATE_CLAIM, verifiedOn: { year: 2026, month: 11, day: 5 }, createdAt: new Date('2026-11-05T15:00:00Z'), earlierClaim: { displayName: '', closed: true, signedUpAt: new Date('2026-10-20T15:00:00Z') } },
   // OFFICER-VERIFY (as the API switched on): an invited officer the check did not find (no Approve: reject it), and a local match in a group name the site does not know (approved as a guest).
@@ -736,7 +796,20 @@ const SIGNUP_QUEUE = [
   { requestId: 'b1000000-0000-4000-8000-000000000009', firstName: 'Lou', lastName: 'Unlisted', membershipNumber: '000011009', sub: '00000000-0000-4000-8000-0000000001e9', displayName: 'Lou Unlisted', email: 'lou@example.org', route: AccountRoute.SIGNUP, verification: Verification.VERIFIED_LOCAL, verifiedOn: { year: 2026, month: 11, day: 6 }, createdAt: new Date('2026-11-06T16:00:00Z'), firstNameMatched: false, localGroup: 'Atlantis Mensa', localGroupStanding: LocalGroupStanding.GUEST_UNLISTED, handApproval: HandApproval.AS_GUEST },
   // SITE-ERROR-CONFIRM: a plain sign-up whose check could not be completed (approved only with the box ticked).
   { requestId: 'b1000000-0000-4000-8000-00000000000a', firstName: 'Remy', lastName: 'Incomplete', membershipNumber: '000011010', sub: '00000000-0000-4000-8000-0000000001ea', displayName: 'Remy Incomplete', email: 'remy@example.org', route: AccountRoute.SIGNUP, verification: Verification.ERROR, verifiedOn: { year: 2026, month: 11, day: 7 }, createdAt: new Date('2026-11-07T15:00:00Z') },
+  // Two the check has not answered: one in its first day, and one past it (approved only with the box ticked).
+  { requestId: 'b1000000-0000-4000-8000-00000000000b', firstName: 'Wren', lastName: 'Waiting', membershipNumber: '000011011', sub: '00000000-0000-4000-8000-0000000001eb', displayName: 'Wren Waiting', email: 'wren@example.org', route: AccountRoute.SIGNUP, verification: Verification.UNCHECKED, createdAt: new Date('2026-11-08T15:00:00Z'), handApproval: HandApproval.OPEN, awaitingCheck: true },
+  { requestId: 'b1000000-0000-4000-8000-00000000000c', firstName: 'Zuri', lastName: 'Unanswered', membershipNumber: '000011012', sub: '00000000-0000-4000-8000-0000000001ec', displayName: 'Zuri Unanswered', email: 'zuri@example.org', route: AccountRoute.SIGNUP, verification: Verification.UNCHECKED, createdAt: new Date('2026-11-08T16:00:00Z'), handApproval: HandApproval.OPEN },
+  // One number, one member: two who wait on the same one, each shown on the other's card.
+  { requestId: 'b1000000-0000-4000-8000-00000000000d', firstName: 'Tess', lastName: 'Firsttwin', membershipNumber: '000011013', sub: '00000000-0000-4000-8000-0000000001ed', displayName: 'Tess Firsttwin', email: 'tess@example.org', route: AccountRoute.SIGNUP, verification: Verification.VERIFIED_LOCAL, verifiedOn: { year: 2026, month: 11, day: 8 }, createdAt: new Date('2026-11-08T15:00:00Z'), handApproval: HandApproval.OPEN },
+  { requestId: 'b1000000-0000-4000-8000-00000000000e', firstName: 'Ty', lastName: 'Secondtwin', membershipNumber: '000011013', sub: '00000000-0000-4000-8000-0000000001ee', displayName: 'Ty Secondtwin', email: 'ty@example.org', route: AccountRoute.SIGNUP, verification: Verification.DUPLICATE_CLAIM, verifiedOn: { year: 2026, month: 11, day: 9 }, createdAt: new Date('2026-11-09T15:00:00Z'), handApproval: HandApproval.OPEN },
+  // An approved member whose three new membership checks are used: nothing to approve, three more to give.
+  { requestId: 'b1000000-0000-4000-8000-00000000000f', firstName: 'Uma', lastName: 'Usedup', membershipNumber: '000011015', sub: '00000000-0000-4000-8000-0000000001ef', displayName: 'Uma Usedup', email: 'uma@example.org', route: AccountRoute.SIGNUP, verification: Verification.NOT_FOUND, createdAt: new Date('2026-11-09T16:00:00Z'), handApproval: HandApproval.NEEDS_CHECK, freshCheck: true },
 ];
+const TWINS = SIGNUP_QUEUE.filter((r) => r.membershipNumber === '000011013');
+/** An answer that came after an approval by hand (e2e/stand-in.ts LATE_CHECK); a sign-in's own clearing, by the token's jti. */
+const LATE_CHECK = { requestId: 'b2000000-0000-4000-8000-000000000001', displayName: 'Toni Latecheck', email: 'toni@example.org', firstName: 'Toni', lastName: 'Latecheck', membershipNumber: '000055001', approvedAt: timestampFromDate(new Date('2026-11-09T15:00:00Z')), verification: Verification.NOT_FOUND, reportedOn: { year: 2026, month: 11, day: 10 } };
+/** @type {Set<string>} */
+const LATE_SEEN = new Set();
 /** REOPEN: rejected sign-ups, newest first; the first three are reopened by one browser project each (e2e/stand-in.ts REJECTED). */
 const REJECTED = [
   { requestId: 'c1000000-0000-4000-8000-000000000001', firstName: 'Ari', lastName: 'Example', membershipNumber: '000022001', sub: '00000000-0000-4000-8000-0000000000e1', displayName: 'Ari Example', email: 'ari@example.org', verification: Verification.NOT_FOUND, verifiedOn: { year: 2026, month: 11, day: 3 }, rejectedAt: new Date('2026-11-04T18:00:00Z') },
@@ -764,7 +837,9 @@ const ADMIN_SUBJECT = '00000000-0000-4000-8000-0000000000ad';
  * rejected then reopened, and the Admin's own, which the API never lists for them.
  */
 const RECORDS = [
-  { requestId: 'd1000000-0000-4000-8000-000000000001', sub: '00000000-0000-4000-8000-0000000001f1', displayName: 'Robin Member', email: 'robin@example.org', firstName: 'Robin', lastName: 'Member', membershipNumber: '000044001', decision: SignupDecision.APPROVED, decidedAt: new Date('2026-11-06T18:00:00Z'), accountStatus: MemberStatus.MEMBER },
+  { requestId: 'd1000000-0000-4000-8000-000000000001', sub: '00000000-0000-4000-8000-0000000001f1', displayName: 'Robin Member', email: 'robin@example.org', firstName: 'Robin', lastName: 'Member', membershipNumber: '000044001', decision: SignupDecision.APPROVED, decidedAt: new Date('2026-11-06T18:00:00Z'), accountStatus: MemberStatus.MEMBER,
+    // NAME-HISTORY: newest first.
+    earlierNames: [{ firstName: 'Bobbie', lastName: 'Member', confirmedByCheck: false, changedAt: new Date('2026-12-20T18:00:00Z') }, { firstName: 'Roberta', lastName: 'Before', confirmedByCheck: true, changedAt: new Date('2026-12-19T18:00:00Z') }] },
   { requestId: 'd1000000-0000-4000-8000-000000000002', sub: '00000000-0000-4000-8000-0000000001f2', displayName: 'Sage Leaver', email: 'sage@example.org', firstName: '', lastName: '', membershipNumber: '', decision: SignupDecision.APPROVED, decidedAt: new Date('2026-11-05T18:00:00Z'), accountStatus: MemberStatus.REMOVED },
   { requestId: 'd1000000-0000-4000-8000-000000000003', sub: '00000000-0000-4000-8000-0000000001f3', displayName: 'Toby Declined', email: 'toby@example.org', firstName: 'Toby', lastName: 'Declined', membershipNumber: '000044003', decision: SignupDecision.REJECTED, decidedAt: new Date('2026-11-04T18:00:00Z'), accountStatus: MemberStatus.REMOVED },
   { requestId: 'd1000000-0000-4000-8000-000000000004', sub: '00000000-0000-4000-8000-0000000001f4', displayName: 'Uma Again', email: 'uma@example.org', firstName: 'Uma', lastName: 'Again', membershipNumber: '000044004', decision: SignupDecision.REOPENED, decidedAt: new Date('2026-11-03T18:00:00Z'), accountStatus: MemberStatus.UNSPECIFIED },
@@ -819,6 +894,8 @@ function accountOf({ sub, session }) {
   if (sub === UNCONFIRMED_SUBJECT || sub === CHECK_FAILED_SUBJECT) return { status: MemberStatus.PENDING, route: AccountRoute.SIGNUP };
   if (NAMED.has(sub)) return { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP, verifiedOn: CHECKED };
   if (sub === ENROLEE_PENDING_SUBJECT) return { status: MemberStatus.PENDING, route: AccountRoute.SIGNUP };
+  if (sub === RETURNED_SUBJECT) return { status: MemberStatus.MEMBER, route: AccountRoute.INVITE, verifiedOn: CHECKED, localGroupStanding: LocalGroupStanding.CHAPTER };
+  if (sub === ENDED_SUBJECT) return { status: MemberStatus.REMOVED, route: AccountRoute.SIGNUP, verifiedOn: CHECKED };
   if (sub === TURNED_DOWN_SUBJECT) return { status: MemberStatus.REMOVED, route: AccountRoute.SIGNUP };
   // REOPEN: rejected and removed until reopened; then no account, as for one who never signed up.
   const rejected = REJECTED.find((r) => r.sub === sub);
@@ -830,7 +907,7 @@ function accountOf({ sub, session }) {
 const toolsOf = ({ sub, groups }) => (!holdsPower(groups) ? OfficerTools.UNSPECIFIED : WAITING_OFFICERS.has(sub) ? OfficerTools.AWAITING_CHECK : OfficerTools.OPEN);
 /** OFFICER-VERIFY fix round 3: what opens an approved account's waiting tools. @param {{ sub: string, session: string }} person */
 const checkOf = ({ sub, session }) =>
-  sub === GUEST_OFFICER_SUBJECT ? OfficerCheck.NEEDS_GRANT : sub !== RECHECK_OFFICER_SUBJECT && sub !== CONFIRMED_OFFICER_SUBJECT ? OfficerCheck.UNSPECIFIED : RECHECKS.has(session) ? OfficerCheck.RUNNING : OfficerCheck.CONFIRM_DETAILS;
+  sub === RETURNED_SUBJECT ? OfficerCheck.HELD : sub === GUEST_OFFICER_SUBJECT ? OfficerCheck.NEEDS_GRANT : sub !== RECHECK_OFFICER_SUBJECT && sub !== CONFIRMED_OFFICER_SUBJECT ? OfficerCheck.UNSPECIFIED : RECHECKS.has(session) ? OfficerCheck.RUNNING : OfficerCheck.CONFIRM_DETAILS;
 
 
 /** The approvers and the Admin, as requireMembershipApprover. @param {import('@connectrpc/connect').HandlerContext} ctx */
@@ -854,6 +931,14 @@ async function adminOf(ctx) {
   return person;
 }
 
+const BACK_ID = 'd1000000-0000-4000-8000-000000000005';
+const BEFORE_ID = 'd1000000-0000-4000-8000-000000000006';
+/** One person's two records, as the API sends them: the present one, its officer tools held, and the closed one from before. */
+const CAME_BACK = [
+  { requestId: BACK_ID, displayName: 'Casey Returned-Featherstonehaugh', email: 'casey.returned.featherstonehaugh@example.org', firstName: 'Casey', lastName: 'Returned-Featherstonehaugh', membershipNumber: '000044005', decision: SignupDecision.APPROVED, decidedAt: timestampFromDate(new Date('2026-12-14T18:00:00Z')), accountStatus: MemberStatus.MEMBER, officerToolsHeld: true, otherRecords: [BEFORE_ID] },
+  { requestId: BEFORE_ID, displayName: 'Casey Before', email: 'casey.before@example.org', decision: SignupDecision.APPROVED, decidedAt: timestampFromDate(new Date('2026-09-14T18:00:00Z')), cameBack: true, accountStatusNow: MemberStatus.MEMBER, officerToolsHeld: false, otherRecords: [BACK_ID] },
+];
+
 /** PROFILE-ERASE: a record the Admin may change: one that exists and is not their own. @param {{ sub: string }} person @param {string} id */
 function recordFor(person, id) {
   const record = RECORDS.find((r) => r.requestId === id);
@@ -862,26 +947,48 @@ function recordFor(person, id) {
   return record;
 }
 
+/** SignupRequest `seen`: a made-up digest, the same while the stand-in runs. @param {string} id */
+const seenOf = (id) => createHash('sha256').update(id).digest('hex');
+
 /** A pending sign-up this sign-in may decide, marked decided. @param {{ sub: string, session: string }} person @param {string} id @param {boolean} approve */
-function decide(person, id, approve, confirmedWarning = false) {
+function decide(person, id, approve, confirmedWarning = false, seen = '', rejectOthers = false) {
   const request = SIGNUP_QUEUE.find((r) => r.requestId === id);
   if (request === undefined) throw new ConnectError('sign-up not found', Code.NotFound);
   if (request.sub === person.sub) throw new ConnectError('no one decides their own sign-up', Code.PermissionDenied);
   const decided = DECIDED.get(person.session) ?? new Map();
   if (decided.has(id)) throw new ConnectError('this sign-up is already decided', Code.FailedPrecondition);
+  // As the API: a decision on a card that shows something else by now.
+  if (seen !== '' && seen !== seenOf(id)) throw new ConnectError('this sign-up has changed since it was shown: look at it again', Code.Aborted);
+  if (approve && seen === '' && request.verification === Verification.UNCHECKED && request.handApproval !== undefined) throw new ConnectError('the membership check has not answered', Code.FailedPrecondition);
   // OFFICER-VERIFY: what the card says an approver may do by hand; with nothing said, as before (R33).
   if (approve && request.handApproval === HandApproval.NEEDS_CHECK) {
     throw new ConnectError('an invited sign-up is approved only once the membership check confirmed it', Code.FailedPrecondition);
   }
   if (approve && request.handApproval === undefined && request.verification === Verification.VERIFIED_OTHER_GROUP) throw new ConnectError('an other-group member is not approved', Code.FailedPrecondition);
+  // As the API: one number, one member. Taken, or with another waiting on it only when that one is rejected with this one.
+  if (approve && request.numberTaken) throw new ConnectError('another member holds this membership number', Code.FailedPrecondition);
+  const others = TWINS.filter((r) => TWINS.some((t) => t.requestId === id) && r.requestId !== id && !decided.has(r.requestId));
+  if (approve && others.length > 0 && !(rejectOthers && seen !== '')) throw new ConnectError('others wait for approval on this membership number', Code.FailedPrecondition);
+  // As the API: not in its first day, and after that only confirmed.
+  if (approve && request.awaitingCheck) throw new ConnectError('the membership check has not answered yet: wait for it', Code.FailedPrecondition);
+  if (approve && !confirmedWarning && request.verification === Verification.UNCHECKED && request.handApproval !== undefined) throw new ConnectError('approve with confirmed_warning', Code.FailedPrecondition);
   // VET fix 1: as the API, an email mismatch, a duplicate claim or (SITE-ERROR-CONFIRM) a check
   // that ended in an error or did not confirm the person, only with the approver's confirmation.
-  if (approve && !confirmedWarning && [Verification.EMAIL_MISMATCH, Verification.DUPLICATE_CLAIM, Verification.ERROR, Verification.NOT_FOUND].includes(request.verification)) {
+  if (approve && !confirmedWarning && !(others.length > 0 && request.verification === Verification.DUPLICATE_CLAIM) && [Verification.EMAIL_MISMATCH, Verification.DUPLICATE_CLAIM, Verification.ERROR, Verification.NOT_FOUND].includes(request.verification)) {
     throw new ConnectError('confirm the warning, then approve with confirmed_warning', Code.FailedPrecondition);
   }
+  if (approve) for (const other of others) decided.set(other.requestId, SignupDecision.REJECTED);
   decided.set(id, approve ? SignupDecision.APPROVED : SignupDecision.REJECTED);
   DECIDED.set(person.session, decided);
 }
+
+/** The ids of the drawings a member can read, and one drawing for all of them. */
+const DRAWN = /^f7000000-0000-4000-8000-0000000001[0-2]\d$/;
+const DRAWING = drawing(512, 341, [40, 110, 120]);
+/** The officers' event picture sets, on the workflow's pieces. */
+const PICTURE_SETS = pictureSets(WORKFLOW.items, verifiedCaller);
+/** How many reads each person has under way. @type {Map<string, number>} */
+const READING = new Map();
 
 /** The API's routes; with `issues: false`, nothing of the newsletter, and no minutes, are published yet. @param {{ issues: boolean }} options */
 const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').ConnectRouter} */ router) => {
@@ -919,14 +1026,16 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       return { offices: ROSTER };
     },
     listPublishedItems: async (req, ctx) => {
-      // Only /news's two reads (live.ts: DOCUMENT, page 50; ARTICLE, page 10) and, since PUBLISH-TRUTH, the reads of
+      // Only the issues' reads (live.ts: DOCUMENT, page 24, or 49 for some years) and /news's articles (page 10) and, since PUBLISH-TRUTH, the reads of
       // /minutes, /finances and Home (minutes, the treasurer's summaries, announcements, the President's report) may
       // carry a reader's token; any other read sending one is refused, as every other RPC refuses it.
-      const news = (req.kind === ContentKind.DOCUMENT && req.pageSize === 50) || (req.kind === ContentKind.ARTICLE && req.pageSize === 10);
+      const news = (req.kind === ContentKind.DOCUMENT && (req.pageSize === 24 || req.pageSize === 49)) || (req.kind === ContentKind.ARTICLE && req.pageSize === 10);
       const asReader = [ContentKind.MINUTES, ContentKind.TREASURER_SUMMARY, ContentKind.ANNOUNCEMENT, ContentKind.PRESIDENT_REPORT].includes(req.kind);
       if (!news && !asReader) anonymousOnly(ctx);
       const audience = await audienceOf(ctx, { articles: req.kind === ContentKind.ARTICLE });
-      const documents = audience === 'public' ? PUBLIC_DOCUMENTS : SUBJECT_OF.get(ctx) === SUBJECT.mixed ? MIXED_DOCUMENTS : DOCUMENTS;
+      const newest = audience === 'public' ? PUBLIC_DOCUMENTS : SUBJECT_OF.get(ctx) === SUBJECT.mixed ? MIXED_DOCUMENTS : DOCUMENTS;
+      const named = req.issueYearFrom !== 0 || req.issueYearTo !== 0;
+      const documents = named ? [...newest, ...olderFor(audience)].filter(inYears(req)) : newest;
       const items =
         req.kind === ContentKind.DOCUMENT ? (issues ? documents : [])
         : req.kind === ContentKind.ARTICLE ? (issues ? articles(audience) : [])
@@ -951,6 +1060,27 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       const place = { fileId: LINK_FILE, page: link.page ?? 1, statusAt: LINK_AT };
       if (link.disabled) return { status: LinkTargetStatus.DISABLED, url: link.url, host: link.host, ...place };
       return { status: LinkTargetStatus.ACTIVE, url: link.url, host: link.host, kind: link.kind, confirm: link.confirm ?? false, ...place };
+    },
+  });
+  // Event pictures: none at any place, so that every page is as it is without them (e2e/event-pictures.spec.ts has an API
+  // of its own for the pages). For a member 24 drawings can be read; each reader has a number of places, as from the real one.
+  router.service(PictureService, {
+    ...PICTURE_SETS,
+    getPlacedPicture: () => ({}),
+    readPicture: async function* (req, ctx) {
+      if (!['members', 'officers'].includes(await audienceOf(ctx)) || !DRAWN.test(req.pictureId)) throw new ConnectError('picture not found', Code.NotFound);
+      const who = String(ctx.requestHeader.get('authorization'));
+      const now = READING.get(who) ?? 0;
+      if (now >= 4) throw new ConnectError('too many at once', Code.ResourceExhausted);
+      READING.set(who, now + 1);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const info = { mimeType: 'image/webp', width: 512, height: 341, sizeBytes: BigInt(DRAWING.length), sha256: createHash('sha256').update(DRAWING).digest(), membersOnly: true };
+        yield { part: { case: /** @type {const} */ ('info'), value: info } };
+        for (let at = 0; at < DRAWING.length; at += 65_536) yield { part: { case: /** @type {const} */ ('chunk'), value: DRAWING.subarray(at, at + 65_536) } };
+      } finally {
+        READING.set(who, (READING.get(who) ?? 1) - 1);
+      }
     },
   });
   // ARCHIVE-SEARCH S4: the archive search, as the caller's audience (a reader's token is taken, never a
@@ -1031,7 +1161,8 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       const signupTry = signupTryOf(person);
       if (signupTry !== undefined) return { account, officerTools, signupTry };
       const waiting = WAITING_PROFILES[person.sub];
-      if (waiting !== undefined) return { account, profile: { ...waiting, ...RENAMED.get(person.session) }, officerTools, officerCheck: checkOf(person) };
+      if (waiting !== undefined) return { account, profile: { ...waiting, ...RENAMED.get(person.session) }, officerTools, officerCheck: checkOf(person), checksLeft: checkOf(person) === OfficerCheck.CONFIRM_DETAILS ? 3 : 0 };
+      if (person.sub === ENDED_SUBJECT && account.status === MemberStatus.REMOVED) return { account, officerTools, maySignUpAgain: true };
       return person.sub === SUBJECT.member ? { account, profile: { ...MEMBER_PROFILE, ...RENAMED.get(person.session) }, officerTools } : { account, officerTools };
     },
     updateMyProfile: async (req, ctx) => {
@@ -1059,7 +1190,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       }
       // SIGNUP-RETRY: only the person's own open sign-up, not confirmed, with a try left; anything else is the one answer below.
       const replacing = person.sub === UNCONFIRMED_SUBJECT && req.retryOf !== '' && signupTryOf(person)?.requestId === req.retryOf;
-      if (!replacing && (req.retryOf !== '' || accountOf(person) !== undefined)) throw new ConnectError('a sign-up is already on file for this account', Code.AlreadyExists);
+      if (!replacing && (req.retryOf !== '' || (accountOf(person) !== undefined && (person.sub !== ENDED_SUBJECT || SIGNUPS.has(person.session))))) throw new ConnectError('a sign-up is already on file for this account', Code.AlreadyExists);
       const number = req.membershipNumber.trim();
       const lastName = req.lastName.trim();
       if (number === '') throw new ConnectError('a membership number is needed', Code.InvalidArgument);
@@ -1078,9 +1209,12 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       return { requestId: randomUUID() };
     },
     listSignupRequests: async (_req, ctx) => {
-      const { session } = await approverOf(ctx);
+      const { session, groups } = await approverOf(ctx);
       const decided = DECIDED.get(session) ?? new Map();
+      // NAME-HISTORY: which name the check confirmed is for these two alone, as in the API.
+      const historyReader = groups.includes('nwfl-admin') || groups.includes('nwfl-office-membership');
       return {
+        lateChecks: LATE_SEEN.has(session) ? [] : [LATE_CHECK],
         // The subject stays here: the API never sends it.
         requests: SIGNUP_QUEUE.filter((r) => !decided.has(r.requestId)).map((r) => ({
           requestId: r.requestId,
@@ -1097,6 +1231,14 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
           ...(r.firstNameMatched !== undefined ? { firstNameMatched: r.firstNameMatched } : {}),
           ...(r.localGroup !== undefined ? { localGroup: r.localGroup, localGroupStanding: r.localGroupStanding } : {}),
           ...(r.handApproval !== undefined ? { handApproval: r.handApproval } : {}),
+          awaitingCheck: r.awaitingCheck === true,
+          seen: seenOf(r.requestId),
+          freshCheck: r.freshCheck === true,
+          numberTaken: r.numberTaken === true,
+          ...(r.displayName === 'Lou Unlisted' ? { earlierAccount: { approved: true, decidedAt: timestampFromDate(new Date('2026-09-14T15:00:00Z')), endedAt: timestampFromDate(new Date('2026-10-30T15:00:00Z')) } } : {}),
+          otherClaims: TWINS.some((t) => t.requestId === r.requestId)
+            ? TWINS.filter((t) => t.requestId !== r.requestId && !decided.has(t.requestId)).map((t) => ({ displayName: t.displayName, email: t.email, signedUpAt: timestampFromDate(t.createdAt), firstName: t.firstName, lastName: t.lastName, membershipNumber: t.membershipNumber, verification: t.verification, verifiedOn: t.verifiedOn }))
+            : [],
           ...(r.earlierClaim
             ? {
                 earlierClaim: {
@@ -1106,6 +1248,11 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
                   firstName: r.earlierClaim.firstName ?? '',
                   lastName: r.earlierClaim.lastName ?? '',
                   membershipNumber: r.earlierClaim.membershipNumber ?? '',
+                  email: r.earlierClaim.email ?? '',
+                  nameChangedAfterCheck: r.earlierClaim.confirmed !== undefined,
+                  ...(r.earlierClaim.verification !== undefined ? { verification: r.earlierClaim.verification, verifiedOn: r.earlierClaim.verifiedOn, approved: r.earlierClaim.approved === true } : {}),
+                  confirmedFirstName: historyReader ? (r.earlierClaim.confirmed?.firstName ?? '') : '',
+                  confirmedLastName: historyReader ? (r.earlierClaim.confirmed?.lastName ?? '') : '',
                 },
               }
             : {}),
@@ -1122,11 +1269,17 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       throw new ConnectError('sign-up not found', Code.NotFound);
     },
     approveSignup: async (req, ctx) => {
-      decide(await approverOf(ctx), req.requestId, true, req.confirmedWarning);
+      decide(await approverOf(ctx), req.requestId, true, req.confirmedWarning, req.seen, req.rejectOtherClaims);
       return { account: { status: MemberStatus.MEMBER, route: AccountRoute.SIGNUP } };
     },
+    markLateCheckSeen: async (req, ctx) => {
+      const { session } = await approverOf(ctx);
+      if (req.requestId !== LATE_CHECK.requestId || LATE_SEEN.has(session)) throw new ConnectError('no answer waiting to be seen', Code.NotFound);
+      LATE_SEEN.add(session);
+      return {};
+    },
     rejectSignup: async (req, ctx) => {
-      decide(await approverOf(ctx), req.requestId, false);
+      decide(await approverOf(ctx), req.requestId, false, false, req.seen);
       return {};
     },
     listRejectedSignups: async (_req, ctx) => {
@@ -1162,7 +1315,7 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
       const corrected = CORRECTED.get(session) ?? new Map();
       return {
         // The subject stays here: the API never sends it.
-        records: RECORDS.filter((r) => r.sub !== sub && !erased.has(r.requestId)).map((r) => ({
+        records: [...(sub === LONE_ADMIN_SUBJECT ? CAME_BACK : []).filter((r) => !erased.has(r.requestId)).map((r) => ({ ...r, officerToolsHeld: r.officerToolsHeld && !GIVEN_BACK.has(session) })), ...RECORDS.filter((r) => r.sub !== sub && !erased.has(r.requestId)).map((r) => ({
           requestId: r.requestId,
           displayName: r.displayName,
           email: r.email,
@@ -1172,8 +1325,15 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
           decision: r.decision,
           decidedAt: timestampFromDate(r.decidedAt),
           accountStatus: r.accountStatus,
-        })),
+          earlierNames: (r.earlierNames ?? []).map((name) => ({ ...name, changedAt: timestampFromDate(name.changedAt) })),
+        }))],
       };
+    },
+    giveOfficerToolsBack: async (req, ctx) => {
+      const person = await adminOf(ctx);
+      if (person.sub !== LONE_ADMIN_SUBJECT || req.requestId !== BACK_ID || GIVEN_BACK.has(person.session)) throw new ConnectError('this person has no officer tools to give back', Code.FailedPrecondition);
+      GIVEN_BACK.add(person.session);
+      return {};
     },
     eraseSignup: async (req, ctx) => {
       const person = await adminOf(ctx);
