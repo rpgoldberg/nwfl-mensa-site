@@ -28,4 +28,4 @@ export const KEEP_COPY = 'Keep your own copy. We do not keep the original.';
 /** Said instead of the way to a new set while the sets are closed, or not known to be open: a draft would be a piece that older pages do not know. */
 export const SETS_SOON = 'Event pictures come soon. No set can be started yet.';
 /** Said on every page while the sets are closed, for one that was started before. */
-export const SETS_CLOSED = 'Pictures cannot be sent for approval yet. You can prepare them now.';
+export const SETS_CLOSED = 'Event pictures come soon. This set cannot be sent for approval yet.';

@@ -52,7 +52,7 @@ async function answer(page: Page, caption: string): Promise<void> {
 test('an officer adds pictures, answers for each, sees them as visitors will and sends them; another officer approves', async ({ page, browser }) => {
   test.slow();
   await page.goto('/');
-  await signIn(page, 'officer');
+  await signIn(page, 'pictures-officer');
   const { title, at } = await newSet(page);
   await expect(page.getByText('Keep your own copy. We do not keep the original.')).toBeVisible();
   const [first, second] = [photo('table.png'), photo('window.png')];
@@ -99,7 +99,7 @@ test('an officer adds pictures, answers for each, sees them as visitors will and
   const other = await (browser as Browser).newContext({ ignoreHTTPSErrors: true, baseURL: SITE_URL });
   const approver = await other.newPage();
   await approver.goto('/');
-  await signIn(approver, 'treasurer');
+  await signIn(approver, 'pictures-approver');
   await approver.goto(`/officer-area/approvals/${at.split('/').at(-1)}`);
   await expect(approver.locator('.seen img')).toHaveCount(2);
   await expect(approver.getByText('Nobody can be recognized.')).toHaveCount(2);
@@ -111,7 +111,7 @@ test('an officer adds pictures, answers for each, sees them as visitors will and
 
 test('what one officer typed stays when another changed the set meanwhile', async ({ page }) => {
   await page.goto('/');
-  await signIn(page, 'officer');
+  await signIn(page, 'pictures-officer');
   const { at } = await newSet(page);
   await page.getByLabel('Choose your pictures').setInputFiles([photo('one.png')]);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -133,7 +133,7 @@ test.describe('with no script', () => {
   test.use({ javaScriptEnabled: false });
   test('one picture at a time is sent, moved to and taken out again', async ({ page }) => {
     await page.goto('/');
-    await signIn(page, 'officer');
+    await signIn(page, 'pictures-officer');
     const { at } = await newSet(page);
     for (const name of ['one.png', 'two.png']) {
       await page.getByLabel('Choose a picture').setInputFiles(photo(name));
@@ -157,7 +157,7 @@ test('no other address takes a request as large as a picture, and the upload tak
   // Signed out: to sign in, or refused; never taken.
   expect([303, 401, 413]).toContain((await context.request.post(upload, file)).status());
   await page.goto('/');
-  await signIn(page, 'officer');
+  await signIn(page, 'pictures-officer');
   const { at } = await newSet(page);
   const [set, area] = [at, '/officer-area'];
   for (const path of [set, `${set}/preview`, `${LIST}/new?form=0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20`, `${area}/news/new?form=0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20`, `${area}/approvals/${set.split('/').at(-1)}`]) {
@@ -168,11 +168,34 @@ test('no other address takes a request as large as a picture, and the upload tak
   expect((await page.request.post(upload, file)).status()).toBe(404);
 });
 
+test.describe('while picture sets are closed', () => {
+  for (const login of ['officer', 'treasurer', 'admin', 'webmaster', 'lone-admin', 'lone-webmaster'] as const) {
+    test(`${login}: no link, one line that they come soon, and no set can be started`, async ({ page }) => {
+      await page.goto('/');
+      await signIn(page, login);
+      await page.goto('/officer-area');
+      await expect(page.locator('main .link-list a').first()).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Event pictures' })).toHaveCount(0);
+      await page.goto(LIST);
+      await expect(page.getByText('Event pictures come soon. No set can be started yet.')).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Start a new set' })).toHaveCount(0);
+      expect(await axe(page)).toEqual([]);
+      await page.goto(`${LIST}/new`);
+      await expect(page.getByRole('textbox')).toHaveCount(0);
+      // From an older page or a second tab: refused, for whoever holds an office and for whoever does not.
+      const sent = await page.request.post(`${LIST}/new?form=0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20`, { headers: { Origin: SITE_URL }, form: { title: 'Made meanwhile' }, maxRedirects: 0 });
+      expect([403, 409]).toContain(sent.status());
+      await page.goto('/officer-area/news');
+      await expect(page.getByText('Made meanwhile')).toHaveCount(0);
+    });
+  }
+});
+
 test.describe('for every reader', () => {
   /** One set with a picture, and every page of it. */
   async function pages(page: Page): Promise<string[]> {
     await page.goto('/');
-    await signIn(page, 'admin');
+    await signIn(page, 'pictures-admin');
     await page.goto(LIST);
     await page.getByRole('link', { name: 'Start a new set' }).click();
     await page.getByRole('textbox', { name: 'What are the pictures of?' }).fill('A picnic with a very long title for a small screen');

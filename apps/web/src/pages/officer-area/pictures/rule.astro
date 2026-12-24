@@ -11,7 +11,7 @@ import { NotAllowed, SignInAgain, editorAdmits, editorReader } from '../../../li
 import { officerPicturesApi } from '../../../lib/api/officer-pictures';
 import { markUnavailable, signInFirst } from '../../../lib/api/page';
 import { runtimeDeps } from '../../../lib/auth/flow';
-import { PICTURE_LINKS, SETS_CLOSED } from '../../../lib/editor/picture-links';
+import { PICTURE_LINKS, SETS_SOON } from '../../../lib/editor/picture-links';
 import type { NotSaved } from '../../../lib/editor/picture-page';
 import { readForm } from '../../../lib/form';
 import { unconfirmed } from '../../../lib/not-confirmed';
@@ -89,7 +89,7 @@ const done = !post && Astro.url.searchParams.get('done') === '1' && rule !== und
         <li>{names?.text ?? 'What is decided about names is not known.'}</li>
         <li>A picture in which a child can be recognized is not used.</li>
       </ul>
-      {!rule.setsOpen && <p class="notice" role="note">{SETS_CLOSED}</p>}
+      {!rule.setsOpen && <p class="notice" role="note">{SETS_SOON}</p>}
     </>
   )}
   {!admin && <p>Only the Admin can change this.</p>}

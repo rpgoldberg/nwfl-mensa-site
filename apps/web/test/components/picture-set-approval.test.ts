@@ -90,7 +90,7 @@ describe('the preview', () => {
   it.each([
     ['the set was changed since', () => undefined, { base: '1.000000000' }, 409, 'someone else changed this set'],
     ['something is missing', () => (site.set = { working: version(['Write a caption.']) }), { base: BASE }, 409, 'Write a caption.'],
-    ['sets are closed', () => (site.rule = { setsOpen: false }), { base: BASE }, 409, 'Pictures cannot be sent for approval yet.'],
+    ['sets are closed', () => (site.rule = { setsOpen: false }), { base: BASE }, 409, 'This set cannot be sent for approval yet.'],
     ['it was sent already', () => (site.item = { ...site.item, state: 'ready', working: working('ready') }), { base: BASE }, 409, 'It has been sent for approval.'],
   ])('sends nothing when %s', async (_label, arrange, form, status, words) => {
     arrange();

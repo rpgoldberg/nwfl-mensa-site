@@ -102,7 +102,7 @@ describe('the set', () => {
   it('shows each picture large, what it lacks as links to the questions, and that sets are closed', async () => {
     const { status, cache, html, text } = await set();
     expect([status, cache]).toEqual([200, 'private, no-store']);
-    expect(text).toContain('Pictures cannot be sent for approval yet. You can prepare them now.');
+    expect(text).toContain('Event pictures come soon. This set cannot be sent for approval yet.');
     expect(html).toContain(`src="${HERE}/${A}/512"`);
     expect(html).toContain('alt="Four people eat"');
     expect(html).toContain('alt="Picture 2, not described yet"');

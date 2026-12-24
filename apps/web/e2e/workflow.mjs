@@ -375,9 +375,10 @@ function rolesOf(/** @type {Caller} */ caller) {
 
 /**
  * The publishing workflow, with state. `frozenEditions` (E4): editions already frozen for print, by id and title.
- * @param {{ offices: Office[], now?: () => Date, ruleFor?: (sub: string) => 'two_person' | 'one_approver', frozenEditions?: { id: string, title: string }[] }} options
+ * `picturesOpenFor`: for whom picture sets are open.
+ * @param {{ offices: Office[], now?: () => Date, ruleFor?: (sub: string) => 'two_person' | 'one_approver', frozenEditions?: { id: string, title: string }[], picturesOpenFor?: (sub: string) => boolean }} options
  */
-export function createWorkflow({ offices, now = () => new Date(), ruleFor = () => 'two_person', frozenEditions = [] }) {
+export function createWorkflow({ offices, now = () => new Date(), ruleFor = () => 'two_person', frozenEditions = [], picturesOpenFor = () => true }) {
   /** @type {Map<string, Item>} */
   const items = new Map();
   const officeById = (/** @type {string} */ id) => offices.find((o) => o.id === id);
@@ -650,6 +651,8 @@ export function createWorkflow({ offices, now = () => new Date(), ruleFor = () =
       if (kind === undefined) throw invalid('kind is required');
       const title = publicLine(req.title.trim());
       if (title === '') throw invalid('title is required');
+      // While picture sets are closed, nobody makes one.
+      if (kind === 'picture_set' && !picturesOpenFor(caller.sub)) throw precondition('Picture sets are not open yet.');
       const office = officeById(req.officeId);
       if (office === undefined) throw invalid('unknown office');
       const roles = rolesOf(caller);

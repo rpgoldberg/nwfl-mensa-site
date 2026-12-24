@@ -12,6 +12,8 @@ import { drawing } from './drawings.mjs';
 /** @typedef {import('@connectrpc/connect').HandlerContext} Context */
 
 const EDGES = { [PictureSize.WEBP_512]: 512, [PictureSize.WEBP_1024]: 1024, [PictureSize.WEBP_1600]: 1600, [PictureSize.JPEG_1024]: 1024 };
+/** For whom the sets are open, by the people of e2e/idp.mjs: the tests share one stand-in, and the others see it closed. */
+export const OPEN_FOR = ['201', '202', '203'].map((n) => `00000000-0000-4000-8000-000000000${n}`);
 const refuse = (/** @type {string} */ message, code = Code.FailedPrecondition) => new ConnectError(message, code);
 
 /** What one lacks, in some of the API's sentences (apps/api/src/pictures/set.ts). @param {any} f */
@@ -41,7 +43,8 @@ export function pictureSets(items, callerOf) {
   const colours = new Map();
   /** @type {Map<string, Buffer>} */
   const made = new Map();
-  let rule = { people: PicturePeopleRule.AGREED_ONLY, names: PictureNamesRule.NONE, setsOpen: true };
+  let rule = { people: PicturePeopleRule.AGREED_ONLY, names: PictureNamesRule.NONE };
+  const ruleFor = (/** @type {Caller} */ caller) => ({ ...rule, setsOpen: OPEN_FOR.includes(caller.sub) });
 
   const officer = async (/** @type {Context} */ ctx) => {
     const caller = await callerOf(ctx);
@@ -77,11 +80,12 @@ export function pictureSets(items, callerOf) {
   };
 
   return {
-    getPictureRule: async (/** @type {any} */ _req, /** @type {Context} */ ctx) => (await officer(ctx), { rule }),
+    getPictureRule: async (/** @type {any} */ _req, /** @type {Context} */ ctx) => ({ rule: ruleFor(await officer(ctx)) }),
     setPictureRule: async (/** @type {any} */ req, /** @type {Context} */ ctx) => {
-      if (!(await officer(ctx)).groups.includes('nwfl-admin')) throw new ConnectError('not permitted', Code.PermissionDenied);
-      rule = { ...rule, people: req.people, names: req.names };
-      return { rule };
+      const caller = await officer(ctx);
+      if (!caller.groups.includes('nwfl-admin')) throw new ConnectError('not permitted', Code.PermissionDenied);
+      rule = { people: req.people, names: req.names };
+      return { rule: ruleFor(caller) };
     },
     getPictureSet: async (/** @type {any} */ req, /** @type {Context} */ ctx) => {
       await officer(ctx);
