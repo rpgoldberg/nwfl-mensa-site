@@ -21,6 +21,7 @@ import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_
 import { as, content, freezeChecked, signOffNow, tokenFor } from './api';
 import { marker, person } from './helpers';
 import { EDITOR_REAL } from './servers';
+import { largestText } from '../words';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -68,6 +69,7 @@ async function axe(page: Page): Promise<string[]> {
 
 /** The page as it stands, at 375 px and 1280 px, light and dark: axe 0, 18 px body, 44 px targets, the same controls. */
 async function accessible(page: Page, where: string, shot: string): Promise<void> {
+  expect.soft(await largestText(page, where)).toEqual([]);
   const controls: string[][] = [];
   for (const width of [375, 1280]) {
     for (const scheme of ['light', 'dark'] as const) {

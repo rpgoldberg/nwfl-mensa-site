@@ -19,6 +19,7 @@ import { EditionKind, EditionStatus } from '../../src/gen/nwfl/mensa/v1/edition_
 import { as, content, freezeChecked, signOffNow, tokenFor } from './api';
 import { marker, person } from './helpers';
 import { EDITOR_REAL } from './servers';
+import { largestText } from '../words';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -80,6 +81,7 @@ async function axe(page: Page): Promise<string[]> {
 
 /** P8 on the page as it stands, at 360 px and at 1280 px: the same controls at both. */
 async function accessible(page: Page, path: string): Promise<void> {
+  expect.soft(await largestText(page, path)).toEqual([]);
   const controls: string[][] = [];
   for (const width of [360, 1280]) {
     await page.setViewportSize({ width, height: 900 });
