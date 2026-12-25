@@ -114,6 +114,18 @@ const message = (url, problem) => `the address "${shown(url)}" ${REASONS[problem
 /** The bare URLs in a line, less the sentence's punctuation after each. @param {string} line */
 const urlsIn = (line) => [...line.matchAll(/(?:https?:\/\/|www\.)[^\s<>"'`]+/giu)].map((m) => m[0].replace(/[.,;:!?)\]]+$/u, ''));
 
+/**
+ * Whether an address is on the group's earlier site (links/old-site.ts): one whole label of its host is its name.
+ * @param {string} url
+ */
+export function onOldSite(url) {
+  try {
+    return new URL(url).hostname.split('.').includes('nwflorida');
+  } catch {
+    return false;
+  }
+}
+
 /** events/writes.ts checkUrls. @param {string | null} url @param {string} detail */
 function checkUrls(url, detail) {
   /** @type {string[]} */
@@ -150,6 +162,19 @@ export function createEventModel({ offices, base, series, venues, now = () => ne
     audience === 'public' && o.visibility === EventVisibility.MEMBERS
       ? create(EventOccurrenceSchema, { id: o.seriesId !== '' ? `${o.seriesId}:${dateOf(o)}` : o.id, localDate: o.localDate, area: o.area, visibility: EventVisibility.MEMBERS, detailsWithheld: true })
       : clone(EventOccurrenceSchema, o);
+
+  /**
+   * events/service.ts urlFor: such an address is marked as text for whoever may change events (an officer, or the Admin
+   * without the officers group, whose audience is the public's), and else given only when it is all there is to go by.
+   * @param {EventOccurrence} o @param {Caller} [caller]
+   */
+  const asRead = (o, caller) => {
+    if (o.detailsWithheld || !onOldSite(o.url)) return o;
+    const typed = caller?.groups.some((g) => g === 'nwfl-officers' || g === 'nwfl-admin') ?? false;
+    const all = o.detail === '' && o.venue === undefined && o.seriesId === '';
+    const urlAsText = typed || all;
+    return create(EventOccurrenceSchema, { ...o, url: urlAsText ? o.url : '', urlAsText });
+  };
 
   /** @param {string} id */
   const stored = (id) => {
@@ -278,14 +303,15 @@ export function createEventModel({ offices, base, series, venues, now = () => ne
      */
     handlers: (callerOf) => ({
       listOccurrences: async (req, ctx) => {
-        const audience = (await callerOf(ctx))?.audience ?? 'public';
+        const caller = await callerOf(ctx);
         const from = req.from ? iso(req.from) : today();
-        return { occurrences: list(from, req.to ? iso(req.to) : addDays(from, 62), audience) };
+        return { occurrences: list(from, req.to ? iso(req.to) : addDays(from, 62), caller?.audience ?? 'public').map((o) => asRead(o, caller)) };
       },
       getOccurrence: async (req, ctx) => {
-        const found = get(req.id, (await callerOf(ctx))?.audience ?? 'public');
+        const caller = await callerOf(ctx);
+        const found = get(req.id, caller?.audience ?? 'public');
         if (found === undefined) throw new ConnectError('occurrence not found', Code.NotFound);
-        return { occurrence: found };
+        return { occurrence: asRead(found, caller) };
       },
       listSeries: async (_req, ctx) => {
         const audience = (await callerOf(ctx))?.audience ?? 'public';
@@ -308,7 +334,7 @@ export function createEventModel({ offices, base, series, venues, now = () => ne
         if (req.occurrence === undefined) throw invalid('occurrence is required');
         const { occurrence } = req;
         const { is, already } = once('event', req.newId, caller.sub, occurrence.title, (id) => save(caller, occurrence, req.venueDecidedLater, id), (id) => /** @type {EventOccurrence} */ (get(id, 'officers')));
-        return { occurrence: is, already };
+        return { occurrence: asRead(is, caller), already };
       },
     }),
   };

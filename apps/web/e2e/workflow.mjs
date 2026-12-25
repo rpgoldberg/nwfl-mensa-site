@@ -43,6 +43,7 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import { createHash, randomUUID } from 'node:crypto';
 import { ContentKind, ItemState, ItemVisibility, VersionStatus, WorkingItemList } from '../src/gen/nwfl/mensa/v1/content_pb.js';
 import { once } from './new-id.mjs';
+import { onOldSite } from './events-model.mjs';
 
 /** @typedef {{ sub: string, groups: string[] }} Caller */
 /** @typedef {{ id: string, slug: string, title: string }} Office */
@@ -255,7 +256,9 @@ function inlines(/** @type {string} */ line, /** @type {number} */ number, /** @
     else if (m[2] !== undefined) {
       const href = m[3] ?? '';
       const reason = urlReason(href);
-      if (reason === undefined) out.push({ kind: { case: 'link', value: { href, inlines: [text(m[2])] } } });
+      // A link to the group's earlier site is its words and the address, in plain text (content/tree.ts withoutOldLinks).
+      if (reason === undefined && onOldSite(href)) out.push(text(m[2]), text(` (${href})`));
+      else if (reason === undefined) out.push({ kind: { case: 'link', value: { href, inlines: [text(m[2])] } } });
       else {
         problems.push({ line: number, message: `the link "${href}" ${reason}` });
         out.push(text(m[2]));
@@ -269,6 +272,14 @@ function inlines(/** @type {string} */ line, /** @type {number} */ number, /** @
   if (at < line.length) out.push(plain(line.slice(at)));
   return out;
 }
+
+/** The API's hint for each line with a link to the group's earlier site (content/old-links.ts). @param {string} markup */
+const hintsOf = (markup) =>
+  markup.split('\n').flatMap((line, i) =>
+    [...line.matchAll(/\]\(([^)\s]*)\)/g)].flatMap(([, href = '']) =>
+      onOldSite(href) ? [{ line: i + 1, message: `the address "${href}" is not linked on the site, readers see it as plain text; use a page of nwflmensa.us if there is one` }] : [],
+    ),
+  );
 
 /** The markup as a body tree, and what the API would refuse in it. */
 export function parseMarkup(/** @type {string} */ markup) {
@@ -980,7 +991,7 @@ export function createWorkflow({ offices, now = () => new Date(), ruleFor = () =
       const publicBody = version.visibility === 'officers' ? undefined : version.visibility === 'members' ? { blocks: [REDACTED_BLOCK] } : { blocks: forPublic(tree.blocks) };
       // Never wider than the caller's lens: a withheld item's members body is the public's.
       const membersBody = version.visibility === 'officers' ? undefined : withheldFor(item, caller) ? { blocks: forPublic(tree.blocks) } : tree;
-      return { title: version.title, summary: version.summary, ...(publicBody ? { publicBody } : {}), ...(membersBody ? { membersBody } : {}), problems };
+      return { title: version.title, summary: version.summary, ...(publicBody ? { publicBody } : {}), ...(membersBody ? { membersBody } : {}), problems, hints: hintsOf(version.markup) };
     },
   });
 

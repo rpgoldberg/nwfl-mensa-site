@@ -503,6 +503,17 @@ describe('the stand-in workflow: reading', () => {
     expect(preview.membersBody?.blocks.map((b) => b.kind.case)).toEqual(['heading', 'paragraph', 'members', 'list']);
   });
 
+  it("previews a link to the group's earlier site as plain text, with a hint for its line and no problem", async () => {
+    const item = await create('officer', 'Old address');
+    await save('officer', item, 'One.\n\nSee [it](https://www.nwflorida.us/a.html) and [this](https://nwflmensa.us/b).');
+    const preview = await api.previewWorkingItem(as('officer'), item.id);
+    expect(preview.problems).toEqual([]);
+    expect(preview.hints.map((h) => h.line)).toEqual([3]);
+    const body = JSON.stringify(preview.publicBody);
+    expect(body).toContain(' (https://www.nwflorida.us/a.html)');
+    expect(body.match(/"href"/g)).toHaveLength(1);
+  });
+
   it('previews a members item as one placeholder for the public, and an officers item for no one', async () => {
     const members = await create('officer', 'Members preview');
     await save('officer', members, 'For members.', 'members');
