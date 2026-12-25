@@ -557,4 +557,18 @@ describe.skipIf(!live)('event writes', () => {
       expect(fixed).toMatchObject({ status: OccurrenceStatus.CANCELLED, url: '', detail: 'See https://example.org/old' });
     });
   });
+
+  it('takes no notice of url_as_text in a save: whether an address is a link is the server\'s own rule', async () => {
+    const good = 'https://example.org/picnic';
+    const old = 'https://www.nwflorida.us/picnic.html';
+    for (const [url, sent, is] of [[good, true, false], [old, false, true]] as const) {
+      const venue = must((await events.saveVenue({ venue: create(VenueSchema, { kind: VenueKind.BUSINESS, name: 'Example Hall', area: Area.BAY, url, urlAsText: sent }) }, OFFICER)).venue);
+      expect(venue).toMatchObject({ url, urlAsText: is });
+      const occurrence = create(EventOccurrenceSchema, { title: 'Example picnic', startsAt: timestampFromDate(new Date('2027-05-08T17:00:00Z')), visibility: EventVisibility.PUBLIC, ownerOfficeId: offices['publications'], url, urlAsText: sent });
+      const saved = must((await events.saveOccurrence({ occurrence }, PUB)).occurrence);
+      expect(saved).toMatchObject({ url, urlAsText: is });
+      expect((await events.getOccurrence({ id: saved.id })).occurrence).toMatchObject({ url, urlAsText: is });
+      expect((await events.listVenues({}, MEMBER)).venues.find((v) => v.id === venue.id)).toMatchObject({ url, urlAsText: is });
+    }
+  });
 });
