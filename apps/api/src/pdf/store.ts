@@ -155,6 +155,19 @@ async function activeLinks(db: Query, fileIds: readonly string[], asOf?: Date): 
 }
 
 /**
+ * The links a copy is asked to carry, and their urls by id: each whose target holds none of this audience's
+ * passages, as the loader checks them (CONTRACT item 5), and whose rect is a hundredth of a point wide and high
+ * once rounded (fix 1, N4: one attached before 0025's CHECK).
+ */
+export function askedLinks(rows: ReadonlyArray<Omit<LinkRow, 'file_id'>>, quotes: readonly string[]): { links: EngineLink[]; urls: Record<string, string> } {
+  const passing = rows.filter((link) => wideEnough(link.rect as unknown as Rect) && !targetHolds(link.url, quotes));
+  return {
+    links: passing.map((link) => ({ id: link.id, page: link.page, rect: roundRect(link.rect as unknown as Rect), label: linkLabel(link.host) })),
+    urls: Object.fromEntries(passing.map((link) => [link.id, link.url])),
+  };
+}
+
+/**
  * What this audience is given for the file; null when the file has no stored original or is not for
  * this audience. `asOf`: from the policy and marks as they stood then (the ledger's re-render). `origin` and
  * `engine`: what the copy would be made with (LINK_ORIGIN's and this engine's, unless the ledger asks otherwise).
@@ -222,11 +235,7 @@ export async function inputsForFiles(
   const linksOf = Map.groupBy(await activeLinks(db, copies.map((copy) => copy.id), asOf), (link) => link.file_id);
   const members = audience === 'public' ? await membersActions(db, asOf) : null;
   for (const { id, sha256, marks: own, quotes } of copies) {
-    // Each link whose target holds none of this audience's passages, as the loader checks them (CONTRACT item 5), and
-    // whose rect is a hundredth of a point wide and high once rounded (fix 1, N4: one attached before 0025's CHECK).
-    const passing = (linksOf.get(id) ?? []).filter((link) => wideEnough(link.rect as unknown as Rect) && !targetHolds(link.url, quotes));
-    const links: EngineLink[] = passing.map((link) => ({ id: link.id, page: link.page, rect: roundRect(link.rect as unknown as Rect), label: linkLabel(link.host) }));
-    const urls = Object.fromEntries(passing.map((link) => [link.id, link.url]));
+    const { links, urls } = askedLinks(linksOf.get(id) ?? [], quotes);
     const withheld = members === null ? null : membersWithhold(members, own);
     const request: CopyRequest = { quotes, redactsAny: true, image, origin, links, membersWithhold: quotes.map((quote) => withheld?.has(quote) ?? true) };
     out.set(id, { kind: 'copy', hash: inputHash(sha256, request, engine, urls), request });

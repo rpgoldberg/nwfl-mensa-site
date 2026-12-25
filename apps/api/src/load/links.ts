@@ -43,11 +43,16 @@
 // category the public policy does not show) is refused, before anything is
 // attached (CONTRACT item 5; targetHolds names the forms). L3 and L4 check
 // targets again when a copy is made and when a link is followed.
+//
+// A link to the group's earlier site (links/old-site.ts) is not taken over:
+// once the whole list is found to be the approved one, both loaders leave it
+// out (withoutOldSite), load the rest and count it ("left out: old site 2").
 // ============================================================================
 import { createHash } from 'node:crypto';
 import { domainToUnicode } from 'node:url';
 import { canonicalJson } from '../content/hash.js';
 import type { Db } from '../db/pool.js';
+import { isOldSite } from '../links/old-site.js';
 import { TENANT, cellKey, resolveAction } from '../redaction/policy.js';
 import { policyCells } from '../redaction/lens.js';
 import { type Json, LoadError, known, object, own, wholeNumber } from './input.js';
@@ -172,6 +177,18 @@ export function parseLinks(value: unknown, where = 'links'): IssueLinks {
 export function hostOf(link: Pick<Link, 'url' | 'kind'>): string {
   return link.kind === 'web' ? new URL(link.url).hostname : (link.url.slice(link.url.lastIndexOf('@') + 1)).toLowerCase();
 }
+
+const leadsToOldSite = (link: Link): boolean => isOldSite({ kind: link.kind, host: hostOf(link) });
+
+/** The links a loader takes over, and those to the group's earlier site, which it leaves out; no leftOut when there is none. */
+export function withoutOldSite(links: IssueLinks): { links: IssueLinks; leftOut?: IssueLinks } {
+  const pick = (old: boolean): IssueLinks => ({ public: links.public.filter((link) => leadsToOldSite(link) === old), members: links.members.filter((link) => leadsToOldSite(link) === old) });
+  const leftOut = pick(true);
+  return { links: pick(false), ...(hasLinks(leftOut) ? { leftOut } : {}) };
+}
+
+/** What a loader's one line says of the links it left out: how many, never which. */
+export const leftOutInWords = (leftOut: IssueLinks | undefined): string => (leftOut === undefined ? '' : `, left out: old site ${leftOut.public.length + leftOut.members.length}`);
 
 const canonicalLink = (link: Link) => ({ confirm: link.confirm, id: link.id, kind: link.kind, page: link.page, rect: [...link.rect], url: link.url });
 // Ids are unique across both lists (parseLinks; pdf_link's key), so no two compare equal.
@@ -335,7 +352,7 @@ export interface StoredLinks {
   approvals: Array<{ reference: string; linksSha256: string }>;
 }
 
-/** The links attached to an issue's two files, in any status: what was approved, never what is active now. */
+/** The links attached to an issue's two files, in any status, less any to the earlier site: what was approved, never what is active now. */
 export async function storedLinks(db: Query, files: { public: string; members: string }): Promise<StoredLinks> {
   const { rows } = await db.query<{ file_id: string; id: string; page: number; rect: number[]; url: string; kind: LinkKind; confirm: boolean; approval_reference: string; links_sha256: Buffer }>(
     `SELECT file_id, id, page, rect, url, kind, confirm, approval_reference, links_sha256 FROM pdf_link WHERE file_id = ANY($1::uuid[]) ORDER BY id`,
@@ -344,8 +361,8 @@ export async function storedLinks(db: Query, files: { public: string; members: s
   const of = (fileId: string): Link[] =>
     rows.filter((row) => row.file_id === fileId).map((row) => ({ id: row.id, page: row.page, rect: row.rect as unknown as Rect, url: row.url, kind: row.kind, confirm: row.confirm }));
   const approvals = new Map(rows.map((row) => [`${row.approval_reference}:${row.links_sha256.toString('hex')}`, { reference: row.approval_reference, linksSha256: row.links_sha256.toString('hex') }]));
-  return { links: { public: of(files.public), members: of(files.members) }, approvals: [...approvals.values()] };
+  return { links: withoutOldSite({ public: of(files.public), members: of(files.members) }).links, approvals: [...approvals.values()] };
 }
 
-/** Whether any link was ever attached to either file. */
-export const hasLinks = (stored: StoredLinks): boolean => stored.links.public.length + stored.links.members.length > 0;
+/** Whether there is any link on either file. */
+export const hasLinks = (links: IssueLinks): boolean => links.public.length + links.members.length > 0;

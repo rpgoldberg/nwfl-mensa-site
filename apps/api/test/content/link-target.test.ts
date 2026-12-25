@@ -50,6 +50,8 @@ const LINKS = {
   membersCopyOff: id(14),
   neverServedOff: id(15),
   historyOff: id(16),
+  oldSite: id(17),
+  oldSiteOff: id(18),
 };
 
 type Options = { headers?: Record<string, string> };
@@ -169,6 +171,9 @@ describe.skipIf(!live)('ContentService.GetLinkTarget', () => {
     await link(LINKS.held, trip.file, `https://club.example/rides/call-${PHONE}`);
     await link(LINKS.heldEncoded, trip.file, 'https://club.example/r/850%2D555%2D0147');
     await link(LINKS.noStatus, trip.file, 'https://club.example/no-status', { status: false });
+    // The group's earlier site: a row there is never followed, active or turned off.
+    await link(LINKS.oldSite, trip.file, 'https://www.nwflorida.us/calendar.html');
+    await link(LINKS.oldSiteOff, trip.file, 'https://nwflorida.example/');
     // Turned off below: one only the members copy held, one no copy held.
     await link(LINKS.membersCopyOff, trip.file, 'https://club.example/members-copy-only', { page: 4 });
     await link(LINKS.neverServedOff, trip.file, 'https://club.example/never-served', { page: 5 });
@@ -176,7 +181,7 @@ describe.skipIf(!live)('ContentService.GetLinkTarget', () => {
     // read checks again). The first public copy holds the dropped link, which the copy made after the links
     // below are turned off leaves out.
     plans['trip'] = {
-      public: { keeps: new Set([LINKS.web, LINKS.social, LINKS.mail, LINKS.off, LINKS.dropped]), adds: [LINKS.held, LINKS.heldEncoded, LINKS.noStatus] },
+      public: { keeps: new Set([LINKS.web, LINKS.social, LINKS.mail, LINKS.off, LINKS.dropped, LINKS.oldSite, LINKS.oldSiteOff]), adds: [LINKS.held, LINKS.heldEncoded, LINKS.noStatus] },
       members: { keeps: new Set([LINKS.web, LINKS.held, LINKS.membersCopyOff]) },
     };
 
@@ -221,7 +226,7 @@ describe.skipIf(!live)('ContentService.GetLinkTarget', () => {
     // Turned off after its copy was made (LinkCheckService, L5, through 0024's pdf_link_disable).
     await api.pool.query(`SELECT pdf_link_disable($1, 'parked', 'svc-nwfl-linkcheck', NULL)`, [LINKS.off]);
     await api.pool.query(`SELECT pdf_link_disable($1, 'nxdomain', 'svc-nwfl-linkcheck', NULL)`, [LINKS.membersOff]);
-    for (const off of [LINKS.membersCopyOff, LINKS.neverServedOff, LINKS.historyOff]) await api.pool.query(`SELECT pdf_link_disable($1, 'parked', 'svc-nwfl-linkcheck', NULL)`, [off]);
+    for (const off of [LINKS.membersCopyOff, LINKS.neverServedOff, LINKS.historyOff, LINKS.oldSiteOff]) await api.pool.query(`SELECT pdf_link_disable($1, 'parked', 'svc-nwfl-linkcheck', NULL)`, [off]);
     // Each changes the inputs (inputHash v2 covers the active links), so the worker makes the copies served now,
     // without the links turned off; the earlier copies, recorded as served, stay (0018).
     plans['trip'].public?.keeps?.delete(LINKS.dropped);
@@ -234,7 +239,7 @@ describe.skipIf(!live)('ContentService.GetLinkTarget', () => {
     );
     expect(late.rows).toEqual([]);
     // What the copies served now hold, as the tests below take it.
-    expect(await holds(trip.file, 'public')).toEqual([LINKS.web, LINKS.social, LINKS.mail, LINKS.held, LINKS.heldEncoded, LINKS.noStatus].sort());
+    expect(await holds(trip.file, 'public')).toEqual([LINKS.web, LINKS.social, LINKS.mail, LINKS.held, LINKS.heldEncoded, LINKS.noStatus, LINKS.oldSite].sort());
     expect(await holds(trip.file, 'members')).toEqual([LINKS.web, LINKS.held].sort());
     expect(await holds(club.file, 'members')).toEqual([LINKS.members]);
     // And what only the earlier copies, still kept, hold; the fresh file has none.
@@ -366,6 +371,8 @@ describe.skipIf(!live)('ContentService.GetLinkTarget', () => {
       ['a link of a file a whole-item mark hides', () => LINKS.hidden, {}],
       ['a link of a file whose copy is not made yet', () => LINKS.notReady, {}],
       ["a link of a draft's file, never published", () => LINKS.draft, {}],
+      ["a link to the group's earlier site, though the copy holds it", () => LINKS.oldSite, {}],
+      ['the same, once turned off', () => LINKS.oldSiteOff, {}],
       ['a link with no status at all', () => LINKS.noStatus, {}],
       ['an officer, who is served the original with its own links (Q8): an active link', () => LINKS.web, OFFICER],
     ];

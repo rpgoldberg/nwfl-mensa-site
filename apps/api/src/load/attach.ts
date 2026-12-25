@@ -31,7 +31,7 @@ import { notKnown } from '../db/errors.js';
 import { inTransaction } from '../db/tx.js';
 import { HEX64, LoadError, REFERENCE, type Stdin, known, matching, object, own, readBundleJson } from './input.js';
 import { ISSUE_SLUG } from './issue.js';
-import { type IssueLinks, LINK_FILES, attachLinks, hasLinks, linksSha256, parseLinks, refuseWithheldTargets, storedLinks, withheldQuotes } from './links.js';
+import { type IssueLinks, LINK_FILES, attachLinks, hasLinks, leftOutInWords, linksSha256, parseLinks, refuseWithheldTargets, storedLinks, withheldQuotes, withoutOldSite } from './links.js';
 import { LOADER, approvedFiles, checkPublicInputs, findIssue } from './load.js';
 
 export const LINKS_FORMAT = 'nwfl-links/1';
@@ -42,6 +42,8 @@ export interface LinksBundle {
   slug: string;
   sha256: { public: string; members: string };
   links: IssueLinks;
+  /** The approved links to the group's earlier site, which are not attached; only when there are some. */
+  leftOut?: IssueLinks;
   approval: { reference: string; linksSha256: string; publicInputHash: string };
 }
 
@@ -76,11 +78,11 @@ export function parseLinksBundle(input: unknown): LinksBundle {
   };
 
   const links = parseLinks(own(json, 'links'));
-  if (links.public.length + links.members.length === 0) throw new LoadError('the links bundle has no links: there is nothing to attach');
+  if (!hasLinks(links)) throw new LoadError('the links bundle has no links: there is nothing to attach');
   // The hash names both files (CONTRACT item 4): links approved for one issue's files are not another's.
   const computed = linksSha256(sha256, links);
   if (computed !== approval.linksSha256) throw new LoadError(`the links are not the approved ones: their sha256 is ${computed}`);
-  return { slug, sha256, links, approval };
+  return { slug, sha256, ...withoutOldSite(links), approval };
 }
 
 /** Attaches the links in one transaction, or finds them attached exactly so. A LoadError leaves nothing behind. */
@@ -105,21 +107,23 @@ export function applyLinksBundle(db: Db, bundle: LinksBundle): Promise<AttachRes
     });
 
     const stored = await storedLinks(client, ids);
-    if (hasLinks(stored)) {
+    if (hasLinks(stored.links)) {
       const same =
-        linksSha256(bundle.sha256, stored.links) === bundle.approval.linksSha256 &&
+        linksSha256(bundle.sha256, stored.links) === linksSha256(bundle.sha256, bundle.links) &&
         stored.approvals.length === 1 &&
         stored.approvals[0]?.reference === bundle.approval.reference &&
         stored.approvals[0].linksSha256 === bundle.approval.linksSha256;
       if (!same) throw new LoadError(`${slug} already has other links: a file's links are attached once`);
       return result('unchanged');
     }
+    // Every link was left out: there is nothing to attach.
+    if (!hasLinks(bundle.links)) return result('unchanged');
     for (const audience of LINK_FILES) {
       if (bundle.links[audience].length > 0) {
         await attachLinks(client, { fileId: ids[audience], links: bundle.links[audience], reference: bundle.approval.reference, linksSha256: bundle.approval.linksSha256, sub: LOADER });
       }
     }
-    await checkPublicInputs(client, ids.public, bundle.approval.publicInputHash);
+    await checkPublicInputs(client, ids.public, bundle.approval.publicInputHash, { sha256: bundle.sha256.public, links: bundle.links.public, leftOut: bundle.leftOut?.public ?? [] });
     return result('attached');
   });
 }
@@ -142,7 +146,7 @@ export async function runAttach(argv: string[], env: Env, stdin: Stdin, say: (li
     pool = createPool(env);
     const result = await applyLinksBundle(pool, bundle);
     say(
-      `${result.status}: item ${result.itemId}, public file ${result.publicFileId} (${result.links.public} links), members file ${result.membersFileId} (${result.links.members} links)`,
+      `${result.status}: item ${result.itemId}, public file ${result.publicFileId} (${result.links.public} links), members file ${result.membersFileId} (${result.links.members} links)${leftOutInWords(bundle.leftOut)}`,
     );
     return 0;
   } catch (error) {

@@ -17,6 +17,8 @@
 //   * its URL holds none of this audience's withheld quotes as the marks
 //     stand now (targetHolds, load/links.ts: the loader's own check, every
 //     decoded form), so a mark added since the copy was made holds it at once.
+// A link to the group's earlier site (links/old-site.ts) never resolves, in any
+// status: the loaders leave such a link out, and a row that is there is not followed.
 // A link turned off (pdf_link_disable) never resolves. It is DISABLED, with
 // its date, file and page and never its URL, host or kind, only to a reader
 // who may have the file now and could hold the link: an officer, or an
@@ -35,7 +37,8 @@ import { type Audience, callerOf } from '../auth/caller.js';
 import type { Db } from '../db/pool.js';
 import { inTransaction } from '../db/tx.js';
 import { type GetLinkTargetResponseSchema, LinkTargetKind, LinkTargetStatus } from '../gen/nwfl/mensa/v1/content_pb.js';
-import { LINK_ID, targetHolds } from '../load/links.js';
+import { isOldSite } from '../links/old-site.js';
+import { LINK_ID, type LinkKind, targetHolds } from '../load/links.js';
 import { TENANT } from '../redaction/policy.js';
 import { servableFile, servedInputs } from './files.js';
 
@@ -52,7 +55,7 @@ const NOT_FOUND: LinkTarget = { kind: 'not_found' };
 /** Where the link leads for this audience now, read in one snapshot. */
 export async function linkTarget(db: Query, linkId: string, audience: Audience): Promise<LinkTarget> {
   if (!LINK_ID.test(linkId)) return NOT_FOUND;
-  const { rows } = await db.query<{ file_id: string; page: number; url: string; host: string; kind: string; confirm: boolean; status: string; at: Date }>(
+  const { rows } = await db.query<{ file_id: string; page: number; url: string; host: string; kind: LinkKind; confirm: boolean; status: string; at: Date }>(
     `SELECT l.file_id, l.page, l.url, l.host, l.kind, l.confirm, s.status, s.at
        FROM pdf_link l
        JOIN LATERAL (SELECT status, at FROM pdf_link_status WHERE link_id = l.id ORDER BY at DESC, id DESC LIMIT 1) s ON true
@@ -60,7 +63,7 @@ export async function linkTarget(db: Query, linkId: string, audience: Audience):
     [linkId],
   );
   const link = rows[0];
-  if (link === undefined) return NOT_FOUND;
+  if (link === undefined || isOldSite(link)) return NOT_FOUND;
   if ((await servableFile(db, link.file_id, audience)) === null) return NOT_FOUND;
   const inputs = await servedInputs(db, link.file_id, audience);
   if (inputs.kind === 'none') return NOT_FOUND;

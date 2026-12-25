@@ -541,6 +541,33 @@ describe('parseBundle, nwfl-issue/2', () => {
   });
 });
 
+describe("links to the group's earlier site, at load", () => {
+  const OLD_PUBLIC = webLink(21, 'https://www.nwflorida.us/calendar.html');
+  const OLD_MEMBERS = [webLink(22, 'https://nwflorida.example/'), webLink(23, 'https://nwflorida.us.mensa.org/news')];
+  const MIXED = { public: [OLD_PUBLIC, ...LINKS.public], members: [...LINKS.members, ...OLD_MEMBERS] };
+
+  it('leaves them out of both lists and keeps the rest, once the whole list is found approved', async () => {
+    const bundle = parseBundle(await bundleJson({ format: 'nwfl-issue/2', links: MIXED }));
+    expect(bundle.links).toEqual(LINKS);
+    expect(bundle.leftOut).toEqual({ public: [OLD_PUBLIC], members: OLD_MEMBERS });
+    await expect(bundleJson({ format: 'nwfl-issue/2', links: MIXED, linksSha256: HASH }).then(parseBundle)).rejects.toThrow(/^the links are not the approved ones/);
+  });
+
+  it('does the same in the links command, even when nothing is left to attach', () => {
+    const json = (links: IssueLinks) => linksBundleJson({ publicSha256: 'b'.repeat(64), membersSha256: 'c'.repeat(64), publicInputHash: 'd'.repeat(64), links });
+    expect(parseLinksBundle(json(MIXED))).toMatchObject({ links: LINKS, leftOut: { public: [OLD_PUBLIC], members: OLD_MEMBERS } });
+    expect(parseLinksBundle(json({ public: [OLD_PUBLIC], members: [] })).links).toEqual({ public: [], members: [] });
+  });
+
+  it('says nothing of it when there is none, and keeps an email address there, the name in a path or in a longer label', async () => {
+    const others = ['https://secure.us.mensa.org/nwflorida/', 'https://nwflmensa.us/news', 'https://us.mensa.org/', 'https://nwfloridanews.example/'];
+    const kept = { public: [mailLink(24, 'mailto:games@nwflorida.us')], members: others.map((url, n) => webLink(25 + n, url)) };
+    const bundle = parseBundle(await bundleJson({ format: 'nwfl-issue/2', links: kept }));
+    expect(bundle.links).toEqual(kept);
+    expect(bundle).not.toHaveProperty('leftOut');
+  });
+});
+
 describe('parseLinksBundle, nwfl-links/1', () => {
   const json = (): Record<string, unknown> => linksBundleJson({ publicSha256: 'b'.repeat(64), membersSha256: 'c'.repeat(64), publicInputHash: 'd'.repeat(64) });
 
