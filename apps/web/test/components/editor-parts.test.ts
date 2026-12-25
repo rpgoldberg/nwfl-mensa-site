@@ -21,7 +21,7 @@ const members = (t: string) => ({ kind: { case: 'members' as const, value: { blo
 const REDACTED = { kind: { case: 'redacted' as const, value: {} } };
 const doc = (...blocks: unknown[]) => ({ blocks }) as unknown as NonNullable<Preview['publicBody']>;
 
-const preview = (patch: Partial<Preview>): Preview => ({ title: 'Lunch <moves>', summary: 'To "Thursdays"', problems: [], ...patch });
+const preview = (patch: Partial<Preview>): Preview => ({ title: 'Lunch <moves>', summary: 'To "Thursdays"', hints: [], problems: [], ...patch });
 const render = (props: Record<string, unknown>) => container.renderToString(Previews, { props });
 /** The frame headed `heading`, as written. */
 const frame = (html: string, heading: string) => {

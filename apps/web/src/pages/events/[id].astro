@@ -48,6 +48,8 @@ const paragraphs = (text: string) => text.split(/\n\s*\n/).map((t) => t.trim()).
           </dd>
         </div>
         {venue?.accessibilityNote && <div><dt>Getting in</dt><dd>{venue.accessibilityNote}</dd></div>}
+        {venue?.urlText && <div><dt>Web address of the place</dt><dd>{venue.urlText}</dd></div>}
+        {event.urlText && <div><dt>Web address</dt><dd>{event.urlText}</dd></div>}
         {details.contact && venue?.kind !== 'home' && <div><dt>Who to ask</dt><dd><Address class="addr" email={details.contact} /></dd></div>}
       </dl>{picture && <EventPicture picture={picture} sizes="(min-width: 44rem) 40rem, calc(100vw - 2rem)" when={earlierLine(event.category, picture.month)} />}
       <p class="btns">

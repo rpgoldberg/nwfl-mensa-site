@@ -347,6 +347,18 @@ describe('prepareIssue: links and urls', () => {
     expect(eventOf(idn)['url']).toBe('https://xn--r8jz45g.jp/');
   });
 
+  it("prints a link to the group's earlier site as its words and the address, and an event's address there only when no place is named", () => {
+    const old = 'https://nwflorida.us/news';
+    const out = prepare(edition((e) => (firstPiece(e)['tree'] = tree(para({ type: 'link', href: old, children: [text('here')] })))));
+    const printed = JSON.stringify(out.data['pieces']);
+    expect(printed).toContain(` (${old})`);
+    expect(printed).not.toContain('"href"');
+    const at = (place: Json) => eventOf(prepare(edition((e) => ((e['events'] as Json[])[0] = { ...(e['events'] as Json[])[0], url: old, venue: '', location: '', ...place }))));
+    expect(at({})).toMatchObject({ url: '', urlText: old });
+    expect(at({ venue: 'Example Cafe' })).toMatchObject({ url: '', urlText: '' });
+    expect(at({ location: 'Walton' })).toMatchObject({ url: '', urlText: '' });
+  });
+
   it('links a tree link to its percent-encoded form, or to nothing', () => {
     const linked = (href: string) => {
       const out = prepare(edition((e) => (firstPiece(e)['tree'] = tree(para({ type: 'link', href, children: [text('here')] })))));

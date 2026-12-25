@@ -47,6 +47,10 @@ message Venue {
   // as 850-555-0123 from any common way of writing a US number; always empty
   // for a member's home or a virtual venue.
   string phone = 11;
+  // The url is on the group's earlier site: show it as plain text, never as a
+  // link. A reader is given such a url only when nothing else says where;
+  // an officer always, as typed.
+  bool url_as_text = 12;
 }
 
 enum EventCategory {
@@ -130,6 +134,10 @@ message EventOccurrence {
   // A one-off event's owning office; a series occurrence belongs to the
   // series' host office.
   string owner_office_id = 16;
+  // The url is on the group's earlier site: show it as plain text, never as a
+  // link. A reader is given such a url only when nothing else says where or what;
+  // an officer always, as typed.
+  bool url_as_text = 17;
 }
 
 // The calendar. Reads return what the caller's token may see.

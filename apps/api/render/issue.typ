@@ -176,7 +176,7 @@
   boxed(title: "Event Summary List", d.events.map(e => {
     let parts = (short-date(e.date), e.time, e.title, e.venue, e.location, e.phone).filter(x => x != "").map(lines)
     let line = parts.join(", ")
-    if e.url != "" { line = [#line, #safe-link(e.url, brk(e.urlText))] }
+    if e.urlText != "" { line = [#line, #safe-link(e.url, brk(e.urlText))] }
     par(hanging-indent: 0.5in, line)
   }).join())
 }

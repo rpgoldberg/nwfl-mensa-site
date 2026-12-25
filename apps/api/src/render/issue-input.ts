@@ -44,6 +44,7 @@ import { MEMBERS_EVENT_TITLE, type ExportAudience, areaLabel, eventTitle, months
 import { type CalendarReader, type IssueView, KIND_ORDER, PINNABLE, PLACE_NAMED, type PinnedRow, type ReadAs, issueView } from '../newsletter/export.js';
 import type { ImageAction } from '../pdf/images.js';
 import { type EventPin, eventPin } from './frozen-events.js';
+import { isOldSiteUrl } from '../links/old-site.js';
 import { printImage } from './issue-images.js';
 import type { RenderImage } from './prepare.js';
 
@@ -246,7 +247,8 @@ export function renderEvent(entry: Entry, aliasOf: ReadonlyMap<string, string>, 
     location,
     // A business venue's phone (0038, D3); a member's phone never prints.
     phone: venue?.kind === 'business' ? (venue.phone ?? '') : '',
-    url: entry.url !== '' ? entry.url : venueUrl,
+    // An address on the group's earlier site is no link (prepare.ts): the venue's own stands there, if it has one.
+    url: entry.url === '' || (venueUrl !== '' && isOldSiteUrl(entry.url)) ? venueUrl : entry.url,
   };
 }
 

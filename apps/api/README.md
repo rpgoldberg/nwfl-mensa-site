@@ -637,6 +637,13 @@ links command leave such a link out, load the rest and say how many
 ("left out: old site 2"). The leaving page never follows one either. An email
 address there is kept.
 
+Officers may type such an address, and it is saved. It is never a link for a
+reader: in a piece it is given as the link's words and the address in plain
+text, on the site and in the newsletter; an event's or a venue's `url` is given
+as text (`url_as_text`) only when nothing else says where or what, and else
+left out. Whoever may change the event reads it as typed, so that a save keeps
+it. The preview's `hints` name each such address of a piece, by line.
+
 For an issue already loaded, the links command attaches its links and
 nothing else:
 

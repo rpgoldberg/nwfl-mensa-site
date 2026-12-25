@@ -23,8 +23,10 @@ interface Props {
   today: string;
   submit: string;
   back: string;
+  /** The web address saved is one the site shows as text and never links (event.proto url_as_text). */
+  urlAsText?: boolean;
 }
-const { action, mode, values, errors, venues, offices, today, submit, back } = Astro.props;
+const { action, mode, values, errors, venues, offices, today, submit, back, urlAsText = false } = Astro.props;
 const oneOff = mode !== 'series';
 const describedBy = (...ids: Array<string | false | undefined>) => ids.filter(Boolean).join(' ') || undefined;
 const invalid = (field: string) => ((errors[field]?.length ?? 0) > 0 ? 'true' : undefined);
@@ -115,8 +117,9 @@ const errorId = (field: string) => (invalid(field) ? `${field}-error` : undefine
   <div class="field">
     <label for="url">Web address (if there is one)</label>
     <p class="hint" id="url-hint">A page about the event, starting with https://. Leave it empty for none.</p>
+    {urlAsText && <p class="hint" id="url-text">Saved, but not linked on the site: readers see this address as plain text, and only when the event says nothing else. Use a page of nwflmensa.us if there is one.</p>}
     {errors['url']?.map((text) => <p class="error" id="url-error">Problem: {text}</p>)}
-    <input type="url" id="url" name="url" inputmode="url" maxlength={URL_MAX} autocomplete="off" value={values.url} aria-invalid={invalid('url')} aria-describedby={describedBy('url-hint', errorId('url'))} />
+    <input type="url" id="url" name="url" inputmode="url" maxlength={URL_MAX} autocomplete="off" value={values.url} aria-invalid={invalid('url')} aria-describedby={describedBy('url-hint', urlAsText && 'url-text', errorId('url'))} />
   </div>
 
   <fieldset aria-describedby={errorId('visibility')}>

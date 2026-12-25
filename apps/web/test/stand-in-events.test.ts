@@ -75,6 +75,8 @@ const PEOPLE: Record<string, { sub: string; groups: string[]; audience: 'public'
   officer: { sub: 's-officer', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-president'], audience: 'officers' },
   treasurer: { sub: 's-treasurer', groups: ['nwfl-members', 'nwfl-officers', 'nwfl-office-treasurer'], audience: 'officers' },
   admin: { sub: 's-admin', groups: ['nwfl-officers', 'nwfl-admin'], audience: 'officers' },
+  'lone-admin': { sub: 's-lone-admin', groups: ['nwfl-admin'], audience: 'public' },
+  member: { sub: 's-member', groups: ['nwfl-members'], audience: 'members' },
   'officer-only': { sub: 's-seatless', groups: ['nwfl-officers'], audience: 'officers' },
 };
 const as = (who: string) => ({ bearer: who });
@@ -123,6 +125,14 @@ const WED = '2026-11-18';
 const SUN = '2026-11-22';
 
 describe('the stand-in events model', () => {
+  it("gives an address on the group's earlier site as typed, and as text, to whoever may change events, the Admin alone too", async () => {
+    const old = 'https://www.nwflorida.us/walk.html';
+    const saved = await writes.saveOccurrence(as('officer'), create(EventOccurrenceSchema, { id: `${LUNCH}:${WED}`, url: old, detail: 'Bring water', visibility: EventVisibility.PUBLIC }));
+    expect(saved).toMatchObject({ url: old, urlAsText: true });
+    for (const who of ['officer', 'lone-admin']) expect(await reads.occurrence(as(who), saved.id), who).toMatchObject({ url: old, urlAsText: true });
+    expect(await reads.occurrence(as('member'), saved.id)).toMatchObject({ url: '', urlAsText: false });
+  });
+
   it('reads as the API does: a members event whole for an officer, withheld for the public', async () => {
     const officer = await reads.occurrences(as('officer'), '2026-11-16', '2026-11-22');
     expect(officer.map((o) => [o.id, o.title])).toEqual([

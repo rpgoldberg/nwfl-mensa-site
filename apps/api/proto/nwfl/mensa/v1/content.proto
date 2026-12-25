@@ -880,6 +880,9 @@ message PreviewWorkingItemResponse {
   // What the markup parser refuses; the version cannot be marked ready until
   // they are fixed.
   repeated MarkupProblem problems = 5;
+  // What an officer should know, and need not fix: a link to the group's
+  // earlier site, which readers get as plain text.
+  repeated MarkupProblem hints = 6;
 }
 
 message HistoryEntry {

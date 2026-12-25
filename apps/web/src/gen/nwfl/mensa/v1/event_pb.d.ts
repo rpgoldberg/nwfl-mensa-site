@@ -85,6 +85,15 @@ export declare type Venue = Message<"nwfl.mensa.v1.Venue"> & {
    * @generated from field: string phone = 11;
    */
   phone: string;
+
+  /**
+   * The url is on the group's earlier site: show it as plain text, never as a
+   * link. A reader is given such a url only when nothing else says where;
+   * an officer always, as typed.
+   *
+   * @generated from field: bool url_as_text = 12;
+   */
+  urlAsText: boolean;
 };
 
 /**
@@ -291,6 +300,15 @@ export declare type EventOccurrence = Message<"nwfl.mensa.v1.EventOccurrence"> &
    * @generated from field: string owner_office_id = 16;
    */
   ownerOfficeId: string;
+
+  /**
+   * The url is on the group's earlier site: show it as plain text, never as a
+   * link. A reader is given such a url only when nothing else says where or what;
+   * an officer always, as typed.
+   *
+   * @generated from field: bool url_as_text = 17;
+   */
+  urlAsText: boolean;
 };
 
 /**

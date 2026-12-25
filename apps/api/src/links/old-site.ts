@@ -6,9 +6,15 @@
 // (content/link-target.ts). The name in a path, or as a part of a longer
 // label, says nothing. An email address there is no link to a page, and stays.
 // ============================================================================
-import type { Kind } from './urls.js';
+import { type Kind, parseLink } from './urls.js';
 
 const LABEL = 'nwflorida';
 
 /** Whether a link, by its kind and its host, leads to a page of the earlier site: in any case, with a trailing dot or a port too. */
 export const isOldSite = (link: { kind: Kind; host: string }): boolean => link.kind === 'web' && link.host.toLowerCase().replace(/:\d+$/, '').split('.').includes(LABEL);
+
+/** Whether an address as written leads there; false for one that cannot be read. */
+export function isOldSiteUrl(url: string): boolean {
+  const parsed = parseLink(url);
+  return parsed.ok && isOldSite(parsed.link);
+}

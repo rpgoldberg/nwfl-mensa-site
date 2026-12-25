@@ -33,9 +33,10 @@
 // Preparing counts inside the render's wall time: past its deadline it stops
 // with RenderLimitError (S1).
 // ============================================================================
-import { type Block, type Inline, type Tree, normalizeTree } from '../content/tree.js';
+import { type Block, type Inline, type Tree, normalizeTree, withoutOldLinks } from '../content/tree.js';
 import type { Coverage } from './fonts.js';
 import { normaliseText } from '../content/controls.js';
+import { isOldSiteUrl } from '../links/old-site.js';
 import { THEME } from './theme.js';
 
 export const SCHEMA = 'issue-render/1';
@@ -266,7 +267,7 @@ function printBlock(c: Collect, node: Block, quotes: number): Block[] {
   switch (node.type) {
     case 'paragraph':
     case 'heading':
-      return [{ ...node, children: node.children.map((child) => printInline(c, child)) }];
+      return [{ ...node, children: withoutOldLinks(node.children).map((child) => printInline(c, child)) }];
     case 'list':
       return [{ ...node, items: node.items.map((item) => all(item, quotes)) }];
     case 'quote':
@@ -423,7 +424,11 @@ export function prepareIssue(input: unknown, options: PrepareOptions): Prepared 
   if (audience === 'public' && membership !== null) throw new RenderInputError('$.membership');
   const events = list(top['events'], '$.events', MAX_EVENTS, (x, at) => {
     const ev = fieldsOf(x, at, ['date', 'time', 'title', 'venue', 'location', 'phone', 'url']);
-    const url = linkTarget(str(ev['url'], `${at}.url`), ['https:']);
+    const given = linkTarget(str(ev['url'], `${at}.url`), ['https:']);
+    // An address of the group's earlier site is never a link: it prints as text when no place is named, and else not at all.
+    const old = isOldSiteUrl(given);
+    const url = old ? '' : given;
+    const printsUrl = old ? ev['venue'] === '' && ev['location'] === '' : url !== '';
     return {
       date: date(ev['date'], `${at}.date`),
       time: p(ev['time'], `${at}.time`),
@@ -434,7 +439,7 @@ export function prepareIssue(input: unknown, options: PrepareOptions): Prepared 
       // The link goes to the encoded form; what prints is the url as stored, through forPrint (S2). A url
       // is long by nature: the template breaks it like any long word, without a long-word warning.
       url,
-      urlText: url === '' ? '' : forPrint(c.coverage, ev['url'] as string, c.missing, c.tick),
+      urlText: !printsUrl ? '' : forPrint(c.coverage, ev['url'] as string, c.missing, c.tick),
     };
   });
   const puzzle = nullable(top['puzzle'], (x) => {
