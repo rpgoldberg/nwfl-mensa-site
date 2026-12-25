@@ -219,7 +219,7 @@ const pageTitle = view === 'edit' && event !== undefined ? `Change: ${event.titl
           <script is:inline type="module" src="/scripts/error-summary.js"></script>
         </>
       )}
-      <EventForm action={HERE} mode={mode} values={values} errors={errors} venues={venues} offices={[]} today={today} submit="Save" back={EVENTS_PATH} />
+      <EventForm action={HERE} mode={mode} values={values} errors={errors} venues={venues} offices={[]} today={today} submit="Save" back={EVENTS_PATH} urlAsText={event.urlAsText && values.url === event.url} />
     </>
   )}
 </Base>

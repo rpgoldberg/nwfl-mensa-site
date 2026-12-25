@@ -85,6 +85,7 @@ import { NESTED_TOO_DEEPLY, parseMarkup } from './markup.js';
 import { REPLACED, setAside } from './replaced.js';
 import { asLf, refuseHidden } from './save-text.js';
 import { deriveForApproval, normalizeTree, referencedFiles, toProtoDocument } from './tree.js';
+import { oldLinkHints } from './old-links.js';
 import { PICTURE_SET, carryPictures, pictureSetHash, refuseSetPrint, refuseSetText, requireComplete, requireOpen } from '../pictures/set.js';
 import { bylineFor, itemHidden, slugFor } from './redact.js';
 import { loadLens } from '../redaction/lens.js';
@@ -880,6 +881,7 @@ async function previewOf(client: TxClient, own: Audience, itemId: string, versio
     ...(publicBody !== undefined ? { publicBody } : {}),
     ...(membersBody !== undefined ? { membersBody } : {}),
     problems: parseMarkup(version.body_src).problems,
+    hints: oldLinkHints(version.body_src),
   });
 }
 

@@ -111,6 +111,19 @@ describe.skipIf(!live)('EDITOR E1: the API the officers\' editor needs', () => {
     });
   });
 
+  describe("the hint for a link to the group's earlier site", () => {
+    it('saves the draft, names each line with such a link in the preview, and is no problem', async () => {
+      const item = await create();
+      const old = 'https://www.nwflorida.us/calendar.html';
+      const saved = await save(item.id, `See [the calendar](${old}).\n\nAnd [the events](https://nwflmensa.us/events), or ${old}`, PUB);
+      expect(saved.problems).toEqual([]);
+      const preview = await content.previewWorkingItem({ itemId: item.id }, PUB);
+      expect(preview.problems).toEqual([]);
+      expect(preview.hints.map(({ line, message }) => ({ line, message }))).toEqual([{ line: 1, message: `the address "${old}" is not linked on the site, readers see it as plain text; use a page of nwflmensa.us if there is one` }]);
+      expect(JSON.stringify(preview.publicBody)).not.toContain(`"href":"${old}"`);
+    });
+  });
+
   describe('5. caller_edited', () => {
     it('is true for whoever edited the version and false for everyone else, on each read', async () => {
       const item = await create();

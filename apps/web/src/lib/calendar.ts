@@ -20,6 +20,8 @@ export interface CalendarVenue {
   city: string;
   /** https only. */
   url: string | undefined;
+  /** An address the API gives as text (url_as_text): shown, never linked. */
+  urlText?: string;
   accessibilityNote: string;
   /** The office whose role address is the contact. */
   hostOfficeId: string;
@@ -41,6 +43,8 @@ export interface CalendarEvent {
   detail: string;
   /** https only. */
   url: string | undefined;
+  /** As its place's. */
+  urlText?: string;
   venue: CalendarVenue | undefined;
   /** The area, in words. */
   area: string;

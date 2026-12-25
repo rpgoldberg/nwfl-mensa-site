@@ -15,7 +15,7 @@ import {
   OccurrenceStatus,
   VenueKind,
 } from '../../src/gen/nwfl/mensa/v1/event_pb.js';
-import { type Api, MEMBER, insertId, startApi } from '../helpers/api.js';
+import { type Api, MEMBER, OFFICER, as, insertId, startApi } from '../helpers/api.js';
 import { live } from '../helpers/pg.js';
 
 const d = (iso: string): ReturnType<typeof create<typeof DateSchema>> => {
@@ -98,6 +98,36 @@ describe.skipIf(!live)('EventService reads', () => {
     expect(picnic).toMatchObject({ title: 'Fall Picnic', detail: 'Bring a chair', url: 'https://example.org/picnic', area: Area.OKALOOSA, seriesId: '' });
     const order = all.map((o) => iso(o.localDate) + (o.startsAt ? at(o) : ''));
     expect(order).toEqual([...order].sort());
+  });
+
+  it("gives an address on the group's earlier site as typed to whoever may change events, the Admin and a seat holder without the officers group too, and not to a reader", async () => {
+    const old = 'https://www.nwflorida.us/walk.html';
+    const id = await insertId(api.pool, `INSERT INTO event_occurrence (title, starts_at, status, detail, url, visibility) VALUES ('Example walk', '2027-03-03T18:00:00Z', 'scheduled', 'Bring water', $1, 'public') RETURNING id`, [old]);
+    for (const options of [OFFICER, as('lone-admin-token'), as('lone-holder-token')]) {
+      expect((await events.getOccurrence({ id }, options)).occurrence).toMatchObject({ url: old, urlAsText: true });
+      expect((await list('2027-03-03', '2027-03-03', {}, options)).find((o) => o.id === id)).toMatchObject({ url: old, urlAsText: true });
+    }
+    for (const options of [{}, MEMBER]) expect((await events.getOccurrence({ id }, options)).occurrence).toMatchObject({ url: '', urlAsText: false });
+  });
+
+  it('gives it as typed for one date of a regular event too, asked for by its date, and in the list of venues', async () => {
+    const old = 'https://www.nwflorida.us/lunch.html';
+    const cafe = `${old}?cafe`;
+    const venue = await insertId(api.pool, `INSERT INTO venue (kind, name, business_address, city, area, url) VALUES ('business', 'Example Corner', '2 Example Way', 'Panama City', 'bay', $1) RETURNING id`, [cafe]);
+    await api.pool.query(`INSERT INTO event_occurrence (series_id, starts_at, venue_id, detail, url, visibility) VALUES ($1, '2027-04-03T16:30:00Z', $2, 'Ask for the back room', $3, 'public')`, [ids['pc'], venue, old]);
+    const id = `${ids['pc']}:2027-04-03`;
+    const listed = async (options: object) => (await events.listVenues({}, options)).venues.find((v) => v.id === venue);
+    for (const options of [OFFICER, as('lone-admin-token'), as('lone-holder-token')]) {
+      expect((await events.getOccurrence({ id }, options)).occurrence).toMatchObject({ seriesId: ids['pc'], url: old, urlAsText: true, venue: { url: cafe, urlAsText: true } });
+      expect(await listed(options)).toMatchObject({ url: cafe, urlAsText: true });
+    }
+    for (const options of [{}, MEMBER]) {
+      expect((await events.getOccurrence({ id }, options)).occurrence).toMatchObject({ url: '', urlAsText: false, venue: { url: '', urlAsText: false } });
+      expect(await listed(options)).toMatchObject({ url: '', urlAsText: false });
+    }
+    // The lists of venues below are exact.
+    await api.pool.query(`DELETE FROM event_occurrence WHERE venue_id = $1`, [venue]);
+    await api.pool.query(`DELETE FROM venue WHERE id = $1`, [venue]);
   });
 
   it('defaults to today in Central time through the next 62 days', async () => {

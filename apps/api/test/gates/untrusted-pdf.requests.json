@@ -1943,6 +1943,12 @@
                 "number": 11,
                 "type": "string",
                 "label": "optional"
+              },
+              {
+                "name": "url_as_text",
+                "number": 12,
+                "type": "bool",
+                "label": "optional"
               }
             ]
           },
@@ -2022,6 +2028,12 @@
             "name": "owner_office_id",
             "number": 16,
             "type": "string",
+            "label": "optional"
+          },
+          {
+            "name": "url_as_text",
+            "number": 17,
+            "type": "bool",
             "label": "optional"
           }
         ]
@@ -2271,6 +2283,12 @@
             "name": "phone",
             "number": 11,
             "type": "string",
+            "label": "optional"
+          },
+          {
+            "name": "url_as_text",
+            "number": 12,
+            "type": "bool",
             "label": "optional"
           }
         ]

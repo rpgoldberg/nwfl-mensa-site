@@ -283,6 +283,8 @@ export interface Preview {
   publicBody?: Document;
   membersBody?: Document;
   problems: Problem[];
+  /** Good to know, and nothing to fix: a link readers get as plain text. */
+  hints: Problem[];
 }
 
 /** One audited step, as the API gives it (oldest first); src/lib/editor/history.ts puts it in words. */
@@ -1305,6 +1307,7 @@ export function grpcEditor(config: ApiConfig, log: (line: string) => void): Edit
             ...(answer.publicBody === undefined ? {} : { publicBody: answer.publicBody }),
             ...(answer.membersBody === undefined ? {} : { membersBody: answer.membersBody }),
             problems: answer.problems.map((p) => ({ line: p.line, message: p.message })),
+            hints: answer.hints.map((h) => ({ line: h.line, message: h.message })),
           };
         },
         itemId,
