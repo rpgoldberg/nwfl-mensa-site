@@ -232,6 +232,7 @@ export function toIcsEvent(event: CalendarEvent, origin: string): IcsEvent {
   const page = `${origin}${event.path}`;
   const description = eventDescription(event, origin);
   return {
+    // An id for good, not an address: with another domain, subscribers would see each event twice.
     uid: `${event.id}@nwflorida.us`,
     start: { date: event.date, time: event.start },
     end: event.start === undefined ? undefined : event.end,

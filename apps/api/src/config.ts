@@ -15,7 +15,7 @@
 //   PICTURE_STORE_ADDRESS   where the picture store answers, http:// with a host
 //                        and a port (the mesh adds mTLS); none by default: the
 //                        site then shows no picture and takes none.
-//   LINK_ORIGIN  https://nwflorida.us  what a PDF copy's links point to
+//   LINK_ORIGIN  https://nwflmensa.us  what a PDF copy's links point to
 //                        (src/pdf/link-annots.ts linkOrigin); a bad one, or
 //                        localhost in production, stops the server and the
 //                        worker here at boot (LINKS L3 fix 1, N5).

@@ -15,7 +15,7 @@ import { APP, APP_PW, WORKER, WORKER_PW, dropDatabase, freshDatabase, live, migr
 
 const LOADER = 'system:issue-loader';
 const OFFICER = { sub: 'sub-officer', groups: ['nwfl-members', 'nwfl-officers'] };
-const ORIGIN = 'https://nwflorida.us';
+const ORIGIN = 'https://nwflmensa.us';
 const HOME = '12 Marrowby Lane, Teskel, FL 00001';
 const PHONE = '850-555-0199';
 const sha = (bytes: Uint8Array | string): Buffer => createHash('sha256').update(bytes).digest();

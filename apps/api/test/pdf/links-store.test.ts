@@ -14,7 +14,7 @@ import { APP, APP_PW, MIGRATOR, MIGRATOR_PW, WORKER, WORKER_PW, dbMoment, dropDa
 
 const LOADER = 'system:issue-loader';
 const OFFICER = { sub: 'sub-officer', groups: ['nwfl-members', 'nwfl-officers'] };
-const ORIGIN = 'https://nwflorida.us';
+const ORIGIN = 'https://nwflmensa.us';
 const sha = (bytes: Uint8Array | string): Buffer => createHash('sha256').update(bytes).digest();
 const id = (c: string): string => c.repeat(26);
 
@@ -106,7 +106,7 @@ describe.skipIf(!live)('LINKS L3: links in the inputs, the kept ids and the boot
       const urls = { [id('a')]: 'https://site.example/a', [id('b')]: 'https://site.example/b', [id('c')]: 'mailto:games~@mail.example' };
       expect(inputs.hash.equals(inputHash(sha(Buffer.from(`%PDF-1.7\n% issue ${serial}\n%%EOF\n`, 'latin1')), inputs.request, ENGINE_VERSION, urls))).toBe(true);
       // The same file under another origin is another copy.
-      const other = await inputsFor(app, f, 'public', undefined, 'https://nwflmensa.us');
+      const other = await inputsFor(app, f, 'public', undefined, 'https://site.example');
       expect(other?.kind === 'copy' && !other.hash.equals(inputs.hash)).toBe(true);
     });
 
@@ -229,7 +229,7 @@ describe.skipIf(!live)('LINKS L3: links in the inputs, the kept ids and the boot
       await drain(worker, { redact: keepAll, origin: ORIGIN });
       // A new origin changes every key: every file with a copy is queued.
       const all = (await root.query<{ file_id: string }>(`SELECT file_id FROM pdf_original ORDER BY file_id`)).rows.map((row) => row.file_id);
-      expect((await sweepCopies(worker, { origin: 'https://nwflmensa.us' })).sort()).toEqual(all);
+      expect((await sweepCopies(worker, { origin: 'https://site.example' })).sort()).toEqual(all);
       await drain(worker, { redact: keepAll, origin: ORIGIN });
     });
 
@@ -305,7 +305,7 @@ describe.skipIf(!live)('LINKS L3: links in the inputs, the kept ids and the boot
       expect(row.inputs['origin']).toBe(ORIGIN);
       const at = new Date(row.current_from.getTime() + 1);
       expect(await ledgerAsOf(app, 'stored_file', f, 'public', at, { origin: ORIGIN })).toMatchObject({ matches: true, detail: '' });
-      expect(await ledgerAsOf(app, 'stored_file', f, 'public', at, { origin: 'https://nwflmensa.us' })).toMatchObject({ matches: false, detail: 'the link origin changed since this row: its inputs cannot be rebuilt to compare' });
+      expect(await ledgerAsOf(app, 'stored_file', f, 'public', at, { origin: 'https://site.example' })).toMatchObject({ matches: false, detail: 'the link origin changed since this row: its inputs cannot be rebuilt to compare' });
       expect(await ledgerAsOf(app, 'stored_file', f, 'public', at, { origin: ORIGIN, engine: 'pdfium-0+other' })).toMatchObject({ matches: false, detail: 'the engine changed since this row: its inputs cannot be rebuilt to compare' });
       // With the same engine and origin, history that no longer gives the row's inputs is a mismatch: here a link's status rows
       // are taken out by hand, past the append-only guard, so the link reads as never active.
@@ -437,7 +437,7 @@ describe.skipIf(!live)('LINKS L3: links in the inputs, the kept ids and the boot
       const at = new Date(row.current_from.getTime() + 1);
       // The copy is kept (0021), and the row's inputs rebuild to its own key: it verifies, under any origin now.
       expect(await ledgerAsOf(app, 'stored_file', f, 'public', at, { origin: ORIGIN })).toMatchObject({ matches: true, detail: '', rerender: sha(old) });
-      expect(await ledgerAsOf(app, 'stored_file', f, 'public', at, { origin: 'https://nwflmensa.us' })).toMatchObject({ matches: true, detail: '' });
+      expect(await ledgerAsOf(app, 'stored_file', f, 'public', at, { origin: 'https://site.example' })).toMatchObject({ matches: true, detail: '' });
       // A copy no longer kept is made again only by the engine that made it, with no links.
       await dropCopy(f, v1.toString('hex'));
       await owner.query(LEGACY_GRANT);
