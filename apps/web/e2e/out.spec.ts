@@ -359,6 +359,7 @@ test.describe('the choice in the Aa panel', () => {
         await expect(choice(page).getByRole('button', { name: `${LABELS[1]} Chosen`, exact: true })).toBeVisible();
         expect((await context.cookies()).find((c) => c.name === LINKS_COOKIE)).toMatchObject({ value: 'countdown', path: '/', secure: true, httpOnly: true, sameSite: 'Lax' });
         await choice(page).getByRole('button', { name: LABELS[2], exact: true }).click();
+        await expect(choice(page).getByRole('button', { name: `${LABELS[2]} Chosen`, exact: true })).toBeVisible();
         expect((await context.cookies()).find((c) => c.name === LINKS_COOKIE)?.value).toBe('direct');
         // A press here keeps the size and theme.
         await expect(page.locator('html')).toHaveAttribute('data-size', '100');
