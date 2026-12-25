@@ -7,12 +7,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { createSiteServer } from '../../server/siteServer.mjs';
 import type { FileRead, Reader } from './api/client';
 import { ApiBusy, ApiUnavailable } from './api/client';
-import { NOT_READY_TEXT, serveFile } from './files';
-import { pdfBytesHeld } from './pdf-answer';
+import { NOT_READY_TEXT, askerOf, forgetVisitors, serveFile } from './files';
+import { sharedFiles } from './shared-files';
 
 const FILE = '3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7';
 const body = (text: string) => new Blob([text]).stream() as ReadableStream<Uint8Array>;
-const live = (read: (id: string, as?: Reader) => Promise<FileRead>) => ({ file: read });
+/** The API as an older one answers, which names no copies (shared-files.test.ts has the one that does): each reader has their own. */
+const live = (read: (id: string, as?: Reader) => Promise<FileRead>) => ({ file: read, fileHead: () => Promise.resolve({ kind: 'unnamed' as const }) });
 
 describe('serveFile', () => {
   it('streams a PDF inline, under a safe name, with its length', async () => {
@@ -231,6 +232,7 @@ describe('serveFile and how busy the site is', () => {
   });
 
   it('says to try again in a minute when the API or the site has no room for another file', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const held: Response[] = [];
     let full: Response | undefined;
     for (let n = 0; n < 20 && !full; n++) {
@@ -238,7 +240,7 @@ describe('serveFile and how busy the site is', () => {
       if (got.status === 200) held.push(got);
       else full = got;
     }
-    expect(held.length).toBeGreaterThanOrEqual(3);
+    expect(held).toHaveLength(2);
     for (const res of [full, await serveFile(live(() => Promise.reject(new ApiBusy('ReadFile'))), FILE)]) {
       expect(res?.status).toBe(503);
       expect(res?.headers.get('retry-after')).toBe('30');
@@ -249,28 +251,60 @@ describe('serveFile and how busy the site is', () => {
     expect((await serveFile(live(async () => from(10).read), FILE)).status).toBe(200);
   });
 
-  it('counts the memory of someone signed in, their token sent or not, apart from the signed-out readers\' share', async () => {
-    const cases: Array<[Parameters<typeof serveFile>[2], Parameters<typeof serveFile>[3], number]> = [
-      [undefined, undefined, 5000],
-      [undefined, { signedIn: false }, 5000],
-      [{ bearer: 'member.token' }, undefined, 0],
-      [{ bearer: 'member.token' }, { signedIn: true }, 0],
-      [undefined, { signedIn: true }, 0],
-    ];
-    for (const [as, options, signedOut] of cases) {
-      const before = pdfBytesHeld();
-      const res = await serveFile(live(async () => from(5000).read), FILE, as, options);
-      const now = pdfBytesHeld();
-      expect([now.all - before.all, now.signedOut - before.signedOut], JSON.stringify([as, options])).toEqual([5000, signedOut]);
-      await res.body!.cancel();
-    }
+  it('counts someone signed in by who they are, their token sent or not, and a visitor by their address', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    forgetVisitors();
+    expect(askerOf('sample-subject')).toEqual({ who: 'person sample-subject', signedIn: true });
+    expect(askerOf('sample-subject', '192.0.2.1')).toEqual({ who: 'person sample-subject', signedIn: true });
+    expect(askerOf(undefined, '192.0.2.1')).toEqual({ who: 'address 192.0.2.1', signedIn: false, shareless: false });
+    const own = async (options: Parameters<typeof serveFile>[3], count: number) => {
+      const answers = await Promise.all(Array.from({ length: count }, () => serveFile(live(async () => from(9_000_000).read), FILE, undefined, options)));
+      const given = answers.filter((res) => res.status === 200).length;
+      for (const res of answers) await res.body!.cancel();
+      return given;
+    };
+    // Two each: here every reader's file is a copy of its own.
+    expect(await own({ person: 'sample-subject' }, 5)).toBe(2);
+    expect(await own({ visitor: '192.0.2.1' }, 6)).toBe(2);
+    expect(await own({ person: 'other-subject' }, 1)).toBe(1);
+  });
+
+  it('gives visitors no share by address while no request has named one, and says so once', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    log.mockClear();
+    forgetVisitors();
+    for (let n = 0; n < 30; n++) expect(askerOf(undefined)).toEqual({ who: 'address unnamed', signedIn: false, shareless: true });
+    expect(log.mock.calls.map(([line]) => (JSON.parse(String(line)) as { level: string; msg: string }).msg)).toEqual(['no request has named its visitor: files are shared out without a share for each address']);
+    // One named visitor, or one named request of somebody signed in, is enough: from then on the unnamed share one share.
+    askerOf('sample-subject', '192.0.2.1');
+    expect(askerOf(undefined)).toEqual({ who: 'address unnamed', signedIn: false, shareless: false });
+  });
+
+  it('takes a reader who leaves out of the line at once', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const { end } = sharedFiles.fill();
+    const named = { kind: 'pdf', filename: 'x.pdf', size: 5, sha256: 'ab'.repeat(32), audience: 'public', token: false } as const;
+    const server = createSiteServer(async (_req, res) => {
+      const given = await serveFile({ file: () => Promise.reject(new Error('nothing is read')), fileHead: () => Promise.resolve(named) }, FILE);
+      await writeResponse(given, res);
+    });
+    await once(server.listen(0, '127.0.0.1'), 'listening');
+    const socket = net.connect((server.address() as net.AddressInfo).port, '127.0.0.1');
+    socket.write(`GET /documents/${FILE}.pdf HTTP/1.1\r\nHost: localhost\r\n\r\n`);
+    await vi.waitFor(() => expect(sharedFiles.held().waiting).toBe(1));
+    socket.destroy();
+    await vi.waitFor(() => expect(sharedFiles.held().waiting).toBe(0));
+    end();
+    await new Promise((r) => server.close(r));
   });
 
   it('is unavailable, with none of the file sent, when the API breaks off partway', async () => {
+    const before = sharedFiles.held();
     const breaks = (error: Error) => live(async () => ({ kind: 'pdf', filename: 'x.pdf', size: 9, body: new ReadableStream({ pull: (c) => c.error(error) }) }));
     const res = await serveFile(breaks(new ApiUnavailable('ReadFile')), FILE);
     expect(res.status).toBe(503);
     expect(await res.text()).toContain('temporarily unavailable');
     await expect(serveFile(breaks(new TypeError('bug')), FILE)).rejects.toThrow('bug');
+    expect(sharedFiles.held()).toEqual(before);
   });
 });

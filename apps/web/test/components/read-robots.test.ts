@@ -7,7 +7,7 @@ import Read from '../../src/pages/read/[id].astro';
 
 const file = vi.hoisted(() => ({ name: '' }));
 vi.mock('../../src/data', () => ({
-  liveData: () => ({ file: (): Promise<FileRead> => Promise.resolve(file.name === '' ? { kind: 'not_found' } : { kind: 'pdf', filename: file.name, size: 1, body: new Blob(['x']).stream() as ReadableStream<Uint8Array> }) }),
+  liveData: () => ({ fileHead: () => Promise.resolve({ kind: 'unnamed' }), file: (): Promise<FileRead> => Promise.resolve(file.name === '' ? { kind: 'not_found' } : { kind: 'pdf', filename: file.name, size: 1, body: new Blob(['x']).stream() as ReadableStream<Uint8Array> }) }),
 }));
 
 const ID = 'f0000000-0000-4000-8000-000000000010';

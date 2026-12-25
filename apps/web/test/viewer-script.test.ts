@@ -201,6 +201,10 @@ describe('sameOriginPath', () => {
 
 describe('wireViewer', () => {
   let win: FakeWin;
+  /** The page being opened, for a test that looks before it is open. */
+  let latest: { root: FakeEl; opened: unknown[] } | undefined;
+  const current = () => latest!;
+  const partsOf = (root: FakeEl) => (name: string) => root.querySelector(`[data-viewer-${name}]`) as FakeEl;
   beforeEach(() => {
     win = new FakeWin();
     FakeObserver.last = undefined;
@@ -209,6 +213,7 @@ describe('wireViewer', () => {
   async function open(options: Parameters<typeof fakePdfjs>[0] = {}, page: Parameters<typeof viewerPage>[0] = {}) {
     const fake = fakePdfjs(options);
     const view = viewerPage(page);
+    latest = { root: view.root, opened: fake.opened };
     const viewer = await wireViewer(view.doc, win, fake.pdfjs);
     const pages = view.parts['pages']!.children;
     return { ...fake, ...view, viewer, pages, io: FakeObserver.last! };
@@ -774,6 +779,57 @@ describe('wireViewer', () => {
   it('bounds each image pdf.js decodes, so one huge picture cannot exhaust a phone, yet a 600 dpi Letter scan still shows', () => {
     expect(MAX_IMAGE_PIXELS).toBe(40_000_000);
     expect(5100 * 6600).toBeLessThan(MAX_IMAGE_PIXELS);
+  });
+
+  it('says that many people are reading when the site is busy, points to no other way to the same file, and tries again when asked', async () => {
+    const opening = open({ statuses: [503, 503] });
+    await flush();
+    const { root, opened } = current();
+    const parts = partsOf(root);
+    expect(parts('status').textContent).toBe('Many people are reading right now. Please try again in a minute.');
+    expect(parts('status').textContent).not.toMatch(/Download|another app/);
+    expect(parts('again').hidden).toBe(false);
+    expect(win.heads).toEqual([['/documents/3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7.pdf', { method: 'HEAD' }]]);
+    expect(parts('again').focused).toBe(false);
+    // Still busy: it says so again, and the button they pressed has the focus back.
+    parts('again').click();
+    expect(parts('status').textContent).toBe(OPENING);
+    expect(parts('again').hidden).toBe(true);
+    await flush();
+    expect(parts('again').hidden).toBe(false);
+    expect(parts('again').focused).toBe(true);
+    parts('again').click();
+    const { viewer, pages } = await opening;
+    expect(viewer).toBeDefined();
+    expect(pages).toHaveLength(3);
+    expect(opened).toHaveLength(3);
+    expect(parts('again').hidden).toBe(true);
+  });
+
+  it.each([503, 'offline'] as const)('does not say so when the file itself is not to be had just now (HEAD: %s), and offers to try again', async (head) => {
+    win.headStatus = head;
+    void open({ statuses: [503] });
+    await flush();
+    const parts = partsOf(current().root);
+    expect(parts('status').textContent).toBe('The issue could not be opened just now. Please try again in a minute.');
+    expect(parts('again').hidden).toBe(false);
+  });
+
+  it('offers to try again too when too much was asked for from one connection (429)', async () => {
+    win.headStatus = 429;
+    void open({ statuses: [429] });
+    await flush();
+    const parts = partsOf(current().root);
+    expect(parts('status').textContent).toBe('The issue could not be opened just now. Please try again in a minute.');
+    expect(parts('again').hidden).toBe(false);
+  });
+
+  it.each([404, 500])('offers no second try for anything else (%i)', async (status) => {
+    const { parts, viewer } = await open({ statuses: [status] });
+    expect(viewer).toBeUndefined();
+    expect(parts['status']!.textContent).toBe(FAILED);
+    expect(parts['again']!.hidden).toBe(true);
+    expect(win.heads).toEqual([]);
   });
 
   it('says so in plain words, and offers the other ways, when the PDF cannot be opened', async () => {
