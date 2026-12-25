@@ -241,6 +241,32 @@ describe.skipIf(!live)('approved links, through the loader and the links command
       for (let run = 0; run < 2; run++) expect(await command(runAttach, none)).toMatchObject({ code: 0, line: expect.stringMatching(/^unchanged: .*\(0 links\).*\(0 links\), left out: old site 1$/) as unknown });
     });
 
+    it('are still part of the approval: a list that differs only in them is another list for a file that has links', async () => {
+      const loaded = await issue('2012-12');
+      await applyBundle(api.pool, parseBundle(await issueJson(loaded)));
+      const members: IssueLinks['members'] = [];
+      expect((await applyLinksBundle(api.pool, linksFor(loaded, { links: { public: [old(215), webLink(216)], members } }))).status).toBe('attached');
+      for (const list of [[old(217), webLink(216)], [webLink(216)], [old(215), old(217), webLink(216)]]) {
+        await expect(applyLinksBundle(api.pool, linksFor(loaded, { links: { public: list, members } }))).rejects.toThrow(/^pensa-mensa-2012-12 already has other links: a file's links are attached once$/);
+      }
+    });
+
+    it('say "already has other links" too when a file has nothing but one of them, attached earlier', async () => {
+      const loaded = await issue('2012-10');
+      const { publicFileId } = await applyBundle(api.pool, parseBundle(await issueJson(loaded)));
+      await attachLinks(api.pool, { fileId: publicFileId, links: [old(218)], reference: 'LINKS', linksSha256: 'a'.repeat(64), sub: LOADER });
+      await expect(applyLinksBundle(api.pool, linksFor(loaded, { links: { public: [webLink(219)], members: [] } }))).rejects.toThrow(/^pensa-mensa-2012-10 already has other links: a file's links are attached once$/);
+      expect((await applyLinksBundle(api.pool, linksFor(loaded, { links: { public: [old(220)], members: [] } }))).status).toBe('unchanged');
+    });
+
+    it('count in the place a refusal names: the one in the list as approved', async () => {
+      const next = await issue('2012-08');
+      const links = { public: [old(221), webLink(222), webLink(223, 'https://example.org/q.brask@example.org')], members: [] };
+      await expect(applyBundle(api.pool, parseBundle(await issueJson({ ...next, links })))).rejects.toThrow(/^links\.public\[2\]: its target holds a passage/);
+      await applyBundle(api.pool, parseBundle(await issueJson(next)));
+      await expect(applyLinksBundle(api.pool, linksFor(next, { links }))).rejects.toThrow(/^links\.public\[2\]: its target holds a passage/);
+    });
+
     it('are left out of the comparison too, when an earlier load attached one', async () => {
       const next = await issue('2013-02');
       const links = { public: [old(212), webLink(213)], members: [] };

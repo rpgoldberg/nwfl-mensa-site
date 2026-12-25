@@ -180,11 +180,11 @@ export function hostOf(link: Pick<Link, 'url' | 'kind'>): string {
 
 const leadsToOldSite = (link: Link): boolean => isOldSite({ kind: link.kind, host: hostOf(link) });
 
-/** The links a loader takes over, and those to the group's earlier site, which it leaves out; no leftOut when there is none. */
-export function withoutOldSite(links: IssueLinks): { links: IssueLinks; leftOut?: IssueLinks } {
+/** The links a loader takes over, and those to the group's earlier site, which it leaves out; no leftOut, and no whole list as approved (listed), when there is none. */
+export function withoutOldSite(links: IssueLinks): { links: IssueLinks; leftOut?: IssueLinks; listed?: IssueLinks } {
   const pick = (old: boolean): IssueLinks => ({ public: links.public.filter((link) => leadsToOldSite(link) === old), members: links.members.filter((link) => leadsToOldSite(link) === old) });
   const leftOut = pick(true);
-  return { links: pick(false), ...(hasLinks(leftOut) ? { leftOut } : {}) };
+  return { links: pick(false), ...(hasLinks(leftOut) ? { leftOut, listed: links } : {}) };
 }
 
 /** What a loader's one line says of the links it left out: how many, never which. */
@@ -314,11 +314,16 @@ export function targetHolds(url: string, quotes: readonly string[]): boolean {
   });
 }
 
+/** Refuses the first link that is `bad`, by its place in the list as approved (`listed`, when links were left out): never its URL. */
+export function refuseLink(links: IssueLinks, file: keyof IssueLinks, bad: (link: Link) => boolean, why: string, listed: IssueLinks = links): void {
+  const found = links[file].find(bad);
+  if (found !== undefined) throw new LoadError(`links.${file}[${listed[file].indexOf(found)}]: ${why}`);
+}
+
 /** Refuses the first link whose URL holds one of the quotes, by its place: never its URL or the quote. */
-export function refuseWithheldTargets(links: IssueLinks, quotes: readonly string[], where = 'links'): void {
+export function refuseWithheldTargets(links: IssueLinks, quotes: readonly string[], listed: IssueLinks = links): void {
   for (const file of LINK_FILES) {
-    const at = links[file].findIndex((link) => targetHolds(link.url, quotes));
-    if (at >= 0) throw new LoadError(`${where}.${file}[${at}]: its target holds a passage the public policy withholds`);
+    refuseLink(links, file, (link) => targetHolds(link.url, quotes), 'its target holds a passage the public policy withholds', listed);
   }
 }
 

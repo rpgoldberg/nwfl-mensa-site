@@ -44,6 +44,8 @@ export interface LinksBundle {
   links: IssueLinks;
   /** The approved links to the group's earlier site, which are not attached; only when there are some. */
   leftOut?: IssueLinks;
+  /** The whole list as approved, when some were left out: a refusal names a link by its place in it. */
+  listed?: IssueLinks;
   approval: { reference: string; linksSha256: string; publicInputHash: string };
 }
 
@@ -97,7 +99,7 @@ export function applyLinksBundle(db: Db, bundle: LinksBundle): Promise<AttachRes
     }
     const files = await approvedFiles(client, existing.live_version_id as string, bundle.sha256, `${slug}'s files are not the bundle's`);
     const ids = { public: files.public.id, members: files.members.id };
-    refuseWithheldTargets(bundle.links, await withheldQuotes(client, existing.id));
+    refuseWithheldTargets(bundle.links, await withheldQuotes(client, existing.id), bundle.listed);
     const result = (status: AttachResult['status']): AttachResult => ({
       status,
       itemId: existing.id,
@@ -107,17 +109,20 @@ export function applyLinksBundle(db: Db, bundle: LinksBundle): Promise<AttachRes
     });
 
     const stored = await storedLinks(client, ids);
+    const other = new LoadError(`${slug} already has other links: a file's links are attached once`);
     if (hasLinks(stored.links)) {
       const same =
         linksSha256(bundle.sha256, stored.links) === linksSha256(bundle.sha256, bundle.links) &&
         stored.approvals.length === 1 &&
         stored.approvals[0]?.reference === bundle.approval.reference &&
         stored.approvals[0].linksSha256 === bundle.approval.linksSha256;
-      if (!same) throw new LoadError(`${slug} already has other links: a file's links are attached once`);
+      if (!same) throw other;
       return result('unchanged');
     }
     // Every link was left out: there is nothing to attach.
     if (!hasLinks(bundle.links)) return result('unchanged');
+    // Only links to the earlier site are stored, which storedLinks leaves out: the database would refuse more.
+    if (stored.approvals.length > 0) throw other;
     for (const audience of LINK_FILES) {
       if (bundle.links[audience].length > 0) {
         await attachLinks(client, { fileId: ids[audience], links: bundle.links[audience], reference: bundle.approval.reference, linksSha256: bundle.approval.linksSha256, sub: LOADER });

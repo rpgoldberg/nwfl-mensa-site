@@ -463,6 +463,9 @@ describe.skipIf(!live)("replacing a loaded issue's files", () => {
       const at = await issue({ before: linked(first) });
       await api.pool.query(`SELECT pdf_link_disable($1, 'parked', 'svc-nwfl-linkcheck', NULL)`, [first.public[1]!.id]);
       await refused({ ...at.after, ...linked(links()) }, /links\.public\[1\]: this link was turned off/);
+      // By its place in the list as approved: a link left out before it counts.
+      const more = links();
+      await refused({ ...at.after, ...linked({ ...more, public: [webLink(++n, 'https://www.nwflorida.us/games'), ...more.public] }) }, /links\.public\[2\]: this link was turned off/);
       const next = links();
       const fresh = { ...next, public: next.public.slice(0, 1) };
       const result = await apply({ ...at.after, ...linked(fresh) });
