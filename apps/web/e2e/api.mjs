@@ -341,12 +341,14 @@ const DOCUMENTS = NEWSLETTER.map((d) =>
 /**
  * Older issues, as in e2e/stand-in.ts (OLDER): given only to a read that names years (/news/<year>), so
  * the pages the other specs count keep their four. 2010: one-month issues, extras, a month with extras alone, and an
- * issue and an extra for members only; no January or July. As the real API, it tells the public nothing of those two.
+ * issue and an extra for members only; no January or July. 2009: one issue, for members only. As the real API, it tells
+ * the public nothing of those for members only.
  */
 const OLDER = [
   ...[['February', '14/2'], ['April', ''], ['May', '14/5'], ['June', '14/6'], ['August', '14/8'], ['October', '14/10'], ['December', '14/12']].map(([month = '', number = ''], n) => ({ title: `Pensa Mensa, ${month} 2010`, number, n, forMembers: false })),
   { title: 'Pensa Mensa, March 2010', number: '14/3', n: 20, forMembers: true },
   { title: 'Pensa Mensa, March 2010: Flyer', number: '', n: 21, forMembers: true },
+  { title: 'Pensa Mensa, March 2009', number: '13/3', n: 24, forMembers: true },
   { title: 'Pensa Mensa, December 2010: Party notice', number: '', n: 22, forMembers: false },
   { title: 'Pensa Mensa, September 2010: Calendar', number: '', n: 23, forMembers: false },
 ].map(({ title, number, n, forMembers }) => {

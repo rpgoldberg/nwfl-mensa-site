@@ -97,7 +97,7 @@ const ARCHIVE: Made[] = [
   { period: '2026-10', months: 2, volume: 30, number: 5, loaded: 0 },
   { period: '2026-08', months: 2, volume: 30, number: 4, loaded: 1 },
   ...Array.from({ length: 200 }, (_unused, n): Made => ({ period: `${2009 + Math.floor((n + 2) / 12)}-${String(((n + 2) % 12) + 1).padStart(2, '0')}`, months: 1, volume: 13, loaded: 2 + ((n * 37) % 200) })).filter(
-    (i) => !['2010-01', '2010-07', '2011-09', '2012-06', '2016-08', '2017-01', '2019-06', '2019-07'].includes(i.period),
+    (i) => !['2019-06', '2019-07'].includes(i.period),
   ),
 ];
 const flyer = (period: string, more: Partial<Made> = {}): Made => ({ period, months: 1, extra: { kind: 'flyer' }, loaded: 999, ...more });
@@ -271,8 +271,8 @@ describe('an issue whose title was changed after it was loaded', () => {
 describe('a changed title that names two other months', () => {
   it('says nothing of how many months the issue covers: the gap after it stays', async () => {
     site.reader = MEMBER;
-    made = [{ period: '2009-12', months: 1, loaded: 1, retitled: 'Pensa Mensa, March-April 2015' }];
-    expect(lines((await year(2010)).main)).toEqual(['July 2010', 'January 2010']);
+    made = [{ period: '2008-12', months: 1, loaded: 1, retitled: 'Pensa Mensa, March-April 2015' }];
+    expect(lines((await year(2009)).main)).toEqual(['February 2009', 'January 2009']);
   });
 });
 
@@ -290,8 +290,10 @@ describe('the address a search result has for an issue or an extra', () => {
 });
 
 describe('missing issues', () => {
-  it.each([[2010, '2009-12'], [2017, '2016-12']] as const)('January %i is not named missing where the issue of the December before is of January too', async (y, period) => {
+  it('a January is not named missing where the issue of the December before is of January too', async () => {
+    const [y, period] = [2009, '2008-12'];
     site.reader = MEMBER;
+    made.push({ period, months: 1, loaded: 5 });
     const gaps = async () => [...(await year(y)).main.matchAll(/<li class="issue-line missing"[\s\S]*?<\/li>/g)].map((m) => words(m[0]).slice(0, 12));
     expect(await gaps()).toContain(`January ${y}`);
     made = made.map((i) => (i.period === period ? { ...i, months: 2 } : i));
@@ -309,17 +311,17 @@ describe('missing issues', () => {
       const { main } = await year(y);
       return [...main.matchAll(/<li class="issue-line missing"[\s\S]*?<\/li>/g)].map((m) => words(m[0]).replace('Editor .', 'Editor.'));
     };
-    expect(await rows(2010)).toEqual([`July 2010 ${NO_COPY}`, `January 2010 ${NO_COPY}`]);
-    const { main } = await year(2010);
+    expect(await rows(2009)).toEqual([`February 2009 ${NO_COPY}`, `January 2009 ${NO_COPY}`]);
+    const { main } = await year(2009);
     expect(main).not.toContain('class="not-all"');
     // The Editor is a link in each, as below the public's list.
     expect(main.match(/please tell <a href="\/officers">the Editor<\/a>\./g)).toHaveLength(2);
-    made.push({ period: '2010-07', months: 1, loaded: 5 });
-    expect(await rows(2010)).toEqual([`January 2010 ${NO_COPY}`]);
+    made.push({ period: '2009-02', months: 1, loaded: 5 });
+    expect(await rows(2009)).toEqual([`January 2009 ${NO_COPY}`]);
   });
 
   it('are not named to the public: every page says the same of what is not there', async () => {
-    for (const y of [2006, 2010, 2015, 2026]) {
+    for (const y of [2006, 2009, 2015, 2026]) {
       const { main } = await year(y);
       expect(words(main).replace('Editor .', 'Editor.'), String(y)).toContain(NOT_ALL);
       expect(main).not.toContain('No copy known');
@@ -346,7 +348,7 @@ describe('an issue for members only', () => {
 
   it.each([
     ['a month among others', '2015-03', 2015],
-    ['a month in the list of missing issues', '2010-01', 2010],
+    ['a month in the list of missing issues', '2009-01', 2009],
     ['the only issue of its year', '2007-03', 2007],
     ['the newest issue of all', '2026-12', 2026],
   ])('leaves every page the public sees byte for byte as with no issue there: %s', async (_label, period, y) => {
