@@ -19,7 +19,7 @@ export const CANONICAL_HOST = 'nwflmensa.us';
  */
 export const isCanonicalHost = (host) => host?.toLowerCase() === CANONICAL_HOST;
 
-/** The fallback with no SITE_ORIGIN profile: for addresses only. Sign-in needs SITE_ORIGIN itself (auth-config.mjs). */
+/** The fallback with no SITE_ORIGIN profile: for addresses only. In production sign-in needs SITE_ORIGIN itself (auth-config.mjs). */
 export const DEFAULT_SITE = `https://${CANONICAL_HOST}`;
 
 /**

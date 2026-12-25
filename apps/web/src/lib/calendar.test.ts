@@ -154,6 +154,10 @@ describe('toIcsEvent', () => {
     });
   });
 
+  it('keeps the id a subscriber already has, whatever address the site answers at', () => {
+    for (const at of ['https://nwflorida.us', 'https://nwflmensa.us', 'https://canary.nwflmensa.us', 'http://localhost:4321']) expect(toIcsEvent(event(), at).uid, at).toBe(`${SERIES}:2026-11-04@nwflorida.us`);
+  });
+
   it('maps each status, with its note', () => {
     expect(toIcsEvent(event({ status: 'tentative' }), origin).status).toBe('TENTATIVE');
     expect(toIcsEvent(event({ status: 'cancelled', statusNote: 'Happy Thanksgiving' }), origin)).toMatchObject({ status: 'CANCELLED', description: expect.stringMatching(/^Happy Thanksgiving\n/) });
