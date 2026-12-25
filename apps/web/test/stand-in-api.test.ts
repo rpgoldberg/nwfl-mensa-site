@@ -4,15 +4,18 @@
 // own editor client. Its seeds read as e2e/stand-in.ts says, and the officer-area RPCs it served before
 // answer as before.
 import { type ChildProcess, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createInterface } from 'node:readline';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WORKFLOW } from '../e2e/stand-in';
+import { ORIGINAL_ID } from '../e2e/synthetic-pdf.mjs';
 import { ApprovalRuleService } from '../src/gen/nwfl/mensa/v1/approval_pb.js';
 import { createClient } from '@connectrpc/connect';
 import { createGrpcTransport } from '@connectrpc/connect-node';
+import { grpcReads } from '../src/lib/api/client';
 import { NotAllowed, SignInAgain, grpcEditor } from '../src/lib/api/editor';
 import { editFormFor } from '../src/lib/editor/form';
 import { statusOf } from '../src/lib/editor/status';
@@ -96,6 +99,24 @@ describe('the stand-in API serves the publishing workflow', () => {
     expect(statusOf(published).label).toBe('Published');
     await expect(api.listWorkingItems({ bearer: await token(MEMBER) })).rejects.toBeInstanceOf(NotAllowed);
     await expect(api.listWorkingItems({ bearer: 'not.a-token' })).rejects.toBeInstanceOf(SignInAgain);
+  });
+
+  it('names the copy of a file it then sends, for each kind of reader, and none that does not exist', async () => {
+    const reads = grpcReads({ baseUrl: apiUrl, timeoutMs: 5000 }, () => {});
+    const audiences = new Set<string>();
+    for (const as of [undefined, { bearer: await token(MEMBER) }, { bearer: await token(OFFICER) }]) {
+      for (const id of ['f0000000-0000-4000-8000-000000000010', 'f1000000-0000-4000-8000-000000000010', ORIGINAL_ID]) {
+        const head = await reads.fileHead(id, as);
+        const file = await reads.readFile(id, as);
+        expect(head.kind).toBe(file.kind);
+        if (head.kind !== 'pdf' || file.kind !== 'pdf') continue;
+        const bytes = Buffer.concat(await Array.fromAsync(file.body));
+        expect(head).toEqual({ kind: 'pdf', filename: file.filename, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), audience: file.audience, token: as !== undefined });
+        audiences.add(head.audience);
+      }
+    }
+    expect([...audiences].sort()).toEqual(['members', 'officers', 'public']);
+    expect(await reads.fileHead('00000000-0000-4000-8000-0000000000ff')).toEqual({ kind: 'not_found' });
   });
 
   it('still answers the approval rule to an officer as before', async () => {

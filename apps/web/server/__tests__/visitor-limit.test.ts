@@ -394,6 +394,16 @@ describe('a file whose page counts its bytes itself (a PDF, src/lib/pdf-answer.t
     expect(await status(port, `/static/${2 * MB}`, B)).toBe(200);
   });
 
+  it('has its reader timed by the page: the time for a silent reader of any other large answer is not for it', async () => {
+    const port = await files({ stallMs: 200, slowest: 100 * MB, largeMs: 2500 });
+    const [pdf, other] = [await send(port, `/pdf/${2 * MB}`, A, { read: false }), await send(port, `/static/${2 * MB}`, B, { read: false })];
+    await new Promise((r) => setTimeout(r, 1200));
+    for (const { socket } of [pdf, other]) socket.resume();
+    await until(() => pdf.ended() !== '' && other.ended() !== '');
+    expect([pdf.ended(), pdf.bytes() > 2 * MB]).toEqual(['end', true]);
+    expect(other.ended()).toBe('ECONNRESET');
+  });
+
   it('counts for its visitor together with the others, until the reader has it all', async () => {
     const port = await files();
     const first = await send(port, `/pdf/${10 * MB}`, A, { read: false });

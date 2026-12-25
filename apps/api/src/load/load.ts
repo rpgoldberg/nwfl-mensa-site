@@ -134,7 +134,7 @@ import { cellKey, resolveAction } from '../redaction/policy.js';
 import { type Cut, NO_WORDS, type WordsRead, checkFiles, countCuts, cutsSha256, parseCuts, wordsOfOriginal } from './files.js';
 import { HEX64, LoadError, REFERENCE, type Stdin, known, matching, object, own, readBundleJson, wholeNumber } from './input.js';
 import { type Contract, type Issue, issueContract, parseIssue, parseOlderIssue } from './issue.js';
-import { type FileHashes, type IssueLinks, LINK_FILES, type Link, attachLinks, hostOf, leftOutInWords, linksSha256, parseLinks, refuseWithheldTargets, storedLinks, withheldQuotes, withoutOldSite } from './links.js';
+import { type FileHashes, type IssueLinks, LINK_FILES, type Link, attachLinks, hostOf, leftOutInWords, linksSha256, parseLinks, refuseLink, refuseWithheldTargets, storedLinks, withheldQuotes, withoutOldSite } from './links.js';
 
 export { LoadError, type Stdin, type StdinKind, stdinKind } from './input.js';
 export { type Issue, issueContract } from './issue.js';
@@ -196,6 +196,8 @@ export interface Bundle {
   links?: IssueLinks;
   /** The approved links to the group's earlier site, which are not taken over; only when there are some. */
   leftOut?: IssueLinks;
+  /** The whole list as approved, when some were left out: a refusal names a link by its place in it. */
+  listed?: IssueLinks;
 }
 
 export interface LoadResult {
@@ -564,7 +566,7 @@ export async function loadIssue(client: TxClient, bundle: Bundle, contract: Cont
   if (links !== undefined && bundle.pdfs.public !== undefined) {
     // The files the links hash names are the originals just stored (CONTRACT item 4), and no target holds a withheld quote (item 5).
     await approvedFiles(client, version.id, { public: hexSha256(bundle.pdfs.public), members: bundle.approval.membersSha256 }, `${contract.slug}'s files are not the bundle's`);
-    refuseWithheldTargets(links, await withheldQuotes(client, itemId));
+    refuseWithheldTargets(links, await withheldQuotes(client, itemId), bundle.listed);
     for (const audience of LINK_FILES) {
       if (links[audience].length > 0) {
         await attachLinks(client, { fileId: ids[audience], links: links[audience], reference: bundle.approval.reference, linksSha256: bundle.approval.linksSha256 as string, sub: LOADER });
@@ -610,7 +612,7 @@ async function anchoredIn(client: TxClient, itemId: string, fileId: string): Pro
 }
 
 /** Refuses a bundle that would lose a live file's approved links, or bring back a link that was turned off. */
-async function refuseLostLinks(client: TxClient, slug: string, files: { public: string; members: string }, links: IssueLinks | undefined): Promise<void> {
+async function refuseLostLinks(client: TxClient, slug: string, files: { public: string; members: string }, { links, listed }: Pick<Bundle, 'links' | 'listed'>): Promise<void> {
   const live = (await storedLinks(client, files)).links;
   const off = new Set(
     (
@@ -624,8 +626,7 @@ async function refuseLostLinks(client: TxClient, slug: string, files: { public: 
   for (const audience of LINK_FILES) {
     const next = links?.[audience] ?? [];
     if (live[audience].length > 0 && next.length === 0) throw new LoadError(`${slug}'s live ${audience} file has approved links and the bundle has none for it: they would be lost`);
-    const at = next.findIndex((link) => off.has(link.url));
-    if (at >= 0) throw new LoadError(`links.${audience}[${at}]: this link was turned off on the live issue`);
+    if (links !== undefined) refuseLink(links, audience, (link) => off.has(link.url), 'this link was turned off on the live issue', listed);
   }
 }
 
@@ -670,7 +671,7 @@ async function replaceIssue(client: TxClient, bundle: Bundle, named: Replaced, c
     throw new LoadError(`the bundle changes nothing of ${slug}: its files and marks are the ones it replaces`);
   }
   // An issue for members only has no links: they are approved for two files (links.ts).
-  if (old.public !== undefined) await refuseLostLinks(client, slug, { public: old.public.id, members: old.members.id }, bundle.links);
+  if (old.public !== undefined) await refuseLostLinks(client, slug, { public: old.public.id, members: old.members.id }, bundle);
 
   const result = await loadIssue(client, bundle, contract, words, {
     before: old.public === undefined ? new Set() : await anchoredIn(client, item.id, old.public.id),

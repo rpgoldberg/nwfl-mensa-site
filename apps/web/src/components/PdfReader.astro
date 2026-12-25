@@ -96,6 +96,7 @@ const pictures = picturesSorted(process.env) ? 'sort' : undefined;
   <p class="notice viewer-nojs" data-viewer-nojs>{NEEDS_SCRIPT}</p>
   <div class="viewer-body">
     <p class="viewer-status" role="status" data-viewer-status></p>
+    <button type="button" class="button viewer-again" data-viewer-again hidden>Try again</button>
     <div class="viewer-pages" data-viewer-pages tabindex="0" role="region" aria-label="Pages of the issue" hidden></div>
     {/* Zoomed wider than the frame on a computer: a copy of the pages' scrollbar kept at the foot of
         the window (the pages scroll sideways by it, Shift and the wheel, a trackpad, the arrow keys

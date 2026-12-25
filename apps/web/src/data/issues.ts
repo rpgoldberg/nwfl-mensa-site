@@ -97,18 +97,14 @@ const months = (from: string, to = from): MissingPeriod[] =>
 
 /**
  * The issues that were printed and that no copy is known of, proved by the numbers printed on the ones around them. One
- * leaves the list by itself once an issue for it is there (entriesOf). The months of Number 3 of 2023 are not known.
+ * leaves the list by itself once an issue for it is there (entriesOf).
  */
 export const MISSING: readonly MissingPeriod[] = [
-  ...months('2007-08', '2008-07'),
-  ...months('2008-10', '2009-02'),
-  ...months('2010-01'),
-  ...months('2010-07'),
-  ...months('2011-09'),
-  ...months('2012-06'),
-  ...months('2016-08'),
-  ...months('2017-01'),
-  { period: '2023-03', until: '2023-05', label: 'Volume 27, Number 3 (spring 2023)' },
+  ...months('2007-08', '2007-11'),
+  ...months('2008-03'),
+  ...months('2008-05', '2008-07'),
+  ...months('2008-11', '2009-02'),
+  { period: '2023-04', until: '2023-05', label: 'April-May 2023 (Volume 27, Number 3)' },
 ];
 
 /** "Flyer 2" as "-flyer-2", in the id of the extra's own line. */

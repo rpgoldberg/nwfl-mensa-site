@@ -637,3 +637,33 @@ test.describe('/news leads to the reader', () => {
     await expect(drawn(page, 1)).toHaveCount(1);
   });
 });
+
+test.describe('while many people are reading', () => {
+  test('the reader says so in plain words, points to nothing that would say the same, and opens the issue on "Try again"', async ({ page }) => {
+    let busy = 2;
+    // The site's own answers, as src/lib/files.ts gives them: the headers alone need no place.
+    await page.route(`**/documents/${PUBLIC_ID}.pdf`, (route) =>
+      route.request().method() === 'GET' && busy-- > 0 ? route.fulfill({ status: 503, contentType: 'text/html; charset=utf-8', headers: { 'Retry-After': '30' }, body: '<p>busy</p>' }) : route.continue(),
+    );
+    await page.goto(read(PUBLIC_ID));
+    const status = page.locator('[data-viewer-status]');
+    const again = page.getByRole('button', { name: 'Try again' });
+    await expect(status).toHaveText('Many people are reading right now. Please try again in a minute.');
+    await expect(again).toBeVisible();
+    const box = (await again.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    expect(await axe(page)).toEqual([]);
+    await again.scrollIntoViewIfNeeded();
+    await test.info().attach('busy', { body: await page.screenshot(), contentType: 'image/png' });
+    // By the keyboard, and still busy: the words are there again, and so is the focus.
+    await again.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => busy).toBe(0);
+    await expect(again).toBeFocused();
+    await expect(status).toHaveText('Many people are reading right now. Please try again in a minute.');
+    await page.keyboard.press('Enter');
+    await expect(drawn(page, 1)).toBeVisible();
+    await expect.poll(() => inked(drawn(page, 1))).toBe(true);
+    await expect(again).toBeHidden();
+  });
+});

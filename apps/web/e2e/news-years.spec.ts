@@ -59,9 +59,13 @@ test('a member has every issue, those for members only marked so, and the period
   const line = page.locator('#issue-2010-03');
   await expect(line.getByText("Members only, please don't forward")).toHaveCount(2);
   await expect(line.getByRole('link', { name: OLDER.membersOnly, exact: true })).toHaveAttribute('href', /^\/read\/f1000000-/);
-  await expect(page.locator('.issue-line.missing')).toHaveText([new RegExp(`July 2010\\s*${NO_COPY}`), new RegExp(`January 2010\\s*${NO_COPY}`)]);
-  for (const sentence of [NOT_ALL, MORE_INSIDE, PUBLIC_COPY]) await expect(page.getByRole('main')).not.toContainText(sentence);
-  expect(await axe(page)).toEqual([]);
+  // The year before has one issue, for members only, and two months that are periods with no known copy.
+  for (const [path, missing] of [[PATH, []], [`/news/${OLDER.year - 1}`, ['February 2009', 'January 2009']]] as const) {
+    await page.goto(path);
+    await expect(page.locator('.issue-line.missing')).toHaveText(missing.map((month) => new RegExp(`${month}\\s*${NO_COPY}`)));
+    for (const sentence of [NOT_ALL, MORE_INSIDE, PUBLIC_COPY]) await expect(page.getByRole('main')).not.toContainText(sentence);
+    expect(await axe(page), path).toEqual([]);
+  }
 });
 
 test('a year that is none is "Page not found"', async ({ page }) => {

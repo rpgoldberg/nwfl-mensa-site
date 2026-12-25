@@ -78,6 +78,7 @@ function reads(over: Partial<ApiReads> = {}): ApiReads {
     getRoster: () => Promise.resolve([]),
     listPublishedItems: () => Promise.resolve([]),
     readFile: () => Promise.resolve({ kind: 'not_found' }),
+    fileHead: () => Promise.resolve({ kind: 'not_found' }),
     getLinkTarget: () => Promise.resolve({ kind: 'not_found' }),
     search: () => Promise.resolve({ kind: 'ok', hits: [], hasMore: false }),
     readPicture: () => Promise.resolve({ kind: 'not_found' }),
@@ -1290,6 +1291,37 @@ describe('liveData.file as a signed-in reader', () => {
     let asked = 0;
     const live = liveData(reads({ readFile: () => (asked++, Promise.reject(new ApiUnavailable('ReadFile'))) }));
     await expect(live.file(FILE, { bearer: 'member.token', enrolee: true })).rejects.toBeInstanceOf(ApiUnavailable);
+    expect(asked).toBe(1);
+  });
+});
+
+describe('liveData.fileHead', () => {
+  const FILE = 'f1000000-0000-4000-8000-000000000010';
+  const named = (token: boolean) => ({ kind: 'pdf' as const, filename: 'x.pdf', size: 1, sha256: 'ab'.repeat(32), audience: 'public' as const, token });
+
+  it("asks with the reader's token as file() does, and once more without it when the API refuses it", async () => {
+    const asked: (string | undefined)[] = [];
+    const live = liveData(reads({ fileHead: (_id, as) => (asked.push(as?.bearer), as?.bearer === 'refused' ? Promise.reject(new ApiTokenRefused('GetFileHead')) : Promise.resolve(named(as !== undefined))) }));
+    expect(await live.fileHead(FILE, { bearer: 'member.token', enrolee: true })).toEqual(named(true));
+    for (const reader of [{ bearer: 'refused', enrolee: true }, { bearer: 'no.claim', enrolee: false }, { bearer: 'two words', enrolee: true }, undefined]) expect(await live.fileHead(FILE, reader)).toEqual(named(false));
+    expect(asked).toEqual(['member.token', 'refused', undefined, undefined, undefined, undefined]);
+    const whom: unknown[] = [];
+    const each = liveData(reads({ fileHead: (_id, as, who) => (whom.push(who), as ? Promise.reject(new ApiTokenRefused('GetFileHead')) : Promise.resolve(named(false))) }));
+    const onTokenRefused = vi.fn();
+    await each.fileHead(FILE, { bearer: 'refused', enrolee: true }, { signedIn: true, onTokenRefused });
+    expect(onTokenRefused).toHaveBeenCalledTimes(1);
+    await each.fileHead(FILE, undefined, { signedIn: true, onTokenRefused });
+    await each.fileHead(FILE);
+    expect(onTokenRefused).toHaveBeenCalledTimes(1);
+    expect(whom).toEqual([undefined, 'signed-in-public', 'signed-in-public', undefined]);
+    expect(await live.fileHead('../x', { bearer: 'member.token', enrolee: true })).toEqual({ kind: 'not_found' });
+    expect(asked).toHaveLength(6);
+  });
+
+  it('passes an API that cannot answer on, without asking again', async () => {
+    let asked = 0;
+    const live = liveData(reads({ fileHead: () => (asked++, Promise.reject(new ApiUnavailable('GetFileHead'))) }));
+    await expect(live.fileHead(FILE, { bearer: 'member.token', enrolee: true })).rejects.toBeInstanceOf(ApiUnavailable);
     expect(asked).toBe(1);
   });
 });

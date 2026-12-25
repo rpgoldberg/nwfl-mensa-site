@@ -341,12 +341,14 @@ const DOCUMENTS = NEWSLETTER.map((d) =>
 /**
  * Older issues, as in e2e/stand-in.ts (OLDER): given only to a read that names years (/news/<year>), so
  * the pages the other specs count keep their four. 2010: one-month issues, extras, a month with extras alone, and an
- * issue and an extra for members only; no January or July. As the real API, it tells the public nothing of those two.
+ * issue and an extra for members only; no January or July. 2009: one issue, for members only. As the real API, it tells
+ * the public nothing of those for members only.
  */
 const OLDER = [
   ...[['February', '14/2'], ['April', ''], ['May', '14/5'], ['June', '14/6'], ['August', '14/8'], ['October', '14/10'], ['December', '14/12']].map(([month = '', number = ''], n) => ({ title: `Pensa Mensa, ${month} 2010`, number, n, forMembers: false })),
   { title: 'Pensa Mensa, March 2010', number: '14/3', n: 20, forMembers: true },
   { title: 'Pensa Mensa, March 2010: Flyer', number: '', n: 21, forMembers: true },
+  { title: 'Pensa Mensa, March 2009', number: '13/3', n: 24, forMembers: true },
   { title: 'Pensa Mensa, December 2010: Party notice', number: '', n: 22, forMembers: false },
   { title: 'Pensa Mensa, September 2010: Calendar', number: '', n: 23, forMembers: false },
 ].map(({ title, number, n, forMembers }) => {
@@ -994,6 +996,30 @@ const READING = new Map();
 const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').ConnectRouter} */ router) => {
   // EDITOR E6: the calendar, with every save in it (EVENTS above).
   router.service(EventService, EVENTS.handlers(eventCaller));
+  /**
+   * The copy of a file this caller is served, or NOT_FOUND.
+   *
+   * @param {{ fileId: string }} req
+   * @param {import('@connectrpc/connect').HandlerContext} ctx
+   */
+  const fileFor = async (req, ctx) => {
+    const audience = await audienceOf(ctx);
+    const extra =
+      issues && req.fileId === LONG_ID ? LONG_PDF
+      : issues && req.fileId === PICTURE_ID ? PICTURE_PDF
+      : issues && req.fileId === REPEAT_ID ? REPEAT_PDF
+      : issues && req.fileId === SPREAD_ID ? SPREAD_PDF
+      : issues && req.fileId === LOOKS_ID ? LOOKS_PDF
+      : undefined;
+    if (extra) return { bytes: extra, audience: FileAudience.PUBLIC };
+    if (issues && audience === 'officers' && req.fileId === ORIGINAL_ID) return { bytes: ORIGINAL_PDF, audience: FileAudience.OFFICERS };
+    const members = (audience === 'members' || audience === 'officers') && MEMBERS_PDFS.has(req.fileId);
+    if (!issues || (!PUBLIC_PDFS.has(req.fileId) && req.fileId !== ARTICLES.open.publicPdf && !members)) throw new ConnectError('file not found', Code.NotFound);
+    if (members) return { bytes: req.fileId === NEWEST.membersPdf ? NEWEST_MEMBERS_PDF : MEMBERS_PDF, audience: FileAudience.MEMBERS };
+    return { bytes: req.fileId === NEWEST.publicPdf ? PUBLIC_ISSUE_PDF : PDF, audience: FileAudience.PUBLIC };
+  };
+  /** The same title-based name for every copy, as the API builds it. @param {Awaited<ReturnType<typeof fileFor>>} file */
+  const headOf = ({ bytes, audience }) => ({ filename: 'pensa-mensa.pdf', mimeType: 'application/pdf', sizeBytes: BigInt(bytes.length), sha256: new Uint8Array(createHash('sha256').update(bytes).digest()), audience });
   router.service(ContentService, {
     // EDITOR E2: the publishing workflow, as the verified caller.
     ...WORKFLOW.handlers(verifiedCaller),
@@ -1019,28 +1045,13 @@ const routes = ({ issues }) => (/** @type {import('@connectrpc/connect').Connect
         : (ITEMS[/** @type {keyof typeof ITEMS} */ (req.kind)] ?? []);
       return { items: items.slice(0, req.pageSize || 20) };
     },
+    // Which copy readFile would give, and none of it read.
+    getFileHead: async (req, ctx) => ({ answer: { case: /** @type {const} */ ('head'), value: headOf(await fileFor(req, ctx)) } }),
     // A public file's bytes, and a members copy for a member; anything else is not found, as the API answers a withheld file.
     readFile: async function* (req, ctx) {
-      const audience = await audienceOf(ctx);
-      const extra =
-        issues && req.fileId === LONG_ID ? LONG_PDF
-        : issues && req.fileId === PICTURE_ID ? PICTURE_PDF
-        : issues && req.fileId === REPEAT_ID ? REPEAT_PDF
-        : issues && req.fileId === SPREAD_ID ? SPREAD_PDF
-        : issues && req.fileId === LOOKS_ID ? LOOKS_PDF
-        : issues && audience === 'officers' && req.fileId === ORIGINAL_ID ? ORIGINAL_PDF
-        : undefined;
-      if (extra) {
-        yield { part: { case: /** @type {const} */ ('head'), value: { filename: 'pensa-mensa.pdf', mimeType: 'application/pdf', sizeBytes: BigInt(extra.length) } } };
-        yield { part: { case: /** @type {const} */ ('chunk'), value: new Uint8Array(extra) } };
-        return;
-      }
-      const members = (audience === 'members' || audience === 'officers') && MEMBERS_PDFS.has(req.fileId);
-      if (!issues || (!PUBLIC_PDFS.has(req.fileId) && req.fileId !== ARTICLES.open.publicPdf && !members)) throw new ConnectError('file not found', Code.NotFound);
-      const bytes = members ? (req.fileId === NEWEST.membersPdf ? NEWEST_MEMBERS_PDF : MEMBERS_PDF) : req.fileId === NEWEST.publicPdf ? PUBLIC_ISSUE_PDF : PDF;
-      // The same title-based name for both copies, as the API builds it.
-      yield { part: { case: /** @type {const} */ ('head'), value: { filename: 'pensa-mensa.pdf', mimeType: 'application/pdf', sizeBytes: BigInt(bytes.length) } } };
-      yield { part: { case: /** @type {const} */ ('chunk'), value: new Uint8Array(bytes) } };
+      const file = await fileFor(req, ctx);
+      yield { part: { case: /** @type {const} */ ('head'), value: headOf(file) } };
+      yield { part: { case: /** @type {const} */ ('chunk'), value: new Uint8Array(file.bytes) } };
     },
     getLinkTarget: async (req, ctx) => {
       const audience = await audienceOf(ctx);

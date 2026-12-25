@@ -29,7 +29,7 @@ import { type Timestamp, timestampDate } from '@bufbuild/protobuf/wkt';
 import { type ContentItem, ContentKind, FileAudience, FileRole, ItemState, ItemVisibility, type StoredFile } from '../gen/nwfl/mensa/v1/content_pb.js';
 import { Area, EventCategory, type EventOccurrence, EventVisibility, OccurrenceStatus, type Venue, VenueKind } from '../gen/nwfl/mensa/v1/event_pb.js';
 import { TermStatus } from '../gen/nwfl/mensa/v1/roster_pb.js';
-import { ApiNotFound, type ApiReads, ApiTokenRefused, ApiUnavailable, type FileRead, type LinkRead, type PictureOptions, type PictureRead, type PictureSizeName, type Reader, type SearchRead, type Years, sendable } from '../lib/api/client';
+import { ApiNotFound, type ApiReads, ApiTokenRefused, ApiUnavailable, type FileRead, type HeadRead, type LinkRead, type PictureOptions, type PictureRead, type PictureSizeName, type Reader, type SearchRead, type Years, sendable } from '../lib/api/client';
 import { type PagePicture, type PicturePage, pagePictures } from '../lib/page-pictures';
 import { type CalendarEvent, type CalendarVenue, type EventCategoryName, type EventStatus, centralParts, eventPath, todayCentral } from '../lib/calendar';
 import { type View, documentHtml, hasMembers, hasRedacted, withheldHtml } from '../lib/document';
@@ -119,7 +119,7 @@ export interface Refusable {
   onTokenRefused?: (() => void) | undefined;
 }
 
-/** How file() reads: for someone signed in or not, and what to call when their token was refused. */
+/** How file() and fileHead() read: for someone signed in or not, and what to call when their token was refused. */
 export interface FileOptions extends Refusable {
   signedIn?: boolean | undefined;
 }
@@ -152,6 +152,8 @@ export interface LiveData {
    * someone signed in, whether or not their token goes, so that they never wait behind signed-out readers.
    */
   file(id: string, as?: Reader, options?: FileOptions): Promise<FileRead>;
+  /** Which copy file() would give now, none of it read. 'unnamed': an older API, which cannot say. */
+  fileHead(id: string, as?: Reader, options?: FileOptions): Promise<HeadRead | { kind: 'unnamed' }>;
   /** LINKS L4: where a link in a PDF leads, as for file(); not found for anything that is not a link id. */
   link(id: string, as?: Reader, options?: Refusable): Promise<LinkRead>;
   /**
@@ -558,6 +560,19 @@ export function liveData(reads: ApiReads, { membersTeasers = false, log = () => 
         if (!(error instanceof ApiTokenRefused)) throw error;
         onTokenRefused?.();
         return reads.readFile(id, undefined, 'signed-in-public');
+      }
+    },
+
+    fileHead: async (id, given, { signedIn = false, onTokenRefused } = {}) => {
+      if (!UUID.test(id)) return { kind: 'not_found' };
+      const as = withEnroleeClaim(sendable(given));
+      if (as === undefined) return signedIn ? reads.fileHead(id, undefined, 'signed-in-public') : reads.fileHead(id);
+      try {
+        return await reads.fileHead(id, as);
+      } catch (error) {
+        if (!(error instanceof ApiTokenRefused)) throw error;
+        onTokenRefused?.();
+        return reads.fileHead(id, undefined, 'signed-in-public');
       }
     },
 
