@@ -510,17 +510,17 @@ describe('grpcEditor: each call, with the officer\'s bearer, read into the edito
       router.service(ContentService, {
         previewWorkingItem: (req) =>
           req.itemId === ITEM_ID
-            ? { title: 'T', summary: 'S', publicBody: { blocks: [para('p')] as never }, membersBody: { blocks: [para('m')] as never }, problems: [{ line: 2, message: 'bad' }] }
+            ? { title: 'T', summary: 'S', publicBody: { blocks: [para('p')] as never }, membersBody: { blocks: [para('m')] as never }, problems: [{ line: 2, message: 'bad' }], hints: [{ line: 3, message: 'not linked' }] }
             : { title: 'Officers only', summary: '' },
       }),
     );
     const api = grpcEditor({ baseUrl: server.url, timeoutMs: 2000 }, () => {});
     const both = await api.previewWorkingItem(OFFICER, ITEM_ID);
-    expect(both).toMatchObject({ title: 'T', summary: 'S', problems: [{ line: 2, message: 'bad' }] });
+    expect(both).toMatchObject({ title: 'T', summary: 'S', problems: [{ line: 2, message: 'bad' }], hints: [{ line: 3, message: 'not linked' }] });
     expect(both.publicBody?.blocks).toHaveLength(1);
     expect(both.membersBody?.blocks).toHaveLength(1);
     const neither = await api.previewWorkingItem(OFFICER, 'c0000000-0000-4000-8000-000000000002');
-    expect(neither).toEqual({ title: 'Officers only', summary: '', problems: [] });
+    expect(neither).toEqual({ title: 'Officers only', summary: '', problems: [], hints: [] });
     expect('publicBody' in neither || 'membersBody' in neither).toBe(false);
   });
 

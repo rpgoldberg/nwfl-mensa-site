@@ -27,6 +27,7 @@ import {
   DocumentSchema,
   InlineSchema,
 } from '../gen/nwfl/mensa/v1/content_pb.js';
+import { isOldSiteUrl } from '../links/old-site.js';
 
 export interface Redacted {
   type: 'redacted';
@@ -283,6 +284,22 @@ export function deriveForApproval(version: { title: string; summary: string | nu
   return { publicAst: placeholder, publicText: '', membersText: '' };
 }
 
+/**
+ * A piece's inlines for a reader or for print: a link to the group's earlier site (links/old-site.ts) becomes its words
+ * and then the address, as plain text (the address once, when the words are the address already).
+ */
+export function withoutOldLinks(nodes: readonly Inline[]): Inline[] {
+  return nodes.flatMap((node): Inline[] => {
+    if (node.type !== 'link' && node.type !== 'members') return [node];
+    const children = withoutOldLinks(node.children);
+    if (node.type === 'members' || !isOldSiteUrl(node.href)) return [{ ...node, children }];
+    const said = children.some((child) => child.type === 'text' && child.text.includes(node.href));
+    return said ? children : [...children, { type: 'text', text: ` (${node.href})`, bold: false, italic: false }];
+  });
+}
+
+const protoInlines = (nodes: readonly Inline[]): ProtoInline[] => withoutOldLinks(nodes).map(protoInline);
+
 function protoInline(node: Inline): ProtoInline {
   switch (node.type) {
     case 'text':
@@ -299,9 +316,9 @@ function protoInline(node: Inline): ProtoInline {
 function protoBlock(node: Block): ProtoBlock {
   switch (node.type) {
     case 'paragraph':
-      return create(BlockSchema, { kind: { case: 'paragraph', value: { inlines: node.children.map(protoInline) } } });
+      return create(BlockSchema, { kind: { case: 'paragraph', value: { inlines: protoInlines(node.children) } } });
     case 'heading':
-      return create(BlockSchema, { kind: { case: 'heading', value: { level: node.level, inlines: node.children.map(protoInline) } } });
+      return create(BlockSchema, { kind: { case: 'heading', value: { level: node.level, inlines: protoInlines(node.children) } } });
     case 'list':
       return create(BlockSchema, {
         kind: { case: 'list', value: { ordered: node.ordered, items: node.items.map((item) => ({ blocks: item.map(protoBlock) })) } },

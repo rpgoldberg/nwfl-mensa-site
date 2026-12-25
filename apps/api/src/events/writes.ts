@@ -227,7 +227,7 @@ export function eventWriteHandlers(deps: { db: Db }): Partial<ServiceImpl<typeof
         const row = rows[0];
         if (row === undefined) throw new ConnectError('venue not found', Code.NotFound);
         await recordAudit(client, caller, { action: id === null ? 'create' : 'save', subjectKind: 'venue', subjectId: row.id });
-        return { venue: venueMessage(row) };
+        return { venue: venueMessage(row, true) };
       });
     },
 

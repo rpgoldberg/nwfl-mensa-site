@@ -96,6 +96,7 @@ let look: Look | undefined;
 /** The base the form was opened from, sent back with each save (round 2). */
 let base = '';
 let problems: Problem[] = [];
+let hints: Problem[] = [];
 let events: OfficeEvent[] | undefined;
 let cannotEdit = '';
 let roster: RosterOffice[] | undefined;
@@ -186,10 +187,7 @@ if (kept?.ok) {
         values = form.values;
         base = item.working?.base ?? item.live?.base ?? '';
         // The problems the API finds in what is saved; the page stands without them.
-        problems = await api.previewWorkingItem(reader, id).then(
-          (preview) => preview.problems,
-          () => [],
-        );
+        ({ problems, hints } = await api.previewWorkingItem(reader, id).catch(() => ({ problems: [], hints: [] })));
       }
       if (view === 'edit' && item.kind === 'president_report') {
         const today = todayCentral(new Date());
@@ -207,7 +205,9 @@ const tokens = session ? deps.tokens.get(session.sid, deps.now()) : undefined;
 const line = view === 'edit' ? signInLine(tokens?.expires_at, deps.now()) : undefined;
 const working = item?.working;
 const listed = FIELD_ORDER.filter((field) => errors[field] !== undefined).map((field) => ({ field: field === 'visibility' ? 'visibility-public' : field, text: errors[field] as string }));
-const problemList = problems.map((p) => ({ line: p.line, text: p.line > 0 ? `Line ${p.line}: ${p.message}` : `${p.message.charAt(0).toUpperCase()}${p.message.slice(1)}` }));
+const inWords = (list: readonly Problem[]) => list.map((p) => ({ line: p.line, text: p.line > 0 ? `Line ${p.line}: ${p.message}` : `${p.message.charAt(0).toUpperCase()}${p.message.slice(1)}` }));
+const problemList = inWords(problems);
+const hintList = inWords(hints);
 const showForm = view === 'edit' || view === 'kept';
 // Round 2: a draft saves itself (script); never an item waiting for approval or approved, never after a conflict.
 const autosave = view === 'edit' && working?.status === 'draft' && notice === undefined && listed.length === 0;
@@ -264,6 +264,14 @@ const pageTitle = view === 'gone' ? 'Page not found' : (item?.working?.title ?? 
       <p>Your draft is saved. These lines need changing before it can be approved:</p>
       <ul>
         {problemList.map((p) => <li><a href="#markup" data-line={p.line > 0 ? String(p.line) : undefined}>{p.text}</a></li>)}
+      </ul>
+    </section>
+  )}
+  {view === 'edit' && hintList.length > 0 && (
+    <section class="notice" aria-labelledby="hints-title">
+      <h2 id="hints-title">Good to know</h2>
+      <ul>
+        {hintList.map((h) => <li class="words"><a href="#markup" data-line={h.line > 0 ? String(h.line) : undefined}>{h.text}</a></li>)}
       </ul>
     </section>
   )}

@@ -146,6 +146,14 @@ describe('liveData.events', () => {
     expect(events.map((e) => e.status)).toEqual(['cancelled', 'tentative', 'moved']);
   });
 
+  it('keeps an address the API gives as text apart from the links, for the event and its place', async () => {
+    const old = 'https://www.nwflorida.us/a.html';
+    const [event] = await liveData(
+      reads({ listOccurrences: () => Promise.resolve([occurrence({ url: old, urlAsText: true, venue: { kind: VenueKind.BUSINESS, name: 'Sample Bistro', url: old, urlAsText: true } })]) }),
+    ).events('2026-11-01', '2026-11-30');
+    expect(event).toMatchObject({ url: undefined, urlText: old, venue: { url: undefined, urlText: old } });
+  });
+
   it("never shows a member's home's address, whatever the API sent, and only https links", async () => {
     const [home, online, unsure] = await liveData(
       reads({

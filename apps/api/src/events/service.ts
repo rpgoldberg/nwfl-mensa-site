@@ -38,6 +38,8 @@ import {
   VenueSchema,
 } from '../gen/nwfl/mensa/v1/event_pb.js';
 import type { Date as ProtoDate } from '../gen/nwfl/mensa/v1/common_pb.js';
+import { rolesOf } from '../auth/roles.js';
+import { isOldSiteUrl } from '../links/old-site.js';
 import type { StructuredLogger } from '../platform/logger.js';
 import { type Rule, RecurrenceError, expand, parseRule } from './recurrence.js';
 import { bySlug, calendarLens, entryFor, inCalendarOrder, seriesFor, venueFor, visible } from './redact.js';
@@ -176,7 +178,17 @@ function requestDate(date: ProtoDate | undefined, fallback: string, field: strin
   }
 }
 
-export function venueMessage(row: VenueRow): Venue {
+/**
+ * A url as an audience is given it. One on the group's earlier site (links/old-site.ts) is never a link: a reader has it
+ * as text when it is all there is to go by, and else not at all. `asTyped`: to whoever may change it, so that the form they
+ * save has it as it was.
+ */
+function urlFor(url: string, asTyped: boolean, allThereIs: boolean): { url: string; urlAsText: boolean } {
+  if (!isOldSiteUrl(url)) return { url, urlAsText: false };
+  return asTyped || allThereIs ? { url, urlAsText: true } : { url: '', urlAsText: false };
+}
+
+export function venueMessage(row: VenueRow, asTyped: boolean): Venue {
   if (row.kind === 'member_home') {
     // R3: the area and the host's role alias, never more, for any audience.
     return create(VenueSchema, {
@@ -196,7 +208,7 @@ export function venueMessage(row: VenueRow): Venue {
     city: row.city ?? '',
     area: AREAS[row.area],
     hostOfficeId: row.host_office_id ?? '',
-    url: row.url ?? '',
+    ...urlFor(row.url ?? '', asTyped, (row.business_address ?? '') === ''),
     accessibilityNote: row.accessibility_note ?? '',
     active: row.active,
     phone: row.phone ?? '',
@@ -229,7 +241,7 @@ function areaOf(entry: Entry): Area {
   return area === undefined ? Area.UNSPECIFIED : (AREAS[area] ?? Area.UNSPECIFIED);
 }
 
-export function occurrenceMessage(entry: Entry, audience: Audience): EventOccurrence {
+export function occurrenceMessage(entry: Entry, audience: Audience, asTyped = audience === 'officers'): EventOccurrence {
   if (entry.visibility === 'members' && audience === 'public') {
     return create(EventOccurrenceSchema, {
       // A stored row's own id would tell an override (a cancellation, a move) from a plain date.
@@ -247,11 +259,11 @@ export function occurrenceMessage(entry: Entry, audience: Audience): EventOccurr
     ...(entry.startsAt !== null ? { startsAt: timestampFromDate(entry.startsAt) } : {}),
     ...(entry.endsAt !== null ? { endsAt: timestampFromDate(entry.endsAt) } : {}),
     venueId: entry.venue?.id ?? '',
-    ...(entry.venue !== undefined ? { venue: venueMessage(entry.venue) } : {}),
+    ...(entry.venue !== undefined ? { venue: venueMessage(entry.venue, asTyped) } : {}),
     status: STATUSES[entry.status],
     statusNote: entry.statusNote,
     detail: entry.detail,
-    url: entry.url,
+    ...urlFor(entry.url, asTyped, entry.detail === '' && (entry.series?.description ?? '') === '' && entry.venue === undefined),
     visibility: VISIBILITIES[entry.visibility],
     detailsWithheld: false,
     localDate: protoDate(entry.localDate),
@@ -372,6 +384,11 @@ export function eventRoutes(deps: EventDeps): (router: ConnectRouter) => void {
   const { loadVenues, loadSeries, loadStored, ruleOf, calendar } = calendarSource(db, logger);
 
   // The events' own audience, when the caller has one (caller.ts eventsAudience).
+  /** An officer, or the Admin without the officers group: who may change events (writes.ts), and so reads an address as typed. */
+  const typedFor = (ctx: HandlerContext): boolean => {
+    const { officer, admin } = rolesOf(callerOf(ctx.values));
+    return officer || admin;
+  };
   const audienceOf = (ctx: HandlerContext): Audience => {
     const caller = callerOf(ctx.values);
     return caller.eventsAudience ?? caller.audience;
@@ -392,7 +409,7 @@ export function eventRoutes(deps: EventDeps): (router: ConnectRouter) => void {
           .filter((entry) => request.includeCancelled || entry.status !== 'cancelled' || (audience === 'public' && entry.visibility === 'members'))
           .filter((entry) => areas.size === 0 || areas.has(areaOf(entry)));
         const lens = await calendarLens(db, audience, entries);
-        return { occurrences: inCalendarOrder(visible(entries, (entry) => entryFor(entry, lens)), audience).map((entry) => occurrenceMessage(entry, audience)) };
+        return { occurrences: inCalendarOrder(visible(entries, (entry) => entryFor(entry, lens)), audience).map((entry) => occurrenceMessage(entry, audience, typedFor(ctx))) };
       },
 
       getOccurrence: async (request, ctx) => {
@@ -413,7 +430,7 @@ export function eventRoutes(deps: EventDeps): (router: ConnectRouter) => void {
           const row = rows[0];
           if (row === undefined) throw notFound;
           const series = row.series_id === null ? undefined : (await db.query<SeriesRow>(`SELECT ${SERIES_COLUMNS} FROM event_series WHERE id = $1`, [row.series_id])).rows[0];
-          return { occurrence: occurrenceMessage(await shown(storedEntry(row, series, venues)), audience) };
+          return { occurrence: occurrenceMessage(await shown(storedEntry(row, series, venues)), audience, typedFor(ctx)) };
         }
         try {
           isoDate({ year: Number(date.slice(0, 4)), month: Number(date.slice(5, 7)), day: Number(date.slice(8, 10)) });
@@ -425,7 +442,7 @@ export function eventRoutes(deps: EventDeps): (router: ConnectRouter) => void {
         if (series === undefined || rule === undefined || expand(rule, series.starts_on, date, date).length === 0) throw notFound;
         const [stored] = await loadStored(date, date, series.id);
         const entry = stored !== undefined ? storedEntry(stored, series, venues) : generatedEntry(series, date, venues);
-        return { occurrence: occurrenceMessage(await shown(entry), audience) };
+        return { occurrence: occurrenceMessage(await shown(entry), audience, typedFor(ctx)) };
       },
 
       listSeries: async (request, ctx) => {
@@ -448,7 +465,7 @@ export function eventRoutes(deps: EventDeps): (router: ConnectRouter) => void {
         const rows = [...(await loadVenues()).values()].filter((row) => (request.includeInactive || row.active) && (used === undefined || used.has(row.id)));
         const lens = await calendarLens(db, audience, []);
         // Sorted by the name this audience sees, so a withheld name's place in the list gives nothing away.
-        return { venues: visible(rows, (row) => venueFor(row, lens)).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)).map(venueMessage) };
+        return { venues: visible(rows, (row) => venueFor(row, lens)).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)).map((row) => venueMessage(row, typedFor(ctx))) };
       },
     });
   };

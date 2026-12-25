@@ -1869,6 +1869,14 @@ export declare type PreviewWorkingItemResponse = Message<"nwfl.mensa.v1.PreviewW
    * @generated from field: repeated nwfl.mensa.v1.MarkupProblem problems = 5;
    */
   problems: MarkupProblem[];
+
+  /**
+   * What an officer should know, and need not fix: a link to the group's
+   * earlier site, which readers get as plain text.
+   *
+   * @generated from field: repeated nwfl.mensa.v1.MarkupProblem hints = 6;
+   */
+  hints: MarkupProblem[];
 };
 
 /**

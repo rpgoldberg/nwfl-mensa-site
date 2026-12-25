@@ -219,9 +219,12 @@ function https(url: string): string | undefined {
   }
 }
 
+/** An address as a link, or as text alone where the API says so (url_as_text). */
+const address = ({ url, urlAsText }: { url: string; urlAsText: boolean }): { url: string | undefined; urlText?: string } => (urlAsText && url !== '' ? { url: undefined, urlText: url } : { url: https(url) });
+
 function venueOf(venue: Venue | undefined): CalendarVenue | undefined {
   if (venue === undefined) return undefined;
-  const common = { name: venue.name, url: https(venue.url), accessibilityNote: venue.accessibilityNote, hostOfficeId: venue.hostOfficeId };
+  const common = { name: venue.name, ...address(venue), accessibilityNote: venue.accessibilityNote, hostOfficeId: venue.hostOfficeId };
   switch (venue.kind) {
     case VenueKind.BUSINESS:
       return { kind: 'business', ...common, address: venue.businessAddress, city: venue.city };
@@ -250,7 +253,7 @@ function toEvent(o: EventOccurrence): CalendarEvent {
     status: STATUSES[o.status]!,
     statusNote: o.statusNote,
     detail: o.detail,
-    url: https(o.url),
+    ...address(o),
     venue: venueOf(o.venue),
     area: AREAS[o.area] ?? AREAS[Area.UNSPECIFIED],
     seriesId: o.seriesId,

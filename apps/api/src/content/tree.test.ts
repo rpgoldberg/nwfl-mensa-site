@@ -1,7 +1,9 @@
 // PW2: the body tree and the public filter (R26, addendum-publishing section 4).
 // Members-only nodes become a placeholder that carries no text, length, link or
 // image; anything the API cannot vouch for is treated as members-only.
+import { toJson } from '@bufbuild/protobuf';
 import { describe, expect, it } from 'vitest';
+import { DocumentSchema } from '../gen/nwfl/mensa/v1/content_pb.js';
 import {
   type Tree,
   deriveForApproval,
@@ -238,6 +240,25 @@ describe('toProtoDocument', () => {
     expect(doc.blocks.map((b) => b.kind.case)).toEqual(['heading', 'paragraph', 'members', 'image', 'list', 'quote']);
     const paragraph = doc.blocks[1]?.kind;
     expect(paragraph?.case === 'paragraph' && paragraph.value.inlines.map((i) => i.kind.case)).toEqual(['text', 'members', 'text']);
+  });
+
+  it("gives a link to the group's earlier site as its words and the address, in plain text, at any depth, and leaves every other link", () => {
+    const words = (value: string) => ({ type: 'text' as const, text: value, bold: false, italic: false });
+    const old = 'https://www.nwflorida.us/calendar.html';
+    const kept = { type: 'link' as const, href: 'https://nwflmensa.us/events', children: [words('the events')] };
+    const mail = { type: 'link' as const, href: 'mailto:games@nwflorida.us', children: [words('write')] };
+    const tree: Tree = {
+      blocks: [
+        { type: 'paragraph', children: [{ type: 'link', href: old, children: [words('the calendar')] }, kept, mail] },
+        { type: 'quote', children: [{ type: 'paragraph', children: [{ type: 'members', children: [{ type: 'link', href: old, children: [words(old)] }] }] }] },
+      ],
+    };
+    const [first, second] = toProtoDocument(tree).blocks;
+    const inlines = first?.kind.case === 'paragraph' ? first.kind.value.inlines : [];
+    expect(inlines.map((i) => (i.kind.case === 'text' ? i.kind.value.text : i.kind.case === 'link' ? i.kind.value.href : ''))).toEqual(['the calendar', ` (${old})`, kept.href, mail.href]);
+    // Words that are the address already are not followed by it again.
+    expect(JSON.stringify(toJson(DocumentSchema, toProtoDocument(tree))).split(old)).toHaveLength(3);
+    expect(JSON.stringify(second)).not.toContain('"link"');
   });
 
   it('maps placeholders to Redacted, at block and inline level', () => {
