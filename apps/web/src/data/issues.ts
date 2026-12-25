@@ -104,12 +104,6 @@ export const MISSING: readonly MissingPeriod[] = [
   ...months('2008-03'),
   ...months('2008-05', '2008-07'),
   ...months('2008-11', '2009-02'),
-  ...months('2010-01'),
-  ...months('2010-07'),
-  ...months('2011-09'),
-  ...months('2012-06'),
-  ...months('2016-08'),
-  ...months('2017-01'),
   { period: '2023-03', until: '2023-05', label: 'Volume 27, Number 3 (spring 2023)' },
 ];
 

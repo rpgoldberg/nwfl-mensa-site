@@ -104,26 +104,26 @@ describe('entriesOf', () => {
 describe('the periods no copy is known of', () => {
   const missing = (year: number, issues: readonly Issue[] = []) => entriesOf(issues, { missing: MISSING.filter((m) => m.period.startsWith(String(year))) }).filter((e) => e.missing).map((e) => e.label);
 
-  it('are the nineteen periods with no known copy', () => {
-    expect(MISSING).toHaveLength(19);
+  it('are the thirteen periods with no known copy', () => {
+    expect(MISSING).toHaveLength(13);
     expect(missing(2007)).toEqual(['November 2007', 'October 2007', 'September 2007', 'August 2007']);
     expect(missing(2008)).toEqual(['December 2008', 'November 2008', 'July 2008', 'June 2008', 'May 2008', 'March 2008']);
     expect(missing(2009)).toEqual(['February 2009', 'January 2009']);
-    expect([2010, 2011, 2012, 2016, 2017].map((year) => missing(year))).toEqual([['July 2010', 'January 2010'], ['September 2011'], ['June 2012'], ['August 2016'], ['January 2017']]);
+    expect([2010, 2011, 2012, 2016, 2017].flatMap((year) => missing(year))).toEqual([]);
     expect(missing(2023)).toEqual(['Volume 27, Number 3 (spring 2023)']);
   });
 
   it('leave the list by themselves once an issue for them is there, and not for an extra', () => {
-    expect(missing(2010, [issue('2010-01')])).toEqual(['July 2010']);
-    expect(missing(2010, [issue('2010-06', 2)])).toEqual(['January 2010']);
-    expect(missing(2010, [extra('2010-01')])).toEqual(['July 2010', 'January 2010']);
+    expect(missing(2009, [issue('2009-02')])).toEqual(['January 2009']);
+    expect(missing(2009, [issue('2008-12', 2)])).toEqual(['February 2009']);
+    expect(missing(2009, [extra('2009-02')])).toEqual(['February 2009', 'January 2009']);
     for (const [period, months] of [['2023-03', 2], ['2023-04', 2], ['2023-05', 1]] as const) expect(missing(2023, [issue(period, months)]), period).toEqual([]);
     expect(missing(2023, [issue('2023-01', 2), issue('2023-06', 2)])).toHaveLength(1);
   });
 
   it('hold an extra of theirs in the same place', () => {
-    const [only] = entriesOf([extra('2016-08')], { missing: MISSING.filter((m) => m.period === '2016-08') });
-    expect(only).toMatchObject({ label: 'August 2016', missing: true, extras: [{ extra: 'Flyer' }] });
+    const [only] = entriesOf([extra('2008-03')], { missing: MISSING.filter((m) => m.period === '2008-03') });
+    expect(only).toMatchObject({ label: 'March 2008', missing: true, extras: [{ extra: 'Flyer' }] });
   });
 
   it('are named to no reader unless asked for', () => {
