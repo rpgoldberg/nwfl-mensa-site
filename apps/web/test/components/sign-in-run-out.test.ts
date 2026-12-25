@@ -8,7 +8,7 @@ import { experimental_AstroContainer as AstroContainer } from 'astro/container';
 import http2 from 'node:http2';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ContentKind, ContentService, ItemState, ItemVisibility, LinkTargetKind, LinkTargetStatus } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
+import { ContentKind, ContentService, FileAudience, ItemState, ItemVisibility, LinkTargetKind, LinkTargetStatus } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { SearchService } from '../../src/gen/nwfl/mensa/v1/search_pb.js';
 import Finances from '../../src/pages/finances.astro';
 import Home from '../../src/pages/index.astro';
@@ -47,6 +47,11 @@ beforeAll(async () => {
         const withheld = { blocks: [{ kind: { case: 'redacted' as const, value: {} } }, { kind: { case: 'redacted' as const, value: {} } }] };
         // Two pieces of each kind, each with two parts the public may not read.
         return { items: req.kind === ContentKind.DOCUMENT ? [] : ['one', 'two'].map((slug) => ({ id: FILE.open, slug, kind: req.kind, state: ItemState.PUBLISHED, live: { title: `Piece ${slug}`, visibility: ItemVisibility.PUBLIC, publishedAt: timestampFromDate(new Date('2026-11-15T18:00:00Z')), body: withheld } })) };
+      },
+      getFileHead: (req, ctx) => {
+        const who = audience(ctx.requestHeader);
+        if (req.fileId !== FILE.open && who === 'public') throw new ConnectError('none', Code.NotFound);
+        return { answer: { case: 'head' as const, value: { filename: 'issue.pdf', sizeBytes: 1n, sha256: new Uint8Array(32), audience: who === 'public' ? FileAudience.PUBLIC : FileAudience.MEMBERS } } };
       },
       readFile: async function* (req, ctx) {
         if (req.fileId !== FILE.open && audience(ctx.requestHeader) === 'public') throw new ConnectError('none', Code.NotFound);

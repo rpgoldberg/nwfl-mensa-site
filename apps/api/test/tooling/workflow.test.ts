@@ -150,7 +150,7 @@ describe('api workflow', () => {
 
   it('pulls the Dockerfile\'s pinned base image before it tests, for the contained sidecar tests, and no longer lifts the runner\'s namespace limits (UNTRUSTED-PDF-GATE M1, fix round 2)', () => {
     const test = job('shard');
-    const pull = test.indexOf(`run: docker pull --quiet "$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)"`);
+    const pull = test.indexOf(`run: sh scripts/pull-image.sh "$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)"`);
     expect(pull).toBeGreaterThan(-1);
     expect(pull).toBeLessThan(test.indexOf('npm run test:coverage --'));
     expect(test).not.toContain('apparmor_restrict_unprivileged_userns');

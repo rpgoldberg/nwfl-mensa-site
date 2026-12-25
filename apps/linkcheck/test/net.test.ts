@@ -39,6 +39,7 @@ describe('follow: one guarded request per hop, redirects by hand', () => {
     const out = await follow('https://site.example/page?x=1', d);
     expect(out).toEqual({ hops: [{ url: 'https://site.example/page?x=1', address: PUBLIC, status: 200 }], final: { url: 'https://site.example/page?x=1', address: PUBLIC, status: 200 }, body: '<p>Hello</p>', truncated: false, contentType: 'text/html; charset=utf-8', downgraded: false });
     expect(seen['user-agent']).toBe(USER_AGENT);
+    expect(USER_AGENT).toContain('(+https://nwflmensa.us/;');
     expect(seen['host']).toBe('site.example');
     expect(seen['accept-encoding']).toBe('identity');
     expect(seen['cookie']).toBeUndefined();

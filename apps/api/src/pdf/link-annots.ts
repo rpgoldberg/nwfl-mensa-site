@@ -76,8 +76,8 @@ const NO_ORIGIN = "links need an origin: https:// and the site's host";
 /** https and a DNS name (0024's host), or localhost with a port for local runs; no path, credentials or upper case. */
 export const isOrigin = (value: unknown): value is string =>
   typeof value === 'string' && value.startsWith('https://') && (HOST.test(value.slice(8)) || /^localhost(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$/.test(value.slice(8)));
-/** The site's canonical public origin (apps/web server/public-hosts.mjs SITE): what a copy's links point to unless LINK_ORIGIN says otherwise. */
-export const DEFAULT_LINK_ORIGIN = 'https://nwflorida.us';
+/** The site's canonical public origin: what a copy's links point to unless LINK_ORIGIN says otherwise. */
+export const DEFAULT_LINK_ORIGIN = 'https://nwflmensa.us';
 
 /**
  * LINK_ORIGIN, or the site's; throws for one that is not https and a host, so a worker or a server never starts with

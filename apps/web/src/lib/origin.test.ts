@@ -33,7 +33,7 @@ describe('publicOrigin', () => {
   });
 
   it('uses the built-in site when none is configured', () => {
-    expect(publicOrigin(asked('evil.example'), undefined)).toBe('https://nwflorida.us');
+    expect(publicOrigin(asked('evil.example'), undefined)).toBe('https://nwflmensa.us');
   });
 
   // S2: Astro's site is fixed at build; the fallback follows the running server's SITE_ORIGIN profile.

@@ -127,14 +127,14 @@ import { type VersionRow, addEditor, approveVersion, loadItem, loadVersion, publ
 import { type Db, DatabaseSettingsError, type Env, createPool } from '../db/pool.js';
 import { notKnown } from '../db/errors.js';
 import { type TxClient, inTransaction } from '../db/tx.js';
-import { MAX_ORIGINAL_BYTES, inputsFor, storeOriginal } from '../pdf/store.js';
+import { MAX_ORIGINAL_BYTES, askedLinks, inputHash, inputsFor, storeOriginal } from '../pdf/store.js';
 import { FileMarkError, addFileMarks } from '../redaction/file-marks.js';
 import { policyCells } from '../redaction/lens.js';
 import { cellKey, resolveAction } from '../redaction/policy.js';
 import { type Cut, NO_WORDS, type WordsRead, checkFiles, countCuts, cutsSha256, parseCuts, wordsOfOriginal } from './files.js';
 import { HEX64, LoadError, REFERENCE, type Stdin, known, matching, object, own, readBundleJson, wholeNumber } from './input.js';
 import { type Contract, type Issue, issueContract, parseIssue, parseOlderIssue } from './issue.js';
-import { type FileHashes, type IssueLinks, LINK_FILES, attachLinks, linksSha256, parseLinks, refuseWithheldTargets, storedLinks, withheldQuotes } from './links.js';
+import { type FileHashes, type IssueLinks, LINK_FILES, type Link, attachLinks, hostOf, leftOutInWords, linksSha256, parseLinks, refuseLink, refuseWithheldTargets, storedLinks, withheldQuotes, withoutOldSite } from './links.js';
 
 export { LoadError, type Stdin, type StdinKind, stdinKind } from './input.js';
 export { type Issue, issueContract } from './issue.js';
@@ -194,6 +194,10 @@ export interface Bundle {
   cuts?: Cut[];
   /** Always in nwfl-issue/2, never in /1. */
   links?: IssueLinks;
+  /** The approved links to the group's earlier site, which are not taken over; only when there are some. */
+  leftOut?: IssueLinks;
+  /** The whole list as approved, when some were left out: a refusal names a link by its place in it. */
+  listed?: IssueLinks;
 }
 
 export interface LoadResult {
@@ -371,7 +375,7 @@ export function parseBundle(input: unknown): Bundle {
   // The links are approved for these two files (CONTRACT item 4): the public PDF's sha256 and the approved members one.
   const linksHash = linksSha256({ public: publicSha256 as string, members }, links);
   if (linksHash !== approval.linksSha256) throw new LoadError(`the links are not the approved ones: their sha256 is ${linksHash}`);
-  return { ...bundle, links };
+  return { ...bundle, ...withoutOldSite(links) };
 }
 
 /** The loader as the audit log's actor: audit.ts records a caller that holds no token as the system. */
@@ -561,8 +565,8 @@ export async function loadIssue(client: TxClient, bundle: Bundle, contract: Cont
   const links = bundle.links;
   if (links !== undefined && bundle.pdfs.public !== undefined) {
     // The files the links hash names are the originals just stored (CONTRACT item 4), and no target holds a withheld quote (item 5).
-    await approvedFiles(client, version.id, { public: sha256(bundle.pdfs.public).toString('hex'), members: bundle.approval.membersSha256 }, `${contract.slug}'s files are not the bundle's`);
-    refuseWithheldTargets(links, await withheldQuotes(client, itemId));
+    await approvedFiles(client, version.id, { public: hexSha256(bundle.pdfs.public), members: bundle.approval.membersSha256 }, `${contract.slug}'s files are not the bundle's`);
+    refuseWithheldTargets(links, await withheldQuotes(client, itemId), bundle.listed);
     for (const audience of LINK_FILES) {
       if (links[audience].length > 0) {
         await attachLinks(client, { fileId: ids[audience], links: links[audience], reference: bundle.approval.reference, linksSha256: bundle.approval.linksSha256 as string, sub: LOADER });
@@ -573,7 +577,9 @@ export async function loadIssue(client: TxClient, bundle: Bundle, contract: Cont
   const found = await marksInFiles(client, bundle, itemId, ids, replacing?.before ?? new Set());
   await replacing?.setAside(itemId);
   // What the public will be given, from the policy, the marks and the links as they now stand in this transaction.
-  if (bundle.approval.publicInputHash !== undefined) await checkPublicInputs(client, ids.public, bundle.approval.publicInputHash);
+  if (bundle.approval.publicInputHash !== undefined) {
+    await checkPublicInputs(client, ids.public, bundle.approval.publicInputHash, { sha256: hexSha256(bundle.pdfs.public as Uint8Array), links: links?.public ?? [], leftOut: bundle.leftOut?.public ?? [] });
+  }
 
   version = await readyVersion(client, { id: itemId, state: 'draft' }, version, { targets: { website: true, newsletter: false, email: false }, editionId: null, printAsIs: false });
   await recordAudit(client, LOADER_CALLER, {
@@ -606,7 +612,7 @@ async function anchoredIn(client: TxClient, itemId: string, fileId: string): Pro
 }
 
 /** Refuses a bundle that would lose a live file's approved links, or bring back a link that was turned off. */
-async function refuseLostLinks(client: TxClient, slug: string, files: { public: string; members: string }, links: IssueLinks | undefined): Promise<void> {
+async function refuseLostLinks(client: TxClient, slug: string, files: { public: string; members: string }, { links, listed }: Pick<Bundle, 'links' | 'listed'>): Promise<void> {
   const live = (await storedLinks(client, files)).links;
   const off = new Set(
     (
@@ -620,8 +626,7 @@ async function refuseLostLinks(client: TxClient, slug: string, files: { public: 
   for (const audience of LINK_FILES) {
     const next = links?.[audience] ?? [];
     if (live[audience].length > 0 && next.length === 0) throw new LoadError(`${slug}'s live ${audience} file has approved links and the bundle has none for it: they would be lost`);
-    const at = next.findIndex((link) => off.has(link.url));
-    if (at >= 0) throw new LoadError(`links.${audience}[${at}]: this link was turned off on the live issue`);
+    if (links !== undefined) refuseLink(links, audience, (link) => off.has(link.url), 'this link was turned off on the live issue', listed);
   }
 }
 
@@ -666,7 +671,7 @@ async function replaceIssue(client: TxClient, bundle: Bundle, named: Replaced, c
     throw new LoadError(`the bundle changes nothing of ${slug}: its files and marks are the ones it replaces`);
   }
   // An issue for members only has no links: they are approved for two files (links.ts).
-  if (old.public !== undefined) await refuseLostLinks(client, slug, { public: old.public.id, members: old.members.id }, bundle.links);
+  if (old.public !== undefined) await refuseLostLinks(client, slug, { public: old.public.id, members: old.members.id }, bundle);
 
   const result = await loadIssue(client, bundle, contract, words, {
     before: old.public === undefined ? new Set() : await anchoredIn(client, item.id, old.public.id),
@@ -724,11 +729,27 @@ export async function approvedFiles(client: TxClient, versionId: string, sha: Fi
   return { public: publicFile, members: membersFile };
 }
 
-/** Refuses unless the public's copy of the file would be made from the approved inputs (store.ts inputHash), as they stand in this transaction. */
-export async function checkPublicInputs(client: TxClient, fileId: string, approved: string): Promise<void> {
+/** The public file as approved: its sha256 (hex), the links taken over, and those to the group's earlier site that were left out. */
+interface PublicAsApproved {
+  sha256: string;
+  links: readonly Link[];
+  leftOut: readonly Link[];
+}
+
+/**
+ * Refuses unless the public's copy of the file would be made from the approved inputs (store.ts inputHash), as they
+ * stand in this transaction. With links left out, the approval may have been given over the inputs with them in: these
+ * same inputs and exactly those links pass too.
+ */
+export async function checkPublicInputs(client: TxClient, fileId: string, approved: string, file: PublicAsApproved): Promise<void> {
   const inputs = await inputsFor(client, fileId, 'public');
   const computed = inputs?.kind === 'copy' ? inputs.hash.toString('hex') : 'none';
-  if (computed !== approved) throw new LoadError(`the public copy's inputs are not the approved ones: computed ${computed}`);
+  if (computed === approved) return;
+  if (inputs?.kind === 'copy' && file.leftOut.length > 0) {
+    const asked = askedLinks([...file.links, ...file.leftOut].map((link) => ({ ...link, rect: [...link.rect], host: hostOf(link) })), inputs.request.quotes);
+    if (inputHash(Buffer.from(file.sha256, 'hex'), { ...inputs.request, links: asked.links }, undefined, asked.urls).toString('hex') === approved) return;
+  }
+  throw new LoadError(`the public copy's inputs are not the approved ones: computed ${computed}`);
 }
 
 /** A bundle in an earlier format: unchanged when it is exactly what is live, and refused in every other case, with one line. */
@@ -769,12 +790,13 @@ export async function applyBundle(db: Db, bundle: Bundle): Promise<LoadResult> {
 }
 
 /** What the result line adds: the item set aside, the marks not in the public file, and the cuts looked for. */
-function details(result: LoadResult, { cuts }: Bundle): string {
+function details(result: LoadResult, { cuts, leftOut }: Bundle): string {
   const missing = inWords(result.notInPublic);
   return (
     (result.replacedItemId === undefined ? '' : `, in place of item ${result.replacedItemId}, marks gone from the public file: ${inWords(result.gone)}`) +
     (result.replacedItemId === undefined && missing === 'none' ? '' : `, marks not in it: ${missing}`) +
-    (result.cuts === undefined || cuts === undefined ? '' : `, cuts: ${cutsInWords(cuts)}`)
+    (result.cuts === undefined || cuts === undefined ? '' : `, cuts: ${cutsInWords(cuts)}`) +
+    leftOutInWords(leftOut)
   );
 }
 

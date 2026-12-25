@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { SITE_PROFILES, authConfig, siteProfile } from '../auth-config.mjs';
-import { PUBLIC_HOSTS } from '../public-hosts.mjs';
+import { DEFAULT_SITE, PUBLIC_HOSTS } from '../public-hosts.mjs';
 
 const SECRET = 'from-openbao-never-logged';
 // A user part in a URL, spelt without a literal at sign, so the made-up-people scan reads no address here.
@@ -117,6 +117,16 @@ describe('authConfig in production (MT-03, S2): sign-in only on a profile', () =
       const why = reason({ ...canary, SITE_ORIGIN: origin });
       expect(why, origin).toBe('SITE_ORIGIN must be one of https://canary.nwflmensa.us, https://nwflmensa.us');
     }
+  });
+
+  it('signs nobody in on the built-in address: a server without SITE_ORIGIN has sign-in off, though everything else fits that address', () => {
+    // The built-in address is a profile's; only naming it turns sign-in on.
+    expect(Object.hasOwn(SITE_PROFILES, DEFAULT_SITE)).toBe(true);
+    for (const SITE_ORIGIN of [undefined, '']) {
+      const setup = authConfig({ ...apex, SITE_ORIGIN });
+      expect(setup).toEqual({ enabled: false, reason: 'SITE_ORIGIN is not set' });
+    }
+    expect(authConfig({ ...apex, SITE_ORIGIN: DEFAULT_SITE }).enabled).toBe(true);
   });
 
   it('refuses any issuer that is not https on the profile’s issuer origin, at /application/o/<slug>/', () => {

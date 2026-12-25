@@ -5,8 +5,9 @@ import { liveData } from '../../data';
 import { readerFor } from '../../lib/auth/bearer';
 import { runtimeDeps } from '../../lib/auth/flow';
 import { serveFile } from '../../lib/files';
+import { visitorOf } from '../../../server/visitor.mjs';
 
 export const prerender = false;
 
-export const GET: APIRoute = ({ params, locals, url }) =>
-  serveFile(liveData(), params['id'], readerFor(locals.session, runtimeDeps()).reader, { download: url.searchParams.get('download') === '1', signedIn: locals.session !== undefined });
+export const GET: APIRoute = ({ params, locals, url, request }) =>
+  serveFile(liveData(), params['id'], readerFor(locals.session, runtimeDeps()).reader, { download: url.searchParams.get('download') === '1', person: locals.session?.sub, visitor: visitorOf(Object.fromEntries(request.headers)) });

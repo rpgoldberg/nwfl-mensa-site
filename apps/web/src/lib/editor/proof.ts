@@ -8,7 +8,9 @@
 // NEWS-RENDER R5b-1: a frozen issue's stored final PDFs open on the same page, by their job, with words of their own:
 // the site makes them at the freeze and again whenever what a copy may print changes; the Editor never builds one.
 import { ApiBusy, ApiNotFound, type Reader } from '../api/client';
-import { BUSY_HEADERS, BUSY_TEXT, pdfAnswer } from '../pdf-answer';
+import { askerOf } from '../files';
+import { BUSY_HEADERS, BUSY_TEXT, headOnly, pdfAnswer, readerGone } from '../pdf-answer';
+import { openOwn } from '../shared-files';
 import { type EditorApi, EditorRefused, type IssueAudience, NotAllowed, type ProofView, SignInAgain } from '../api/editor';
 import { type Look, unconfirmed } from '../not-confirmed';
 import { ISSUE_LINKS } from './issue';
@@ -178,7 +180,7 @@ export async function runRemakeFinals(api: EditorApi, reader: Reader | undefined
 const SAFE_NAME = /^[a-z0-9][a-z0-9-]{0,99}\.pdf$/;
 
 /** The proof's PDF for the reader (or as an attachment): read with the Editor's own token, never stored. */
-export async function serveProof(api: EditorApi, reader: Reader | undefined, editionId: string, jobId: string, download: boolean): Promise<Response> {
+export async function serveProof(api: EditorApi, reader: Reader | undefined, editionId: string, jobId: string, download: boolean, person?: string): Promise<Response> {
   const plain = (status: number, text: string) => new Response(text, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', ...NEVER_STORED } });
   const busy = () => new Response(BUSY_TEXT, { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8', ...NEVER_STORED, ...BUSY_HEADERS } });
   if (reader === undefined) return plain(401, 'Your sign-in has run out. Sign in again, then open the proof.');
@@ -190,10 +192,16 @@ export async function serveProof(api: EditorApi, reader: Reader | undefined, edi
       'Content-Type': 'application/pdf',
       'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${filename}"`,
       'Content-Length': String(read.size),
+      'Accept-Ranges': 'none',
       'X-Content-Type-Options': 'nosniff',
       ...NEVER_STORED,
     };
-    return (await pdfAnswer(read, headers, true)) ?? busy();
+    if (headOnly()) {
+      await read.body.cancel().catch(() => undefined);
+      return new Response(null, { status: 200, headers });
+    }
+    const file = await openOwn(read, askerOf(person ?? 'editor'), readerGone());
+    return file.kind === 'pdf' ? pdfAnswer(file, headers) : busy();
   } catch (error) {
     if (error instanceof ApiBusy) return busy();
     if (error instanceof NotAllowed) return plain(403, 'Only the Newsletter Editor or the Admin can read a proof, of a copy they may read.');

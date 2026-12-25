@@ -6,6 +6,8 @@ const ID = '0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20';
 
 vi.mock('../../src/data', () => ({
   liveData: () => ({
+    // An API that names no copies: each reader has their own.
+    fileHead: () => Promise.resolve({ kind: 'unnamed' }),
     file: () =>
       Promise.resolve({
         kind: 'pdf',
@@ -23,7 +25,10 @@ vi.mock('../../src/data', () => ({
 
 const { GET } = await import('../../src/pages/documents/[id].pdf');
 type Ctx = Parameters<typeof GET>[0];
-const at = async (search: string) => (await GET({ params: { id: ID }, locals: {}, url: new URL(`https://localhost/documents/${ID}.pdf${search}`) } as unknown as Ctx)) as Response;
+const at = async (search: string) => {
+  const url = new URL(`https://localhost/documents/${ID}.pdf${search}`);
+  return (await GET({ params: { id: ID }, locals: {}, url, request: new Request(url) } as unknown as Ctx)) as Response;
+};
 
 describe('/documents/[id].pdf and ?download', () => {
   it('is an attachment on download=1', async () => {

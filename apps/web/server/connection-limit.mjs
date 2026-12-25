@@ -25,7 +25,7 @@
 // CLOSING. Every connection is ended that way; one that is not finished in time is reset, which gives its memory back.
 import http from 'node:http';
 import { performance } from 'node:perf_hooks';
-import { setBodyTime, setShare } from './answer.mjs';
+import { setBodyTime, setShare, watchPlaces } from './answer.mjs';
 import { logEntry } from './log.mjs';
 import { securityHeaders } from './policy.mjs';
 import { UNNAMED_VISITOR, visitorOf, visitorShares } from './visitor.mjs';
@@ -46,7 +46,7 @@ const MB = 1024 * 1024;
 const LARGE_BYTES = 128 * 1024;
 /** The most of one answer that waits in memory: Linux's default send buffer (tcp_wmem, 4 MiB) and node's own. */
 const KERNEL_BYTES = 4 * MB + 128 * 1024;
-/** What all large answers but PDFs may hold together. PDFs have PDF_MEMORY (src/lib/pdf-answer.ts): measured together. */
+/** What all large answers but PDFs may hold together. PDFs have ROOM (src/lib/file-room.ts), event pictures PICTURE_LIMITS (src/lib/picture-room.ts). */
 export const LARGE_BUDGET = 24 * MB;
 
 /**
@@ -149,6 +149,7 @@ export function connectionLimit(limits = {}) {
   /** visitor: past an address's share, the unnamed visitor's in `unnamed`. */
   const none = () => ({ refused: 0, visitor: 0, unnamed: 0, closed: 0, dropped: 0 });
   let counts = none();
+  const turnAway = watchPlaces(() => active.size >= serving);
   /** @type {NodeJS.Timeout | undefined} */
   let timer;
   /** Said at once, then at most every everyMs while it goes on: counts only. */
@@ -286,8 +287,10 @@ export function connectionLimit(limits = {}) {
       keep();
       ending.add(socket);
       const patience = stallMs + (bytes / slowest) * 1000;
-      socket.setTimeout(patience);
-      const late = setTimeout(() => socket.resetAndDestroy(), Math.max(largeMs, patience)).unref();
+      const whole = Math.max(largeMs, patience);
+      // A page that counts its own bytes times its reader too.
+      socket.setTimeout(share.asked ? 0 : patience);
+      const late = share.asked ? undefined : setTimeout(() => socket.resetAndDestroy(), whole).unref();
       socket.once('close', () => {
         clearTimeout(late);
         large -= held;
@@ -360,6 +363,7 @@ export function connectionLimit(limits = {}) {
       const form = Number(req.headers['content-length'] ?? 0) > 0 || req.headers['transfer-encoding'] !== undefined;
       if (active.size > serving || (form && forms >= Math.min(FORMS_AT_ONCE, serving))) {
         count('refused');
+        if (active.size > serving) turnAway();
         refuse(req, res, BUSY);
         return false;
       }
