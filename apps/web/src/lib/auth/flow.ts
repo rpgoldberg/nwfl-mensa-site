@@ -6,20 +6,26 @@
 // round may mend (used, or a slow or broken path to the provider), with a current transaction, starts one fresh sign-in first,
 // marked in its own transaction so it is never taken twice running.
 import { timingSafeEqual } from 'node:crypto';
+import { readCookie } from '../../../server/cookies.mjs';
 import { readPath } from '../../../server/path.mjs';
 import { safeBack } from '../../../server/prefs.mjs';
 import {
   AUTH_COOKIE,
   SESSION_COOKIE,
+  SIGNED_OUT_COOKIE,
   type Session,
+  type SignedOutMark,
   TRANSACTION_SECONDS,
   type Transaction,
   clearCookie,
   newSession,
   openTransaction,
   readSession,
+  readSignedOut,
   sessionKey,
   sessionSetCookie,
+  sessionSid,
+  signedOutSetCookie,
   transactionSetCookie,
 } from '../../../server/session.mjs';
 import { authConfig, type AuthConfig, type AuthSetup } from '../../../server/auth-config.mjs';
@@ -29,6 +35,7 @@ import { TokenStore, sharedTokenStore } from '../../../server/token-store.mjs';
 import { redactText } from '../redact';
 import * as realOidc from './oidc';
 import type { Tokens } from './oidc';
+import { type Answer, SAME_ANSWER_SECONDS, SignOutAnswers } from './sign-out-answers';
 
 export type Refusal = 'expired' | 'mismatch' | 'used' | 'cancelled' | 'failed';
 
@@ -47,7 +54,7 @@ export type Outcome =
    */
   | { kind: 'redirect'; location: string; cookies: string[]; session?: Session; cache?: string }
   | { kind: 'refused'; reason: Refusal; cookies: string[] }
-  | { kind: 'unavailable' };
+  | { kind: 'unavailable'; cookies?: string[] };
 
 /** States already used, until their transaction would have expired anyway. */
 export class ConsumedStates {
@@ -70,6 +77,7 @@ export interface Deps {
   oidc: Pick<typeof realOidc, 'startSignIn' | 'finishSignIn' | 'endSessionUrl'>;
   tokens: TokenStore<Tokens>;
   consumed: ConsumedStates;
+  signedOut: SignOutAnswers;
   log: (line: string) => void;
 }
 
@@ -181,6 +189,10 @@ function signInBack(back: string | null | undefined): string {
   return SIGN_PAGES.some((page) => route === page || route.startsWith(`${page}/`)) ? '/' : to;
 }
 
+/** A new sign-in ends what a sign-out in the last minute said; nothing for a browser that carries no such cookie. */
+const sinceSignedOut = (cookieHeader: string | null | undefined): string[] =>
+  readCookie(cookieHeader, SIGNED_OUT_COOKIE) === undefined ? [] : [clearCookie(SIGNED_OUT_COOKIE)];
+
 /**
  * `again`: a fresh sign-in even for someone signed in, for a new token ("Sign in again" on /news, A14).
  * `host`: the Host the reader asked for (S2): on another host (signInElsewhere), sign-in starts on the profile's.
@@ -209,7 +221,7 @@ export async function beginSignIn(
   try {
     const start = await d.oidc.startSignIn(d.setup.config);
     const tx = { state: start.state, nonce: start.nonce, verifier: start.verifier, back: to, ...(fresh && { fresh: true as const }), ...(again && { again: true as const }) };
-    return { kind: 'redirect', location: start.location.href, cookies: [transactionSetCookie(tx, d.key, now)] };
+    return { kind: 'redirect', location: start.location.href, cookies: [transactionSetCookie(tx, d.key, now), ...sinceSignedOut(cookieHeader)] };
   } catch (error) {
     log(d, 'error', 'the sign-in provider could not be reached', providerError(error));
     return { kind: 'unavailable' };
@@ -294,7 +306,9 @@ function withExpiry(tokens: Tokens, now: number): Tokens {
 export async function completeSignIn(d: Deps, { url, cookieHeader }: { url: URL; cookieHeader: string | null | undefined }): Promise<Outcome> {
   if (!d.setup.enabled || !d.key) return { kind: 'unavailable' };
   const now = d.now();
-  const cookies = [clearCookie(AUTH_COOKIE)];
+  // Back from the provider, whatever becomes of the sign-in here: what a sign-out said before no longer holds. The bare address, with nothing from the provider, changes nothing.
+  const since = url.searchParams.has('code') || url.searchParams.has('error') ? sinceSignedOut(cookieHeader) : [];
+  const cookies = [clearCookie(AUTH_COOKIE), ...since];
   const refuse = (reason: Refusal, extra: Record<string, unknown> = {}): Outcome => {
     log(d, 'warn', 'sign-in refused', { reason, ...extra });
     return { kind: 'refused', reason, cookies };
@@ -336,7 +350,7 @@ export async function completeSignIn(d: Deps, { url, cookieHeader }: { url: URL;
     if (!d.tokens.put(session.sid, withExpiry(signedIn.tokens, now), session.exp, { person: session.sub, now })) {
       // No room. Nobody else's sign-in is ended for this one.
       log(d, 'error', 'sign-in refused', { reason: 'full' });
-      return { kind: 'unavailable' };
+      return { kind: 'unavailable', ...(since.length > 0 && { cookies: since }) };
     }
     log(d, 'info', 'signed in', { officer: session.officer, member: session.member });
     return { kind: 'redirect', location: tx.back, cookies: [...cookies, sessionSetCookie(session, d.key, now)], session };
@@ -360,8 +374,11 @@ export interface SignedOut {
  * unfinished provider step; with one still stored, the provider answers
  * end-session with a blank page. It goes on only to a relative `next`, so that
  * carries the end-session path and query, encoded once (SIGNOUT-A).
- * SIGNOUT-NOTOKEN: the cookies and tokens go first in every case; with no ID token held (a lapsed
- * session), end-session carries no return address, and the reader stays on the provider's own page.
+ * With no ID token held the provider takes no return address, so the reader ends at its sign-in page, signed out
+ * there; /signed-out only when the provider cannot be asked. The button there is a Sign out too (`signInPage`): it
+ * always goes on to the provider.
+ * Every request for the same session within a minute gets the same answer (sign-out-answers.ts), found by the
+ * session's cookie or by the short one that takes its place.
  * No Clear-Site-Data at all (SIGNOUT):
  * "cookies" would clear the whole registered domain, the provider's cookies (on
  * the profile's issuer origin, server/auth-config.mjs) and the reader's text
@@ -371,22 +388,92 @@ export interface SignedOut {
  * an officer's unsent text and answers, which the page's own script drops as Sign out is pressed
  * (public/scripts/tab-copies.js). e2e/signout.spec.ts pins both.
  */
-export async function signOut(d: Deps, { cookieHeader }: { cookieHeader: string | null | undefined }): Promise<SignedOut> {
+export async function signOut(d: Deps, { cookieHeader, signInPage = false }: { cookieHeader: string | null | undefined; signInPage?: boolean }): Promise<SignedOut> {
   const now = d.now();
-  const done = { cookies: [clearCookie(SESSION_COOKIE), clearCookie(AUTH_COOKIE)], location: '/signed-out' };
-  const session = d.key ? readSession(cookieHeader, d.key, now, d.tokens) : undefined;
-  const idToken = session ? d.tokens.take(session.sid, now)?.id_token : undefined;
-  if (!d.setup.enabled) return done;
-  try {
-    const end = await d.oidc.endSessionUrl(d.setup.config, { idToken });
-    if (!end) return done;
-    const via = new URL('/flows/-/cancel/', end.origin);
-    via.searchParams.set('next', end.pathname + end.search);
-    return { ...done, location: via.href };
-  } catch (error) {
-    log(d, 'warn', 'the sign-in provider could not be reached to end its session', providerError(error));
-    return done;
+  const gone = [clearCookie(SESSION_COOKIE), clearCookie(AUTH_COOKIE)];
+  const { key, setup } = d;
+  if (!key || !setup.enabled) return { cookies: gone, location: '/signed-out' };
+  const leave = (location: string, mark: SignedOutMark) => ({ cookies: [...gone, signedOutSetCookie(mark, key, SAME_ANSWER_SECONDS)], location });
+
+  const current = sessionSid(cookieHeader, key);
+  const mark = readSignedOut(cookieHeader, key);
+  const sid = current ?? mark?.sid;
+  if (sid !== undefined) {
+    let answer = d.signedOut.find(sid, now);
+    const idToken = answer ? undefined : d.tokens.take(sid, now)?.id_token;
+    if (idToken) {
+      // Kept before anything is waited for, so that a second request at the same moment finds it.
+      answer = endSession(d, setup.config, idToken);
+      d.signedOut.keep(sid, answer, now);
+    }
+    if (answer) {
+      const { location, asked } = await answer;
+      // Kept from before and not asked: the button on the page that says so must not come back to that page.
+      if (asked || !signInPage || current !== undefined) return leave(location, { sid, state: asked ? 'asked' : 'here' });
+    }
   }
+  // Back from the provider a moment ago, and not signed in since: there is nothing left to end.
+  if (!signInPage && current === undefined && mark?.state === 'ended') return { cookies: gone, location: '/signed-out' };
+  // No way back from there, so nothing for /signed-out to know. The cancel view alone goes on to the provider's own
+  // way of signing out.
+  const otherwise = signInPage ? new URL('/flows/-/cancel/', setup.config.issuer).href : '/signed-out';
+  return { cookies: [...gone, clearCookie(SIGNED_OUT_COOKIE)], location: (await signInPageSignedOut(d, setup.config)) ?? otherwise };
+}
+
+const UNREACHED = 'the sign-in provider could not be reached to end its session';
+
+/** Where the provider ends its session; our own page when it cannot be asked. Never rejects. */
+async function endSession(d: Deps, config: AuthConfig, idToken: string): Promise<Answer> {
+  const here = { location: '/signed-out', asked: false };
+  try {
+    const end = await d.oidc.endSessionUrl(config, { idToken });
+    if (!end) return here;
+    return { location: viaCancel(end), asked: true };
+  } catch (error) {
+    log(d, 'warn', UNREACHED, providerError(error));
+    return here;
+  }
+}
+
+/**
+ * To the sign-in page, signed out there: through the cancel view to end-session, with no token and no return address.
+ * Undefined when the provider names no such address or cannot be reached. Never rejects.
+ */
+async function signInPageSignedOut(d: Deps, config: AuthConfig): Promise<string | undefined> {
+  const end = await d.oidc.endSessionUrl(config, {}).catch((error: unknown) => {
+    log(d, 'warn', UNREACHED, providerError(error));
+    return undefined;
+  });
+  return end && viaCancel(end);
+}
+
+/** The provider's cancel view, which goes on to its end-session address. */
+function viaCancel(end: URL): string {
+  const via = new URL('/flows/-/cancel/', end.origin);
+  via.searchParams.set('next', end.pathname + end.search);
+  return via.href;
+}
+
+export interface SignedOutPage {
+  /** Sent to the provider to end its session too, and back from there, in the last minute. */
+  ended: boolean;
+  cookies: string[];
+}
+
+/**
+ * What /signed-out may say, never more than is known. `arriving`: the bare address, where sign-out and the
+ * provider lead; the page then shows the answer at an address of its own, so that Back, a reload or the
+ * text-size form, which look the same to the server, never count as coming from the provider. `site` is the request's Sec-Fetch-Site: "none" (typed, a
+ * bookmark) does not come from the provider. Any other may: WebKit says "same-origin" of a way back that was
+ * redirects only, and no page of ours links here.
+ */
+export function signedOutPage(d: Deps, { cookieHeader, arriving, site }: { cookieHeader: string | null | undefined; arriving: boolean; site: string | null | undefined }): SignedOutPage {
+  const state = d.key && readSignedOut(cookieHeader, d.key)?.state;
+  if (state === 'ended') return { ended: true, cookies: [] };
+  if (d.key && arriving && state === 'asked' && site !== 'none') {
+    return { ended: true, cookies: [signedOutSetCookie({ state: 'ended' }, d.key, SAME_ANSWER_SECONDS)] };
+  }
+  return { ended: false, cookies: [] };
 }
 
 /** The real dependencies, from the server's environment. */
@@ -397,10 +484,10 @@ export function depsFromEnv(env: Record<string, string | undefined>, logLine: (l
   } catch (error) {
     logLine(logEntry({ level: 'error', msg: redactText(String(error), Infinity) }));
   }
-  return { setup: authConfig(env), key, now: () => Math.floor(Date.now() / 1000), oidc: realOidc, tokens: SHARED.tokens, consumed: SHARED.consumed, log: logLine };
+  return { setup: authConfig(env), key, now: () => Math.floor(Date.now() / 1000), oidc: realOidc, tokens: SHARED.tokens, consumed: SHARED.consumed, signedOut: SHARED.signedOut, log: logLine };
 }
 
-const SHARED = { tokens: sharedTokenStore() as TokenStore<Tokens>, consumed: new ConsumedStates() };
+const SHARED = { tokens: sharedTokenStore() as TokenStore<Tokens>, consumed: new ConsumedStates(), signedOut: new SignOutAnswers() };
 
 let runtime: Deps | undefined;
 

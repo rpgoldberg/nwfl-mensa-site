@@ -64,9 +64,11 @@ for (const path of ALL_PAGES) {
       await expect(stripe).toBeVisible();
       expect((await stripe.boundingBox())!.height).toBeGreaterThanOrEqual(4);
       expect(await stripe.evaluate((el) => getComputedStyle(el).backgroundImage)).toMatch(/linear-gradient/);
+      // /signed-out shows its answer at an address of its own.
+      const at = path === '/signed-out' ? '/signed-out?here' : path;
       const controls = [
         [banner.getByRole('link', { name: /^Aa\b/ }), '#reader-menu'],
-        [banner.getByRole('link', { name: 'Sign in with a passkey', exact: true }), `/sign-in?return=${encodeURIComponent(path)}`],
+        [banner.getByRole('link', { name: 'Sign in with a passkey', exact: true }), `/sign-in?return=${encodeURIComponent(at)}`],
       ] as const;
       for (const [link, href] of controls) {
         await expect(link).toBeVisible();

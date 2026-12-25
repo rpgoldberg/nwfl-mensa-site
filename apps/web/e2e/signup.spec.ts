@@ -463,7 +463,7 @@ test.describe('fix 1: officers and the Admin need no member account (SHOULD-2, N
       await expect(page).toHaveURL(`${SITE_URL}${ACCOUNT}`);
       await (await signOutButton(page)).click();
       await page.getByRole('button', { name: 'Yes, sign me out' }).click();
-      await expect(page).toHaveURL(/\/signed-out$/);
+      await expect(page).toHaveURL(/\/signed-out\?done$/);
     }
     // A membership approver who is no officer signs up like anyone else.
     await page.goto('/news');

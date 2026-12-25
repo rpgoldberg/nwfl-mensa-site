@@ -12,6 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { authConfig } from '../../../server/auth-config.mjs';
 import { TokenStore } from '../../../server/token-store.mjs';
 import { ConsumedStates, beginSignIn, completeSignIn, type Deps, type Outcome } from './flow';
+import { SignOutAnswers } from './sign-out-answers';
 import * as oidc from './oidc';
 
 const TIMEOUT_MS = 1000;
@@ -97,7 +98,7 @@ beforeEach(() => {
     OIDC_POST_LOGOUT_REDIRECT_URI: 'https://localhost:8443/signed-out',
     OIDC_TIMEOUT_MS: String(TIMEOUT_MS),
   });
-  d = { setup, key: randomBytes(32), now: () => Math.floor(Date.now() / 1000), oidc, tokens: new TokenStore(), consumed: new ConsumedStates(), log: () => {} };
+  d = { setup, key: randomBytes(32), now: () => Math.floor(Date.now() / 1000), oidc, tokens: new TokenStore(), consumed: new ConsumedStates(), signedOut: new SignOutAnswers(), log: () => {} };
 });
 
 /** What a browser keeps: each Set-Cookie's name and value, a cleared one dropped. */

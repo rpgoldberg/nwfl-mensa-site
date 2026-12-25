@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { AuthConfig } from '../../../server/auth-config.mjs';
 import { TokenStore } from '../../../server/token-store.mjs';
 import { ConsumedStates, beginSignIn, completeSignIn, type Deps } from './flow';
+import { SignOutAnswers } from './sign-out-answers';
 import * as oidc from './oidc';
 
 interface Pair {
@@ -233,7 +234,7 @@ describe('what the reader gets', () => {
       now: () => Math.floor(Date.now() / 1000),
       oidc,
       tokens: new TokenStore(),
-      consumed: new ConsumedStates(),
+      consumed: new ConsumedStates(), signedOut: new SignOutAnswers(),
       log: (line) => lines.push(line),
     };
     return { d, lines };

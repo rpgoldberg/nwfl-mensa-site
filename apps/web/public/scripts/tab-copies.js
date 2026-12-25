@@ -42,7 +42,7 @@ export function wireTabCopies(doc, tab) {
   const person = /** @type {HTMLElement | null} */ (doc.querySelector('[data-person]'))?.dataset['person'];
   if (person) drop(tab, person);
   doc.addEventListener('submit', (event) => {
-    if (/** @type {Element} */ (event.target).getAttribute('action') === '/sign-out') drop(tab);
+    if (/** @type {Element} */ (event.target).getAttribute('action')?.startsWith('/sign-out')) drop(tab);
   });
 }
 

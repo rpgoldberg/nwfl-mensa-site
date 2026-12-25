@@ -1088,6 +1088,8 @@ html[data-size="175"] .size-max-note { display: block; }
 .chip.past { color: var(--ink); background: transparent; } /* neutral: plain text and its outline, 7:1+ on bg and surface in every theme */
 .status { margin: 0; }
 .btns { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+/* A word with a hyphen, kept on one line. */
+.together { white-space: nowrap; }
 
 .evs { list-style: none; padding: 0; margin: 0; display: grid; container: evs / inline-size; }
 .ev { display: grid; grid-template-columns: 4.75rem minmax(0, 1fr); gap: var(--space-3); padding: var(--space-3) 0; border-top: var(--border) solid var(--line-soft); }
