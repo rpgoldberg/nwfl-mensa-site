@@ -28,6 +28,9 @@ NODE_IMAGE=$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)
 MAX_ADDED=70000000
 CAPS="--memory=2g --memory-swap=2g --pids-limit=512 --cpus=2"
 
+# All three before the long part, so that a registry that does not answer is waited for here.
+sh scripts/pull-image.sh "$NODE_IMAGE" "$SYFT" "$GRYPE"
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/nwfl-render-binary.XXXXXX")
 copy=
 cleanup() {
