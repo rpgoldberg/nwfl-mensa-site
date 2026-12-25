@@ -691,7 +691,7 @@ none, and the worker logs the file and the reason (never a URL); the ledger
 records that reason and makes such a copy again the same way. A ledger row
 made before links has no origin; it is rebuilt with the engine it names, no
 links and the old input hash, so it still verifies. `LINK_ORIGIN` (default
-`https://nwflorida.us`) is part of every input hash, so the API, the loader
+`https://nwflmensa.us`) is part of every input hash, so the API, the loader
 and the worker must share it; a bad one stops the server and the worker at
 boot, and production (`NODE_ENV=production`) refuses `localhost`. `0025`
 records each copy's links with it (`pdf_copy_put`'s seventh argument) and
