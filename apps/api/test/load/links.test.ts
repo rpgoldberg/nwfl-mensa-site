@@ -7,8 +7,8 @@
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { ContentService, ItemVisibility } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { applyLinksBundle, parseLinksBundle, runAttach } from '../../src/load/attach.js';
-import { LOADER, LoadError, type LoadResult, type Mark, applyBundle, parseBundle } from '../../src/load/load.js';
-import { type IssueLinks, linksSha256 } from '../../src/load/links.js';
+import { LOADER, LoadError, type LoadResult, type Mark, applyBundle, parseBundle, runLoad } from '../../src/load/load.js';
+import { type IssueLinks, attachLinks, linksSha256 } from '../../src/load/links.js';
 import { type Api, as, insertId, startApi } from '../helpers/api.js';
 import { COMMIT, by, forwarder } from '../helpers/forwarder.js';
 import { APP, APP_PW, urlFor, live, url } from '../helpers/pg.js';
@@ -193,6 +193,87 @@ describe.skipIf(!live)('approved links, through the loader and the links command
         /the public copy's inputs are not the approved ones/,
       );
       expect(await counts()).toEqual(before);
+    });
+  });
+
+  describe("links to the group's earlier site", () => {
+    const old = (n: number) => webLink(n, `https://www.nwflorida.us/page-${n}.html`);
+    /** Runs the issue loader as the command does, against the test's database. */
+    const command = async (run: typeof runLoad, json: unknown): Promise<{ code: number; line: string }> => {
+      const lines: string[] = [];
+      const code = await run(['-'], { DATABASE_URL: urlFor(APP, APP_PW, database) }, stdinOf(JSON.stringify(json)), (line) => lines.push(line));
+      return { code, line: lines.join('\n') };
+    };
+
+    it('are left out and counted, the issue loads with the rest, and a repeated run finds it unchanged', async () => {
+      const next = await issue('2013-10');
+      const links = { public: [old(201), webLink(202)], members: [webLink(203), old(204), old(205)] };
+      const json = await issueJson({ ...next, links });
+      // The approval was given over every link of the list, the left-out ones too.
+      expect((json['approval'] as Record<string, string>)['publicInputHash']).toBe(publicInputHash(next.publicPdf, MARKS, links.public));
+      const first = await command(runLoad, json);
+      expect(first).toMatchObject({ code: 0, line: expect.stringMatching(/^loaded: .*, left out: old site 3$/) as unknown });
+      expect(first.line).not.toContain('nwflorida');
+      const { rows } = await api.pool.query<{ id: string }>(`SELECT id FROM pdf_link WHERE id = ANY($1) ORDER BY id`, [[...links.public, ...links.members].map((link) => link.id)]);
+      expect(rows.map((row) => row.id)).toEqual([webLink(202).id, webLink(203).id].sort());
+      expect(await command(runLoad, json)).toMatchObject({ code: 0, line: expect.stringMatching(/^unchanged: .*, left out: old site 3$/) as unknown });
+    });
+
+    it('load too when the approval was given over the inputs without them, and still not over any others', async () => {
+      const next = await issue('2013-08');
+      const links = { public: [old(206), webLink(207)], members: [] };
+      const wrong = await issueJson({ ...next, links, publicInputHash: publicInputHash(next.publicPdf, MARKS, [old(206)]) });
+      await expect(applyBundle(api.pool, parseBundle(wrong))).rejects.toThrow(/^the public copy's inputs are not the approved ones/);
+      const right = await issueJson({ ...next, links, publicInputHash: publicInputHash(next.publicPdf, MARKS, [webLink(207)]) });
+      expect((await applyBundle(api.pool, parseBundle(right))).status).toBe('loaded');
+    });
+
+    it('are left out by the links command, which attaches the rest, or nothing, and says the same on a repeated run', async () => {
+      const mixed = await issue('2013-06');
+      const only = await issue('2013-04');
+      for (const loaded of [mixed, only]) await applyBundle(api.pool, parseBundle(await issueJson(loaded)));
+      const json = (loaded: Issue, links: IssueLinks) =>
+        linksBundleJson({ slug: `pensa-mensa-${loaded.period}`, publicSha256: filesOf(loaded).public, membersSha256: filesOf(loaded).members, links, publicInputHash: publicInputHash(loaded.publicPdf, MARKS, links.public) });
+      const some = json(mixed, { public: [old(208), webLink(209)], members: [old(210)] });
+      expect(await command(runAttach, some)).toMatchObject({ code: 0, line: expect.stringMatching(/^attached: .*\(1 links\).*\(0 links\), left out: old site 2$/) as unknown });
+      expect(await command(runAttach, some)).toMatchObject({ code: 0, line: expect.stringMatching(/^unchanged: .*, left out: old site 2$/) as unknown });
+      const none = json(only, { public: [old(211)], members: [] });
+      for (let run = 0; run < 2; run++) expect(await command(runAttach, none)).toMatchObject({ code: 0, line: expect.stringMatching(/^unchanged: .*\(0 links\).*\(0 links\), left out: old site 1$/) as unknown });
+    });
+
+    it('are still part of the approval: a list that differs only in them is another list for a file that has links', async () => {
+      const loaded = await issue('2012-12');
+      await applyBundle(api.pool, parseBundle(await issueJson(loaded)));
+      const members: IssueLinks['members'] = [];
+      expect((await applyLinksBundle(api.pool, linksFor(loaded, { links: { public: [old(215), webLink(216)], members } }))).status).toBe('attached');
+      for (const list of [[old(217), webLink(216)], [webLink(216)], [old(215), old(217), webLink(216)]]) {
+        await expect(applyLinksBundle(api.pool, linksFor(loaded, { links: { public: list, members } }))).rejects.toThrow(/^pensa-mensa-2012-12 already has other links: a file's links are attached once$/);
+      }
+    });
+
+    it('say "already has other links" too when a file has nothing but one of them, attached earlier', async () => {
+      const loaded = await issue('2012-10');
+      const { publicFileId } = await applyBundle(api.pool, parseBundle(await issueJson(loaded)));
+      await attachLinks(api.pool, { fileId: publicFileId, links: [old(218)], reference: 'LINKS', linksSha256: 'a'.repeat(64), sub: LOADER });
+      await expect(applyLinksBundle(api.pool, linksFor(loaded, { links: { public: [webLink(219)], members: [] } }))).rejects.toThrow(/^pensa-mensa-2012-10 already has other links: a file's links are attached once$/);
+      expect((await applyLinksBundle(api.pool, linksFor(loaded, { links: { public: [old(220)], members: [] } }))).status).toBe('unchanged');
+    });
+
+    it('count in the place a refusal names: the one in the list as approved', async () => {
+      const next = await issue('2012-08');
+      const links = { public: [old(221), webLink(222), webLink(223, 'https://example.org/q.brask@example.org')], members: [] };
+      await expect(applyBundle(api.pool, parseBundle(await issueJson({ ...next, links })))).rejects.toThrow(/^links\.public\[2\]: its target holds a passage/);
+      await applyBundle(api.pool, parseBundle(await issueJson(next)));
+      await expect(applyLinksBundle(api.pool, linksFor(next, { links }))).rejects.toThrow(/^links\.public\[2\]: its target holds a passage/);
+    });
+
+    it('are left out of the comparison too, when an earlier load attached one', async () => {
+      const next = await issue('2013-02');
+      const links = { public: [old(212), webLink(213)], members: [] };
+      const loaded = await applyBundle(api.pool, parseBundle(await issueJson({ ...next, links })));
+      const hash = linksSha256(filesOf(next), links);
+      await attachLinks(api.pool, { fileId: loaded.membersFileId, links: [old(214)], reference: 'PUBCOPY', linksSha256: hash, sub: LOADER });
+      expect((await applyBundle(api.pool, parseBundle(await issueJson({ ...next, links })))).status).toBe('unchanged');
     });
   });
 

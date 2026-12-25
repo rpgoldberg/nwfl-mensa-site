@@ -631,6 +631,12 @@ lists them). One still decoding after eight passes, or decoding to more than
 transaction, before the public input hash is checked. A repeated run compares
 the links too.
 
+A link to the group's earlier site (`src/links/old-site.ts`) is not taken
+over: the approval is checked over the whole list, then the loader and the
+links command leave such a link out, load the rest and say how many
+("left out: old site 2"). The leaving page never follows one either. An email
+address there is kept.
+
 For an issue already loaded, the links command attaches its links and
 nothing else:
 
