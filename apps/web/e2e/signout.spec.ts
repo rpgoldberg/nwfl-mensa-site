@@ -174,7 +174,7 @@ test.describe('one answer for every sign-out request', () => {
   async function slowly(page: Page): Promise<{ posts: string[]; ends: string[] }> {
     await page.goto('/about');
     await signIn(page, 'member');
-    await page.context().addCookies([{ name: 'idp-slow-ms', value: '2500', url: IDP_ORIGIN }]);
+    await page.context().addCookies([{ name: 'idp-slow', value: '1', url: IDP_ORIGIN }]);
     const seen = { posts: [] as string[], ends: [] as string[] };
     page.on('request', (r) => {
       const url = new URL(r.url());

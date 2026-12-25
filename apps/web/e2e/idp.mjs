@@ -241,8 +241,7 @@ function testControl(req, res, pathname) {
  */
 async function cancelFlow(req, res, url) {
   // As on a slow phone, for a browser that carries this cookie (e2e/signout.spec.ts): time for another request.
-  const slow = Number(/(?:^|; )idp-slow-ms=(\d{1,4})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1] ?? 0);
-  if (slow > 0) await new Promise((resolve) => setTimeout(resolve, slow));
+  if (/(?:^|; )idp-slow=1(?:;|$)/.test(req.headers.cookie ?? '')) await new Promise((resolve) => setTimeout(resolve, 2500));
   // For a browser that carries this one: signed out with no page of its own, straight back by redirects.
   if (/(?:^|; )idp-straight-back=1(?:;|$)/.test(req.headers.cookie ?? '')) {
     res.writeHead(302, { Location: String(env['POST_LOGOUT_REDIRECT_URI']), 'Set-Cookie': ['_session=; Path=/; Max-Age=0', '_session.legacy=; Path=/; Max-Age=0'], 'Cache-Control': 'no-store' }).end();
