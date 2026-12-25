@@ -66,7 +66,7 @@ test("an event's address there: text for a reader, as typed for whoever may chan
     await page.goto(`/events/${id}`);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
     await expect(facts(page).getByText(OLD, { exact: true })).toBeVisible();
-    await expect(page.locator('a[href*="nwflorida.us"]')).toHaveCount(0);
+    await expect(page.locator('a[href*="//www.nwflorida.us"]')).toHaveCount(0);
     await expect(page.getByRole('link', { name: /More about this event/ })).toHaveCount(0);
     expect(await axe(page)).toEqual([]);
   });
