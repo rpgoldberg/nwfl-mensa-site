@@ -24,6 +24,8 @@ export const OPENED: Readonly<Record<string, Opened>> = {
   '/gone': { status: 410 },
   // A way back from the provider that nobody asked for: refused, in words.
   '/auth/callback': { status: 400 },
+  // What a Sign out from anywhere but a page of ours shows.
+  '/sign-out/again': { status: 403 },
   // Sign-in shows a page of its own only when it is not set up.
   '/sign-in': { site: SIGN_IN_OFF_URL, status: 503 },
   '/events/[id]': { at: `/events/${BOARD_GAMES}` },

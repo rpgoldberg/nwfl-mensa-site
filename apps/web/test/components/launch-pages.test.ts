@@ -5,7 +5,7 @@ import { experimental_AstroContainer as AstroContainer } from 'astro/container';
 import { readdirSync, readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { LINKS_COOKIE, SIZE_COOKIE, THEME_COOKIE } from '../../server/prefs.mjs';
-import { AUTH_COOKIE } from '../../server/session.mjs';
+import { AUTH_COOKIE, SIGNED_OUT_COOKIE } from '../../server/session.mjs';
 import { SESSION_COOKIE } from '../../server/policy.mjs';
 import NotFound from '../../src/pages/404.astro';
 import ServerError from '../../src/pages/500.astro';
@@ -229,11 +229,11 @@ describe('/privacy', () => {
     for (const f of sources) expect(readFileSync(`../api/src/${f}`, 'utf8'), f).not.toMatch(/DELETE\s+FROM\s+signup_request\b/i);
   });
 
-  it('names every cookie the site sets by what it is for, and no tracking: five cookies, scripts from this site only', () => {
-    expect([SESSION_COOKIE, AUTH_COOKIE, SIZE_COOKIE, THEME_COOKIE, LINKS_COOKIE]).toEqual(['__Host-nwfl-session', '__Host-nwfl-auth', '__Host-nwfl-size', '__Host-nwfl-theme', '__Host-nwfl-links']);
+  it('names every cookie the site sets by what it is for, and no tracking: six cookies, scripts from this site only', () => {
+    expect([SESSION_COOKIE, AUTH_COOKIE, SIGNED_OUT_COOKIE, SIZE_COOKIE, THEME_COOKIE, LINKS_COOKIE]).toEqual(['__Host-nwfl-session', '__Host-nwfl-auth', '__Host-nwfl-signed-out', '__Host-nwfl-size', '__Host-nwfl-theme', '__Host-nwfl-links']);
     const set = ['policy.mjs', 'prefs.mjs', 'session.mjs'].flatMap((f) => [...readFileSync(`server/${f}`, 'utf8').matchAll(/'(__Host-[a-z-]+)'/g)].map((m) => m[1]));
-    expect([...new Set(set)].sort()).toEqual(['__Host-nwfl-auth', '__Host-nwfl-links', '__Host-nwfl-session', '__Host-nwfl-size', '__Host-nwfl-theme']);
-    for (const words of ['only to sign you in, to keep you signed in', 'your text size, your theme', 'links that leave the site', 'no tracking and no advertising']) expect(text, words).toContain(words);
+    expect([...new Set(set)].sort()).toEqual(['__Host-nwfl-auth', '__Host-nwfl-links', '__Host-nwfl-session', '__Host-nwfl-signed-out', '__Host-nwfl-size', '__Host-nwfl-theme']);
+    for (const words of ['only to sign you in or out, to keep you signed in', 'your text size, your theme', 'links that leave the site', 'no tracking and no advertising']) expect(text, words).toContain(words);
     const policy = readFileSync('server/policy.mjs', 'utf8');
     expect(policy).toContain(`"script-src 'self'"`);
     expect(policy).toContain(`"connect-src 'self'"`);
@@ -310,7 +310,7 @@ describe('/privacy', () => {
         'If you ask us to remove your record, the Admin also erases your name and email address, and your access ends. The Admin removes your sign-in account too. It is kept apart and holds your name and email address. We keep the dates, the decisions and who made them, the result of the check, and a record of changes made from the account. They are stored under an id that holds no name or address. If you sign up again with the same sign-in, the officers who approve sign-ups see those dates.',
         'Backups keep erased details for about three months.',
         'Cookies A cookie is a small note a site leaves in your browser.',
-        'We use cookies only to sign you in, to keep you signed in, and to remember your text size, your theme and your choice about links that leave the site.',
+        'We use cookies only to sign you in or out, to keep you signed in, and to remember your text size, your theme and your choice about links that leave the site.',
         'There is no tracking and no advertising here, and nothing follows what you read.',
         "The server's log Our server keeps a log so that we can find faults: the time, what was asked for and a request number. It does not record what a page says or what you type into a form.",
         "Cloudflare carries the site's traffic and keeps its own records under its own privacy policy. Our sign-in service keeps a record of each sign-in for a year: the time, your internet address, and the approximate location and internet provider that address points to.",

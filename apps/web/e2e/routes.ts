@@ -150,6 +150,7 @@ export const STATIC: Readonly<Record<string, readonly string[]>> = {
   '/robots.txt': ['/robots.txt'],
   '/sign-in': ['/sign-in'],
   '/sign-out': ['/sign-out'],
+  '/sign-out/again': ['/sign-out/again'],
   '/signed-out': ['/signed-out'],
   '/sitemap.xml': ['/sitemap.xml'],
 };

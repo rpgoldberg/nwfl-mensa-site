@@ -1,13 +1,29 @@
 ---
-// After sign-out (W4), back from the provider: a plain page. Sign-out never
-// clears the reader's text size and theme, so there is nothing to put back.
+// After sign-out (W4): back from the provider, or signed out of this site only; the page says which, never
+// more (src/lib/auth/flow.ts signedOutPage). Sign-out never clears the reader's text size and theme, so
+// there is nothing to put back.
+import SignedOutBody from '../components/SignedOutBody.astro';
 import Base from '../layouts/Base.astro';
+import { runtimeDeps, signedOutPage } from '../lib/auth/flow';
+import { SIGNED_OUT_HERE } from '../lib/signed-out';
 import { page } from '../lib/site';
 
+// Signed in (a bookmark, an old tab): none of it would be true.
+if (Astro.locals.session) return Astro.redirect('/', 303);
+
 const p = page('/signed-out');
+const { headers } = Astro.request;
+const arriving = !['?here', '?done'].includes(Astro.url.search);
+const { ended, cookies } = signedOutPage(runtimeDeps(), { cookieHeader: headers.get('cookie'), arriving, site: headers.get('sec-fetch-site') });
+if (arriving) {
+  // The answer gets an address of its own; opened again there, it is decided anew, never by having come here.
+  const to = new Headers({ Location: ended ? '/signed-out?done' : '/signed-out?here', 'Cache-Control': 'private, no-store' });
+  for (const cookie of cookies) to.append('Set-Cookie', cookie);
+  return new Response(null, { status: 303, headers: to });
+}
+// What it says holds for this visit only.
+Astro.response.headers.set('Cache-Control', 'private, no-store');
 ---
-<Base {...p}>
-  <h1>{p.title}</h1>
-  <p class="lead">{p.description}</p>
-  <p><a href="/">Go to the home page</a></p>
+<Base {...p} title={ended ? p.title : SIGNED_OUT_HERE}>
+  <SignedOutBody ended={ended} signInPage={runtimeDeps().setup.enabled} />
 </Base>

@@ -811,7 +811,6 @@ describe('the Origin rule (Added 07:3xC)', () => {
       '/x/nwfl.mensa.v1.LinkCheckService/ListLinksAwaitingVerdict',
       '/nwfl.mensa.v1.ContentService/ListPublishedItems',
       '/nwfl.mensa.v1.LinkCheckService',
-      '/sign-out',
       '/officers/editor',
     ]) {
       expect((await send(base, path, { headers: asCaller(), body: new Uint8Array() })).status, path).toBe(403);
@@ -819,6 +818,9 @@ describe('the Origin rule (Added 07:3xC)', () => {
     // POST only: any other method on the prefixes still needs an Origin.
     expect((await send(base, LIST, { method: 'PUT', headers: asCaller(), body: new Uint8Array() })).status).toBe(403);
     expect(astro).toEqual([]);
+    // Sign out has a page for it, and that is all that is asked for.
+    await send(base, '/sign-out', { headers: asCaller(), body: new Uint8Array() });
+    expect(astro).toEqual(['/sign-out/again']);
     expect(seen).toHaveLength(2);
   });
 

@@ -4,12 +4,20 @@
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthConfig } from '../../../server/auth-config.mjs';
+import { newSession, sessionSetCookie } from '../../../server/session.mjs';
 import { TokenStore } from '../../../server/token-store.mjs';
 import { newTrace, runWithTrace } from '../../../server/trace.mjs';
 import { ConsumedStates, beginSignIn, completeSignIn, signOut, type Deps } from './flow';
+import { SignOutAnswers } from './sign-out-answers';
 
 const key = randomBytes(32);
 const NOW = 1_800_000_000;
+/** A session's cookie, its ID token held: only then is the provider asked. */
+const signedIn = (d: Deps) => {
+  const session = newSession({ sub: 'u', groups: ['nwfl-members'] }, NOW);
+  d.tokens.put(session.sid, { access_token: 'a', id_token: 'id-7' }, session.exp);
+  return sessionSetCookie(session, key, NOW).split(';')[0]!;
+};
 const cfg: AuthConfig = {
   issuer: new URL('https://login.example.test/application/o/site/'),
   clientId: 'site',
@@ -42,6 +50,7 @@ function deps(over: Partial<Deps> = {}): Deps & { lines: Record<string, unknown>
     },
     tokens: new TokenStore(),
     consumed: new ConsumedStates(),
+    signedOut: new SignOutAnswers(),
     log: (line: string) => raw.push(line),
     raw,
     get lines() {
@@ -90,7 +99,7 @@ describe('sign-in error text never reaches the line', () => {
   it('signOut: the provider could not be reached to end its session', async () => {
     const d = deps();
     vi.mocked(d.oidc.endSessionUrl).mockRejectedValueOnce(LEAKY());
-    expect((await signOut(d, { cookieHeader: undefined })).location).toBe('/signed-out');
+    expect((await signOut(d, { cookieHeader: signedIn(d) })).location).toBe('/signed-out');
     expectClean(d.raw);
   });
 
@@ -158,7 +167,7 @@ describe('a provider error is logged by its code and the length of its descripti
   it('signOut (the provider could not be reached to end its session): code, description length, no text', async () => {
     const d = deps();
     vi.mocked(d.oidc.endSessionUrl).mockRejectedValueOnce(provider('server_error'));
-    await signOut(d, { cookieHeader: undefined });
+    await signOut(d, { cookieHeader: signedIn(d) });
     expect(bare(d.lines[0])).toEqual({ level: 'warn', msg: 'the sign-in provider could not be reached to end its session', err: 'Error', code: 'OAUTH_RESPONSE_BODY_ERROR', error: 'server_error', error_description_len: DESCRIPTION.length });
     clean(d.raw);
   });
@@ -168,7 +177,7 @@ describe('a provider error is logged by its code and the length of its descripti
     vi.mocked(d.oidc.startSignIn).mockRejectedValueOnce(provider('robin_fakename'));
     vi.mocked(d.oidc.endSessionUrl).mockRejectedValueOnce(provider('Invalid_Grant'));
     await beginSignIn(d, { cookieHeader: undefined, back: '/' });
-    await signOut(d, { cookieHeader: undefined });
+    await signOut(d, { cookieHeader: signedIn(d) });
     vi.mocked(d.oidc.finishSignIn).mockRejectedValueOnce(provider('invalid_grant '));
     await callback(d);
     expect(d.lines.filter((l) => 'error' in l).map((l) => l['error'])).toEqual(['other', 'other', 'other']);
@@ -183,7 +192,7 @@ describe('a provider error is logged by its code and the length of its descripti
     vi.mocked(d.oidc.startSignIn).mockRejectedValueOnce(Object.assign(new Error('connect to Robin Fakename refused'), { code: 'ECONNREFUSED' }));
     vi.mocked(d.oidc.endSessionUrl).mockRejectedValueOnce('Robin Fakename');
     await beginSignIn(d, { cookieHeader: undefined, back: '/' });
-    await signOut(d, { cookieHeader: undefined });
+    await signOut(d, { cookieHeader: signedIn(d) });
     expect(d.lines.slice(-2).map(bare)).toEqual([
       { level: 'error', msg: 'the sign-in provider could not be reached', err: 'Error', code: 'ECONNREFUSED' },
       { level: 'warn', msg: 'the sign-in provider could not be reached to end its session', err: 'NonError' },

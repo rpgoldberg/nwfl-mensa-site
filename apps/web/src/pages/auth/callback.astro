@@ -21,7 +21,7 @@ if (out.kind === 'redirect') {
   for (const cookie of out.cookies) headers.append('Set-Cookie', cookie);
   return new Response(null, { status: 303, headers });
 }
-if (out.kind === 'refused') for (const cookie of out.cookies) Astro.response.headers.append('Set-Cookie', cookie);
+for (const cookie of out.cookies ?? []) Astro.response.headers.append('Set-Cookie', cookie);
 Astro.response.status = out.kind === 'refused' ? 400 : 503;
 const message = out.kind === 'refused' ? REFUSALS[out.reason] : 'Signing in is not available just now. Please try again later.';
 const title = 'We could not sign you in';

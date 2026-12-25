@@ -189,7 +189,7 @@ test.describe('/news signed in as a member', () => {
   test('signed out, /news is the public page again', async ({ page }) => {
     await (await signOutButton(page)).click();
     await page.getByRole('button', { name: 'Yes, sign me out' }).click();
-    await expect(page).toHaveURL(/\/signed-out$/);
+    await expect(page).toHaveURL(/\/signed-out\?done$/);
     const res = await page.goto('/news');
     const html = await res!.text();
     expect(noneOf(html, [...MEMBERS_IDS, ...MEMBERS_TEXT, ...NEVER])).toEqual([]);

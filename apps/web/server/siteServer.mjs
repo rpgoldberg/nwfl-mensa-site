@@ -227,6 +227,24 @@ function originUnknown(req) {
   return !SAFE_METHODS.includes(String(req.method)) && !req.headers.origin && req.headers['sec-fetch-site'] !== 'same-origin';
 }
 
+/** Hosts a local run or the e2e suite is reached by over plain http. */
+const LOCAL_HOST = /^(?:localhost|127\.0\.0\.1)(?::\d+)?$/;
+
+/**
+ * Whether Sign out was pressed on a page of this very site, whatever the kind of body. The browser's own word
+ * for it first: Sec-Fetch-Site, which a page cannot set; it holds where the Origin is "null", as from
+ * a page that sends no referrer (/out/<id>). An older browser sends none: then the Origin must be this address.
+ *
+ * @param {http.IncomingMessage} req
+ */
+function pressedHere(req) {
+  const site = req.headers['sec-fetch-site'];
+  if (site) return site === 'same-origin';
+  const { origin, host } = req.headers;
+  if (!origin || !host) return false;
+  return origin === `https://${host}` || (LOCAL_HOST.test(host) && origin === `http://${host}`);
+}
+
 /**
  * The class name of a failure, safe to log: a bounded identifier or a fixed word, never free text.
  *
@@ -517,6 +535,13 @@ export function withSitePolicy(handler, { pages = new Map(), redirects, sessionK
         res.writeHead(301, { Location: `${read.address}${url.search}` });
         res.end();
       } else plainNotFound(res);
+      return;
+    }
+    if (req.method === 'POST' && call.route === 'sign-out' && !pressedHere(req)) {
+      // Not done, and the page says so, with the button again: as a GET, so that nothing acts on it.
+      req.method = 'GET';
+      req.url = '/sign-out/again';
+      askHandler(req, res, fail);
       return;
     }
     if (originUnknown(req) && !(machinePath && req.method === 'POST')) {

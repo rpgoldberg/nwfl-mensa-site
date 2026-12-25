@@ -7,7 +7,9 @@ import { runtimeDeps, signOut } from '../lib/auth/flow';
 export const prerender = false;
 
 export const POST: APIRoute = async ({ request }) => {
-  const out = await signOut(runtimeDeps(), { cookieHeader: request.headers.get('cookie') });
+  // The signed-out page's button says so in the address, so that no body is read here.
+  const signInPage = new URL(request.url).searchParams.has('sign-in-page');
+  const out = await signOut(runtimeDeps(), { cookieHeader: request.headers.get('cookie'), signInPage });
   const headers = new Headers({ Location: out.location });
   for (const cookie of out.cookies) headers.append('Set-Cookie', cookie);
   return new Response(null, { status: 303, headers });

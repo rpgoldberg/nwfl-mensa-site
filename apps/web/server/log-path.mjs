@@ -11,7 +11,7 @@
  * public/ and Astro's build. Pinned to src/pages and public/ by log-path.test.ts.
  */
 export const ROUTE_WORDS = new Set([
-  '404', '500', '500.html', 'about', 'account', 'add', 'approval-rules', 'approvals', 'auth', 'autosave', 'calendar',
+  '404', '500', '500.html', 'about', 'account', 'add', 'again', 'approval-rules', 'approvals', 'auth', 'autosave', 'calendar',
   'calendar.ics', 'callback', 'choices', 'documents', 'download', 'event', 'events', 'events.ics', 'figures', 'finals', 'finances', 'freeze', 'gone', 'governance',
   'healthz', 'help', 'home-screen', 'issues', 'join', 'keep', 'layout', 'member-records', 'membership', 'minutes', 'more', 'new', 'news', 'newsletter',
   'officer-area', 'officers', 'out', 'pictures', 'prefs', 'preview', 'privacy', 'proof', 'publish', 'read', 'robots.txt', 'rule', 'search',

@@ -52,6 +52,7 @@ describe('routeClass', () => {
     ['/out/abcdefghijklmnopqrstuvwxyz', 'out'],
     ['/sign-in', 'sign-in'],
     ['/sign-out', 'sign-out'],
+    ['/sign-out/again', 'sign-out'],
     ['/signed-out', 'signed-out'],
     ['/auth/callback', 'auth-callback'],
     ['/account', 'account'],

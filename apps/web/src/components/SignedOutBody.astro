@@ -1,0 +1,35 @@
+---
+// /signed-out's words (src/lib/auth/flow.ts signedOutPage decides): back from the provider, signed out;
+// otherwise signed out of this site, with one button to sign out of the sign-in page too: a press of our own Sign out (signOut there).
+import { page } from '../lib/site';
+import { SIGNED_OUT_HERE } from '../lib/signed-out';
+
+interface Props {
+  ended: boolean;
+  /** Whether there is a sign-in page: not with sign-in off. */
+  signInPage?: boolean;
+}
+const { ended, signInPage = false } = Astro.props;
+const p = page('/signed-out');
+---
+{ended ? (
+  <>
+    <h1>{p.title}</h1>
+    <p class="lead">{p.description}</p>
+  </>
+) : (
+  <>
+    <h1>{SIGNED_OUT_HERE}</h1>
+    <p class="lead">You are signed out of this site.{signInPage && <> The <span class="together">sign-in</span> page may still remember you on this device.</>}</p>
+  </>
+)}
+{!ended && signInPage && (
+  <>
+    <div class="btns">
+      {/* The words in one span: the button lays out its parts side by side. */}
+      <form method="post" action="/sign-out?sign-in-page"><button class="button" type="submit" aria-describedby="sign-in-page-next"><span>Sign out of the <span class="together">sign-in</span> page too</span></button></form>
+    </div>
+    <p id="sign-in-page-next">You will then see the <span class="together">sign-in</span> page. You need not sign in again.</p>
+  </>
+)}
+<p><a href="/">Go to the home page</a></p>

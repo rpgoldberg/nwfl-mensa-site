@@ -127,12 +127,13 @@ test('signing out expires the session, ends the provider’s session with its ow
   if (browserName === 'chromium') expect((await end.allHeaders())['cookie']).toMatch(/(^|; )_session=/);
   await page.getByRole('button', { name: 'Yes, sign me out' }).click();
 
-  await expect(page).toHaveURL(/\/signed-out$/);
+  await expect(page).toHaveURL(/\/signed-out\?done$/);
   await expect(page.locator('h1')).toHaveText("You're signed out");
   await expect(page.locator('html')).toHaveAttribute('data-size', String(SIZES[4]));
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   const ours = (await context.cookies()).filter((c) => c.name.startsWith('__Host-'));
-  expect(ours.map((c) => `${c.name}=${c.value}`).sort()).toEqual([`__Host-nwfl-size=${SIZES[4]}`, '__Host-nwfl-theme=dark']);
+  // And, for a minute, the short one by which /signed-out knows the reader came back from the provider.
+  expect(ours.filter((c) => c.name !== '__Host-nwfl-signed-out').map((c) => `${c.name}=${c.value}`).sort()).toEqual([`__Host-nwfl-size=${SIZES[4]}`, '__Host-nwfl-theme=dark']);
   await expect(banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true })).toBeVisible();
   // SIGNOUT: no Clear-Site-Data on the way at all: never "cookies" (nor "*"), and no longer "cache"
   // or "storage" (e2e/signout.spec.ts pins why that is safe). Chromium reports the header on the
@@ -166,7 +167,7 @@ test('a session cookie kept from before sign-out, sent again, reads as nobody', 
   const kept = (await cookie(context, '__Host-nwfl-session'))!;
   await (await signOutButton(page)).click();
   await page.getByRole('button', { name: 'Yes, sign me out' }).click();
-  await expect(page).toHaveURL(/\/signed-out$/);
+  await expect(page).toHaveURL(/\/signed-out\?done$/);
 
   await context.addCookies([kept]);
   for (const path of ['/', '/about']) {
@@ -183,32 +184,35 @@ test('sign-out answers a POST only, and only from this site, with a 303 that cle
   expect(get?.status()).toBe(405);
   const foreign = await request.post('/sign-out', { headers: { Origin: 'https://evil.example' }, maxRedirects: 0 });
   expect(foreign.status()).toBe(403);
+  expect(await foreign.text()).toContain('<h1>Sign out did not work</h1>');
   const ours = await request.post('/sign-out', { headers: { Origin: baseURL! }, maxRedirects: 0 });
   expect(ours.status()).toBe(303);
   // SIGNOUT: no Clear-Site-Data, so never "cache" (it stalled the installed app's navigation).
   expect(ours.headers()['clear-site-data']).toBeUndefined();
-  // SIGNOUT-A: to the provider's cancel view, whose relative `next` is the end-session path and query.
-  const location = new URL(ours.headers()['location']!);
-  expect(`${location.origin}${location.pathname}`).toBe(`${IDP_ORIGIN}/flows/-/cancel/`);
-  expect([...location.searchParams.keys()]).toEqual(['next']);
-  const next = location.searchParams.get('next')!;
-  expect(next).toMatch(/^\/session\/end\?/);
-  const end = new URL(next, IDP_ORIGIN);
-  expect(end.origin).toBe(IDP_ORIGIN);
-  // SIGNOUT-NOTOKEN: this POST carries no session, so no ID token: no return address and no hint, only the client.
-  expect(Object.fromEntries(end.searchParams)).toEqual({ client_id: expect.any(String) });
+  // This POST carries no session, so there is no ID token to send, and no return address: the provider takes none then.
+  expect(ours.headers()['location']).toBe(`${IDP_ORIGIN}/flows/-/cancel/?next=%2Fsession%2Fend`);
   expect(ours.headersArray().filter((h) => h.name.toLowerCase() === 'set-cookie').map((h) => h.value)).toEqual([
     '__Host-nwfl-session=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly; Secure',
     '__Host-nwfl-auth=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly; Secure',
+    '__Host-nwfl-signed-out=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly; Secure',
   ]);
 });
 
 test('the signed-out page is plain: it checks nothing and sets no cookie', async ({ request }) => {
+  // The bare address, whatever comes with it, only decides which of its two addresses to show.
   for (const path of ['/signed-out', '/signed-out?state=anything']) {
+    const res = await request.get(path, { maxRedirects: 0 });
+    expect([res.status(), res.headers()['location'], res.headers()['cache-control']], path).toEqual([303, '/signed-out?here', 'private, no-store']);
+    expect(res.headers()['set-cookie'], path).toBeUndefined();
+  }
+  for (const path of ['/signed-out?here', '/signed-out?done']) {
     const res = await request.get(path, { maxRedirects: 0 });
     expect(res.status(), path).toBe(200);
     expect(res.headers()['set-cookie'], path).toBeUndefined();
     expect(res.headers()['clear-site-data'], path).toBeUndefined();
+    expect(res.headers()['cache-control'], path).toBe('private, no-store');
+    // Nothing is known of a visitor who did not come from a sign-out.
+    expect(await res.text(), path).toContain('<h1>Signed out of this site</h1>');
   }
 });
 
