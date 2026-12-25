@@ -506,6 +506,27 @@ describe('pdfAnswer', () => {
       expect((await get(port)).status).toBe(200);
     });
 
+    it('gives the grace once, from the first of several who follow each other', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      const port = await serve(() => file(200_000), undefined, { max: SPARE_CONNECTIONS + 3 });
+      for (let i = 0; i < 3; i++) await idle(port);
+      while (readers() < 3) await new Promise(setImmediate);
+      await settle();
+      await vi.advanceTimersByTimeAsync(LEAST_MS + 6.4 * GRACE_MS);
+      await settle();
+      for (let i = 0; i < 3; i++) {
+        expect((await get(port)).status).toBe(503);
+        expect(readers()).toBe(3);
+        await vi.advanceTimersByTimeAsync(0.3 * GRACE_MS);
+        await settle();
+      }
+      // The first came 0.9 of the grace ago, the last 0.3.
+      expect(readers()).toBe(3);
+      await vi.advanceTimersByTimeAsync(0.2 * GRACE_MS);
+      await settle();
+      expect(readers()).toBe(2);
+    });
+
     it('counts them for as long as they were told to wait', async () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
       const port = await serve(() => file(200_000), undefined, { max: SPARE_CONNECTIONS + 2 });
