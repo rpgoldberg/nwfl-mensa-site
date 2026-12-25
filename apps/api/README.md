@@ -642,7 +642,7 @@ reader: in a piece it is given as the link's words and the address in plain
 text, on the site and in the newsletter; an event's or a venue's `url` is given
 as text (`url_as_text`) only when nothing else says where or what, and else
 left out. Whoever may change the event reads it as typed, so that a save keeps
-it. The preview's `hints` name each line of a piece with one.
+it. The preview's `hints` name each such address of a piece, by line.
 
 For an issue already loaded, the links command attaches its links and
 nothing else:

@@ -261,6 +261,12 @@ describe('toProtoDocument', () => {
     expect(JSON.stringify(second)).not.toContain('"link"');
   });
 
+  it('gives such a link in a heading as plain text too', () => {
+    const old = 'https://www.nwflorida.us/calendar.html';
+    const [heading] = toProtoDocument({ blocks: [{ type: 'heading', level: 1, children: [{ type: 'link', href: old, children: [{ type: 'text', text: 'Calendar', bold: false, italic: false }] }] }] }).blocks;
+    expect(heading?.kind.case === 'heading' && heading.kind.value.inlines.map((i) => i.kind.case === 'text' && i.kind.value.text)).toEqual(['Calendar', ` (${old})`]);
+  });
+
   it('maps placeholders to Redacted, at block and inline level', () => {
     const tree: Tree = { blocks: [{ type: 'redacted' }, { type: 'paragraph', children: [{ type: 'redacted' }] }] };
     const doc = toProtoDocument(tree);

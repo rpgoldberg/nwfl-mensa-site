@@ -1,7 +1,7 @@
 // An address of the group's earlier site, typed for an event or a venue: never a link for a reader (links/old-site.ts).
 // A reader is given it as text only when nothing else says where or what; an officer always reads what was typed.
 import { describe, expect, it } from 'vitest';
-import { type Entry, type VenueRow, occurrenceMessage, venueMessage } from './service.js';
+import { type Entry, type SeriesRow, type VenueRow, occurrenceMessage, venueMessage } from './service.js';
 
 const OLD = 'https://www.nwflorida.us/picnic.html';
 const GOOD = 'https://example.org/picnic';
@@ -15,6 +15,12 @@ describe("an event's address there", () => {
       expect(occurrenceMessage(entry({ venue: venue({ url: null }) }), audience)).toMatchObject({ url: '', urlAsText: false });
       expect(occurrenceMessage(entry(), audience)).toMatchObject({ url: OLD, urlAsText: true });
     }
+  });
+
+  it("is left out too when only the regular event's own description says more", () => {
+    const series = (description: string | null) => ({ id: 's1', area: 'okaloosa', description }) as SeriesRow;
+    expect(occurrenceMessage(entry({ series: series('Lunch and talk') }), 'public')).toMatchObject({ url: '', urlAsText: false });
+    expect(occurrenceMessage(entry({ series: series(null) }), 'public')).toMatchObject({ url: OLD, urlAsText: true });
   });
 
   it('is given to an officer as typed, marked as text', () => {
