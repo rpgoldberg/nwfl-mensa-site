@@ -63,7 +63,7 @@ test.describe('the feed', () => {
 
   test('links to the configured site for any other Host', async () => {
     const body = (await asked('/calendar.ics', { Host: 'evil.example' })).replace(/\r\n /g, '');
-    expect(body).toMatch(/https:\/\/nwflorida\.us\/events\//);
+    expect(body).toMatch(/https:\/\/nwflmensa\.us\/events\//);
     expect(body).not.toMatch(/evil\.example|localhost|127\.0\.0\.1/);
   });
 });
