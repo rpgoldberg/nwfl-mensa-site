@@ -73,14 +73,14 @@ describe('the copies kept in a tab', () => {
     expect([...tab.map.keys()]).toEqual([draftKey(ITEM, ALEX), reviewKey(ITEM, HASH, ALEX), 'another-feature']);
   });
 
-  it('Sign out drops both kinds, whoever’s they are; no other form does', () => {
+  it.each(['/sign-out', '/sign-out?sign-in-page'])('Sign out (%s) drops both kinds, whoever’s they are; no other form does', (action) => {
     const tab = filled();
     const doc = page(ALEX);
     wireTabCopies(doc as never, () => tab);
     submit(doc, '/prefs');
     submit(doc, null);
     expect(tab.map.size).toBe(3);
-    submit(doc, '/sign-out');
+    submit(doc, action);
     expect([...tab.map.keys()]).toEqual(['another-feature']);
   });
 

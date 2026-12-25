@@ -3,7 +3,8 @@
 // tells a screen reader whether it is open. With it Escape, from anywhere on the page, closes the menu and puts the focus back on
 // its button, and a tap or the focus anywhere else closes it, so an open menu never stays over the
 // page. Loaded as a same-origin module (CSP script-src 'self'); no inline script. It brings
-// tab-copies.js to every page: whose unsent text the tab keeps.
+// tab-copies.js to every page: whose unsent text the tab keeps; and sign-out-button.js.
+import './sign-out-button.js';
 import './tab-copies.js';
 
 /**

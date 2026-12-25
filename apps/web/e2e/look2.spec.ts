@@ -153,7 +153,7 @@ test.describe('(A) the Account menu', () => {
     await signIn(page, 'admin');
     await (await openAccount(page)).getByRole('button', { name: 'Sign out' }).click();
     await page.getByRole('button', { name: 'Yes, sign me out' }).click();
-    await expect(page).toHaveURL(/\/signed-out$/);
+    await expect(page).toHaveURL(/\/signed-out\?done$/);
     await expect(banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true })).toBeVisible();
     await expect(page.locator('[data-account-menu]')).toHaveCount(0);
   });
@@ -173,7 +173,7 @@ test.describe('(A) the Account menu', () => {
       await accountButton(page).click();
       await menu.getByRole('button', { name: 'Sign out' }).click();
       await page.getByRole('button', { name: 'Yes, sign me out' }).click();
-      await expect(page).toHaveURL(/\/signed-out$/);
+      await expect(page).toHaveURL(/\/signed-out\?done$/);
     });
   });
 });

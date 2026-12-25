@@ -13,6 +13,8 @@ import { SESSION_COOKIE } from './policy.mjs';
 
 export { SESSION_COOKIE };
 export const AUTH_COOKIE = '__Host-nwfl-auth';
+/** For a minute after sign-out: what it did, so that every request gets the same answer and /signed-out says what is known. */
+export const SIGNED_OUT_COOKIE = '__Host-nwfl-signed-out';
 export const TRANSACTION_SECONDS = 600;
 
 /** PASSKEY-NOTE: an officer's session lasts 8 hours from sign-in (so does any other power holder's); a member's 14 days, renewed on use. */
@@ -155,6 +157,36 @@ export const clearCookie = (name) => hostOnly(name, '', 0);
  */
 export function sessionSetCookie(session, key, now) {
   return hostOnly(SESSION_COOKIE, sealValue(session, key, SESSION_COOKIE), Math.max(0, session.exp - now));
+}
+
+/**
+ * The id in the session cookie, held here or not: only sign-out asks, and no page
+ * reads anything by it.
+ *
+ * @param {string | null | undefined} cookieHeader
+ * @param {Buffer} key
+ * @returns {string | undefined}
+ */
+export function sessionSid(cookieHeader, key) {
+  return openValue(readCookie(cookieHeader, SESSION_COOKIE), key, SESSION_COOKIE)?.sid;
+}
+
+/**
+ * What the short cookie says. sid: the session signed out, for the same answer to every request. state:
+ * 'asked', the reader was sent to the provider to end its session too; 'ended', and came back from there;
+ * 'here', signed out of this site only.
+ *
+ * @typedef {{ sid?: string | undefined, state: 'asked' | 'ended' | 'here' }} SignedOutMark
+ */
+
+/** @param {string | null | undefined} cookieHeader @param {Buffer} key @returns {SignedOutMark | undefined} */
+export function readSignedOut(cookieHeader, key) {
+  return openValue(readCookie(cookieHeader, SIGNED_OUT_COOKIE), key, SIGNED_OUT_COOKIE);
+}
+
+/** @param {SignedOutMark} mark @param {Buffer} key @param {number} maxAge seconds */
+export function signedOutSetCookie(mark, key, maxAge) {
+  return hostOnly(SIGNED_OUT_COOKIE, sealValue(mark, key, SIGNED_OUT_COOKIE), maxAge);
 }
 
 /**

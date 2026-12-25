@@ -43,6 +43,7 @@ const FIXED = new Map([
   ['/search', 'search'],
   ['/sign-in', 'sign-in'],
   ['/sign-out', 'sign-out'],
+  ['/sign-out/again', 'sign-out'],
   ['/signed-out', 'signed-out'],
   ['/sitemap.xml', 'sitemap'],
   ['/manifest.webmanifest', 'asset'],

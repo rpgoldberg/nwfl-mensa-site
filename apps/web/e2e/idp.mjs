@@ -237,9 +237,17 @@ function testControl(req, res, pathname) {
  * otherwise it goes to its default sign-out flow. This stand-in keeps no flows and is never more lenient: it
  * goes on only to its own end-session path, with no space or control character, and sends anything else to
  * the default sign-out flow.
- * @param {http.ServerResponse} res @param {URL} url
+ * @param {http.IncomingMessage} req @param {http.ServerResponse} res @param {URL} url
  */
-function cancelFlow(res, url) {
+async function cancelFlow(req, res, url) {
+  // As on a slow phone, for a browser that carries this cookie (e2e/signout.spec.ts): time for another request.
+  if (/(?:^|; )idp-slow=1(?:;|$)/.test(req.headers.cookie ?? '')) await new Promise((resolve) => setTimeout(resolve, 2500));
+  // For a browser that carries this one: signed out with no page of its own, straight back by redirects.
+  if (/(?:^|; )idp-straight-back=1(?:;|$)/.test(req.headers.cookie ?? '')) {
+    res.writeHead(302, { Location: String(env['POST_LOGOUT_REDIRECT_URI']), 'Set-Cookie': ['_session=; Path=/; Max-Age=0', '_session.legacy=; Path=/; Max-Age=0'], 'Cache-Control': 'no-store' }).end();
+    return;
+  }
+
   const next = url.searchParams.get('next') ?? '';
   const plain = !/\s/.test(next) && ![...next].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f);
   const target = /^\/[^/\\]/.test(next) && plain ? new URL(next, issuer) : undefined;
@@ -251,12 +259,27 @@ function cancelFlow(res, url) {
   res.writeHead(302, { Location: END_SESSION_PATH + target.search, 'Cache-Control': 'no-store' }).end();
 }
 
+/**
+ * End-session with no ID token, as the sign-in server answers it: with a return address, refused; without one, the
+ * session here ends and the sign-in page shows.
+ * @param {http.ServerResponse} res @param {URL} url
+ */
+function endWithoutToken(res, url) {
+  if (url.searchParams.has('post_logout_redirect_uri')) {
+    res.writeHead(400, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }).end('Bad Request');
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Set-Cookie': ['_session=; Path=/; Max-Age=0', '_session.legacy=; Path=/; Max-Age=0'] });
+  res.end(page('Sign-in', '<p>Sign in to go on.</p>'));
+}
+
 /** @param {http.IncomingMessage} req @param {http.ServerResponse} res */
 async function listener(req, res) {
   const url = new URL(req.url ?? '/', issuer);
   const pathname = url.pathname;
   if (control && testControl(req, res, pathname)) return;
-  if (pathname === '/flows/-/cancel/') return cancelFlow(res, url);
+  if (pathname === '/flows/-/cancel/') return cancelFlow(req, res, url);
+  if (pathname === END_SESSION_PATH && req.method === 'GET' && !url.searchParams.has('id_token_hint')) return endWithoutToken(res, url);
   const match = /^\/interaction\/([\w-]+)(\/abort)?$/.exec(pathname);
   if (!match) return app(req, res);
   try {
