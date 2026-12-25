@@ -59,7 +59,7 @@ test('a member has every issue, those for members only marked so, and the period
   const line = page.locator('#issue-2010-03');
   await expect(line.getByText("Members only, please don't forward")).toHaveCount(2);
   await expect(line.getByRole('link', { name: OLDER.membersOnly, exact: true })).toHaveAttribute('href', /^\/read\/f1000000-/);
-  // No issue of the year before is there; two of its months are periods with no known copy.
+  // The year before has one issue, for members only, and two months that are periods with no known copy.
   for (const [path, missing] of [[PATH, []], [`/news/${OLDER.year - 1}`, ['February 2009', 'January 2009']]] as const) {
     await page.goto(path);
     await expect(page.locator('.issue-line.missing')).toHaveText(missing.map((month) => new RegExp(`${month}\\s*${NO_COPY}`)));
