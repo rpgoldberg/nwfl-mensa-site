@@ -56,6 +56,8 @@ export interface OpenFile {
   size: number;
   filename: string;
   bytes: Buffer<ArrayBuffer>;
+  /** Since when somebody waits whom this reader's leaving would help (file-room.ts); undefined when nobody does. */
+  waitedOn(): number | undefined;
   leave(): void;
 }
 export type Opened = OpenFile | { kind: 'not_found' } | { kind: 'not_ready' } | { kind: 'busy' } | { kind: 'left' };
@@ -187,7 +189,7 @@ export async function openFile(source: FileSource, asker: Asker, gone?: AbortSig
         // The first reader's own reading was asked for just now; anyone else who waited is asked about again.
         if (!stay.first && stood) named = await ask();
         if (named.kind === 'pdf' && same(named, now)) {
-          const open: OpenFile = { kind: 'pdf', size, filename: named.filename, bytes: stay.copy.bytes as Buffer<ArrayBuffer>, leave: stay.leave };
+          const open: OpenFile = { kind: 'pdf', size, filename: named.filename, bytes: stay.copy.bytes as Buffer<ArrayBuffer>, waitedOn: () => room.waitedOn(asker, size), leave: stay.leave };
           stay = undefined;
           return open;
         }
@@ -226,7 +228,7 @@ export async function openOwn(file: Extract<FileRead, { kind: 'pdf' }>, asker: A
   const whole = await unlessGone(stay.copy.ready(), gone);
   // Nobody else reads it, and it does not rest.
   room.discard(stay.copy);
-  if (whole === true && !gone?.aborted) return { kind: 'pdf', size, filename, bytes: stay.copy.bytes as Buffer<ArrayBuffer>, leave: stay.leave };
+  if (whole === true && !gone?.aborted) return { kind: 'pdf', size, filename, bytes: stay.copy.bytes as Buffer<ArrayBuffer>, waitedOn: () => room.waitedOn(asker, size), leave: stay.leave };
   stay.leave();
   if (gone?.aborted) return { kind: 'left' };
   throw whole instanceof Error ? whole : new ApiUnavailable('ReadFile');
@@ -235,7 +237,13 @@ export async function openOwn(file: Extract<FileRead, { kind: 'pdf' }>, asker: A
 /** A reader who took nothing, or far too long, was let go (pdf-answer.ts). */
 export function countLetGo(): void {
   counts.let_go++;
+  letGoAt = performance.now();
 }
+/** Between two who are let go: whoever waits comes in meanwhile, and the others may stay. */
+const TURN_MS = 1_000;
+let letGoAt = -Infinity;
+/** When the next one may be, by performance.now(). */
+export const nextLetGo = () => letGoAt + TURN_MS;
 
 const LINE_MS = 60_000;
 let line: NodeJS.Timeout | undefined;
@@ -253,6 +261,9 @@ function sayLater(): void {
 /** For tests and measurement. */
 export const sharedFiles = {
   held: () => room.held(),
-  forget: () => room.empty(),
+  forget: () => {
+    room.empty();
+    letGoAt = -Infinity;
+  },
   fill: () => ({ end: room.fill() }),
 };
