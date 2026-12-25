@@ -104,10 +104,10 @@ describe('entriesOf', () => {
 describe('the periods no copy is known of', () => {
   const missing = (year: number, issues: readonly Issue[] = []) => entriesOf(issues, { missing: MISSING.filter((m) => m.period.startsWith(String(year))) }).filter((e) => e.missing).map((e) => e.label);
 
-  it('are the twenty-four periods with no known copy', () => {
-    expect(MISSING).toHaveLength(24);
-    expect(missing(2007)).toEqual(['December 2007', 'November 2007', 'October 2007', 'September 2007', 'August 2007']);
-    expect(missing(2008)).toHaveLength(10);
+  it('are the nineteen periods with no known copy', () => {
+    expect(MISSING).toHaveLength(19);
+    expect(missing(2007)).toEqual(['November 2007', 'October 2007', 'September 2007', 'August 2007']);
+    expect(missing(2008)).toEqual(['December 2008', 'November 2008', 'July 2008', 'June 2008', 'May 2008', 'March 2008']);
     expect(missing(2009)).toEqual(['February 2009', 'January 2009']);
     expect([2010, 2011, 2012, 2016, 2017].map((year) => missing(year))).toEqual([['July 2010', 'January 2010'], ['September 2011'], ['June 2012'], ['August 2016'], ['January 2017']]);
     expect(missing(2023)).toEqual(['Volume 27, Number 3 (spring 2023)']);

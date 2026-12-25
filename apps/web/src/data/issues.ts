@@ -100,8 +100,10 @@ const months = (from: string, to = from): MissingPeriod[] =>
  * leaves the list by itself once an issue for it is there (entriesOf). The months of Number 3 of 2023 are not known.
  */
 export const MISSING: readonly MissingPeriod[] = [
-  ...months('2007-08', '2008-07'),
-  ...months('2008-10', '2009-02'),
+  ...months('2007-08', '2007-11'),
+  ...months('2008-03'),
+  ...months('2008-05', '2008-07'),
+  ...months('2008-11', '2009-02'),
   ...months('2010-01'),
   ...months('2010-07'),
   ...months('2011-09'),
