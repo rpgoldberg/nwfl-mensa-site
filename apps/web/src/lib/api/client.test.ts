@@ -7,7 +7,7 @@ import http2 from 'node:http2';
 import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ContentKind, ContentService, LinkTargetKind, LinkTargetStatus, PublishedItemOrder } from '../../gen/nwfl/mensa/v1/content_pb.js';
+import { ContentKind, ContentService, FileAudience, LinkTargetKind, LinkTargetStatus, PublishedItemOrder } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { EventOccurrenceSchema, EventService, EventVisibility } from '../../gen/nwfl/mensa/v1/event_pb.js';
 import { PicturePlace, PictureService, PictureSize, type ReadPictureRequest, type ReadPictureResponseSchema } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
 import { SearchService } from '../../gen/nwfl/mensa/v1/search_pb.js';
@@ -209,6 +209,47 @@ describe('grpcReads, over the gRPC wire protocol', () => {
   });
 });
 
+describe('grpcReads.fileHead', () => {
+  const FILE = '3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7';
+  const HEAD = { filename: 'picnic.pdf', mimeType: 'application/pdf', sizeBytes: 6n, sha256: new Uint8Array(32).fill(171), audience: FileAudience.PUBLIC };
+  const answering = async (run: (as: string | null) => unknown) => {
+    const api = await grpcServer((router) => router.service(ContentService, { getFileHead: (_req, ctx) => run(ctx.requestHeader.get('authorization')) as never }));
+    const { lines, log } = logs();
+    return { api, lines, reads: grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, log) };
+  };
+
+  it("names the copy, as the public or with the reader's token, and takes no place for files", async () => {
+    const { api, reads } = await answering((as) => ({ answer: { case: 'head', value: { ...HEAD, ...(as === null ? {} : { audience: FileAudience.OFFICERS }) } } }));
+    const all = await Promise.all(Array.from({ length: 50 }, () => reads.fileHead(FILE)));
+    expect(all[0]).toEqual({ kind: 'pdf', filename: 'picnic.pdf', size: 6, sha256: 'ab'.repeat(32), audience: 'public', token: false });
+    expect(await reads.fileHead(FILE, { bearer: 'member.token' })).toMatchObject({ audience: 'officers', token: true });
+    expect(api.seen.map((s) => s.headers['authorization'])).toEqual([...Array<undefined>(50).fill(undefined), 'Bearer member.token']);
+    expect(new Set(api.seen.map((s) => s.path))).toEqual(new Set(['/nwfl.mensa.v1.ContentService/GetFileHead']));
+  });
+
+  it('says not ready, not found, and that an older API names no copies', async () => {
+    expect(await (await answering(() => ({ answer: { case: 'notReady', value: {} } }))).reads.fileHead(FILE)).toEqual({ kind: 'not_ready' });
+    const missing = await answering(() => Promise.reject(new ConnectError('file not found', Code.NotFound)));
+    expect(await missing.reads.fileHead(FILE)).toEqual({ kind: 'not_found' });
+    const older = await grpcServer((router) => router.service(EventService, {}));
+    const { lines, log } = logs();
+    expect(await grpcReads({ baseUrl: older.url, timeoutMs: 2000 }, log).fileHead(FILE)).toEqual({ kind: 'unnamed' });
+    expect([...missing.lines, ...lines]).toEqual([]);
+  });
+
+  it('is busy, refused or unavailable as the API says, and unavailable for a head that names no copy or a file that is too large', async () => {
+    const of = (code: Code) => () => Promise.reject(new ConnectError('pg: secret', code));
+    await expect((await answering(of(Code.ResourceExhausted))).reads.fileHead(FILE)).rejects.toBeInstanceOf(ApiBusy);
+    await expect((await answering(of(Code.Unauthenticated))).reads.fileHead(FILE, { bearer: 'member.token' })).rejects.toBeInstanceOf(ApiTokenRefused);
+    for (const run of [of(Code.Internal), () => ({}), ...[{ sha256: new Uint8Array(0) }, { audience: FileAudience.UNSPECIFIED }, { sizeBytes: 10n * 1024n * 1024n + 1n }].map((odd) => () => ({ answer: { case: 'head', value: { ...HEAD, ...odd } } }))]) {
+      const { reads, lines } = await answering(run);
+      await expect(reads.fileHead(FILE)).rejects.toBeInstanceOf(ApiUnavailable);
+      expect(lines).toEqual([expect.objectContaining({ level: 'error', rpc: 'GetFileHead' })]);
+      expect(JSON.stringify(lines)).not.toContain('secret');
+    }
+  });
+});
+
 // REDACT R3c: a PDF's bytes, streamed through the site as the API serves them to the public.
 describe('grpcReads.readFile', () => {
   const FILE = '3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7';
@@ -314,6 +355,28 @@ describe('grpcReads.readFile', () => {
       await expect(drainBody(file.body), name).rejects.toThrow();
       expect(lines, name).toEqual([expect.objectContaining({ level: 'error', msg: 'api stream failed', rpc: 'ReadFile' })]);
       expect(JSON.stringify(lines)).not.toContain('secret');
+    }
+  });
+
+  it('hands on which copy it is, when the head names one whole', async () => {
+    for (const [named, copy] of [
+      [{ sha256: new Uint8Array(32).fill(171), audience: FileAudience.MEMBERS }, { sha256: 'ab'.repeat(32), audience: 'members' }],
+      [{}, {}],
+      [{ sha256: new Uint8Array(31), audience: FileAudience.PUBLIC }, {}],
+      [{ sha256: new Uint8Array(32) }, {}],
+    ] as const) {
+      const api = await grpcServer((router) =>
+        router.service(ContentService, {
+          async *readFile() {
+            yield { part: { case: 'head' as const, value: { ...head(5).part.value, ...named } } };
+            yield chunk(Buffer.from('%PDF-'));
+          },
+        }),
+      );
+      const file = await grpcReads({ baseUrl: api.url, timeoutMs: 2000 }, () => {}).readFile(FILE);
+      if (file.kind !== 'pdf') throw new Error(file.kind);
+      expect({ ...(file.sha256 && { sha256: file.sha256 }), ...(file.audience && { audience: file.audience }) }).toEqual(copy);
+      await file.body.cancel();
     }
   });
 

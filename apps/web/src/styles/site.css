@@ -1775,6 +1775,7 @@ html[data-size="175"] .viewer-bar { font-size: 18px; }
 .viewer-body { position: relative; }
 .viewer-status { margin: 0; padding: var(--space-2) var(--space-3); }
 .viewer-status:empty { padding: 0; }
+.viewer-again { margin: 0 var(--space-3) var(--space-3); }
 /* While the pages show, a word such as "Loading page 1" floats over them, so nothing moves. */
 .viewer-body:has(> .viewer-pages:not([hidden])) > .viewer-status {
   position: absolute;
