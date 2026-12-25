@@ -19,8 +19,8 @@ export const CANONICAL_HOST = 'nwflmensa.us';
  */
 export const isCanonicalHost = (host) => host?.toLowerCase() === CANONICAL_HOST;
 
-/** The fallback with no SITE_ORIGIN profile. */
-export const DEFAULT_SITE = 'https://nwflorida.us';
+/** The fallback with no SITE_ORIGIN profile: for addresses only. Sign-in needs SITE_ORIGIN itself (auth-config.mjs). */
+export const DEFAULT_SITE = `https://${CANONICAL_HOST}`;
 
 /**
  * S2: SITE_ORIGIN, when it names one of the sign-in profiles (server/auth-config.mjs).
@@ -48,7 +48,7 @@ export const PUBLIC_HOSTS = [
   { hostname: 'nwflorida.us', protocol: 'https' },
   { hostname: 'www.nwflorida.us', protocol: 'https' },
   { hostname: 'canary.nwflorida.us', protocol: 'https' },
-  // The group's new domain (DOMAIN2; ExComm vote pending).
+  // The site's own domain; the ones above are the earlier site's, which are to redirect here.
   { hostname: 'nwflmensa.us', protocol: 'https' },
   { hostname: 'www.nwflmensa.us', protocol: 'https' },
   { hostname: 'canary.nwflmensa.us', protocol: 'https' },

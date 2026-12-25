@@ -42,7 +42,7 @@ test.describe('Events calendar buttons', () => {
   for (const spoof of [{ Host: 'evil.example' }, { Host: 'evil.example', 'X-Forwarded-Host': 'canary.nwflorida.us' }, { Host: 'nwflorida.us.evil.example' }]) {
     test(`fall back to the configured site for ${JSON.stringify(spoof)}`, async () => {
       const html = await asked('/events', spoof);
-      expect(feeds(html)).toEqual(expect.arrayContaining([webcal('nwflorida.us'), google('nwflorida.us')]));
+      expect(feeds(html)).toEqual(expect.arrayContaining([webcal('nwflmensa.us'), google('nwflmensa.us')]));
       expect(html).not.toMatch(/evil\.example|localhost|127\.0\.0\.1/);
     });
   }
