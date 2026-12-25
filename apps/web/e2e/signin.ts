@@ -36,6 +36,9 @@ export const accountButton = (page: Page) => page.locator('[data-account-menu] >
  */
 export async function openAccount(page: Page): Promise<Locator> {
   const button = accountButton(page);
+  // The styles show one of the two, by the width. Before they are there, both are visible: wait until one is.
+  const row = banner(page).locator('.account__inline');
+  await expect.poll(async () => (await row.isVisible()) !== (await button.isVisible()), { message: 'the header shows its row or the Account button, one of the two' }).toBe(true);
   if (!(await button.isVisible())) return banner(page);
   const menu = page.locator('[data-account-menu]');
   if ((await menu.getAttribute('open')) === null) await button.click();
