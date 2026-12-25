@@ -252,6 +252,10 @@ describe('renderEvent: an event as each copy prints it', () => {
   });
 
   it("prints a member's home as its area and the host office's role alias, never an address", () => {
+    // An address on the group's earlier site gives way to the venue's own, which can be a link.
+    const old = 'https://nwflorida.us/walk';
+    expect(renderEvent(entry({ url: old, venue: venue({ url: 'https://example.com/kettle' }) }), alias, 'members').url).toBe('https://example.com/kettle');
+    expect(renderEvent(entry({ url: old, venue: venue({ url: null }) }), alias, 'members').url).toBe(old);
     const home = venue({ kind: 'member_home', name: 'Stored home name', business_address: null, city: null, area: 'walton', host_office_id: HOST, url: 'https://example.com/never' });
     expect(renderEvent(entry({ venue: home }), alias, 'members')).toMatchObject({ venue: "A member's home", location: 'Walton (contact hospitality@nwflorida.us)', url: '' });
     expect(renderEvent(entry({ venue: { ...home, host_office_id: null } }), alias, 'members')).toMatchObject({ location: 'Walton' });

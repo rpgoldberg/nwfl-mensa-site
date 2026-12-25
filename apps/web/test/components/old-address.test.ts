@@ -76,6 +76,10 @@ describe('the officer who typed it', () => {
     expect(html).toContain(`value="${OLD}"`);
     expect(html).toMatch(new RegExp(`<p class="hint" id="url-text">${HINT}`));
     expect(html).toMatch(/id="url"[^>]*aria-describedby="url-hint url-text"/);
+    // In the field of the web address itself, between its label and its box.
+    const field = html.slice(html.indexOf('<label for="url">'), html.search(/<input[^>]* id="url"/));
+    expect(field).toContain('id="url-text"');
+    expect(field.match(/<label/g)).toHaveLength(1);
     site.event = occurrence({ url: GOOD });
     expect(await page(EditEvent, '/officer-area/events')).not.toContain(HINT);
   });

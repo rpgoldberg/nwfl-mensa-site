@@ -100,10 +100,10 @@ describe.skipIf(!live)('EventService reads', () => {
     expect(order).toEqual([...order].sort());
   });
 
-  it("gives an address on the group's earlier site as typed to whoever may change the event, the Admin without the officers group too, and not to a reader", async () => {
+  it("gives an address on the group's earlier site as typed to whoever may change events, the Admin and a seat holder without the officers group too, and not to a reader", async () => {
     const old = 'https://www.nwflorida.us/walk.html';
     const id = await insertId(api.pool, `INSERT INTO event_occurrence (title, starts_at, status, detail, url, visibility) VALUES ('Example walk', '2027-03-03T18:00:00Z', 'scheduled', 'Bring water', $1, 'public') RETURNING id`, [old]);
-    for (const options of [OFFICER, as('lone-admin-token')]) {
+    for (const options of [OFFICER, as('lone-admin-token'), as('lone-holder-token')]) {
       expect((await events.getOccurrence({ id }, options)).occurrence).toMatchObject({ url: old, urlAsText: true });
       expect((await list('2027-03-03', '2027-03-03', {}, options)).find((o) => o.id === id)).toMatchObject({ url: old, urlAsText: true });
     }

@@ -52,7 +52,7 @@ test("an event's address there: text for a reader, as typed for whoever may chan
     // The hint is in words, and read out with the field it belongs to.
     await expect(address(page)).toHaveValue(OLD);
     await expect(address(page)).toHaveAccessibleDescription(HINT);
-    await expect(page.getByText(HINT)).toBeVisible();
+    await expect(page.locator('.field').filter({ has: address(page) }).getByText(HINT)).toBeVisible();
     for (const theme of THEMES) {
       await setPrefs(page.context(), baseURL!, { theme });
       await page.reload();

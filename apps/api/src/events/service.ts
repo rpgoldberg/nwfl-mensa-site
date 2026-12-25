@@ -384,10 +384,10 @@ export function eventRoutes(deps: EventDeps): (router: ConnectRouter) => void {
   const { loadVenues, loadSeries, loadStored, ruleOf, calendar } = calendarSource(db, logger);
 
   // The events' own audience, when the caller has one (caller.ts eventsAudience).
-  /** An officer, or the Admin without the officers group: who may change events (writes.ts), and so reads an address as typed. */
+  /** Who may change events (writes.ts requireOwner, a seat holder or the Admin, with or without the officers group), and any officer: they read an address as typed. */
   const typedFor = (ctx: HandlerContext): boolean => {
-    const { officer, admin } = rolesOf(callerOf(ctx.values));
-    return officer || admin;
+    const { officer, admin, offices } = rolesOf(callerOf(ctx.values));
+    return officer || admin || offices.length > 0;
   };
   const audienceOf = (ctx: HandlerContext): Audience => {
     const caller = callerOf(ctx.values);

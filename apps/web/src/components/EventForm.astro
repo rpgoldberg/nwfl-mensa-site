@@ -87,7 +87,6 @@ const errorId = (field: string) => (invalid(field) ? `${field}-error` : undefine
   <div class="field">
     <label for="statusNote">Note shown on the calendar</label>
     <p class="hint" id="statusNote-hint">Short, beside the status, such as "Moved to the 14th" or "Happy Thanksgiving". Leave it empty for none.</p>
-    {urlAsText && <p class="hint" id="url-text">Saved, but not linked on the site: readers see this address as plain text, and only when the event says nothing else. Use a page of nwflmensa.us if there is one.</p>}
     {errors['statusNote']?.map((text) => <p class="error" id="statusNote-error">Problem: {text}</p>)}
     <input type="text" id="statusNote" name="statusNote" maxlength={NOTE_MAX} value={values.statusNote} aria-invalid={invalid('statusNote')} aria-describedby={describedBy('statusNote-hint', errorId('statusNote'))} />
   </div>
@@ -118,6 +117,7 @@ const errorId = (field: string) => (invalid(field) ? `${field}-error` : undefine
   <div class="field">
     <label for="url">Web address (if there is one)</label>
     <p class="hint" id="url-hint">A page about the event, starting with https://. Leave it empty for none.</p>
+    {urlAsText && <p class="hint" id="url-text">Saved, but not linked on the site: readers see this address as plain text, and only when the event says nothing else. Use a page of nwflmensa.us if there is one.</p>}
     {errors['url']?.map((text) => <p class="error" id="url-error">Problem: {text}</p>)}
     <input type="url" id="url" name="url" inputmode="url" maxlength={URL_MAX} autocomplete="off" value={values.url} aria-invalid={invalid('url')} aria-describedby={describedBy('url-hint', urlAsText && 'url-text', errorId('url'))} />
   </div>
