@@ -25,10 +25,17 @@ export async function signIn(page: Page, login: Login) {
   // click returns while the provider is still redirecting. W-LOOK2: Sign out
   // is in the row on a wide screen, and in the Account menu below 1200 px.
   await expect(banner(page).locator('[data-account="signed-in"]')).toBeAttached();
+  await styled(page);
 }
 
 /** The header's Account button (W-LOOK2), the menu's <summary>: shown below 1200 px wide. */
 export const accountButton = (page: Page) => page.locator('[data-account-menu] > summary');
+
+/** The signed-in header as its styles show it: the row or the Account button, by the width. Before the styles are there, both are visible. */
+async function styled(page: Page) {
+  const row = banner(page).locator('.account__inline');
+  await expect.poll(async () => (await row.isVisible()) !== (await accountButton(page).isVisible()), { message: 'the header shows its row or the Account button, one of the two' }).toBe(true);
+}
 
 /**
  * The signed-in header's controls wherever this width shows them: the Account menu, opened, below
@@ -36,9 +43,7 @@ export const accountButton = (page: Page) => page.locator('[data-account-menu] >
  */
 export async function openAccount(page: Page): Promise<Locator> {
   const button = accountButton(page);
-  // The styles show one of the two, by the width. Before they are there, both are visible: wait until one is.
-  const row = banner(page).locator('.account__inline');
-  await expect.poll(async () => (await row.isVisible()) !== (await button.isVisible()), { message: 'the header shows its row or the Account button, one of the two' }).toBe(true);
+  await styled(page);
   if (!(await button.isVisible())) return banner(page);
   const menu = page.locator('[data-account-menu]');
   if ((await menu.getAttribute('open')) === null) await button.click();
