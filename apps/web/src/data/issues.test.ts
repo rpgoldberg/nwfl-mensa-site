@@ -110,15 +110,15 @@ describe('the periods no copy is known of', () => {
     expect(missing(2008)).toEqual(['December 2008', 'November 2008', 'July 2008', 'June 2008', 'May 2008', 'March 2008']);
     expect(missing(2009)).toEqual(['February 2009', 'January 2009']);
     expect([2010, 2011, 2012, 2016, 2017].flatMap((year) => missing(year))).toEqual([]);
-    expect(missing(2023)).toEqual(['Volume 27, Number 3 (spring 2023)']);
+    expect(missing(2023)).toEqual(['April-May 2023 (Volume 27, Number 3)']);
   });
 
   it('leave the list by themselves once an issue for them is there, and not for an extra', () => {
     expect(missing(2009, [issue('2009-02')])).toEqual(['January 2009']);
     expect(missing(2009, [issue('2008-12', 2)])).toEqual(['February 2009']);
     expect(missing(2009, [extra('2009-02')])).toEqual(['February 2009', 'January 2009']);
-    for (const [period, months] of [['2023-03', 2], ['2023-04', 2], ['2023-05', 1]] as const) expect(missing(2023, [issue(period, months)]), period).toEqual([]);
-    expect(missing(2023, [issue('2023-01', 2), issue('2023-06', 2)])).toHaveLength(1);
+    for (const [period, months] of [['2023-04', 1], ['2023-04', 2], ['2023-05', 1]] as const) expect(missing(2023, [issue(period, months)]), period).toEqual([]);
+    expect(missing(2023, [issue('2023-02', 2), issue('2023-06', 2)])).toHaveLength(1);
   });
 
   it('hold an extra of theirs in the same place', () => {
