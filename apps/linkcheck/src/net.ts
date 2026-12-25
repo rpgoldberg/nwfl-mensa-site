@@ -24,7 +24,7 @@ import { isLoginWalled, isNoFetch, parseLink } from './urls.js';
 export const LIMITS = { maxRedirects: 5, bodyBytes: 256 * 1024, hopMs: 10_000 };
 export type Limits = typeof LIMITS;
 
-export const USER_AGENT = 'nwfl-mensa-linkcheck/0.1 (+https://nwflorida.us/; checks the links in the Northwest Florida Mensa newsletter)';
+export const USER_AGENT = 'nwfl-mensa-linkcheck/0.1 (+https://nwflmensa.us/; checks the links in the Northwest Florida Mensa newsletter)';
 
 export interface Target {
   address: string;

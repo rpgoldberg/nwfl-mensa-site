@@ -22,8 +22,7 @@ import { parseGroupPrefix } from './groups.mjs';
 /**
  * The origins the site signs in on, by SITE_ORIGIN. The session cookie is
  * host-only, so each origin has its own callback and signed-out page. No
- * nwflorida.us row: the public domain waits on the ExComm (DOMAIN2); adding it
- * is one row and its tests.
+ * nwflorida.us row: that domain is to redirect here, and nobody signs in on it.
  *
  * @type {Readonly<Record<string, Readonly<SiteProfile>>>}
  */
