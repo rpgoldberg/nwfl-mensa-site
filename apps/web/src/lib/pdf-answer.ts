@@ -4,7 +4,7 @@
 // a while, or takes far too long, is let go: soon when somebody waits whom that helps, and otherwise after a long time only. A closed connection gives its place back at once. The connection closes
 // with the answer: its closing says that the reader has taken the end of the file.
 import type { ServerResponse } from 'node:http';
-import { currentAnswer, headersOnly, readersConnection, takeBytes } from '../../server/answer.mjs';
+import { currentAnswer, headersOnly, readersConnection, takeBytes, turnedAwaySince } from '../../server/answer.mjs';
 import { logEntry } from '../../server/log.mjs';
 import { ROOM } from './file-room';
 import { type OpenFile, countLetGo, nextLetGo } from './shared-files';
@@ -97,9 +97,9 @@ export function pdfAnswer(file: OpenFile, headers: Record<string, string>): Resp
     const quiet = atEnd ? Math.max(seen + patience(size, true), began + LEAST_MS) : seen + patience(size);
     const strict = Math.min(quiet, began + wholeTime(size));
     const calm = Math.min(atEnd ? Infinity : seen + CALM_IDLE_MS, began + calmTime(size));
-    const since = now < strict ? undefined : file.waitedOn();
+    const since = now < strict ? Infinity : Math.min(file.waitedOn() ?? Infinity, turnedAwaySince() ?? Infinity);
     // Past the time they have while somebody waits: from when they would be let go.
-    const due = since === undefined ? Infinity : Math.max(since + GRACE_MS, nextLetGo());
+    const due = Math.max(since + GRACE_MS, nextLetGo());
     if (now >= Math.min(calm, due)) return drop(now - seen >= patience(size, atEnd) ? 'idle' : 'too long');
     idle = setTimeout(look, Math.min(calm, now < strict ? strict : Math.min(due, now + GRACE_MS)) - now);
   };

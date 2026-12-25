@@ -198,7 +198,7 @@ describe('the parts', () => {
 });
 
 describe('whom a reader keeps waiting', () => {
-  const since = (asker: Asker) => room.waitedOn(asker);
+  const since = (asker: Asker, size = LARGE) => room.waitedOn(asker, size);
 
   it('is nobody while everybody has a place', async () => {
     await now(person(1), 'a', LARGE);
@@ -228,6 +228,31 @@ describe('whom a reader keeps waiting', () => {
     vi.advanceTimersByTime(2_000);
     later(address('second'), 'a', LARGE);
     for (const asker of [person(1), address(1)]) expect(since(asker)).toBe(from);
+  });
+
+  it('is nobody for a reader of a small file, in the part kept for such files, when a large one is waited for', async () => {
+    await crowd([...many(100, address), ...many(100, person)], (n) => (n < 100 ? 'public' : 'members'), LARGE);
+    await now(address('small'), 'small public', SMALL);
+    await now(person('small'), 'small members', SMALL);
+    later(person('late'), 'members', LARGE);
+    expect(since(person(1))).toBeDefined();
+    for (const asker of [address('small'), person('small')]) expect(since(asker, SMALL)).toBeUndefined();
+  });
+
+  it('is whoever waits for a small file of their kind, for a reader of one in that part', async () => {
+    // One large reader and the two parts for small files are all there is.
+    room = new FileRoom<Copy>({ ...ROOM, all: LARGE + ROOM.connection + 2 * ROOM.small.each });
+    for (const [asker, key, size] of [[person('large'), 'large', LARGE], [address(1), 'public', SMALL], [address(2), 'public', SMALL], [address(3), 'public', SMALL], [person('small'), 'members', SMALL]] as const) expect(await now(asker, key, size)).toBeDefined();
+    later(address('late'), 'public', SMALL);
+    expect(since(address(1), SMALL)).toBeDefined();
+    expect(since(person('small'), SMALL)).toBeUndefined();
+  });
+
+  it('is whoever waits for a large file too, once small ones have more than their part', async () => {
+    await crowd(many(8, person), () => 'small', SMALL);
+    await crowd(many(100, (n) => person(`l${n}`)), () => 'large', LARGE);
+    later(person('late'), 'large', LARGE);
+    expect(since(person(1), SMALL)).toBeDefined();
   });
 
   it('is somebody told to come again too, for as long as they were told to wait', async () => {

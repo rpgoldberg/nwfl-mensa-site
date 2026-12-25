@@ -7,6 +7,7 @@ import { writeResponse } from 'astro/app/node';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiUnavailable, FILE_MAX_BYTES } from './api/client';
 import { PROOF_MAX_BYTES } from './api/editor';
+import { SPARE_CONNECTIONS } from '../../server/connection-limit.mjs';
 import { createSiteServer } from '../../server/siteServer.mjs';
 import type { Asker } from './file-room';
 import { CALM_IDLE_MS, GRACE_MS, IDLE_MS, LEAST_MS, SLOWEST, calmTime, patience, pdfAnswer, readerGone, wholeTime } from './pdf-answer';
@@ -85,12 +86,12 @@ async function answered(made: { size: number; body: ReadableStream<Uint8Array> }
 }
 
 /** The site's server, answering every request with `make`'s file as Astro would. */
-async function serve(make: () => ReturnType<typeof file>, asker?: () => Asker): Promise<number> {
+async function serve(make: () => ReturnType<typeof file>, asker?: () => Asker, connections?: { max: number }): Promise<number> {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   const server = createSiteServer(async (_req, res) => {
     const made = make();
     await writeResponse((await answered(made, { 'Content-Type': 'application/pdf', 'Content-Length': String(made.size) }, asker?.())) ?? new Response('busy', { status: 503 }), res);
-  });
+  }, connections && { connections });
   servers.push(server);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -478,6 +479,43 @@ describe('pdfAnswer', () => {
       const got = await opened;
       if (got.kind === 'pdf') got.leave();
       expect([stranger, theirs.filter(Boolean).length]).toEqual([false, 1]);
+    });
+
+    it('counts whom the server itself has no place for as waiting, while all its places are taken', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      const port = await serve(() => file(200_000), undefined, { max: SPARE_CONNECTIONS + 3 });
+      const connections: net.Socket[] = [];
+      servers[0]!.prependListener('request', (req) => connections.push(req.socket));
+      for (let i = 0; i < 3; i++) await idle(port);
+      while (readers() < 3) await new Promise(setImmediate);
+      await settle();
+      await vi.advanceTimersByTimeAsync(LEAST_MS + 6.4 * GRACE_MS);
+      await settle();
+      expect(readers()).toBe(3);
+      expect((await get(port)).status).toBe(503);
+      await vi.advanceTimersByTimeAsync(GRACE_MS - 500);
+      await settle();
+      expect(readers()).toBe(3);
+      await vi.advanceTimersByTimeAsync(GRACE_MS);
+      await settle();
+      // One place is free by now, and the others keep theirs.
+      expect(readers()).toBe(2);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await settle();
+      expect(readers()).toBe(2);
+      expect((await get(port)).status).toBe(200);
+    });
+
+    it('counts them for as long as they were told to wait', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      const port = await serve(() => file(200_000), undefined, { max: SPARE_CONNECTIONS + 2 });
+      for (let i = 0; i < 2; i++) await idle(port);
+      while (readers() < 2) await new Promise(setImmediate);
+      await settle();
+      expect((await get(port)).status).toBe(503);
+      await vi.advanceTimersByTimeAsync(LEAST_MS + 6.4 * GRACE_MS);
+      await settle();
+      expect(readers()).toBe(2);
     });
   });
 });

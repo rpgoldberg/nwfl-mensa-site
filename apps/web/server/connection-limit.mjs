@@ -25,7 +25,7 @@
 // CLOSING. Every connection is ended that way; one that is not finished in time is reset, which gives its memory back.
 import http from 'node:http';
 import { performance } from 'node:perf_hooks';
-import { setBodyTime, setShare } from './answer.mjs';
+import { setBodyTime, setShare, watchPlaces } from './answer.mjs';
 import { logEntry } from './log.mjs';
 import { securityHeaders } from './policy.mjs';
 import { UNNAMED_VISITOR, visitorOf, visitorShares } from './visitor.mjs';
@@ -149,6 +149,7 @@ export function connectionLimit(limits = {}) {
   /** visitor: past an address's share, the unnamed visitor's in `unnamed`. */
   const none = () => ({ refused: 0, visitor: 0, unnamed: 0, closed: 0, dropped: 0 });
   let counts = none();
+  const turnAway = watchPlaces(() => active.size >= serving);
   /** @type {NodeJS.Timeout | undefined} */
   let timer;
   /** Said at once, then at most every everyMs while it goes on: counts only. */
@@ -362,6 +363,7 @@ export function connectionLimit(limits = {}) {
       const form = Number(req.headers['content-length'] ?? 0) > 0 || req.headers['transfer-encoding'] !== undefined;
       if (active.size > serving || (form && forms >= Math.min(FORMS_AT_ONCE, serving))) {
         count('refused');
+        if (active.size > serving) turnAway();
         refuse(req, res, BUSY);
         return false;
       }

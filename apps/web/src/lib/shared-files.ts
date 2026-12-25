@@ -189,7 +189,7 @@ export async function openFile(source: FileSource, asker: Asker, gone?: AbortSig
         // The first reader's own reading was asked for just now; anyone else who waited is asked about again.
         if (!stay.first && stood) named = await ask();
         if (named.kind === 'pdf' && same(named, now)) {
-          const open: OpenFile = { kind: 'pdf', size, filename: named.filename, bytes: stay.copy.bytes as Buffer<ArrayBuffer>, waitedOn: () => room.waitedOn(asker), leave: stay.leave };
+          const open: OpenFile = { kind: 'pdf', size, filename: named.filename, bytes: stay.copy.bytes as Buffer<ArrayBuffer>, waitedOn: () => room.waitedOn(asker, size), leave: stay.leave };
           stay = undefined;
           return open;
         }
@@ -228,7 +228,7 @@ export async function openOwn(file: Extract<FileRead, { kind: 'pdf' }>, asker: A
   const whole = await unlessGone(stay.copy.ready(), gone);
   // Nobody else reads it, and it does not rest.
   room.discard(stay.copy);
-  if (whole === true && !gone?.aborted) return { kind: 'pdf', size, filename, bytes: stay.copy.bytes as Buffer<ArrayBuffer>, waitedOn: () => room.waitedOn(asker), leave: stay.leave };
+  if (whole === true && !gone?.aborted) return { kind: 'pdf', size, filename, bytes: stay.copy.bytes as Buffer<ArrayBuffer>, waitedOn: () => room.waitedOn(asker, size), leave: stay.leave };
   stay.leave();
   if (gone?.aborted) return { kind: 'left' };
   throw whole instanceof Error ? whole : new ApiUnavailable('ReadFile');

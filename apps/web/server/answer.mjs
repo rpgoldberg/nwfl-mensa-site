@@ -76,6 +76,33 @@ export function bodyMayTake(answer, ms) {
   /** @type {any} */ (answer)[BODY_TIME]?.(ms);
 }
 
+/** Somebody who got no place is told to come again in a minute, and counts as waiting until then. */
+export const TOLD_MS = 60_000;
+const PLACES = Symbol.for('nwfl-mensa.places');
+
+/**
+ * connection-limit.mjs: `full` says whether every place of the server is taken now. The function answered is called for
+ * each request that found it so.
+ *
+ * @param {() => boolean} full
+ */
+export function watchPlaces(full) {
+  const places = { full, from: 0, last: -Infinity };
+  /** @type {any} */ (globalThis)[PLACES] = places;
+  return () => {
+    const now = performance.now();
+    if (now - places.last >= TOLD_MS) places.from = now;
+    places.last = now;
+  };
+}
+
+/** Since when (performance.now()) somebody waits whom the server had no place for, and has none yet. @returns {number | undefined} */
+export function turnedAwaySince() {
+  /** @type {{ full: () => boolean, from: number, last: number } | undefined} */
+  const places = /** @type {any} */ (globalThis)[PLACES];
+  return places?.full() && performance.now() - places.last < TOLD_MS ? places.from : undefined;
+}
+
 /** The visitor's share, and whether the page has asked for it. @typedef {{ may(bytes: number, part?: import('./visitor.mjs').Part): boolean, asked: boolean }} Share */
 const SHARE = Symbol.for('nwfl-mensa.answer-share');
 
