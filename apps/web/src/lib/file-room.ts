@@ -10,8 +10,11 @@
 // - Signed-out readers together have a part of the whole, for their places and the copies they brought, and signed-in readers
 //   are let in before them. (Large files come from the API in a row for each kind: shared-files.ts.)
 // - A part is kept for small files, one for signed-in readers and one for the others.
+// - A reader is told whether somebody waits whom their leaving would help (waitedOn): until then they may take their time.
 // - A copy nobody reads any more rests for a moment (REST_MS), as the usual next step is the same file again:
 //   the viewer, then Download. It goes at once when its memory is wanted.
+import { TOLD_MS } from '../../server/answer.mjs';
+
 const MIB = 1024 * 1024;
 
 export const ROOM = {
@@ -29,6 +32,7 @@ export const ROOM = {
   line: { person: 8, address: 20, all: 200 },
 };
 export const REST_MS = 15_000;
+export { TOLD_MS };
 
 export interface Asker {
   /** The person or the address the reader is counted against. */
@@ -64,8 +68,15 @@ interface Entry<C> {
   theirs: number;
   rest?: NodeJS.Timeout | undefined;
 }
-interface Waiter {
+/** What may keep somebody out: their own share, the part of all visitors, or that all is taken. */
+type Short = 'own' | 'visitors' | 'all';
+interface Wanted {
   asker: Asker;
+  key: string;
+  size: number;
+  since: number;
+}
+interface Waiter extends Wanted {
   /** Comes in if there is room now. */
   tryNow(): boolean;
 }
@@ -86,6 +97,7 @@ export class FileRoom<C extends Kept> {
   readonly #held = new Map<string, number>();
   readonly #brought = new Map<string, number>();
   readonly #line: Waiter[] = [];
+  readonly #told = new Set<Wanted>();
   #readers = 0;
   #copies = 0;
 
@@ -102,9 +114,10 @@ export class FileRoom<C extends Kept> {
    */
   enter(asker: Asker, key: string, size: number, make: () => C, ms: number, gone?: AbortSignal): Promise<Stay<C> | undefined> {
     if (gone?.aborted) return Promise.resolve(undefined);
-    if (this.#fits(asker, key, size)) return Promise.resolve(this.#come(asker, key, size, make, false));
+    if (this.#short(asker, key, size).length === 0) return Promise.resolve(this.#come(asker, key, size, make, false));
+    const wanted = { asker, key, size, since: performance.now() };
     const most = this.room.line;
-    if (ms <= 0 || this.#line.filter((w) => w.asker.signedIn === asker.signedIn).length >= most.all || (!asker.shareless && this.#line.filter((w) => w.asker.who === asker.who).length >= (asker.signedIn ? most.person : most.address))) return Promise.resolve(undefined);
+    if (ms <= 0 || this.#line.filter((w) => w.asker.signedIn === asker.signedIn).length >= most.all || (!asker.shareless && this.#line.filter((w) => w.asker.who === asker.who).length >= (asker.signedIn ? most.person : most.address))) return Promise.resolve(this.#tell(wanted));
     return new Promise((resolve) => {
       const end = (stay: Stay<C> | undefined) => {
         clearTimeout(timer);
@@ -113,18 +126,40 @@ export class FileRoom<C extends Kept> {
         resolve(stay);
       };
       const waiter: Waiter = {
-        asker,
+        ...wanted,
         tryNow: () => {
-          if (!this.#fits(asker, key, size)) return false;
+          if (this.#short(asker, key, size).length > 0) return false;
           end(this.#come(asker, key, size, make, true));
           return true;
         },
       };
       const leave = () => end(undefined);
-      const timer = setTimeout(leave, ms);
+      const timer = setTimeout(() => end(this.#tell(wanted)), ms);
       gone?.addEventListener('abort', leave);
       this.#line.push(waiter);
     });
+  }
+
+  /** Since when (performance.now()) somebody waits who could come in if readers like this one, of a file of `size` bytes, left; undefined when nobody does. */
+  waitedOn({ who, signedIn }: Asker, size: number): number | undefined {
+    const { small } = this.room;
+    // What they leave in the part kept for small files of their kind stays kept for those.
+    const inKept = size <= small.size && this.#small[`${signedIn}`] <= small.each;
+    const helped = [...this.#line, ...this.#told].filter((wanted) => {
+      const { asker } = wanted;
+      const short = this.#short(asker, wanted.key, wanted.size);
+      if (short.includes('all') && inKept && !(wanted.size <= small.size && asker.signedIn === signedIn)) return false;
+      if (short.includes('own')) return asker.who === who;
+      if (short.includes('visitors')) return !signedIn;
+      return short.length > 0;
+    });
+    return helped.length === 0 ? undefined : Math.min(...helped.map(({ since }) => since));
+  }
+
+  #tell(wanted: Wanted): undefined {
+    if (this.#told.size >= this.room.line.all) return;
+    this.#told.add(wanted);
+    setTimeout(() => this.#told.delete(wanted), TOLD_MS).unref();
   }
 
   /** This copy is not to be given to anyone who comes from now on. */
@@ -155,20 +190,21 @@ export class FileRoom<C extends Kept> {
     return [...this.#entries.values()].filter((entry) => entry.readers === 0 && entry.key !== key);
   }
 
-  #fits({ who, signedIn, shareless = false }: Asker, key: string, size: number): boolean {
+  /** What keeps them out now; nothing when there is room for them. */
+  #short({ who, signedIn, shareless = false }: Asker, key: string, size: number): Short[] {
     const { all, signedOut, person, address, small } = this.room;
     const place = this.#counted(size);
     const isSmall = size <= small.size;
-    if (!shareless && (this.#held.get(who) ?? 0) + place > (signedIn ? person : address)) return false;
     const entry = this.#entries.get(key);
     const brings = entry !== undefined && entry.readers > 0 ? 0 : size;
-    if (!shareless && brings > 0 && (this.#brought.get(who) ?? 0) + brings > this.room.brought) return false;
-    if (!signedIn && this.#signedOut + place + brings > signedOut + (isSmall ? small.each : 0)) return false;
+    const own = !shareless && ((this.#held.get(who) ?? 0) + place > (signedIn ? person : address) || (brings > 0 && (this.#brought.get(who) ?? 0) + brings > this.room.brought));
+    const visitors = !signedIn && this.#signedOut + place + brings > signedOut + (isSmall ? small.each : 0);
     // What is kept for small files and not used by them is nobody else's.
     const kept = (of: boolean) => (isSmall && of === signedIn ? 0 : Math.max(0, small.each - this.#small[`${of}`]));
     const need = place + (entry === undefined ? size : 0);
     const free = all - this.#used - kept(true) - kept(false);
-    return need <= free + this.#resting(key).reduce((sum, entry) => sum + entry.size, 0);
+    const taken = need > free + this.#resting(key).reduce((sum, e) => sum + e.size, 0);
+    return [...(own ? ['own' as const] : []), ...(visitors ? ['visitors' as const] : []), ...(taken ? ['all' as const] : [])];
   }
 
   #come(asker: Asker, key: string, size: number, make: () => C, waited: boolean): Stay<C> {

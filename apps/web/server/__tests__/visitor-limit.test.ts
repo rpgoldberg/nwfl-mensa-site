@@ -395,7 +395,7 @@ describe('a file whose page counts its bytes itself (a PDF, src/lib/pdf-answer.t
   });
 
   it('has its reader timed by the page: the time for a silent reader of any other large answer is not for it', async () => {
-    const port = await files({ stallMs: 200, slowest: 100 * MB, largeMs: 2500 });
+    const port = await files({ stallMs: 200, slowest: 100 * MB, largeMs: 600 });
     const [pdf, other] = [await send(port, `/pdf/${2 * MB}`, A, { read: false }), await send(port, `/static/${2 * MB}`, B, { read: false })];
     await new Promise((r) => setTimeout(r, 1200));
     for (const { socket } of [pdf, other]) socket.resume();

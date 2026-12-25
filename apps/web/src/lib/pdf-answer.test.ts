@@ -1,4 +1,5 @@
 // A PDF answered from the copy in memory at its reader's pace, over a real connection and Astro's own writer.
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import http from 'node:http';
 import net from 'node:net';
@@ -6,10 +7,11 @@ import { writeResponse } from 'astro/app/node';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiUnavailable, FILE_MAX_BYTES } from './api/client';
 import { PROOF_MAX_BYTES } from './api/editor';
+import { SPARE_CONNECTIONS } from '../../server/connection-limit.mjs';
 import { createSiteServer } from '../../server/siteServer.mjs';
 import type { Asker } from './file-room';
-import { IDLE_MS, LEAST_MS, SLOWEST, patience, pdfAnswer, readerGone, wholeTime } from './pdf-answer';
-import { openOwn, sharedFiles } from './shared-files';
+import { CALM_IDLE_MS, GRACE_MS, IDLE_MS, LEAST_MS, SLOWEST, calmTime, patience, pdfAnswer, readerGone, wholeTime } from './pdf-answer';
+import { openFile, openOwn, sharedFiles } from './shared-files';
 
 const MIB = 1024 * 1024;
 const servers: http.Server[] = [];
@@ -17,12 +19,14 @@ const sockets: net.Socket[] = [];
 afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  for (const over of waits.splice(0)) over();
   for (const s of sockets.splice(0)) s.destroy();
   for (const s of servers.splice(0)) {
     s.closeAllConnections();
     await new Promise((resolve) => s.close(resolve));
   }
   await vi.waitFor(() => expect(readers()).toBe(0));
+  sharedFiles.forget();
 });
 
 const readers = () => sharedFiles.held().readers;
@@ -57,6 +61,23 @@ function file(size: number, opts: { broken?: boolean; endless?: boolean } = {}) 
 }
 const bytes = (size: number) => Buffer.alloc(size, PATTERN.subarray(0, 251));
 
+/** Somebody waits for a place that no reader's leaving gives them, until the function answered is called. */
+async function somebodyWaits(): Promise<() => void> {
+  const { end } = sharedFiles.fill();
+  const gone = new AbortController();
+  const named = { kind: 'pdf' as const, filename: 'w.pdf', size: MIB, sha256: '0', audience: 'public' as const, token: false };
+  void openFile({ id: 'w', head: () => Promise.resolve(named), read: () => Promise.reject(new Error('not read')) }, { who: 'person waits', signedIn: true }, gone.signal, 24 * 3_600_000);
+  while (sharedFiles.held().waiting === 0) await new Promise(setImmediate);
+  const over = () => {
+    if (gone.signal.aborted) return;
+    gone.abort();
+    end();
+  };
+  waits.push(over);
+  return over;
+}
+const waits: (() => void)[] = [];
+
 let people = 0;
 /** The file read into memory and answered, as somebody new each time (or `asker`); undefined when there was no room, or they left. */
 async function answered(made: { size: number; body: ReadableStream<Uint8Array> }, headers: Record<string, string> = {}, asker: Asker = { who: `person ${++people}`, signedIn: true }): Promise<Response | undefined> {
@@ -65,12 +86,12 @@ async function answered(made: { size: number; body: ReadableStream<Uint8Array> }
 }
 
 /** The site's server, answering every request with `make`'s file as Astro would. */
-async function serve(make: () => ReturnType<typeof file>): Promise<number> {
+async function serve(make: () => ReturnType<typeof file>, asker?: () => Asker, connections?: { max: number }): Promise<number> {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   const server = createSiteServer(async (_req, res) => {
     const made = make();
-    await writeResponse((await answered(made, { 'Content-Type': 'application/pdf', 'Content-Length': String(made.size) })) ?? new Response('busy', { status: 503 }), res);
-  });
+    await writeResponse((await answered(made, { 'Content-Type': 'application/pdf', 'Content-Length': String(made.size) }, asker?.())) ?? new Response('busy', { status: 503 }), res);
+  }, connections && { connections });
   servers.push(server);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -154,7 +175,7 @@ describe('pdfAnswer', () => {
   });
 
   it('lets a reader go who never takes the end of a file, and what the connection holds with it', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     const size = 200 * 1024;
     const port = await serve(() => file(size));
     let answer: http.ServerResponse | undefined;
@@ -164,6 +185,7 @@ describe('pdfAnswer', () => {
     while (!answer?.writableFinished) await new Promise(setImmediate);
     await new Promise(setImmediate);
     // Whether they take it slowly does not show here, so they have the time every file has.
+    await somebodyWaits();
     await vi.advanceTimersByTimeAsync(LEAST_MS - 5_000);
     expect(readers()).toBe(1);
     await vi.advanceTimersByTimeAsync(5_000);
@@ -173,7 +195,7 @@ describe('pdfAnswer', () => {
   });
 
   it('gives a slow reader longer for the end of a file, which shows here only when all of it is taken', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     const size = 2 * MIB;
     const port = await serve(() => file(size));
     let answer: http.ServerResponse | undefined;
@@ -181,6 +203,7 @@ describe('pdfAnswer', () => {
     const s = await idle(port);
     while (!answer?.writableFinished) await new Promise(setImmediate);
     await new Promise(setImmediate);
+    await somebodyWaits();
     await vi.advanceTimersByTimeAsync(LEAST_MS - 5_000);
     expect(readers()).toBe(1);
     await vi.advanceTimersByTimeAsync(5_000);
@@ -220,17 +243,19 @@ describe('pdfAnswer', () => {
   });
 
   it('gives the bytes back once only, however often an answer ends', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const ended = (await answered(file(MIB)))!;
     await vi.advanceTimersByTimeAsync(patience(MIB) - 1000);
     const other = (await answered(file(MIB)))!;
-    await vi.advanceTimersByTimeAsync(1000);
+    const over = await somebodyWaits();
+    await vi.advanceTimersByTimeAsync(GRACE_MS);
     // Let go for taking nothing, and then ended by its own side too.
     expect(readers()).toBe(1);
     await ended.body!.cancel();
     expect(readers()).toBe(1);
     await other.body!.cancel();
+    over();
     expect(sharedFiles.held().bytes).toBe(0);
   });
 
@@ -282,12 +307,13 @@ describe('pdfAnswer', () => {
 
   it('lets a reader go who takes nothing, and the connection with it', async () => {
     const port = await serve(() => file(9 * MIB));
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     const s = await idle(port);
     const closed = new Promise((resolve) => s.once('close', resolve));
     while (readers() === 0 || !servers[0]!.listening) await new Promise(setImmediate);
     // Until what fits the connection is written, each piece starts the wait again.
     for (let i = 0; i < 200; i++) await new Promise(setImmediate);
+    await somebodyWaits();
     await vi.advanceTimersByTimeAsync(patience(9 * MIB) - 1);
     expect(readers()).toBe(1);
     await vi.advanceTimersByTimeAsync(1);
@@ -324,9 +350,10 @@ describe('pdfAnswer', () => {
   });
 
   it('gives a slow but steady reader the whole of the biggest files there are', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     for (const size of [FILE_MAX_BYTES, PROOF_MAX_BYTES]) {
       const reader = (await answered(file(size)))!.body!.getReader();
+      const over = await somebodyWaits();
       let got = 0;
       for (;;) {
         const { done, value } = await reader.read();
@@ -335,13 +362,15 @@ describe('pdfAnswer', () => {
         await vi.advanceTimersByTimeAsync((value.length / SLOWEST) * 1000);
       }
       expect(got).toBe(size);
+      over();
     }
   });
 
   it('lets a reader go once the whole time is up, however steadily they read', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const reader = (await answered(file(2 * MIB)))!.body!.getReader();
+    await somebodyWaits();
     for (let t = 0; t + 10_000 < LEAST_MS; t += 10_000) {
       expect((await reader.read()).done).toBe(false);
       await vi.advanceTimersByTimeAsync(10_000);
@@ -350,5 +379,164 @@ describe('pdfAnswer', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(readers()).toBe(0);
     await expect(reader.read()).rejects.toThrow('let go');
+  });
+
+  describe('while nobody waits for a place', () => {
+    /** `count` readers over connections, whose files are all with their connections, and who take nothing. */
+    const silent = async (count: number, size: number) => {
+      const port = await serve(() => file(size));
+      const answers: http.ServerResponse[] = [];
+      servers[0]!.prependListener('request', (_req, res: http.ServerResponse) => answers.push(res));
+      for (let i = 0; i < count; i++) await idle(port);
+      while (answers.length < count || answers.some((a) => !a.writableFinished)) await new Promise(setImmediate);
+      await new Promise(setImmediate);
+      return port;
+    };
+    const settle = async () => {
+      for (let i = 0; i < 50; i++) await new Promise(setImmediate);
+    };
+
+    it('leaves a slow reader their place, far slower than one who keeps others waiting may be', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      const size = 4_100_000;
+      const reader = (await answered(file(size)))!.body!.getReader();
+      let got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        got += value.length;
+        await vi.advanceTimersByTimeAsync(value.length / 10);
+      }
+      expect(got).toBe(size);
+      expect(calmTime(size)).toBeGreaterThan(2 * wholeTime(size));
+    });
+
+    it('leaves a silent reader their place for long, and not for ever', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      await silent(1, MIB);
+      await vi.advanceTimersByTimeAsync(calmTime(MIB) - 1_000);
+      await settle();
+      expect(readers()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await settle();
+      expect(readers()).toBe(0);
+      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      const stopped = (await answered(file(9 * MIB)))!;
+      await vi.advanceTimersByTimeAsync(CALM_IDLE_MS - 1);
+      expect(readers()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(readers()).toBe(0);
+      await stopped.body!.cancel();
+    });
+
+    it('lets one go once somebody comes and waits, not at that very moment, and no more than it takes', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      await silent(3, MIB);
+      // It is looked every GRACE_MS: here the next time comes before the grace is over.
+      await vi.advanceTimersByTimeAsync(LEAST_MS + 6.4 * GRACE_MS);
+      await settle();
+      expect(readers()).toBe(3);
+      const over = await somebodyWaits();
+      await vi.advanceTimersByTimeAsync(GRACE_MS - 1);
+      await settle();
+      expect(readers()).toBe(3);
+      for (let t = 0; t < 2 * GRACE_MS && readers() === 3; t += 500) {
+        await vi.advanceTimersByTimeAsync(500);
+        await settle();
+      }
+      // The first to go makes room for whoever waited.
+      expect(readers()).toBe(2);
+      over();
+      await vi.advanceTimersByTimeAsync(30_000);
+      await settle();
+      expect(readers()).toBe(2);
+    });
+
+    it('gives the place of a silent reader to one who waits for it, and leaves a stranger theirs', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      const size = 5_000_000;
+      const one: Asker = { who: 'person one', signedIn: true };
+      const askers = [{ who: 'person two', signedIn: true }, one, one, one, one];
+      const port = await serve(() => file(size), () => askers.shift()!);
+      const connections: net.Socket[] = [];
+      servers[0]!.prependListener('request', (req) => connections.push(req.socket));
+      for (let i = 0; i < 5; i++) await idle(port);
+      while (readers() < 5) await new Promise(setImmediate);
+      await settle();
+      await vi.advanceTimersByTimeAsync(LEAST_MS + 60_000);
+      await settle();
+      expect(readers()).toBe(5);
+      const named = { kind: 'pdf' as const, filename: 'w.pdf', size, sha256: createHash('sha256').update(bytes(size)).digest('hex'), audience: 'public' as const, token: false };
+      let given: string | undefined;
+      const { body } = file(size);
+      const opened = openFile({ id: 'w', head: () => Promise.resolve(named), read: () => Promise.resolve({ ...named, body }) }, one).then((got) => ((given = got.kind), got));
+      for (let t = 0; t < 3 * GRACE_MS && given === undefined; t += 500) {
+        await vi.advanceTimersByTimeAsync(500);
+        await settle();
+      }
+      expect(given).toBe('pdf');
+      const [stranger, ...theirs] = connections.map((c) => c.destroyed);
+      const got = await opened;
+      if (got.kind === 'pdf') got.leave();
+      expect([stranger, theirs.filter(Boolean).length]).toEqual([false, 1]);
+    });
+
+    it('counts whom the server itself has no place for as waiting, while all its places are taken', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      const port = await serve(() => file(200_000), undefined, { max: SPARE_CONNECTIONS + 3 });
+      const connections: net.Socket[] = [];
+      servers[0]!.prependListener('request', (req) => connections.push(req.socket));
+      for (let i = 0; i < 3; i++) await idle(port);
+      while (readers() < 3) await new Promise(setImmediate);
+      await settle();
+      await vi.advanceTimersByTimeAsync(LEAST_MS + 6.4 * GRACE_MS);
+      await settle();
+      expect(readers()).toBe(3);
+      expect((await get(port)).status).toBe(503);
+      await vi.advanceTimersByTimeAsync(GRACE_MS - 500);
+      await settle();
+      expect(readers()).toBe(3);
+      await vi.advanceTimersByTimeAsync(GRACE_MS);
+      await settle();
+      // One place is free by now, and the others keep theirs.
+      expect(readers()).toBe(2);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await settle();
+      expect(readers()).toBe(2);
+      expect((await get(port)).status).toBe(200);
+    });
+
+    it('gives the grace once, from the first of several who follow each other', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      const port = await serve(() => file(200_000), undefined, { max: SPARE_CONNECTIONS + 3 });
+      for (let i = 0; i < 3; i++) await idle(port);
+      while (readers() < 3) await new Promise(setImmediate);
+      await settle();
+      await vi.advanceTimersByTimeAsync(LEAST_MS + 6.4 * GRACE_MS);
+      await settle();
+      for (let i = 0; i < 3; i++) {
+        expect((await get(port)).status).toBe(503);
+        expect(readers()).toBe(3);
+        await vi.advanceTimersByTimeAsync(0.3 * GRACE_MS);
+        await settle();
+      }
+      // The first came 0.9 of the grace ago, the last 0.3.
+      expect(readers()).toBe(3);
+      await vi.advanceTimersByTimeAsync(0.2 * GRACE_MS);
+      await settle();
+      expect(readers()).toBe(2);
+    });
+
+    it('counts them for as long as they were told to wait', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      const port = await serve(() => file(200_000), undefined, { max: SPARE_CONNECTIONS + 2 });
+      for (let i = 0; i < 2; i++) await idle(port);
+      while (readers() < 2) await new Promise(setImmediate);
+      await settle();
+      expect((await get(port)).status).toBe(503);
+      await vi.advanceTimersByTimeAsync(LEAST_MS + 6.4 * GRACE_MS);
+      await settle();
+      expect(readers()).toBe(2);
+    });
   });
 });
