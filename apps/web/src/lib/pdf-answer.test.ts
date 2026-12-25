@@ -1,13 +1,15 @@
-// A PDF answered from memory at its reader's pace, over a real connection and Astro's own writer.
+// A PDF answered from the copy in memory at its reader's pace, over a real connection and Astro's own writer.
 import { once } from 'node:events';
 import http from 'node:http';
 import net from 'node:net';
 import { writeResponse } from 'astro/app/node';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FILE_MAX_BYTES } from './api/client';
+import { ApiUnavailable, FILE_MAX_BYTES } from './api/client';
 import { PROOF_MAX_BYTES } from './api/editor';
 import { createSiteServer } from '../../server/siteServer.mjs';
-import { IDLE_MS, PDF_MEMORY, WHOLE_MS, patience, pdfAnswer, pdfBytesHeld, wholeTime } from './pdf-answer';
+import type { Asker } from './file-room';
+import { IDLE_MS, LEAST_MS, SLOWEST, patience, pdfAnswer, readerGone, wholeTime } from './pdf-answer';
+import { openOwn, sharedFiles } from './shared-files';
 
 const MIB = 1024 * 1024;
 const servers: http.Server[] = [];
@@ -20,9 +22,10 @@ afterEach(async () => {
     s.closeAllConnections();
     await new Promise((resolve) => s.close(resolve));
   }
-  await vi.waitFor(() => expect(pdfBytesHeld()).toEqual({ all: 0, signedOut: 0 }));
+  await vi.waitFor(() => expect(readers()).toBe(0));
 });
 
+const readers = () => sharedFiles.held().readers;
 /** Bytes told by their place: byte n is n % 251. */
 const PATTERN = Uint8Array.from({ length: 60_000 }, (_, i) => i % 251);
 
@@ -54,15 +57,19 @@ function file(size: number, opts: { broken?: boolean; endless?: boolean } = {}) 
 }
 const bytes = (size: number) => Buffer.alloc(size, PATTERN.subarray(0, 251));
 
+let people = 0;
+/** The file read into memory and answered, as somebody new each time (or `asker`); undefined when there was no room, or they left. */
+async function answered(made: { size: number; body: ReadableStream<Uint8Array> }, headers: Record<string, string> = {}, asker: Asker = { who: `person ${++people}`, signedIn: true }): Promise<Response | undefined> {
+  const file = await openOwn({ kind: 'pdf', filename: 'x.pdf', ...made }, asker, readerGone());
+  return file.kind === 'pdf' ? pdfAnswer(file, headers) : undefined;
+}
+
 /** The site's server, answering every request with `make`'s file as Astro would. */
-async function serve(make: () => ReturnType<typeof file>, signedIn = false): Promise<number> {
+async function serve(make: () => ReturnType<typeof file>): Promise<number> {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
-  const server = createSiteServer(async (req, res) => {
+  const server = createSiteServer(async (_req, res) => {
     const made = make();
-    const answered = await pdfAnswer(made, { 'Content-Type': 'application/pdf', 'Content-Length': String(made.size) }, signedIn);
-    // As Astro does for a HEAD request.
-    const answer = answered ?? new Response('busy', { status: 503 });
-    await writeResponse(req.method === 'HEAD' ? new Response(null, answer) : answer, res);
+    await writeResponse((await answered(made, { 'Content-Type': 'application/pdf', 'Content-Length': String(made.size) })) ?? new Response('busy', { status: 503 }), res);
   });
   servers.push(server);
   server.listen(0, '127.0.0.1');
@@ -101,20 +108,7 @@ describe('pdfAnswer', () => {
     expect(got.status).toBe(200);
     expect(got.headers['content-length']).toBe(String(3 * MIB + 17));
     expect(got.body.equals(bytes(3 * MIB + 17))).toBe(true);
-    await vi.waitFor(() => expect(pdfBytesHeld()).toEqual({ all: 0, signedOut: 0 }));
-  });
-
-  it('answers HEAD with the same headers, and lets the file go unread, at once', async () => {
-    const made: Array<ReturnType<typeof file>> = [];
-    const port = await serve(() => (made.push(file(2 * MIB)), made.at(-1)!));
-    const whole = await get(port);
-    const head = await get(port, 'HEAD');
-    // All but the date and whether the connection stays open.
-    const same = (headers: http.IncomingHttpHeaders) => Object.entries(headers).filter(([name]) => !['date', 'connection', 'keep-alive'].includes(name));
-    expect(head.status).toBe(200);
-    expect(same(head.headers)).toEqual(same(whole.headers));
-    expect(head.body).toHaveLength(0);
-    expect(made[1]!.seen).toEqual({ read: 0, ended: false, letGo: true });
+    await vi.waitFor(() => expect(readers()).toBe(0));
   });
 
   it('finishes with the API at once for a reader who takes nothing, and writes no more than the connection takes', async () => {
@@ -124,7 +118,7 @@ describe('pdfAnswer', () => {
     servers[0]!.prependListener('request', (_req, res: http.ServerResponse) => (answer = res));
     await idle(port);
     await vi.waitFor(() => expect(made.seen.ended).toBe(true));
-    expect(pdfBytesHeld()).toEqual({ all: 9 * MIB, signedOut: 9 * MIB });
+    expect(readers()).toBe(1);
     await new Promise((r) => setTimeout(r, 200));
     expect(answer!.writableNeedDrain).toBe(true);
     // One piece at most waits in the answer: the rest is not written until the reader takes it.
@@ -134,9 +128,9 @@ describe('pdfAnswer', () => {
   it('gives the bytes back at once when the reader leaves, the answers waiting their turn on the connection too', async () => {
     const port = await serve(() => file(8 * MIB));
     const s = await idle(port, 3);
-    await vi.waitFor(() => expect(pdfBytesHeld().all).toBe(24 * MIB));
+    await vi.waitFor(() => expect(readers()).toBe(3));
     s.destroy();
-    await vi.waitFor(() => expect(pdfBytesHeld().all).toBe(0), { timeout: 900 });
+    await vi.waitFor(() => expect(readers()).toBe(0), { timeout: 900 });
   });
 
   it('counts a file until its reader has taken the end of it, however little was left to write', async () => {
@@ -148,14 +142,14 @@ describe('pdfAnswer', () => {
     const other = await idle(port);
     await vi.waitFor(() => expect(answer?.writableFinished).toBe(true));
     await new Promise((r) => setTimeout(r, 300));
-    expect(pdfBytesHeld().all).toBe(2 * size);
+    expect(readers()).toBe(2);
     // This one reads it all: the connection ends with it, and its bytes are given back.
     let got = 0;
     s.on('data', (d: Buffer) => (got += d.length));
     s.resume();
     await once(s, 'end');
     expect(got).toBeGreaterThan(size);
-    await vi.waitFor(() => expect(pdfBytesHeld().all).toBe(size));
+    await vi.waitFor(() => expect(readers()).toBe(1));
     other.destroy();
   });
 
@@ -169,13 +163,29 @@ describe('pdfAnswer', () => {
     const failed = new Promise((resolve) => s.once('close', resolve));
     while (!answer?.writableFinished) await new Promise(setImmediate);
     await new Promise(setImmediate);
-    // Ten seconds more than the usual, for the 200 KB at the slowest pace.
-    await vi.advanceTimersByTimeAsync(IDLE_MS + 9_000);
-    expect(pdfBytesHeld().all).toBe(size);
-    await vi.advanceTimersByTimeAsync(1_500);
-    while (pdfBytesHeld().all > 0) await new Promise(setImmediate);
+    // Whether they take it slowly does not show here, so they have the time every file has.
+    await vi.advanceTimersByTimeAsync(LEAST_MS - 5_000);
+    expect(readers()).toBe(1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    while (readers() > 0) await new Promise(setImmediate);
     s.resume();
     await failed;
+  });
+
+  it('gives a slow reader longer for the end of a file, which shows here only when all of it is taken', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const size = 2 * MIB;
+    const port = await serve(() => file(size));
+    let answer: http.ServerResponse | undefined;
+    servers[0]!.prependListener('request', (_req, res: http.ServerResponse) => (answer = res));
+    const s = await idle(port);
+    while (!answer?.writableFinished) await new Promise(setImmediate);
+    await new Promise(setImmediate);
+    await vi.advanceTimersByTimeAsync(LEAST_MS - 5_000);
+    expect(readers()).toBe(1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    while (readers() > 0) await new Promise(setImmediate);
+    s.destroy();
   });
 
   it('holds nothing for a reader who left before their file came, and the next reader is served', async () => {
@@ -186,9 +196,9 @@ describe('pdfAnswer', () => {
       // As for a reader who waits for a place, and leaves meanwhile: the file comes once the connection is gone.
       if (req.url === '/left.pdf') await new Promise((resolve) => req.socket.once('close', () => setImmediate(resolve)));
       made.push(file(8 * MIB));
-      const answered = await pdfAnswer(made.at(-1)!, {}, false);
+      const given = await answered(made.at(-1)!);
       if (req.url === '/left.pdf') left++;
-      await writeResponse(answered ?? new Response('busy', { status: 503 }), res);
+      await writeResponse(given ?? new Response('busy', { status: 503 }), res);
     });
     servers.push(server);
     await once(server.listen(0, '127.0.0.1'), 'listening');
@@ -204,38 +214,24 @@ describe('pdfAnswer', () => {
       s.destroy();
     }
     await vi.waitFor(() => expect(left).toBe(7));
-    expect(pdfBytesHeld()).toEqual({ all: 0, signedOut: 0 });
+    expect(sharedFiles.held().bytes).toBe(0);
     expect(made.map(({ seen }) => seen)).toEqual(made.map(() => ({ read: 0, ended: false, letGo: true })));
     expect((await get(port)).status).toBe(200);
-  });
-
-  it('gives the memory back once all is written, though the bytes still count until the reader has them', async () => {
-    const alloc = vi.spyOn(Buffer, 'allocUnsafeSlow');
-    const size = 200_000;
-    const port = await serve(() => file(size));
-    let answer: http.ServerResponse | undefined;
-    servers[0]!.prependListener('request', (_req, res: http.ServerResponse) => (answer = res));
-    await idle(port);
-    await vi.waitFor(() => expect(answer?.writableFinished).toBe(true));
-    const memory = alloc.mock.results.map((r) => r.value as Buffer).find((b) => b.byteLength === size || b.buffer.byteLength === 0)!;
-    expect(memory).toBeDefined();
-    await vi.waitFor(() => expect(memory.buffer.byteLength).toBe(0));
-    expect(pdfBytesHeld()).toEqual({ all: size, signedOut: size });
   });
 
   it('gives the bytes back once only, however often an answer ends', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    const ended = (await pdfAnswer(file(MIB), {}, false))!;
+    const ended = (await answered(file(MIB)))!;
     await vi.advanceTimersByTimeAsync(patience(MIB) - 1000);
-    const other = (await pdfAnswer(file(MIB), {}, false))!;
+    const other = (await answered(file(MIB)))!;
     await vi.advanceTimersByTimeAsync(1000);
     // Let go for taking nothing, and then ended by its own side too.
-    expect(pdfBytesHeld()).toEqual({ all: MIB, signedOut: MIB });
+    expect(readers()).toBe(1);
     await ended.body!.cancel();
-    expect(pdfBytesHeld()).toEqual({ all: MIB, signedOut: MIB });
+    expect(readers()).toBe(1);
     await other.body!.cancel();
-    expect(pdfBytesHeld()).toEqual({ all: 0, signedOut: 0 });
+    expect(sharedFiles.held().bytes).toBe(0);
   });
 
   it('lets the API go when the reader leaves while the file is still coming', async () => {
@@ -245,82 +241,18 @@ describe('pdfAnswer', () => {
     await vi.waitFor(() => expect(made.seen.read).toBeGreaterThan(0));
     s.destroy();
     await vi.waitFor(() => expect(made.seen.letGo).toBe(true));
-    expect(pdfBytesHeld().all).toBe(0);
+    expect(sharedFiles.held().bytes).toBe(0);
   });
 
-  it('leaves room, past what signed-out readers may hold, for the biggest file there is (a proof, 20 MiB)', () => {
-    expect(PDF_MEMORY.all - PDF_MEMORY.signedOut).toBeGreaterThanOrEqual(PROOF_MAX_BYTES);
-    expect(PDF_MEMORY.signedOut).toBeGreaterThanOrEqual(40 * 1_000_000);
-  });
-
-  it('has no answer past the total, nor for signed-out readers past their part; the file is let go', async () => {
-    const answers: Response[] = [];
-    const size = 4 * MIB;
-    const take = async (signedIn: boolean) => {
-      const made = file(size);
-      const got = await pdfAnswer(made, {}, signedIn);
-      if (got) answers.push(got);
-      else expect(made.seen).toEqual({ read: 0, ended: false, letGo: true });
-      return got !== undefined;
-    };
-    for (let held = 0; held + size <= PDF_MEMORY.signedOut; held += size) expect(await take(false)).toBe(true);
-    expect(await take(false)).toBe(false);
-    for (let held = PDF_MEMORY.signedOut; held + size <= PDF_MEMORY.all; held += size) expect(await take(true)).toBe(true);
-    expect(await take(true)).toBe(false);
-    // One reader done makes room for one.
-    expect((await answers.shift()!.arrayBuffer()).byteLength).toBe(size);
-    expect(await take(true)).toBe(true);
-    for (const a of answers) await a.body!.cancel();
-    expect(pdfBytesHeld()).toEqual({ all: 0, signedOut: 0 });
-  });
-
-  it('has no answer past the visitor’s own share either: the file is let go unread, and others have theirs', async () => {
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    const size = 10 * MIB;
-    const made: ReturnType<typeof file>[] = [];
-    const server = createSiteServer(
-      async (_req, res) => {
-        const f = file(size);
-        made.push(f);
-        const answered = await pdfAnswer(f, { 'Content-Type': 'application/pdf', 'Content-Length': String(size) }, false);
-        await writeResponse(answered ?? new Response('busy', { status: 503 }), res);
-      },
-      { connections: { shares: true } },
-    );
-    servers.push(server);
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const { port } = server.address() as net.AddressInfo;
-    const from = (ip: string) => ({ 'l5d-client-id': 'cloudflared.nwfl-edge.serviceaccount.identity.linkerd.mesh.example', 'cf-connecting-ip': ip });
-    const hold = async (ip: string) => {
-      const s = net.connect(port, '127.0.0.1');
-      sockets.push(s);
-      s.on('error', () => undefined);
-      s.pause();
-      s.write(`GET / HTTP/1.1\r\nHost: x\r\n${Object.entries(from(ip)).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`);
-      await once(s, 'connect');
-    };
-    await hold('192.0.2.1');
-    await hold('192.0.2.1');
-    await vi.waitFor(() => expect(pdfBytesHeld().all).toBe(2 * size));
-    const mine = await fetch(`http://127.0.0.1:${port}/`, { headers: from('192.0.2.1') });
-    expect(mine.status).toBe(503);
-    expect(made[2]!.seen).toMatchObject({ read: 0, letGo: true });
-    expect(pdfBytesHeld().all).toBe(2 * size);
-    const other = await fetch(`http://127.0.0.1:${port}/`, { headers: from('192.0.2.2') });
-    expect(other.status).toBe(200);
-    expect((await other.arrayBuffer()).byteLength).toBe(size);
-  });
-
-  it('counts once: in its own total and its visitor’s share, never in the total of the other large answers', async () => {
+  it('counts in the room for files alone, never in the server’s total of the other large answers', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const size = 10 * MIB;
     const script = Buffer.alloc(MIB);
     const server = createSiteServer(
       async (req, res) => {
         if (req.url === '/script') return void res.end(script);
-        const answered = await pdfAnswer(file(size), { 'Content-Type': 'application/pdf', 'Content-Length': String(size) }, false);
-        await writeResponse(answered ?? new Response('busy', { status: 503 }), res);
+        const given = await answered(file(size), { 'Content-Type': 'application/pdf', 'Content-Length': String(size) }, { who: 'address 192.0.2.1', signedIn: false });
+        await writeResponse(given ?? new Response('busy', { status: 503 }), res);
       },
       // Room for one other large answer, and none for a PDF.
       { connections: { shares: true, budget: MIB } },
@@ -334,33 +266,18 @@ describe('pdfAnswer', () => {
     sockets.push(idle);
     idle.pause();
     idle.write(`GET / HTTP/1.1\r\nHost: x\r\n${Object.entries(from).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`);
-    await vi.waitFor(() => expect(pdfBytesHeld().all).toBe(size));
+    await vi.waitFor(() => expect(readers()).toBe(1));
     expect((await fetch(`http://127.0.0.1:${port}/script`, { headers: from })).status).toBe(200);
-    // A share of 24 MB: a second of 10 fits beside the first, as it would not if either counted twice.
+    // A second fits into the same visitor's share beside the first.
     const second = await fetch(`http://127.0.0.1:${port}/`, { headers: from });
     expect([second.status, (await second.arrayBuffer()).byteLength]).toEqual([200, size]);
   });
 
   it('fails, with nothing sent and nothing held, when the file breaks off or is not its size', async () => {
-    await expect(pdfAnswer(file(MIB, { broken: true }), {}, false)).rejects.toThrow('the api broke off');
-    await expect(pdfAnswer({ ...file(MIB), size: MIB + 1 }, {}, false)).rejects.toThrow('not the size');
-    expect(pdfBytesHeld().all).toBe(0);
-  });
-
-  it('gives each reader their own bytes', async () => {
-    const [a, b] = await Promise.all([pdfAnswer(file(1000), {}, false), pdfAnswer(file(1000), {}, true)]);
-    const [x, y] = [(await a!.body!.getReader().read()).value!, (await b!.body!.getReader().read()).value!];
-    expect(x.buffer).not.toBe(y.buffer);
-    x.fill(0);
-    expect(Buffer.from(y).equals(bytes(1000))).toBe(true);
-  });
-
-  it('waits 30 seconds, and the time a slow but steady reader needs for what the connection takes at once', () => {
-    expect(patience(0)).toBe(IDLE_MS);
-    expect(patience(200 * 1024)).toBe(IDLE_MS + 10_000);
-    expect(patience(10 * MIB)).toBe(IDLE_MS + 76_800);
-    // The end: as long as the whole file takes.
-    expect(patience(10 * MIB, true)).toBe(IDLE_MS + 512_000);
+    await expect(answered(file(MIB, { broken: true }))).rejects.toThrow('the api broke off');
+    await expect(answered({ ...file(MIB), size: MIB + 1 })).rejects.toBeInstanceOf(ApiUnavailable);
+    await expect(answered({ ...file(MIB), size: MIB - 1 })).rejects.toBeInstanceOf(ApiUnavailable);
+    expect(sharedFiles.held().bytes).toBe(0);
   });
 
   it('lets a reader go who takes nothing, and the connection with it', async () => {
@@ -368,48 +285,70 @@ describe('pdfAnswer', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const s = await idle(port);
     const closed = new Promise((resolve) => s.once('close', resolve));
-    while (pdfBytesHeld().all === 0 || !servers[0]!.listening) await new Promise(setImmediate);
+    while (readers() === 0 || !servers[0]!.listening) await new Promise(setImmediate);
     // Until what fits the connection is written, each piece starts the wait again.
     for (let i = 0; i < 200; i++) await new Promise(setImmediate);
     await vi.advanceTimersByTimeAsync(patience(9 * MIB) - 1);
-    expect(pdfBytesHeld().all).toBe(9 * MIB);
+    expect(readers()).toBe(1);
     await vi.advanceTimersByTimeAsync(1);
-    while (pdfBytesHeld().all > 0) await new Promise(setImmediate);
+    while (readers() > 0) await new Promise(setImmediate);
     s.resume();
     await closed;
+  });
+
+
+  it('gives its memory back once the reader is done with it', async () => {
+    const alloc = vi.spyOn(Buffer, 'allocUnsafeSlow');
+    const size = 200_000;
+    const port = await serve(() => file(size));
+    expect((await get(port)).body).toHaveLength(size);
+    const memory = alloc.mock.results.map((r) => r.value as Buffer).find((b) => b.byteLength === size || b.buffer.byteLength === 0)!;
+    await vi.waitFor(() => expect(memory.buffer.byteLength).toBe(0));
+  });
+
+  it('waits a while, and the time a slow but steady reader needs for what the connection takes at once', () => {
+    expect(patience(0)).toBe(IDLE_MS);
+    expect(patience(200_000)).toBe(IDLE_MS + 4_000);
+    expect(patience(10 * MIB)).toBe(IDLE_MS + (1.5 * MIB * 1000) / SLOWEST);
+    // The end: as long as what the connection held may take, however big the file.
+    expect(patience(200_000, true)).toBe(IDLE_MS + 4_000);
+    expect(patience(10 * MIB, true)).toBe(patience(20 * MIB, true));
+    expect(patience(10 * MIB, true)).toBeGreaterThan(IDLE_MS + 80_000);
+  });
+
+  it('gives more time for a larger file, and a least time for any', () => {
+    expect(wholeTime(9_500_000)).toBe(220_000);
+    expect(wholeTime(950_000)).toBe(LEAST_MS);
+    // An issue of the usual size, over a slow line.
+    expect(950_000 / (LEAST_MS / 1000)).toBeLessThan(6_000);
   });
 
   it('gives a slow but steady reader the whole of the biggest files there are', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     for (const size of [FILE_MAX_BYTES, PROOF_MAX_BYTES]) {
-      const reader = (await pdfAnswer(file(size), {}, true))!.body!.getReader();
+      const reader = (await answered(file(size)))!.body!.getReader();
       let got = 0;
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
         got += value.length;
-        await vi.advanceTimersByTimeAsync((value.length / (20 * 1024)) * 1000);
+        await vi.advanceTimersByTimeAsync((value.length / SLOWEST) * 1000);
       }
       expect(got).toBe(size);
     }
   });
 
-  it('has a longer whole time for a big file only', () => {
-    expect(wholeTime(1_000_000)).toBe(WHOLE_MS);
-    expect(wholeTime(FILE_MAX_BYTES)).toBe(IDLE_MS + 512_000);
-  });
-
   it('lets a reader go once the whole time is up, however steadily they read', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    const reader = (await pdfAnswer(file(2 * MIB), {}, false))!.body!.getReader();
-    for (let t = 0; t + 20_000 < WHOLE_MS; t += 20_000) {
+    const reader = (await answered(file(2 * MIB)))!.body!.getReader();
+    for (let t = 0; t + 10_000 < LEAST_MS; t += 10_000) {
       expect((await reader.read()).done).toBe(false);
-      await vi.advanceTimersByTimeAsync(20_000);
+      await vi.advanceTimersByTimeAsync(10_000);
     }
-    expect(pdfBytesHeld().all).toBe(2 * MIB);
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(pdfBytesHeld().all).toBe(0);
+    expect(readers()).toBe(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(readers()).toBe(0);
     await expect(reader.read()).rejects.toThrow('let go');
   });
 });

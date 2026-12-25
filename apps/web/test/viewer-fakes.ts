@@ -284,6 +284,13 @@ export class FakeWin extends EventTarget {
   readonly IntersectionObserver = FakeObserver;
   MutationObserver: typeof FakeMutationObserver | undefined = FakeMutationObserver;
   readonly medias = new Map<string, FakeMedia>();
+  /** What the site answers a HEAD for the file, and the asks for it. */
+  headStatus: number | 'offline' = 200;
+  readonly heads: unknown[][] = [];
+  fetch = (...call: unknown[]) => {
+    this.heads.push(call);
+    return this.headStatus === 'offline' ? Promise.reject(new TypeError('offline')) : Promise.resolve({ ok: this.headStatus === 200 });
+  };
   matchMedia(query: string) {
     let media = this.medias.get(query);
     if (!media) {
@@ -320,6 +327,8 @@ export function fakePdfjs({
   pages = 3,
   annotations = {} as Record<number, FakeAnnotation[]>,
   fail = false,
+  /** What the first opens fail with, by HTTP status; the next one succeeds. */
+  statuses = [] as number[],
   hold = false,
   sizes = {} as Record<number, [number, number]>,
   texts = {} as Record<number, { str: string; hasEOL?: boolean }[] | 'fail'>,
@@ -394,7 +403,11 @@ export function fakePdfjs({
       opened.push(options);
       // pdf.js 6: the loading task, not the document, is what lets a file go (destroy).
       return {
-        promise: fail ? Promise.reject(new Error('Invalid PDF structure')) : Promise.resolve(doc),
+        promise: fail
+          ? Promise.reject(new Error('Invalid PDF structure'))
+          : statuses.length > 0
+            ? Promise.reject(Object.assign(new Error('Unexpected server response'), { name: 'ResponseException', status: statuses.shift() }))
+            : Promise.resolve(doc),
         destroy: () => {
           log.push('destroy');
           return Promise.resolve();
@@ -487,6 +500,7 @@ export function viewerPage({ pdf = '/documents/3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a
     ['find-next', 'button'],
     ['find-close', 'button'],
     ['status', 'p'],
+    ['again', 'button'],
     ['pages', 'div'],
     ['pan', 'div'],
     ['pan-track', 'div'],
@@ -494,6 +508,7 @@ export function viewerPage({ pdf = '/documents/3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a
     if (name === drop) continue;
     const el = new FakeEl(tag);
     el.setAttribute(`data-viewer-${name}`, '');
+    if (name === 'again') el.hidden = true;
     parts[name] = el;
     root.append(el);
   }

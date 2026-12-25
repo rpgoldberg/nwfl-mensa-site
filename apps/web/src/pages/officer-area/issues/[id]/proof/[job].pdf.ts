@@ -26,5 +26,5 @@ export const GET: APIRoute = async ({ params, locals, url }) => {
   const api = editorApi();
   if (api === undefined) return plain(503, 'The site could not reach its records just now. Try again in a few minutes.');
   const { reader } = editorReader(session, runtimeDeps());
-  return serveProof(api, reader, id, job, url.searchParams.get('download') === '1');
+  return serveProof(api, reader, id, job, url.searchParams.get('download') === '1', session.sub);
 };

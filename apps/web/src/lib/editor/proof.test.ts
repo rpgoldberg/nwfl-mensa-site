@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiBusy, ApiNotFound, ApiUnavailable } from '../api/client';
 import { type EditorApi, EditorRefused, NotAllowed, type ProofView, SignInAgain } from '../api/editor';
-import { pdfBytesHeld } from '../pdf-answer';
+import { sharedFiles } from '../shared-files';
 import { FINALS_LINKS, PROOF_LINKS, proofStatusLine, refusalWords, runBuildProof, runRemakeFinals, serveProof, warningWords } from './proof';
 
 const EDITION = 'e0000000-0000-4000-8000-000000000001';
@@ -220,12 +220,12 @@ describe('serveProof', () => {
     for (const res of held) await res.body!.cancel();
   });
 
-  it('counts its memory as a signed-in reader\'s, never in the signed-out readers\' share', async () => {
-    const before = pdfBytesHeld();
+  it('takes its memory while it is read, a copy of its own that does not rest', async () => {
+    const before = sharedFiles.held();
     const res = await serveProof(api({ readProof: async () => ({ kind: 'pdf', filename: 'x.pdf', size: 4, body: body() }) }), READER, EDITION, JOB, false);
-    expect(pdfBytesHeld()).toEqual({ all: before.all + 4, signedOut: before.signedOut });
+    expect(sharedFiles.held()).toMatchObject({ copies: before.copies + 1, readers: before.readers + 1 });
     await res.body!.cancel();
-    expect(pdfBytesHeld()).toEqual(before);
+    expect(sharedFiles.held()).toEqual(before);
   });
 
   it('names an odd file by its job', async () => {

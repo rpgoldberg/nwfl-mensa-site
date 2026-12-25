@@ -6,8 +6,8 @@
 // Every call goes out as the public: no Authorization header, no cookie,
 // nothing about the reader. The API works the audience out from what it gets
 // (no token: anonymous, public; apps/api/src/auth/caller.ts), so the site
-// never claims an audience of its own. Four reads only, ListPublishedItems,
-// ReadFile, GetLinkTarget and Search, may carry a signed-in reader's access token
+// never claims an audience of its own. Five reads only, ListPublishedItems,
+// ReadFile, GetFileHead, GetLinkTarget and Search, may carry a signed-in reader's access token
 // (A14, /news and its PDFs; LINKS L4, the links in those PDFs, /out/<id>;
 // ARCHIVE-SEARCH, /search), as
 // "Authorization: Bearer", and only when given a Reader; no other
@@ -31,12 +31,12 @@ import { Code, ConnectError, createClient } from '@connectrpc/connect';
 import { createGrpcTransport } from '@connectrpc/connect-node';
 import { traceInterceptor } from '../../../server/trace.mjs';
 import { timestampDate } from '@bufbuild/protobuf/wkt';
-import { type ContentItem, ContentKind, ContentService, LinkTargetKind, LinkTargetStatus, PublishedItemOrder, type ReadFileResponse } from '../../gen/nwfl/mensa/v1/content_pb.js';
+import { type ContentItem, ContentKind, ContentService, FileAudience, type FileHead, LinkTargetKind, LinkTargetStatus, PublishedItemOrder, type ReadFileResponse } from '../../gen/nwfl/mensa/v1/content_pb.js';
 import { type EventOccurrence, type EventSeries, EventService } from '../../gen/nwfl/mensa/v1/event_pb.js';
 import { PicturePlace, PictureService, PictureSize, type PlacedPicture, type PreviewPictureResponse, type ReadPictureResponse } from '../../gen/nwfl/mensa/v1/pictures_pb.js';
 import type { Office } from '../../gen/nwfl/mensa/v1/roster_pb.js';
 import { type SearchHit, SearchService } from '../../gen/nwfl/mensa/v1/search_pb.js';
-import { filePlaces, type Leave, leaveSoon } from './file-places';
+import { filePlaces, headPlaces, type Leave, leaveSoon } from './file-places';
 
 export interface ApiConfig {
   baseUrl: string;
@@ -102,8 +102,25 @@ function authorization(as: Reader | undefined): { authorization: string } | unde
 export const FILE_MAX_BYTES = 10 * 1024 * 1024;
 export const FILE_TIMEOUT_MS = 60_000;
 
+/** Whom the API chose a copy for: the caller's own audience. */
+export type AudienceRead = 'public' | 'members' | 'officers';
+/** Which copy of a file: the sha256 of its bytes, in hex, and the audience. An older API names neither. */
+export interface CopyName {
+  sha256: string;
+  audience: AudienceRead;
+}
+/** What the API serves this caller for a file now, none of it read. token: it answered to their token. 'unnamed': an older API, which has no such call. */
+export type HeadRead = ({ kind: 'pdf'; filename: string; size: number; token: boolean } & CopyName) | { kind: 'not_ready' } | { kind: 'not_found' };
+
+const AUDIENCES: Partial<Record<FileAudience, AudienceRead>> = { [FileAudience.PUBLIC]: 'public', [FileAudience.MEMBERS]: 'members', [FileAudience.OFFICERS]: 'officers' };
+/** The copy a head names, or nothing when it does not name one whole. */
+function copyName(head: FileHead): CopyName | undefined {
+  const audience = AUDIENCES[head.audience];
+  return audience === undefined || head.sha256.length !== 32 ? undefined : { sha256: Buffer.from(head.sha256).toString('hex'), audience };
+}
+
 /** A file as the public may have it: its bytes, still arriving; "not ready"; or not found (missing and withheld alike). */
-export type FileRead = { kind: 'pdf'; filename: string; size: number; body: ReadableStream<Uint8Array> } | { kind: 'not_ready' } | { kind: 'not_found' };
+export type FileRead = ({ kind: 'pdf'; filename: string; size: number; body: ReadableStream<Uint8Array> } & Partial<CopyName>) | { kind: 'not_ready' } | { kind: 'not_found' };
 
 /**
  * LINKS L4: where a link in a PDF copy leads, as the API answers for the reader now: an active link's
@@ -191,6 +208,8 @@ export interface ApiReads {
   listPublishedItems(kind: ContentKind, pageSize: number, as?: Reader, pages?: number, years?: Years): Promise<ContentItem[]>;
   /** With a reader, as them (A14); a refused token rejects with ApiTokenRefused. 'signed-in-public': as the public, for someone signed in (file-places.ts). */
   readFile(id: string, as?: Reader, who?: 'signed-in-public'): Promise<FileRead>;
+  /** Which copy ReadFile would serve, none of it read. With a reader, as them; a refused token rejects with ApiTokenRefused. 'unnamed': an older API. */
+  fileHead(id: string, as?: Reader, who?: 'signed-in-public'): Promise<HeadRead | { kind: 'unnamed' }>;
   /** LINKS L4. With a reader, as them; a refused token rejects with ApiTokenRefused. */
   getLinkTarget(id: string, as?: Reader): Promise<LinkRead>;
   /** ARCHIVE-SEARCH. `page` is 1-based. With a reader, as them; a refused token rejects with ApiTokenRefused. */
@@ -256,7 +275,7 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
         throw new ApiTokenRefused(rpc);
       }
       log(JSON.stringify({ level: 'error', msg: 'api call failed', rpc, code: codeName(code) }));
-      if (rpc === 'ReadFile' && code === Code.ResourceExhausted) throw new ApiBusy(rpc);
+      if ((rpc === 'ReadFile' || rpc === 'GetFileHead') && code === Code.ResourceExhausted) throw new ApiBusy(rpc);
       throw new ApiUnavailable(rpc);
     }
   };
@@ -324,7 +343,7 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
           if (part?.case !== 'head') throw new ConnectError('the answer did not start with its head', Code.DataLoss);
           // Over the cap: refused before a byte is handed on (the body checks it keeps to the head's size).
           if (part.value.sizeBytes > BigInt(FILE_MAX_BYTES)) throw new ConnectError('the file is over 10 MiB', Code.OutOfRange);
-          return { kind: 'pdf', filename: part.value.filename, size: Number(part.value.sizeBytes), body: fileBody(messages, Number(part.value.sizeBytes), abort, leave) };
+          return { kind: 'pdf', filename: part.value.filename, size: Number(part.value.sizeBytes), body: fileBody(messages, Number(part.value.sizeBytes), abort, leave), ...copyName(part.value) };
         },
         true,
         headers !== undefined,
@@ -336,6 +355,41 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
       leave();
       if (error instanceof ApiNotFound) return { kind: 'not_found' };
       throw error;
+    }
+  };
+
+  const fileHead = async (id: string, as?: Reader, who?: 'signed-in-public'): Promise<HeadRead | { kind: 'unnamed' }> => {
+    const headers = authorization(as);
+    const leave = await headPlaces.take(headers !== undefined || (who ?? false));
+    if (leave === undefined) {
+      log(JSON.stringify({ level: 'warn', msg: 'no place for the file', rpc: 'GetFileHead' }));
+      throw new ApiBusy('GetFileHead');
+    }
+    try {
+      return await call(
+        'GetFileHead',
+        async (): Promise<HeadRead | { kind: 'unnamed' }> => {
+          let got;
+          try {
+            got = await content.getFileHead({ fileId: id }, headers ? { headers } : {});
+          } catch (error) {
+            if (ConnectError.from(error).code === Code.Unimplemented) return { kind: 'unnamed' };
+            throw error;
+          }
+          if (got.answer.case === 'notReady') return { kind: 'not_ready' };
+          const name = got.answer.case === 'head' ? copyName(got.answer.value) : undefined;
+          if (got.answer.case !== 'head' || name === undefined) throw new ConnectError('the answer names no copy', Code.DataLoss);
+          if (got.answer.value.sizeBytes > BigInt(FILE_MAX_BYTES)) throw new ConnectError('the file is over 10 MiB', Code.OutOfRange);
+          return { kind: 'pdf', filename: got.answer.value.filename, size: Number(got.answer.value.sizeBytes), ...name, token: headers !== undefined };
+        },
+        true,
+        headers !== undefined,
+      );
+    } catch (error) {
+      if (error instanceof ApiNotFound) return { kind: 'not_found' };
+      throw error;
+    } finally {
+      leave();
     }
   };
 
@@ -435,6 +489,7 @@ export function grpcReads(config: ApiConfig, log: (line: string) => void): ApiRe
 
   return {
     readFile,
+    fileHead,
     readPicture,
     getPlacedPicture,
     getLinkTarget,
@@ -481,6 +536,7 @@ export function unavailableReads(): ApiReads {
     getRoster: fail('GetRoster'),
     listPublishedItems: fail('ListPublishedItems'),
     readFile: fail('ReadFile'),
+    fileHead: fail('GetFileHead'),
     getLinkTarget: fail('GetLinkTarget'),
     search: fail('Search'),
     readPicture: fail('ReadPicture'),
