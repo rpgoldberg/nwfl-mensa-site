@@ -115,18 +115,18 @@ async function chromiumName(page: Page, selector: string): Promise<string> {
 }
 
 for (const width of [320, 360, 375, 412, 1280]) {
-  test(`at ${width} px the header's link reads "Sign in with a passkey", once, and keeps the header one row`, async ({ page, browserName }) => {
+  test(`at ${width} px the header's link reads "Sign in", once, and keeps the header one row`, async ({ page, browserName }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/news');
     const banner = page.getByRole('banner');
     const link = banner.getByRole('link', { name: /sign in/i });
     // One link, one name: the visible words, nothing hidden beside them, nothing said twice.
     await expect(link).toHaveCount(1);
-    await expect(link).toHaveAccessibleName('Sign in with a passkey');
-    await expect(link).toHaveText('Sign in with a passkey');
+    await expect(link).toHaveAccessibleName('Sign in');
+    await expect(link).toHaveText('Sign in');
     await expect(link).toHaveAttribute('href', '/sign-in?return=%2Fnews');
     await expect(link.locator('[aria-label], .visually-hidden')).toHaveCount(0);
-    if (browserName === 'chromium') expect(await chromiumName(page, '.account[data-account="anon"] a')).toBe('Sign in with a passkey');
+    if (browserName === 'chromium') expect(await chromiumName(page, '.account[data-account="anon"] a')).toBe('Sign in');
     const box = (await link.boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(48);
     expect(box.width).toBeGreaterThanOrEqual(48);

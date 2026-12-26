@@ -68,7 +68,7 @@ for (const path of ALL_PAGES) {
       const at = path === '/signed-out' ? '/signed-out?here' : path;
       const controls = [
         [banner.getByRole('link', { name: /^Aa\b/ }), '#reader-menu'],
-        [banner.getByRole('link', { name: 'Sign in with a passkey', exact: true }), `/sign-in?return=${encodeURIComponent(at)}`],
+        [banner.getByRole('link', { name: 'Sign in', exact: true }), `/sign-in?return=${encodeURIComponent(at)}`],
       ] as const;
       for (const [link, href] of controls) {
         await expect(link).toBeVisible();
