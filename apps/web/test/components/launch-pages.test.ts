@@ -37,12 +37,12 @@ describe('/privacy', () => {
   // OFFICER-VERIFY: 580 (was 520): the local group and first-name text and the later erasure text (PROFILE-ERASE).
   // NAME-HISTORY: 600, for the 20 words on earlier names; 620, for the 18 on the sign-in account;
   // 660, for the 35 on what an erasure leaves and who sees it when somebody signs up again;
-  // 650, the text said shorter, one fact to a line.
-  it('is a page in the site layout, headed Privacy, under 650 words, and never says draft', () => {
+  // 650, the text said shorter, one fact to a line; 660, for the date and who alone sees an earlier name.
+  it('is a page in the site layout, headed Privacy, under 660 words, and never says draft', () => {
     expect(html).toContain('<title>Privacy | Northwest Florida Mensa</title>');
     expect(html).toMatch(/<h1[^>]*>Privacy<\/h1>/);
     expect(html).toContain('class="skip-link"');
-    expect(text.split(' ').length).toBeLessThan(650);
+    expect(text.split(' ').length).toBeLessThan(660);
     expect(text.split(' ').length).toBeGreaterThan(150);
     expect(text).not.toMatch(/draft/i);
   });
@@ -298,7 +298,7 @@ describe('/privacy', () => {
         'If your sign-up needs more than one try, we keep the earlier entries too.',
         'Once you are approved, the Your account page shows your name, number and local group. You can correct your name there.',
         // NAME-HISTORY (0047, api membership/service.ts): held by apps/api/test/membership/name-history.test.ts.
-        "We then keep the earlier names. The site's Admin and the Membership Officer can see them.",
+        'If you change your name on the site, we keep the earlier one and the date, and only the Admin and the Membership Officer can see it.',
         "What we do not keep We check your membership with Mensa's own records. We never ask for the user name or password you use at American Mensa's website.",
         "Your password for this site, if you have one, is kept by our sign-in service. This site's own pages never see your password or passkey. We do not keep your address, phone number or birthday.",
         "Who can see it You. The officers who approve sign-ups, and the site's Admin: what you typed, your email address and the result of the check.",
