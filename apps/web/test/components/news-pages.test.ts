@@ -8,7 +8,7 @@ import http2 from 'node:http2';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Issue as Loaded, issueContract } from '../../../api/src/load/issue';
-import { NOT_ALL, NO_COPY, issuePlace } from '../../src/data/issues';
+import { EXPECTED, NOT_ALL, NO_COPY, STILL_ADDING, issuePlace } from '../../src/data/issues';
 import { ContentKind, ContentService, FileAudience, FileRole, ItemState, ItemVisibility } from '../../src/gen/nwfl/mensa/v1/content_pb.js';
 import { EventService } from '../../src/gen/nwfl/mensa/v1/event_pb.js';
 import type { Reader } from '../../src/lib/api/client';
@@ -129,7 +129,7 @@ describe('/news', () => {
     expect(status).toBe(200);
     expect(main).toContain('<h2 id="issue-title">Pensa Mensa, October-November 2026</h2>');
     expect(lines(main)).toEqual(['Pensa Mensa, August-September 2026', 'Pensa Mensa, October 2025', 'Pensa Mensa, September 2025', 'Pensa Mensa, August 2025', 'Pensa Mensa, July 2025', 'Pensa Mensa, June 2025']);
-    expect(asked).toEqual([{ pageSize: 24, years: [0, 0], authorization: null }]);
+    expect(asked.filter(({ years }) => years.join() === '0,0')).toEqual([{ pageSize: 24, years: [0, 0], authorization: null }]);
     expect(main).not.toContain('2031');
   });
 
@@ -289,6 +289,59 @@ describe('the address a search result has for an issue or an extra', () => {
   });
 });
 
+describe('issues still to be added', () => {
+  const expected = (y: number): Made[] => EXPECTED[y]!.split(' ').map((month, n) => ({ period: `${y}-${month}`, months: 1, loaded: n }));
+  const said = (main: string) => main.split(STILL_ADDING).length - 1;
+
+  it('are told of on the page of their year, above its list, to everybody, until the last one is there', async () => {
+    const [last, ...rest] = expected(2009) as [Made, ...Made[]];
+    for (const reader of [undefined, MEMBER]) {
+      site.reader = reader;
+      made = [...rest];
+      const { main } = await year(2009);
+      expect(said(main)).toBe(1);
+      expect(main.indexOf(STILL_ADDING)).toBeLessThan(main.indexOf('class="issues"'));
+      // Nobody is asked for a copy of an issue that is only not there yet.
+      expect(words(main)).not.toContain('This list may not have every issue');
+      made.push(last);
+      expect(said((await year(2009)).main)).toBe(0);
+    }
+  });
+
+  it('never look like missing ones, to a member either', async () => {
+    site.reader = MEMBER;
+    made = expected(2009).slice(3);
+    const { main } = await year(2009);
+    expect([...main.matchAll(/<li class="issue-line missing"[\s\S]*?<\/li>/g)].map((m) => words(m[0]).split(' No copy')[0])).toEqual(['February 2009', 'January 2009']);
+    expect(said(main)).toBe(1);
+  });
+
+  it('are told of on the page of a year that has none yet, which stays in the list of years', async () => {
+    made = made.filter((i) => !i.period.startsWith('2012'));
+    const { status, main } = await year(2012);
+    expect(status).toBe(200);
+    expect(words(main)).toContain(`${STILL_ADDING} There is no issue from 2012 to read here.`);
+    expect((await news()).main).toContain('href="/news/2012"');
+  });
+
+  it('are not told of where the list cannot be had, or is of samples', async () => {
+    down = true;
+    expect(said((await year(2012)).main)).toBe(0);
+    down = false;
+    Object.assign(site, { noApi: true });
+    for (const { main } of [await year(2025), await news()]) expect(said(main)).toBe(0);
+  });
+
+  it('are told of on News, to everybody, in place of the sentence that asks for copies', async () => {
+    for (const reader of [undefined, MEMBER]) {
+      site.reader = reader;
+      const { main } = await news();
+      expect(said(main)).toBe(1);
+      expect(main).not.toContain('please tell');
+    }
+  });
+});
+
 describe('missing issues', () => {
   it('a January is not named missing where the issue of the December before is of January too', async () => {
     const [y, period] = [2009, '2008-12'];
@@ -321,14 +374,19 @@ describe('missing issues', () => {
   });
 
   it('are not named to the public: every page says the same of what is not there', async () => {
+    made = Object.entries(EXPECTED).flatMap(([y, months]) => months.split(' ').map((month, n): Made => ({ period: `${y}-${month}`, months: 1, loaded: n })));
     for (const y of [2006, 2009, 2015, 2026]) {
       const { main } = await year(y);
       expect(words(main).replace('Editor .', 'Editor.'), String(y)).toContain(NOT_ALL);
       expect(main).not.toContain('No copy known');
     }
-    expect((await news()).main).toContain('class="not-all"');
+    // News asks at most every ten minutes, and nobody waits for the answer.
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    await news();
+    await vi.waitFor(async () => expect(words((await news()).main).replace('Editor .', 'Editor.')).toContain(NOT_ALL));
     site.reader = MEMBER;
-    expect((await news()).main).not.toContain('class="not-all"');
+    const { main } = await news();
+    for (const sentence of ['This list may not have every issue', STILL_ADDING]) expect(main).not.toContain(sentence);
   });
 });
 

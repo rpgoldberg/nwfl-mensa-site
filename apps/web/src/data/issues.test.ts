@@ -2,7 +2,7 @@
 // the current issue, and the periods no copy is known of. Made-up issues only.
 import { describe, expect, it } from 'vitest';
 import { EXTRAS, issueContract } from '../../../api/src/load/issue';
-import { FIRST_YEAR, MISSING, currentIssue, entriesOf, issueYears, oldIssueFile, readTitle, recentEntries, readYear, yearRange, yearsOf } from './issues';
+import { EXPECTED, FIRST_YEAR, MISSING, currentIssue, entriesOf, issueYears, oldIssueFile, readTitle, recentEntries, readYear, stillAdding, yearRange, yearsOf } from './issues';
 import type { Issue } from './site-data';
 
 const issue = (period: string, months: 1 | 2 = 1, over: Partial<Issue> = {}): Issue => ({ period, label: issueContract({ period, months }).title, pdf: `/documents/${period}.pdf`, source: 'pipeline', ...over });
@@ -166,5 +166,43 @@ describe('oldIssueFile', () => {
 
   it('is no other document', () => {
     for (const name of ['our-bylaws.pdf', 'minutes-march-2015.pdf']) expect(oldIssueFile(name, TODAY), name).toBe(false);
+  });
+});
+
+describe('the issues still to be added', () => {
+  const made = (period: string, more: Partial<Issue> = {}): Issue => ({ period, label: 'Pensa Mensa', summary: '', source: 'pipeline', ...more });
+  const all = Object.entries(EXPECTED).flatMap(([year, months]) => months.split(' ').map((month) => made(`${year}-${month}`)));
+  const of = (year: number) => all.filter((i) => i.period.startsWith(String(year)));
+
+  it('are expected for every year from the first, each month once and in order, and none of a period with no known copy', () => {
+    expect(Object.keys(EXPECTED).map(Number)).toEqual(Array.from({ length: 21 }, (_unused, n) => FIRST_YEAR + n));
+    for (const [year, months] of Object.entries(EXPECTED)) {
+      expect(months, year).toMatch(/^(0[1-9]|1[0-2])( (0[1-9]|1[0-2]))*$/);
+      expect(months.split(' '), year).toEqual([...new Set(months.split(' '))].sort());
+    }
+    // How many of each year: changed together with the list alone.
+    expect(Object.keys(EXPECTED).map((year) => of(Number(year)).length)).toEqual([11, 8, 6, 10, 12, 12, 12, 12, 12, 12, 12, 10, 12, 7, 5, 6, 5, 5, 6, 6, 3]);
+    for (const { period, until } of MISSING) expect(all.filter((i) => i.period >= period && i.period <= until), period).toEqual([]);
+  });
+
+  it('are none once each expected issue is there, year by year and for all of them; one alone that is not there counts', () => {
+    expect(stillAdding(all)).toBe(false);
+    for (const gone of all) {
+      const year = Number(gone.period.slice(0, 4));
+      expect(stillAdding(of(year), year), gone.period).toBe(false);
+      expect(stillAdding(of(year).filter((i) => i !== gone), year), gone.period).toBe(true);
+      expect(stillAdding(all.filter((i) => i !== gone)), gone.period).toBe(true);
+    }
+  });
+
+  it('are not made up for by an extra of the month, an issue of another month, or a second one', () => {
+    const [first, ...rest] = of(2015) as [Issue, ...Issue[]];
+    for (const other of [made(first.period, { extra: 'Flyer' }), made('2014-01'), rest[0]!]) expect(stillAdding([...rest, other], 2015), other.period).toBe(true);
+    expect(stillAdding([...of(2015), made('2015-07')], 2015)).toBe(false);
+  });
+
+  it('are none of a year nothing is expected for', () => {
+    expect(stillAdding([], 2027)).toBe(false);
+    expect(stillAdding([], 2005)).toBe(false);
   });
 });

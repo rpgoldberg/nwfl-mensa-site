@@ -37,6 +37,7 @@ const live = (over: Partial<LiveData> = {}): LiveData => ({
   announcements: () => Promise.resolve([]),
   issues: () => Promise.resolve([]),
   issuesOf: () => Promise.resolve({ issues: [], member: false, tokenRefused: false }),
+  stillAdding: () => Promise.reject(new Error('a feed never asks for it')),
   news: () => Promise.reject(new Error('a feed never reads the news')),
   file: () => Promise.resolve({ kind: 'not_found' }),
   fileHead: () => Promise.resolve({ kind: 'not_found' }),

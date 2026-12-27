@@ -14,6 +14,10 @@
 //     copies (members, and guests the API answers as members): they are given every
 //     issue there is, so for them the list is true. The public is told NOT_ALL and
 //     that members may find more, on every year alike.
+//   - While issues are still being added, a year that has not all of them yet says so to
+//     everybody (STILL_ADDING), in place of NOT_ALL: nobody is asked for a copy of an issue
+//     that is on its way. A page tells it by the issues its reader is shown, News and the
+//     search by the public's list, so it says nothing of an issue for members only.
 // ============================================================================
 import type { Issue } from './site-data';
 
@@ -24,6 +28,8 @@ export const FIRST_YEAR = 2006;
 export const NOT_ALL = 'This list may not have every issue. If you have a copy of one that is not here, please tell the Editor.';
 /** And, signed out, above the list of a year with no public copy (with one, PUBLIC_COPY says it too): true whatever the year holds, so it tells nothing of it. */
 export const MORE_INSIDE = 'Members who sign in may find more here.';
+/** What everybody is told instead while a year, or for News any of them, has not all of its issues (EXPECTED). */
+export const STILL_ADDING = 'Older issues are still being added.';
 /** What a reader of the members copies is told of a period in MISSING. */
 export const NO_COPY = 'No copy known. If you have one, please tell the Editor.';
 
@@ -186,6 +192,38 @@ export function recentEntries(entries: readonly Entry[], current: Issue | undefi
 /** The lines by year, newest first. */
 export function yearsOf(entries: readonly Entry[]): [string, Entry[]][] {
   return [...Map.groupBy(entries, (e) => e.period.slice(0, 4))];
+}
+
+/** The months in which an issue came out, by year. */
+export const EXPECTED: Readonly<Record<number, string>> = {
+  2006: '02 03 04 05 06 07 08 09 10 11 12',
+  2007: '01 02 03 04 05 06 07 12',
+  2008: '01 02 04 08 09 10',
+  2009: '03 04 05 06 07 08 09 10 11 12',
+  2010: '01 02 03 04 05 06 07 08 09 10 11 12',
+  2011: '01 02 03 04 05 06 07 08 09 10 11 12',
+  2012: '01 02 03 04 05 06 07 08 09 10 11 12',
+  2013: '01 02 03 04 05 06 07 08 09 10 11 12',
+  2014: '01 02 03 04 05 06 07 08 09 10 11 12',
+  2015: '01 02 03 04 05 06 07 08 09 10 11 12',
+  2016: '01 02 03 04 05 06 07 08 09 10 11 12',
+  2017: '01 02 03 04 06 08 09 10 11 12',
+  2018: '01 02 03 04 05 06 07 08 09 10 11 12',
+  2019: '01 02 03 04 05 08 11',
+  2020: '03 06 08 10 12',
+  2021: '02 04 06 08 10 12',
+  2022: '04 06 08 10 12',
+  2023: '02 06 08 10 12',
+  2024: '02 04 06 08 10 12',
+  2025: '02 04 06 08 10 12',
+  2026: '02 04 06',
+};
+
+/** Whether an expected issue of this year, or with no year of any, is not among these: told by its month alone, whatever its title says. */
+export function stillAdding(issues: readonly Issue[], year?: number): boolean {
+  const there = new Set(issues.filter((i) => !i.extra).map((i) => i.period));
+  const years = year === undefined ? Object.entries(EXPECTED) : [[String(year), EXPECTED[year] ?? ''] as const];
+  return years.some(([y, months]) => months !== '' && months.split(' ').some((month) => !there.has(`${y}-${month}`)));
 }
 
 const FILE = /^pensa-mensa-([a-z]+)(?:-([0-9]{4}))?(?:-[a-z]+)?(?:-([0-9]{4}))?(?:-[a-z]+(?:-[a-z]+)?(?:-[2-9])?)?\.pdf$/;
