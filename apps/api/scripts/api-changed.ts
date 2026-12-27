@@ -21,10 +21,14 @@ const USAGE = 'usage: node scripts/api-changed.ts <event> <base-sha>';
 
 /** The API's own directory. */
 const API_DIR = 'apps/api/';
-/** What else its jobs test: their workflow, and the linkcheck files the API copies or drives (test/links). */
+/**
+ * What else its jobs test: their workflow, the linkcheck files the API copies or drives (test/links), and the
+ * Privacy page, whose words the membership tests hold. test/tooling/api-changed.test.ts finds one left out.
+ */
 export const API_FILES: readonly string[] = [
   '.github/workflows/api.yml',
   'apps/linkcheck/src/urls.ts',
+  'apps/linkcheck/src/check.ts',
   'apps/linkcheck/src/extract.ts',
   'apps/linkcheck/src/items.ts',
   'apps/linkcheck/test/urls.test.ts',
@@ -32,6 +36,7 @@ export const API_FILES: readonly string[] = [
   'apps/linkcheck/test/fixtures/url-rules.json',
   'apps/linkcheck/package.json',
   'apps/linkcheck/package-lock.json',
+  'apps/web/src/pages/privacy.astro',
 ];
 
 /** Whether the API's jobs have to run for a change of this file, a path from the repository's root. */

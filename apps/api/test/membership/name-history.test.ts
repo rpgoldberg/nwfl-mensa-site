@@ -22,7 +22,7 @@ const ADMIN = as('admin-token');
 const OFFICER_SEAT = as('approver-token');
 const PLAIN_APPROVER = as('nh-approver-token');
 const VERIFIER = as('verifier-token');
-const PRIVACY_SENTENCE = "You can correct your name there. We then keep the earlier names. The site's Admin and the Membership Officer can see them.";
+const PRIVACY_SENTENCE = 'You can correct your name there. If you change it, we keep the earlier one and the date. Of the officers, only the Admin and the Membership Officer can see it.';
 
 const person = (n: number): VerifiedToken => ({ client: 'site', subject: `sub-nh-${n}`, groups: ['nwfl-users'], scopes: [], name: `Signin Sample ${n}`, email: `nh${n}@example.org` });
 

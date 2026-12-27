@@ -2,7 +2,7 @@
 // each with a base and a merge of the pull request into it, as GitHub checks one out. A wrong "false" here
 // would let a red API through, so whatever it cannot tell must be an error or "true", never "false".
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,6 +56,33 @@ describe('concernsApi', () => {
   it('names files that exist, so a renamed one is noticed here', () => {
     for (const file of API_FILES) expect(existsSync(path.resolve(API, '../..', file)), file).toBe(true);
   });
+});
+
+describe('what the API\u2019s tests read beside it', () => {
+  /** The files outside the API that a source or test of it names by a path relative to itself. */
+  const outside = (): string[] => {
+    const root = path.resolve(API, '../..');
+    const found = new Set<string>();
+    for (const dir of ['src', 'test', 'scripts']) {
+      for (const name of readdirSync(path.join(API, dir), { recursive: true, encoding: 'utf8' })) {
+        if (!/\.[cm]?[jt]s$/.test(name)) continue;
+        const file = path.join(API, dir, name);
+        for (const [, named = ''] of readFileSync(file, 'utf8').matchAll(/['"`]((?:\.\.\/)+[^'"`\s]+)['"`]/g)) {
+          const target = path.resolve(path.dirname(file), named);
+          for (const at of [target, target.replace(/\.js$/, '.ts')]) {
+            if (!at.startsWith(API + path.sep) && at.startsWith(root + path.sep) && statSync(at, { throwIfNoEntry: false })?.isFile()) found.add(path.relative(root, at));
+          }
+        }
+      }
+    }
+    return [...found].sort();
+  };
+
+  it('is on the list, each file, so a change of it runs the API\u2019s jobs', () => {
+    const files = outside();
+    expect(files).toContain('apps/web/src/pages/privacy.astro');
+    expect(files.filter((file) => !concernsApi(file))).toEqual([]);
+  }, 60_000);
 });
 
 describe('apiChanged, on a pull request', () => {
