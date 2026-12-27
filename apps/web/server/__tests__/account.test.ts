@@ -10,12 +10,12 @@ describe('accountHtml (the header’s account area)', () => {
   const menu = (html: string) => /<details class="account__menu"[\s\S]*<\/details>/.exec(html)?.[0] ?? '';
   const row = (html: string) => /<div class="account__inline">[\s\S]*?<\/form><\/div>/.exec(html)?.[0] ?? '';
 
-  it('PASSKEY-NOTE: offers "Sign in with a passkey" to a reader who is not signed in, coming back to the same page: a person icon over the words', () => {
+  it('offers "Sign in" to a reader who is not signed in, coming back to the same page: a person icon over the words', () => {
     const html = accountHtml(undefined, { back: '/search?q=lunch', signIn: true });
-    expect(html).toMatch(/^<div class="account" data-account="anon"><a class="hbtn hbtn--primary hbtn--stack" href="\/sign-in\?return=%2Fsearch%3Fq%3Dlunch" rel="nofollow"><svg [^>]*aria-hidden="true"[^>]*>.*<\/svg><span class="hbtn__word">Sign in <span class="hbtn__more">with a passkey<\/span><\/span><\/a><\/div>$/);
+    expect(html).toMatch(/^<div class="account" data-account="anon"><a class="hbtn hbtn--primary hbtn--stack" href="\/sign-in\?return=%2Fsearch%3Fq%3Dlunch" rel="nofollow"><svg [^>]*aria-hidden="true"[^>]*>.*<\/svg><span class="hbtn__word">Sign in<\/span><\/a><\/div>$/);
     // One name, read once: the words are the link's only text (the icon is hidden), with no aria-label beside them.
     expect(html).not.toContain('aria-label');
-    expect(html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).toBe('Sign in with a passkey');
+    expect(html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).toBe('Sign in');
   });
 
   it('offers nothing in a build with sign-in off', () => {
@@ -113,10 +113,11 @@ describe('stampAccount (prerendered pages, signed in)', () => {
     expect(stampAccount(page, undefined)).toBe(page);
   });
 
-  it('PASSKEY-NOTE: finds the Sign in with a passkey link to replace, and only that', () => {
+  it('finds the Sign in link to replace, and only that', () => {
     expect(stampAccount(page, officer)).toContain('data-account="signed-in"');
-    const old = page.replace('Sign in <span class="hbtn__more">with a passkey</span>', 'Sign in');
-    expect(stampAccount(old, officer)).toBe(old);
+    const other = page.replace('>Sign in</span>', '>Log in</span>');
+    expect(other).not.toBe(page);
+    expect(stampAccount(other, officer)).toBe(other);
   });
 
   it('never stamps a build with sign-in off', () => {

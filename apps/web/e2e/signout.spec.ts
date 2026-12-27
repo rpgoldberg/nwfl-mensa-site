@@ -163,7 +163,7 @@ test('Sign out, tapped with JavaScript on, goes on at once: no Clear-Site-Data o
   await expect(page.locator('h1')).toHaveText('Sign out of the provider?');
   await page.getByRole('button', { name: 'Yes, sign me out' }).click();
   await expect(page).toHaveURL(/\/signed-out\?done$/);
-  await expect(banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true })).toBeVisible();
+  await expect(banner(page).getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
   expect(cleared).toEqual([]);
 });
 
@@ -279,7 +279,7 @@ test.describe('one answer for every sign-out request', () => {
     await expect(page.locator('h1')).toHaveText('Sign out of the provider?');
     await page.goBack();
     await expect(page).toHaveURL(/\/about$/);
-    const signInLink = banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true });
+    const signInLink = banner(page).getByRole('link', { name: 'Sign in', exact: true });
     await expect(signInLink.or(banner(page).locator('[data-account="signed-in"]'))).toBeAttached();
     if ((await signInLink.count()) > 0) return;
     await (await signOutButton(page)).click();
@@ -370,7 +370,7 @@ test('Sign out of the sign-in page too, pressed in one tab after a sign-in in an
   await expect(page).toHaveURL(/\/signed-out\?done$/);
   await expect(page.locator('h1')).toHaveText("You're signed out");
   await other.reload();
-  await expect(banner(other).getByRole('link', { name: 'Sign in with a passkey', exact: true })).toBeVisible();
+  await expect(banner(other).getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
 });
 
 test('/signed-out keeps saying what happened when loaded again, and sends a signed-in reader home', async ({ page }) => {
@@ -394,7 +394,7 @@ test('back from a provider that shows no page of its own: signed out, and the si
   await (await signOutButton(page)).click();
   await expect(page).toHaveURL(/\/signed-out\?done$/);
   await expect(page.locator('h1')).toHaveText("You're signed out");
-  await banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true }).click();
+  await banner(page).getByRole('link', { name: 'Sign in', exact: true }).click();
   await expect(page.locator('input[name="login"]')).toBeVisible();
 });
 
@@ -483,7 +483,7 @@ test.describe('a sign-in left open in another tab', () => {
   async function signedOutBeside(page: Page, context: BrowserContext): Promise<Page> {
     const open = await context.newPage();
     await open.goto('/about');
-    await banner(open).getByRole('link', { name: 'Sign in with a passkey', exact: true }).click();
+    await banner(open).getByRole('link', { name: 'Sign in', exact: true }).click();
     await expect(open.locator('input[name="login"]')).toBeVisible();
     await page.goto('/about');
     await signIn(page, 'member');

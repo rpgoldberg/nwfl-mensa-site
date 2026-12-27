@@ -19,7 +19,7 @@ export async function atProvider(page: Page, login: Login) {
 export type Login = 'member' | 'mixed' | 'officer' | 'pending' | 'long-name' | 'refused' | 'lapsed' | 'articles-down' | 'stale' | 'officer-only' | 'enrolee' | 'enrolee-pending' | 'lapsed-outsider' | 'admin' | 'webmaster' | 'lone-admin' | 'lapsed-admin' | 'newcomer' | 'invitee' | 'approver' | 'turned-down' | 'ended' | 'returned' | 'lone-approver' | 'lone-webmaster' | 'reopen-desktop' | 'reopen-phone' | 'reopen-iphone' | 'seat-only' | 'seat-refused' | 'writer-lapsing' | 'treasurer' | 'two-seats' | 'officer-unverified' | 'officer-recheck' | 'officer-guest' | 'unconfirmed' | 'check-failed' | 'name-confirmed' | 'name-checking' | 'officer-confirmed' | 'pictures-officer' | 'pictures-approver' | 'pictures-admin';
 
 export async function signIn(page: Page, login: Login) {
-  await banner(page).getByRole('link', { name: 'Sign in with a passkey', exact: true }).click();
+  await banner(page).getByRole('link', { name: 'Sign in', exact: true }).click();
   await atProvider(page, login);
   // Back on the site and signed in, before the test goes anywhere else: the
   // click returns while the provider is still redirecting. W-LOOK2: Sign out
