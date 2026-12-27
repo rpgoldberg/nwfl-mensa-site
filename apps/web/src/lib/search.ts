@@ -17,7 +17,7 @@
 // Nothing here writes a log line: the visitor's words reach no log of the site's.
 import { UNNAMED_VISITOR, VISITOR_HEADER, addressKey } from '../../server/visitor.mjs';
 import { formatDate } from '../data/format';
-import { issuePlace } from '../data/issues';
+import { STILL_ADDING, issuePlace } from '../data/issues';
 import type { LiveData } from '../data/live';
 import { ContentKind } from '../gen/nwfl/mensa/v1/content_pb.js';
 import type { SearchHit } from '../gen/nwfl/mensa/v1/search_pb.js';
@@ -275,7 +275,7 @@ const pageHref = (query: string, page: number) => `/search?${new URLSearchParams
 
 export interface SearchRequest {
   /** undefined: this site reads no API (the public-only build, or no API_URL). */
-  live: Pick<LiveData, 'search'> | undefined;
+  live: Pick<LiveData, 'search' | 'stillAdding'> | undefined;
   params: URLSearchParams;
   /** The signed-in reader whose token goes with the search, if any (src/lib/auth/bearer.ts). The API decides the audience. */
   reader: Reader | undefined;
@@ -338,7 +338,9 @@ export async function searchView({ live, params, reader, lapsed, visitor, limit,
   };
   const note = { ...(lapsed ? { lapsed: true as const } : {}), ...(read.tokenRefused ? { tokenRefused: true as const } : {}) };
   if (hits.length === 0) {
-    const [heading, message] = noneWords(page, read.hits.length > 0, next !== undefined);
+    const [heading, words] = noneWords(page, read.hits.length > 0, next !== undefined);
+    // Nothing matched at all: what was searched for may be in an issue that is not there yet.
+    const message = page === 1 && read.hits.length === 0 && (await live.stillAdding()) ? `${words} ${STILL_ADDING}` : words;
     return { state: 'none', status: 200, query: q, title: `Search: ${heading.toLowerCase()} for ${q}`, heading, message, ...note, hits, ...paging };
   }
   const start = (page - 1) * PAGE_SIZE + 1;

@@ -33,7 +33,7 @@ import SampleNotice from '../components/SampleNotice.astro';
 import Unavailable from '../components/Unavailable.astro';
 import { liveData, siteData } from '../data';
 import { formatDate } from '../data/format';
-import { currentIssue, entriesOf, recentEntries } from '../data/issues';
+import { STILL_ADDING, currentIssue, entriesOf, recentEntries } from '../data/issues';
 import { type Issue, newsIssues } from '../data/site-data';
 import Base from '../layouts/Base.astro';
 import { attempt, markUnavailable } from '../lib/api/page';
@@ -52,7 +52,7 @@ const { reader, lapsed } = readerFor(Astro.locals.session, auth);
 const signIn = signInLink(auth, PUBLIC_ONLY, '/news');
 // Where a signed-out reader's notice says to sign in: the same for all of them.
 const membersSignIn = membersSignInLink(Astro.locals.session, auth, PUBLIC_ONLY, '/news');
-const loaded = live ? await attempt(() => live.news(reader, { signIn })) : { ok: true as const, value: undefined };
+const [loaded, adding] = await Promise.all([live ? attempt(() => live.news(reader, { signIn })) : { ok: true as const, value: undefined }, live?.stillAdding() ?? false]);
 const news = loaded.ok ? loaded.value : undefined;
 if (!loaded.ok || news?.itemsUnavailable) markUnavailable(Astro.response);
 const runOut = lapsed || news?.tokenRefused === true;
@@ -86,8 +86,9 @@ const items = news?.items ?? [];
           <IssueList entries={past} publicOnly={alone} years />
         </section>
       )}
+      {adding && <p class="still-adding">{STILL_ADDING}</p>}
       <IssueYears today={today} />
-      {!news?.member && <NotAll />}
+      {!news?.member && !adding && <NotAll />}
       {news?.itemsUnavailable && <Unavailable what="The list of articles" />}
       {items.length > 0 && (
         <section class="articles" aria-labelledby="articles-title">

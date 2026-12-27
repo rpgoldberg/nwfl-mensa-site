@@ -3,7 +3,8 @@
 // page a year, reached by plain links, so no page is endless and each reads fewer than 50 issues at a time. Every
 // year from the first issue to this one is a page for everybody, whatever is in it (src/data/issues.ts); anything
 // else is the 404 page. A member is given every issue there is, and told which ones no copy is known of; anyone else
-// is given the public ones, and told, on every page alike, that the list may not have every issue. Read as /news is
+// is given the public ones, and told, on every page alike, that the list may not have every issue. A year whose issues
+// are not all there yet says that older ones are still being added, to everybody. Read as /news is
 // (src/pages/news.astro), with the reader's token.
 import { PUBLIC_ONLY } from 'astro:env/server';
 import CopyNotice from '../../components/CopyNotice.astro';
@@ -14,7 +15,7 @@ import NotAll from '../../components/NotAll.astro';
 import SampleNotice from '../../components/SampleNotice.astro';
 import Unavailable from '../../components/Unavailable.astro';
 import { liveData, siteData } from '../../data';
-import { MISSING, entriesOf, fills, issueYears, readYear, yearRange } from '../../data/issues';
+import { MISSING, STILL_ADDING, entriesOf, fills, issueYears, readYear, stillAdding, yearRange } from '../../data/issues';
 import type { Issue } from '../../data/site-data';
 import Base from '../../layouts/Base.astro';
 import { attempt, markUnavailable } from '../../lib/api/page';
@@ -46,6 +47,7 @@ const issues = found.filter(inRange);
 const member = list?.member ?? false;
 const entries = entriesOf(issues, { missing: member ? MISSING.filter((gap) => inRange(gap) && !fills(found, gap)) : [] });
 const noMembersCopy = !issues.some((i) => i.membersPdf);
+const adding = live !== undefined && stillAdding(issues, year);
 const alone = (i: Issue) => !noMembersCopy && !!i.pdf && !i.membersPdf;
 const years = issueYears(today);
 const publicCopies = noMembersCopy && issues.some((i) => i.pdf);
@@ -59,8 +61,9 @@ const title = `Issues from ${year}`;
   {loaded && !loaded.ok ? <Unavailable what="The list of issues" /> : (
     <>
       {!live && issues.length > 0 && siteData.isSample && <SampleNotice />}
+      {adding && <p class="still-adding">{STILL_ADDING}</p>}
       {entries.length > 0 ? <IssueList entries={entries} publicOnly={alone} level={2} /> : <p>There is no issue from {year} to read here.</p>}
-      {!member && <NotAll />}
+      {!member && !adding && <NotAll />}
     </>
   )}
   <p class="pager">

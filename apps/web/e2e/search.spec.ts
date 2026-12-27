@@ -143,7 +143,7 @@ test.describe('a search', () => {
 
   test('says each state in plain words: nothing found, too short, too long, too many words, busy, unavailable', async ({ page }) => {
     const states: [string, number, string, string][] = [
-      ['zebra', 200, 'Search: no results for zebra', 'Nothing in the archive matches those words. Check the spelling, or try fewer or different words.'],
+      ['zebra', 200, 'Search: no results for zebra', 'Nothing in the archive matches those words. Check the spelling, or try fewer or different words. Older issues are still being added.'],
       ['a', 400, 'Search: please type at least 2 characters', 'Please type at least 2 letters or numbers, then search again.'],
       ['x'.repeat(101), 400, 'Search: that search is too long', 'That search is too long. Please use 100 characters or fewer.'],
       ['a b c d e f g h i', 400, 'Search: that search has too many words', 'That search has too many words. Please use 8 words or fewer.'],

@@ -168,7 +168,7 @@ describe('/search', () => {
     expect(res.status).toBe(200);
     expect(html).toContain('<title>Search: no results for zebra | Northwest Florida Mensa</title>');
     expect(html).toMatch(/<h2 id="results-title"[^>]*>No results<\/h2>/);
-    expect(text(results(html))).toContain('Nothing in the archive matches those words. Check the spelling, or try fewer or different words.');
+    expect(text(results(html))).toContain('Nothing in the archive matches those words. Check the spelling, or try fewer or different words. Older issues are still being added.');
     expect(html).not.toContain('<ol class="hits"');
   });
 

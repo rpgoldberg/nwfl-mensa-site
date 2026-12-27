@@ -20,7 +20,7 @@ import { TokenStore } from '../../server/token-store.mjs';
 import { readerFor } from '../lib/auth/bearer';
 import type { Tokens } from '../lib/auth/oidc';
 import { isPublicEvent, liveData } from './live';
-import { currentIssue } from './issues';
+import { EXPECTED, currentIssue, monthName } from './issues';
 
 const SERIES = '0b9c1f5e-4c1a-4d55-9a3e-2f7d8e6a1b20';
 const ONE_OFF = '7d3e2a10-5b6c-4f7d-8e9f-0a1b2c3d4e5f';
@@ -707,6 +707,78 @@ describe('liveData.issues (the newsletter)', () => {
       expect(list.issues[0]).not.toHaveProperty('membersPdf');
       const down = liveData(reads({ listPublishedItems: () => Promise.reject(new ApiUnavailable('ListPublishedItems')) }));
       await expect(down.issuesOf({}, member)).rejects.toBeInstanceOf(ApiUnavailable);
+    });
+  });
+
+  describe('whether older issues are still being added (stillAdding)', () => {
+    const MINUTES = 60_000;
+    const every = Object.entries(EXPECTED).flatMap(([year, months]) => months.split(' ').map((month) => issue(`Pensa Mensa, ${monthName(`${year}-${month}`)}`, { files: files('oct') })));
+    /** An API with these documents, and a clock to move. */
+    const site = (there: ContentItem[]) => {
+      const api = { there, down: false, asked: [] as unknown[][] };
+      let now = Date.parse('2026-12-23T18:00:00Z');
+      const live = liveData(
+        reads({
+          listPublishedItems: (...call) => {
+            api.asked.push(call);
+            return api.down ? Promise.reject(new ApiUnavailable('ListPublishedItems')) : Promise.resolve(api.there);
+          },
+        }),
+        { now: () => now },
+      );
+      return { api, live, later: (minutes: number) => (now += minutes * MINUTES) };
+    };
+    /** The answer once a read begun by the call before has come back. */
+    const settled = async (live: { stillAdding: () => Promise<boolean> }) => {
+      await live.stillAdding();
+      await new Promise((resolve) => setImmediate(resolve));
+      return live.stillAdding();
+    };
+
+    it('reads the public list, in two parts that each have room, once for everybody who asks within ten minutes', async () => {
+      const { api, live, later } = site(every.slice(1));
+      expect(await Promise.all([live.stillAdding(), live.stillAdding()])).toEqual([true, true]);
+      later(9);
+      expect(await live.stillAdding()).toBe(true);
+      expect(api.asked).toEqual([[ContentKind.DOCUMENT, 49, undefined, 4, { to: 2015 }], [ContentKind.DOCUMENT, 49, undefined, 4, { from: 2016 }]]);
+    });
+
+    it('is over by itself once all are there, and is then not asked about again', async () => {
+      const { api, live, later } = site(every.slice(1));
+      expect(await live.stillAdding()).toBe(true);
+      api.there = every;
+      later(11);
+      expect(await settled(live)).toBe(false);
+      api.asked.length = 0;
+      later(1000);
+      expect(await live.stillAdding()).toBe(false);
+      expect(api.asked).toEqual([]);
+    });
+
+    it('nobody waits for a later read: the answer before stands until the next is there', async () => {
+      const { api, live, later } = site(every.slice(1));
+      await live.stillAdding();
+      api.there = every;
+      later(11);
+      expect(await live.stillAdding()).toBe(true);
+    });
+
+    it('is not said when it cannot be known, and is not forgotten when the API fails later', async () => {
+      const { api, live, later } = site(every.slice(1));
+      api.down = true;
+      expect(await live.stillAdding()).toBe(false);
+      api.down = false;
+      later(11);
+      expect(await settled(live)).toBe(true);
+      api.down = true;
+      later(11);
+      expect(await settled(live)).toBe(true);
+    });
+
+    it('is the public\'s answer: an issue for members only is not there', async () => {
+      const [first, ...rest] = every as [ContentItem, ...ContentItem[]];
+      const secret = issue(first.live!.title, { visibility: ItemVisibility.MEMBERS, files: [{ id: MEMBERS_PDF.jun, audience: FileAudience.MEMBERS }] });
+      expect(await site([secret, ...rest]).live.stillAdding()).toBe(true);
     });
   });
 

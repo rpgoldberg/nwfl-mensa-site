@@ -34,7 +34,7 @@ import { type PagePicture, type PicturePage, pagePictures } from '../lib/page-pi
 import { type CalendarEvent, type CalendarVenue, type EventCategoryName, type EventStatus, centralParts, eventPath, todayCentral } from '../lib/calendar';
 import { type View, documentHtml, hasMembers, hasRedacted, withheldHtml } from '../lib/document';
 import { LINK_ID } from '../lib/out';
-import { currentIssue, monthName, readTitle } from './issues';
+import { currentIssue, monthName, readTitle, stillAdding } from './issues';
 import { type Issue, type Office, newestFirst } from './site-data';
 
 /** A published item as a page shows it. */
@@ -145,6 +145,8 @@ export interface LiveData {
   issues(as?: Reader, options?: Refusable): Promise<Issue[]>;
   /** Every issue and extra of these years, newest first, as the reader may have them. */
   issuesOf(years: Years, as?: Reader): Promise<IssueList>;
+  /** Whether an older issue the public will be shown is not there yet (EXPECTED): one answer for everybody, looked up again now and then, false where it cannot be known. */
+  stillAdding(): Promise<boolean>;
   /** /news: the issues and the articles, as the reader may have them, or as the public with no reader. `signIn`: where Sign in is, for the public box. */
   news(as?: Reader, options?: { signIn?: string | undefined }): Promise<News>;
   /**
@@ -175,6 +177,7 @@ export interface LiveOptions {
   membersTeasers?: boolean;
   /** Takes one JSON line. */
   log?: (line: string) => void;
+  now?: () => number;
 }
 
 export const AREAS: Record<Area, string> = {
@@ -393,7 +396,36 @@ function newsItemViews(items: readonly ContentItem[], answer: Answer, signIn: st
 /** D4: the reader whose token may go, only with the nwfl enrolee claim; anything but true is no. */
 const withEnroleeClaim = (reader: Reader | undefined): Reader | undefined => (reader?.enrolee === true ? reader : undefined);
 
-export function liveData(reads: ApiReads, { membersTeasers = false, log = () => {} }: LiveOptions = {}): LiveData {
+/** The years are asked for in two parts, up to this one and after it: each has room for every issue and extra in MAX_PAGES. */
+const PARTED_AT = 2015;
+const ADDING_AGAIN_MS = 10 * 60_000;
+
+/**
+ * Whether issues are still being added, for every page that says so: read at most every ten minutes, and never again once
+ * all are there. Only the first who ask wait for it; later the answer before stands until the next has come, or when the
+ * API fails. With none yet, it is false: a page never says it without knowing.
+ */
+function addingAnswer(read: () => Promise<boolean>, now: () => number): () => Promise<boolean> {
+  let known: Promise<boolean> | undefined;
+  let over = false;
+  let at = 0;
+  return () => {
+    if (known !== undefined && (over || now() - at < ADDING_AGAIN_MS)) return known;
+    at = now();
+    const before = known;
+    const next = read().then(
+      (answer) => {
+        over = !answer;
+        known = Promise.resolve(answer);
+        return answer;
+      },
+      () => false,
+    );
+    return (known = before ?? next);
+  };
+}
+
+export function liveData(reads: ApiReads, { membersTeasers = false, log = () => {}, now = () => Date.now() }: LiveOptions = {}): LiveData {
   const placed = pagePictures((...args) => reads.getPlacedPicture(...args), { log });
   /** The articles, or undefined when the API could not give them: the issues, there before A14, never wait on them. */
   const articles = (as: Reader | undefined) =>
@@ -417,6 +449,10 @@ export function liveData(reads: ApiReads, { membersTeasers = false, log = () => 
       return { value: await read(undefined), signedIn: false, tokenRefused: true };
     }
   };
+  const adding = addingAnswer(async () => {
+    const parts = await Promise.all([{ to: PARTED_AT }, { from: PARTED_AT + 1 }].map((years) => reads.listPublishedItems(ContentKind.DOCUMENT, YEAR_PAGE, undefined, MAX_PAGES, years)));
+    return stillAdding(issueList(parts.flat(), false));
+  }, now);
   /** Both news lists, as the reader, or as the public. */
   const newsLists = (as: Reader | undefined) => Promise.all([newest(as), articles(as)]);
 
@@ -521,6 +557,8 @@ export function liveData(reads: ApiReads, { membersTeasers = false, log = () => 
       const inYears = (issue: Issue) => Number(issue.period.slice(0, 4)) >= (years.from ?? 0) && Number(issue.period.slice(0, 4)) <= (years.to ?? Infinity);
       return { issues: issueList(value, signedIn).filter(inYears), member: signedIn && answeredAsMember([value]), tokenRefused };
     },
+
+    stillAdding: adding,
 
     news: async (given, { signIn } = {}) => {
       // A bearer the client would not send is no reader: the call goes as the public's, and is shaped so (S5a-1).

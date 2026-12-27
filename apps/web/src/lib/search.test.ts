@@ -263,10 +263,11 @@ describe('visitorLimit', () => {
 describe('searchView', () => {
   type Live = Parameters<typeof searchView>[0]['live'];
   const params = (query: string) => new URLSearchParams(query);
-  const answer = (read: SearchRead) => {
+  const answer = (read: SearchRead, adding = false) => {
     const asked: { query: string; page: number; as: Reader | undefined }[] = [];
-    const live: Live = { search: (query, page, as) => (asked.push({ query, page, as }), Promise.resolve(read)) };
-    return { live, asked };
+    const times = { adding: 0 };
+    const live: Live = { search: (query, page, as) => (asked.push({ query, page, as }), Promise.resolve(read)), stillAdding: () => ((times.adding += 1), Promise.resolve(adding)) };
+    return { live, asked, times };
   };
   const hits = (n: number) => Array.from({ length: n }, (_, i) => issue({ page: i + 1 }));
   const view = (live: Live, query: string, over: Partial<Parameters<typeof searchView>[0]> = {}) => searchView({ live, params: params(query), reader: undefined, lapsed: false, visitor: UNNAMED_VISITOR, limit: visitorLimit(), now: 0, ...over });
@@ -338,6 +339,16 @@ describe('searchView', () => {
     });
   });
 
+  it('says too that older issues are still being added, while they are, and only where nothing matched', async () => {
+    const none = answer({ kind: 'ok', hits: [], hasMore: false }, true);
+    expect((await view(none.live, 'q=zebra')).message).toBe('Nothing in the archive matches those words. Check the spelling, or try fewer or different words. Older issues are still being added.');
+    expect(none.times.adding).toBe(1);
+    const some = answer({ kind: 'ok', hits: [issue()], hasMore: false }, true);
+    expect(await view(some.live, 'q=picnic')).not.toHaveProperty('message');
+    expect((await view(none.live, 'q=zebra&page=4')).message).toBe('There are no more results.');
+    expect([none.times.adding, some.times.adding]).toEqual([1, 0]);
+  });
+
   it('on a later page with nothing on it, says there are no more and links back', async () => {
     expect(await view(answer({ kind: 'ok', hits: [], hasMore: false }).live, 'q=zebra&page=4')).toMatchObject({
       state: 'none',
@@ -370,7 +381,7 @@ describe('searchView', () => {
     const later = await view(answer({ kind: 'ok', hits: unlinkable, hasMore: true }).live, 'q=picnic&page=3');
     expect(later).toMatchObject({ heading: 'No results to show on this page', previous: '/search?q=picnic&page=2', next: '/search?q=picnic&page=4' });
     // With nothing after them, a first page of them says plainly that none can be opened; a later page, that there are no more.
-    expect(await view(answer({ kind: 'ok', hits: unlinkable, hasMore: false }).live, 'q=picnic')).toMatchObject({
+    expect(await view(answer({ kind: 'ok', hits: unlinkable, hasMore: false }, true).live, 'q=picnic')).toMatchObject({
       heading: 'No results',
       message: 'None of the results can be opened from this site. Try fewer or different words.',
     });
@@ -393,7 +404,7 @@ describe('searchView', () => {
   });
 
   it('carries a refused token to the page on results and on none, so the reader is told as on /news; never otherwise', async () => {
-    const refused = (read: SearchRead) => ({ search: () => Promise.resolve({ ...read, tokenRefused: true as const }) });
+    const refused = (read: SearchRead) => ({ search: () => Promise.resolve({ ...read, tokenRefused: true as const }), stillAdding: () => Promise.resolve(false) });
     expect(await view(refused({ kind: 'ok', hits: [issue()], hasMore: false }), 'q=picnic')).toMatchObject({ state: 'results', tokenRefused: true });
     expect(await view(refused({ kind: 'ok', hits: [], hasMore: false }), 'q=zebra')).toMatchObject({ state: 'none', tokenRefused: true });
     expect((await view(answer({ kind: 'ok', hits: [issue()], hasMore: false }).live, 'q=picnic')).tokenRefused).toBeUndefined();
@@ -417,7 +428,7 @@ describe('searchView', () => {
   });
 
   it('says temporarily unavailable, 503, when the API does not answer; any other failure is a bug and is thrown', async () => {
-    const down: Live = { search: () => Promise.reject(new ApiUnavailable('Search')) };
+    const down: Live = { search: () => Promise.reject(new ApiUnavailable('Search')), stillAdding: () => Promise.resolve(true) };
     expect(await view(down, 'q=picnic')).toEqual({
       state: 'down',
       status: 503,
@@ -426,7 +437,7 @@ describe('searchView', () => {
       message: 'Search is temporarily unavailable. Please try again in a few minutes. The rest of the site still works.',
       hits: [],
     });
-    const broken: Live = { search: () => Promise.reject(new TypeError('a bug')) };
+    const broken: Live = { search: () => Promise.reject(new TypeError('a bug')), stillAdding: () => Promise.resolve(true) };
     await expect(view(broken, 'q=picnic')).rejects.toBeInstanceOf(TypeError);
   });
 

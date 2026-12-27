@@ -4,7 +4,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { SIZES } from '../server/prefs.mjs';
-import { FIRST_YEAR, MORE_INSIDE, NOT_ALL, NO_COPY } from '../src/data/issues';
+import { FIRST_YEAR, MORE_INSIDE, NOT_ALL, NO_COPY, STILL_ADDING } from '../src/data/issues';
 import { PUBLIC_COPY } from '../src/lib/reader';
 import { setPrefs } from './prefs';
 import { signIn } from './signin';
@@ -43,7 +43,9 @@ test('the public is told the same on every year, and nothing of an issue for mem
   for (const year of [OLDER.year, OLDER.year - 3, FIRST_YEAR]) {
     await page.goto(`/news/${year}`);
     const main = page.getByRole('main');
-    await expect(main).toContainText(NOT_ALL);
+    // The stand-in has not all issues of any of these years.
+    await expect(main.getByText(STILL_ADDING, { exact: true })).toHaveCount(1);
+    await expect(main).not.toContainText(NOT_ALL);
     await expect(main.locator('.copy-notice')).toHaveText(year === OLDER.year ? PUBLIC_COPY : MORE_INSIDE);
     await expect(main.locator('.copy-notice').getByRole('link', { name: 'sign in' })).toHaveAttribute('href', `/sign-in?return=${encodeURIComponent(`/news/${year}`)}`);
     await expect(main).not.toContainText('No copy known');
@@ -63,6 +65,7 @@ test('a member has every issue, those for members only marked so, and the period
   for (const [path, missing] of [[PATH, []], [`/news/${OLDER.year - 1}`, ['February 2009', 'January 2009']]] as const) {
     await page.goto(path);
     await expect(page.locator('.issue-line.missing')).toHaveText(missing.map((month) => new RegExp(`${month}\\s*${NO_COPY}`)));
+    await expect(page.getByText(STILL_ADDING, { exact: true })).toHaveCount(1);
     for (const sentence of [NOT_ALL, MORE_INSIDE, PUBLIC_COPY]) await expect(page.getByRole('main')).not.toContainText(sentence);
     expect(await axe(page), path).toEqual([]);
   }
@@ -78,7 +81,7 @@ test('a year that is none is "Page not found"', async ({ page }) => {
 for (const scheme of ['light', 'dark'] as const) {
   test(`passes axe, ${scheme} system setting`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
-    for (const path of ['/news', PATH, '/news/2007']) {
+    for (const path of ['/news', PATH, '/news/2007', '/search?q=zebra']) {
       await page.goto(path);
       expect(await axe(page), path).toEqual([]);
     }
@@ -88,11 +91,32 @@ for (const scheme of ['light', 'dark'] as const) {
 test.describe('on a narrow phone', () => {
   test.use({ viewport: { width: 320, height: 640 } });
 
+  test('the line on issues to come is whole at 200 % text', async ({ page }) => {
+    for (const path of ['/news', `/news/${FIRST_YEAR}`, '/search?q=zebra', PATH]) {
+      await page.goto(path);
+      const line = page.getByText(STILL_ADDING);
+      const before = (await line.boundingBox())!;
+      // The browser's own text size: the root's size doubled, as a reader's setting does it.
+      await page.evaluate(() => void (document.documentElement.style.fontSize = '200%'));
+      const box = (await line.boundingBox())!;
+      expect(box.height, path).toBeGreaterThan(before.height);
+      expect(box.x, path).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, path).toBeLessThanOrEqual(320);
+      expect(await line.evaluate((el) => el.scrollWidth - el.clientWidth), path).toBeLessThanOrEqual(0);
+    }
+  });
+
   test('nothing is cut off or too small to tap at any text size', async ({ page, context, baseURL }) => {
     for (const size of [undefined, SIZES.at(-1)!]) {
       if (size !== undefined) await setPrefs(context, baseURL!, { size });
-      await page.goto(PATH);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      // Nothing matches the last one: the line is in its answer.
+      for (const path of ['/news', `/news/${FIRST_YEAR}`, '/search?q=zebra', PATH]) {
+        await page.goto(path);
+        const box = (await page.getByText(STILL_ADDING).boundingBox())!;
+        expect(box.x, path).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, path).toBeLessThanOrEqual(320);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), path).toBeLessThanOrEqual(0);
+      }
       for (const link of await page.getByRole('main').locator('.issues a, .years a, .pager a').all()) {
         const box = (await link.boundingBox())!;
         expect(box.height, (await link.textContent()) ?? '').toBeGreaterThanOrEqual(44);
