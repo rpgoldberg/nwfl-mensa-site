@@ -298,7 +298,7 @@ describe('/privacy', () => {
         'If your sign-up needs more than one try, we keep the earlier entries too.',
         'Once you are approved, the Your account page shows your name, number and local group. You can correct your name there.',
         // NAME-HISTORY (0047, api membership/service.ts): held by apps/api/test/membership/name-history.test.ts.
-        'If you change your name on the site, we keep the earlier one and the date, and only the Admin and the Membership Officer can see it.',
+        'If you change it, we keep the earlier one and the date. Of the officers, only the Admin and the Membership Officer can see it.',
         "What we do not keep We check your membership with Mensa's own records. We never ask for the user name or password you use at American Mensa's website.",
         "Your password for this site, if you have one, is kept by our sign-in service. This site's own pages never see your password or passkey. We do not keep your address, phone number or birthday.",
         "Who can see it You. The officers who approve sign-ups, and the site's Admin: what you typed, your email address and the result of the check.",
