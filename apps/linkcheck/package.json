@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "pdfjs-dist": "6.4.299",
-    "tldts": "7.6.9"
+    "tldts": "7.6.10"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -26,7 +26,7 @@
     "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.17.0",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.76.0",
+    "typescript-eslint": "8.77.0",
     "vitest": "5.1.2"
   }
 }
