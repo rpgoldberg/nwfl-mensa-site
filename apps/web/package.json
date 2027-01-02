@@ -44,7 +44,7 @@
     "@bufbuild/protoc-gen-es": "2.17.0",
     "@eslint/js": "10.0.1",
     "@figurecollecting/fc-shared": "file:../api/vendor/figurecollecting-fc-shared-1.7.0.tgz",
-    "@fontsource/atkinson-hyperlegible": "5.3.1",
+    "@fontsource/atkinson-hyperlegible": "6.0.0",
     "@fontsource/lexend": "5.3.1",
     "@playwright/test": "1.66.0",
     "@types/node": "24.19.5",
